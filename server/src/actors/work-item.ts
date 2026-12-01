@@ -15,7 +15,7 @@ import { finishedItem, type TaskKind } from "../factory/readiness-track.js";
 import { environmentFailure } from "../factory/check-environment.js";
 import { plannerReadiness } from "../factory/readiness.js";
 import { newAgent } from "../factory/budget.js";
-import { runnable } from "../factory/agent-models.js";
+import { type PlaceList, runnable } from "../factory/agent-models.js";
 import { networkBody, unionNetwork } from "../blocked-network.js";
 import { descriptionBlock, withDescription } from "../codehost/description.js";
 import { withVerifiedSection } from "../verified.js";
@@ -41,14 +41,8 @@ import { requiredCiBranches } from "../factory/autonomy.js";
 import { APPROVALS, editablePartAgents, openPlanQuestions, PlanError } from "../factory/feature-plan.js";
 import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { plannerFinished } from "../factory/change.js";
-import { contextAtPlace, partRun, plainRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
-import {
-	hostedModelsOf,
-	limitApplies,
-	shownRunAt,
-	windlassListAt,
-	type PlacementInventory,
-} from "../factory/placement.js";
+import { runPlace } from "../factory/decide-run.js";
+import { itemRun, limitApplies, runAccountOf, type PlacementInventory } from "../factory/placement.js";
 import { branchesWithoutPushCi, repositoryAdmission } from "../github/feature-ci.js";
 import { branchFor } from "../codehost/branch.js";
 import {
@@ -101,16 +95,8 @@ import {
 import { CHECK_DENIED, checkConclusion, checkSummary, checkTitle, evidenceLine } from "../factory/verified-check.js";
 import type { CheckRunUpdate } from "../github/checks.js";
 import type { GithubUser } from "../github/app.js";
-import { SUBTASK_HARNESSES } from "../sandbox/harnesses.js";
-import {
-	hostedSizeFor,
-	type ItemReview,
-	type ModelList,
-	type PartScreenshots,
-	type PlanSubtask,
-	type SessionSummary,
-	type WorkType,
-} from "../contract.js";
+import { DEFAULT_AGENT, SUBTASK_HARNESSES } from "../sandbox/harnesses.js";
+import { type ItemReview, type PartScreenshots, type WorkType } from "../contract.js";
 import { itemAgent, ledgerSeconds, retryAt } from "../factory/budget.js";
 import { addHosted, mergeUsage } from "../factory/cost.js";
 import { partsRetryUsage } from "../factory/usage-summary.js";
@@ -1310,83 +1296,6 @@ async function load(db: RawAccess): Promise<Stored | null> {
 	) {
 		stored.item.reviewer = { off: "feature" };
 	} else if (!stored.item.awaitingPlace) stored.item.reviewer ??= { off: "deployment" };
-	return stored;
-}
-
-type OldBuilder = Omit<DefaultBuilder, "context" | "role"> & {
-	policy: RunSettings;
-	mode: "single" | "orchestrate";
-	model: string | null;
-	effort: string | null;
-	machineModel?: string;
-	machineEffort?: string;
-	hostedSize?: RunSettings["hostedSize"];
-};
-
-/** Upgrade the filed job and every copy of an approved task before the outbox can retry them. */
-async function loadOnWake(c: Pick<Ctx, "db" | "client">) {
-	const stored = await load(c.db);
-	if (!stored) return null;
-	const { item, meta } = stored;
-	const pending = meta.pendingBuilder as DefaultBuilder | OldBuilder | undefined;
-	const old = pending && "policy" in pending ? pending : undefined;
-	// A bound single item has no builder to place or subtasks to resolve.
-	if (!old && (item.mode !== "orchestrate" || (item.context && item.runRole))) return stored;
-	const { defaultPlace } = meta as ItemMeta & { defaultPlace?: RunSettings };
-	const role = item.parent ? "part" : (old?.mode ?? item.mode) === "orchestrate" ? "planner" : "builder";
-	const settings: RunSettings = { ...defaultPlace };
-	if (old) {
-		Object.assign(settings, old.policy, {
-			hostedSize: old.hostedSize,
-			model: old.model,
-			effort: old.effort,
-			machineModel: old.machineModel,
-			machineEffort: old.machineEffort,
-		});
-		// Old Plan-first jobs always selected Windlass.
-		if (old.mode === "orchestrate") settings.harness = "windlass";
-	} else {
-		// A bound session wins over the filing policy, which may have overflowed to Hosted.
-		const session: SessionSummary | null = await sessionActor(c, meta.uid, meta.sessionId)
-			.internalSummary()
-			.catch(error => {
-				if (isSessionGone(error)) return null;
-				throw error;
-			});
-		const agent = itemAgent(item);
-		const place = session?.place ?? item.place;
-		const model = session?.model ?? agent.model;
-		settings.place = runPlace(place);
-		settings.harness = session?.harness ?? agent.harness;
-		settings.placeFallback = "wait";
-		if (settings.harness === "windlass") Object.assign(settings, { model, effort: agent.effort });
-		else Object.assign(settings, { machineModel: model, machineEffort: agent.effort });
-		if (place.kind === "hosted") settings.hostedSize = session?.hostedSize ?? item.placement?.hostedSize;
-	}
-	// A proposal already refreshed on a newer server can have repository layers but no filed item layer.
-	const context = (item.context = { ...item.context, item: { ...settings, ...item.context?.item } });
-	item.runRole = role;
-	item.resolved = resolveRun(context, role);
-	if (old) meta.pendingBuilder = { context, role, title: old.title, repository: old.repository, issue: old.issue };
-	delete (meta as ItemMeta & { defaultPlace?: RunSettings }).defaultPlace;
-
-	function recoverPart(task: PlanSubtask, route = item.routes?.[task.key]) {
-		if (task.resolved) return;
-		const place = route?.preferred ?? item.place;
-		const part = {
-			place: runPlace(place),
-			model: settings.model,
-			effort: task.agent?.model ? task.agent.effort : settings.effort,
-			hostedSize: task.needs?.hostedSize ?? hostedSizeFor(task.needs ?? {}) ?? undefined,
-		};
-		// Resolve the saved machine id from the approved route, never a possibly renamed display name.
-		task.resolved = partRun({ item: part }, { ...task, place: undefined });
-	}
-	for (const plan of [item.approvedPlan, item.featurePlan]) {
-		if (plan?.status === "approved") for (const task of plan.subtasks) recoverPart(task);
-	}
-	for (const job of item.jobs ?? []) recoverPart(job.task, job.route);
-	await c.db.execute("UPDATE item SET data=? WHERE id=1", JSON.stringify(stored));
 	return stored;
 }
 
@@ -3529,7 +3438,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 		case "resolve_default_place": {
 			if (!meta.pendingBuilder) return false;
 			const context = item.context ?? meta.pendingBuilder.context;
-			const job = { ...meta.pendingBuilder, context: item.useHosted ? contextAtPlace(context, "hosted") : context };
+			const job = { ...meta.pendingBuilder, context, ...(item.useHosted && { place: "hosted" as const }) };
 			const result = await userActor(c, meta.uid).internalDefaultBuilder({ id: item.id, job });
 			if (!result || !c.vars.stored || !live(c.vars.stored.item, effect)) return false;
 			if (!("session" in result))
@@ -3550,7 +3459,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					reviewerSessionId: result.reviewerSessionId,
 					agent: newAgent(session.harness ?? "windlass", session.model, result.run.effort, session.item?.signIn),
 					defaults: result.defaults,
-					resolved: plainRun(result.run),
+					resolved: result.run,
 				});
 			}
 			return true;
@@ -4098,10 +4007,12 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			if (effect.agent === "planner" && item.run!.step.attempt === 1) {
 				const inventory = await placementInventory(c, meta.uid);
 				// Each agent's models in short: "sonnet (low/high)". The planner may propose one; the person approves it.
-				const listed = (list?: ModelList | null) =>
+				const listed = (list?: PlaceList | null) =>
 					list?.models.map(m => (m.efforts.length ? `${m.id} (${m.efforts.join("/")})` : m.id));
 				// Hosted's as placement holds a part to them: an agent nothing pays for there is left out.
-				const hosted = hostedModelsOf(inventory);
+				const held = { ...inventory.models, paying: inventory.paying };
+				const account = runAccountOf(held, inventory.connections?.machines);
+				const hosted = account.models("hosted");
 				const hostedModels = Object.fromEntries(SUBTASK_HARNESSES.map(({ id }) => [id, listed(runnable(hosted[id]))]));
 				const places = inventory.machines.map(({ machineId, repositorySecrets, ...description }) => ({
 					...description,
@@ -4115,9 +4026,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				const parent = item.place;
 				const parentName =
 					parent.kind === "hosted" ? "hosted" : inventory.machines.find(m => m.machineId === parent.machineId)?.name;
-				const held = { ...inventory.models, paying: inventory.paying };
-				const machinesNow = inventory.connections?.machines;
-				const run = shownRunAt(item.context!, "part", held, machinesNow);
+				const run = itemRun(held, item.context!, "part");
 				const selected = run.place;
 				const defaultPlace: SandboxPlace =
 					typeof selected === "object"
@@ -4165,15 +4074,14 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						hostedKeys: inventory.hosted?.platformKeys === true,
 						hostedEgress: inventory.hostedEgress,
 						...(inventory.hostedSizes && { hostedSizes: inventory.hostedSizes }),
-						// Windlass's at the feature's place, where its parts run unless placed elsewhere (`windlassListAt`).
-						windlassModels: listed(windlassListAt(inventory.models, item.place.kind === "machine")),
-						featureModel:
-							shownRunAt(
-								{ ...item.context, item: { ...item.context?.item, harness: "windlass" } },
-								"part",
-								held,
-								machinesNow,
-							).model ?? windlassListAt(inventory.models, item.place.kind === "machine")?.defaultModel,
+						// Windlass's at the feature's place, where its parts run unless placed elsewhere.
+						windlassModels: listed(runnable(account.models(runPlace(item.place))[DEFAULT_AGENT])),
+						featureModel: itemRun(
+							held,
+							{ ...item.context, item: { ...item.context?.item, harness: DEFAULT_AGENT } },
+							"part",
+							runPlace(item.place),
+						).model,
 						machines: places,
 					});
 				// The budget figures are the planning turn's own text (blueprint.ts `plannerBudgetText`).
@@ -4784,7 +4692,7 @@ export const workItem = actor({
 	createVars: async (c): Promise<ItemVars> => {
 		const [row] = await c.db.execute<{ due: string | null }>("SELECT due FROM item WHERE id = 1");
 		return {
-			stored: await loadOnWake(c),
+			stored: await load(c.db),
 			writing: Promise.resolve(),
 			performing: new Set(),
 			handoff: Promise.resolve(),

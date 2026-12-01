@@ -138,7 +138,7 @@ function launchOnMachine(agents: readonly MachineAgent[], id: HarnessId) {
 const PAY_WITH: (PayWithChoice[] | undefined)[] = [
 	undefined,
 	...(["key", "plan"] as const).map(payWith =>
-		PAY_WITH_HARNESSES.map(harness => ({ harness, payWith, whenLimited: null, updatedAt: 1 })),
+		PAY_WITH_HARNESSES.map(harness => ({ harness, payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 })),
 	),
 ];
 
@@ -338,4 +338,21 @@ test("a source left out lists nothing, and what an item keeps of a list is what 
 		models: standIn.models.map(({ id, efforts }) => ({ id, efforts })),
 	});
 	assert.equal("standIn" in placeListOf(standInModels("demo")), false);
+});
+
+test("a key lists its agent's models on Hosted where no plan of the agent is connected, with no Pay with saved", () => {
+	// SPEC: "on Hosted: plan then key by default"; decision A refuses only a stopped or switched-off plan.
+	const credentials = hostedCredentialsOf([keyStatus({ provider: "anthropic" })], [], true);
+	const claude = runnable(modelsAt({ credentials }, "hosted").claude);
+	assert.ok(
+		claude?.models.some(m => m.id === "sonnet"), // in Claude Code's own spelling
+		JSON.stringify(modelsAt({ credentials }, "hosted").claude),
+	);
+	// A stopped plan beside the key, with nothing saved: none (decision A).
+	const stopped = hostedCredentialsOf(
+		[keyStatus({ provider: "anthropic" })],
+		[planStatus({ provider: "anthropic", health: "invalid" })],
+		true,
+	);
+	assert.equal(runnable(modelsAt({ credentials: stopped }, "hosted").claude), null);
 });

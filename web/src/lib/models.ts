@@ -8,14 +8,18 @@ import {
 	PLAN_NAMES,
 } from "@contract";
 import {
+	canonicalModelId,
+	capabilitiesOf,
 	keyProviders,
 	ownLoginPlan,
 	planProviders,
-	usesAccountModels,
 	modelIdParts,
-	rawKeyProvider,
+	providerOf,
 } from "../../../server/src/sandbox/harnesses.js";
 import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
+import { modelWords } from "../../../server/src/sandbox/harnesses.js";
+
+export { modelWords };
 import { planStopped } from "../../../server/src/pay-with.js";
 import type { ReportedHarness } from "./acp";
 import { localTime } from "./format";
@@ -46,9 +50,7 @@ export function modelsNote(list: ModelList): string | null {
 		case "demo":
 			return "The demo uses a scripted model for every choice.";
 		case "signed-out":
-			return list.models.some(model => rawKeyProvider(model.id))
-				? null
-				: "ChatGPT plan models appear here if you connect one.";
+			return "ChatGPT plan models appear here if you connect one.";
 		case "plan-stopped":
 			return `${planStopped(PLAN_NAMES.openai)} Its models are not offered until you reconnect it on Connections.`;
 		case "plans-off":
@@ -90,7 +92,8 @@ export const SOURCE_NAMES: Record<ModelSource, string> = {
 
 /** Who serves a model an agent offers; null for an agent's own unnamed default. */
 export function sourceOf(harness: HarnessId, id: string): ModelSource | null {
-	if (usesAccountModels(harness)) return rawKeyProvider(id) ?? "chatgpt";
+	// The account's models are named by vendor: what pays for one is decideRun's, not its spelling's.
+	if (capabilitiesOf(harness).models === "account") return providerOf(canonicalModelId(id, harness)) ?? "other";
 	// An agent on one provider's key: every model is that provider's.
 	const providers = keyProviders(harness);
 	if (providers.length === 1) return providers[0]!;
@@ -108,26 +111,6 @@ export function modelsBySource(harness: HarnessId, list: ModelList | null) {
 		else groups.set(source, [model]);
 	}
 	return groups;
-}
-
-const UPPER = new Set(["oss", "gpt", "glm"]);
-
-/** A model id in words: "anthropic/claude-haiku-5-5" is "Claude Haiku 5.5", "gpt-6.1-sol" "GPT-6.1 Sol". */
-export function modelWords(id: string): string {
-	const slug = (id.split("/").at(-1) ?? id).replace(/-(\d{8}|\d{4}-\d{2}-\d{2})$/, "");
-	const parts: string[] = [];
-	for (const part of slug.split("-")) {
-		const last = parts.at(-1);
-		if (/^\d+$/.test(part) && last !== undefined && /^\d+(\.\d+)?$/.test(last))
-			parts[parts.length - 1] = `${last}.${part}`;
-		else parts.push(part);
-	}
-	const words = parts.map(part =>
-		UPPER.has(part) ? part.toUpperCase() : /^o\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1),
-	);
-	// "GPT-6.1", as OpenAI writes it.
-	if (words[0] === "GPT" && words.length > 1) words.splice(0, 2, `GPT-${words[1]}`);
-	return words.join(" ");
 }
 
 /** What a picker calls a model: the agent's own name for it where that is words, not an id. */
@@ -149,7 +132,8 @@ export function credentialWords(
 		return entry?.machineProviders?.includes("free") ? "free" : machine ? `OpenCode Zen login · ${machine}` : "";
 	if (source === "other") return entry && machine ? `login on ${machine}` : "";
 	const key = `${SOURCE_NAMES[source]} key`;
-	if (harness === "windlass") return key;
+	// What pays for the account's models is decideRun's answer (the run's payer), not the model's group.
+	if (capabilitiesOf(harness).models === "account") return "";
 	// An agent a plan can pay for: Pay with decides between the plan and the key (Connections), hosted and on a
 	// machine with no login of its own there, whatever key is also relayed there.
 	const payWith = planProviders(harness).some(provider => provider === source);

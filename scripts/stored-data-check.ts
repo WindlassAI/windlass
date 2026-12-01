@@ -6,16 +6,7 @@ import { agentSession } from "../server/src/actors/agent-session.js";
 import { user } from "../server/src/actors/user.js";
 import { effectSession, workItem } from "../server/src/actors/work-item.js";
 import { advance, createItem } from "../server/src/factory/blueprint.js";
-import { checkRunPlace } from "../server/src/factory/default-place.js";
-import { keptWindlassLists } from "../server/src/factory/placement.js";
-import {
-	type At,
-	type PlaceList,
-	type RunRole,
-	resolveRun,
-	runFor,
-	savedModelOf,
-} from "../server/src/factory/resolve-run.js";
+import { itemRun, keptWindlassLists } from "../server/src/factory/placement.js";
 import { providerStatuses } from "../server/src/credentials/keys.js";
 import { cleanDefaults, readAccountDefaults, readDefaults, saveDefaults } from "../server/src/repository-defaults.js";
 import { issueServiceToken } from "../server/src/tokens.js";
@@ -144,81 +135,11 @@ for (const previouslyMigrated of [false, true])
 		}
 		await saveDefaults(db, "github:1", "", { model: "changed" }, 40);
 		assert.deepEqual((await readDefaults(db, "github:1")).previousStartPlace, startNow);
-		const keep = cleanDefaults({ startPlace: { kind: "hosted" } }, { models: [] } as never);
+		const keep = cleanDefaults({ startPlace: { kind: "hosted" } }, { models: () => [], efforts: () => [] });
 		await saveDefaults(db, "github:1", "", keep, 41);
 		await userSchema.onMigrate(db as never);
 		assert.equal((await readDefaults(db, "github:1")).previousStartPlace, undefined);
 	});
-
-test("M15 reads every stored shape of a saved model as one model, and writes none of them back", async t => {
-	const { sql, db } = database(t);
-	// The oldest shape first: the account's model in its own column, folded into settings by the upgrade.
-	sql.exec(accountSchema);
-	sql.exec(repoSchema);
-	sql.exec("INSERT INTO account_defaults VALUES(1,NULL,'openai/gpt-6-sol',3)");
-	await userSchema.onMigrate(db as never);
-	// Then each shape settings have kept: Windlass's model alone; another agent's beside its agent, with Windlass's
-	// left over and a planning model; a provider written in capitals; and an agent with no model.
-	const rows: Record<string, object> = {
-		"github:1": { model: "gpt-6-luna", effort: "low" },
-		"github:2": {
-			harness: "codex",
-			machineModel: "gpt-5.5",
-			machineEffort: "high",
-			model: "gpt-6-sol",
-			reviewModel: "gpt-6-luna",
-		},
-		"github:3": { model: "OpenAI/gpt-5.5" },
-		"github:4": { harness: "claude" },
-	};
-	const insert = sql.prepare("INSERT INTO repository_defaults(project,label,updated_at,settings) VALUES(?, '', 7, ?)");
-	for (const [project, settings] of Object.entries(rows)) insert.run(project, JSON.stringify(settings));
-	const stored = () => sql.prepare("SELECT project, settings FROM repository_defaults ORDER BY project").all();
-	const before = JSON.stringify(stored());
-	// An account with the ChatGPT plan and an OpenAI key, on Hosted: each agent's list, everything listed paid for.
-	const list = (ids: string[]): PlaceList => ({ defaultModel: ids[0]!, models: ids.map(id => ({ id, efforts: [] })) });
-	const at: At = {
-		lists: {
-			windlass: list(["gpt-6-sol", "gpt-6-luna", "openai/gpt-6-sol", "openai/gpt-5.5"]),
-			codex: list(["default", "gpt-6-sol", "gpt-5.5"]),
-			claude: list(["default", "sonnet"]),
-		},
-		paidBy: (_agent, model) => (model?.includes("/") ? `key ${model.split("/")[0]}` : "plan openai"),
-	};
-	for (let pass = 0; pass < 2; pass++) {
-		await userSchema.onMigrate(db as never);
-		const account = await readAccountDefaults(db);
-		const launched = async (project: string | null, role: RunRole) => {
-			const repository = project ? await readDefaults(db, project) : undefined;
-			const run = runFor({ account, repository }, role, at, "hosted");
-			return [run.agent, run.model, run.effort, run.payer];
-		};
-		// The column: a key's pick, which stays on its key.
-		assert.deepEqual(await launched(null, "builder"), ["windlass", "openai/gpt-6-sol", null, "key"]);
-		// Windlass's model with its effort, which that model does not take here: the model runs, the effort goes.
-		assert.deepEqual(await launched("github:1", "builder"), ["windlass", "gpt-6-luna", null, "windlass"]);
-		// Codex's own model builds and plans (it cannot name the planning model), with its own effort, which a list that
-		// says nothing of efforts leaves to the launch; Windlass's steps keep Windlass's.
-		assert.deepEqual(await launched("github:2", "builder"), ["codex", "gpt-5.5", "high", "key"]);
-		assert.deepEqual(await launched("github:2", "planner"), ["codex", "gpt-5.5", "high", "key"]);
-		assert.deepEqual(await launched("github:2", "critic"), ["windlass", "gpt-6-luna", null, "windlass"]);
-		assert.deepEqual(await launched("github:2", "environment"), ["windlass", "gpt-6-sol", null, "windlass"]);
-		// Written `OpenAI/…`, the model finds its key's spelling.
-		assert.deepEqual(await launched("github:3", "builder"), ["windlass", "openai/gpt-5.5", null, "key"]);
-		// An agent with no model of its own: Claude Code cannot name the account's OpenAI model, and runs its default.
-		assert.deepEqual(await launched("github:4", "builder"), ["claude", null, null, "key"]);
-		// The models each row saves, as one id each, by the one mapping.
-		const repository = await readDefaults(db, "github:2");
-		assert.deepEqual(
-			savedModelOf(repository, "codex").map(m => [m.id, m.of]),
-			[
-				["openai/gpt-6-sol", "account"],
-				["openai/gpt-5.5", "codex"],
-			],
-		);
-	}
-	assert.equal(JSON.stringify(stored()), before, "reading rewrote a stored row");
-});
 
 test("M10 identifies pre-capability checked keys while keeping their existing model catalogs", async t => {
 	const { sql, db } = database(t);
@@ -276,116 +197,24 @@ const base = {
 	task,
 	budget: { tokens: 10000, hostedSeconds: 600 },
 };
-const oldPolicy = {
-	place: { machine: "mac" },
-	placeFallback: "wait",
-	harness: "claude",
-};
 const auth = { key: ["owner", "i_filed"], conn: { params: { token: issueServiceToken() } } };
 
-async function oldItem(t: TestContext, item: object, metadata: object = meta, session?: object) {
+/** An item as stored, woken twice: it loads as stored, the same both times, and waking asks its session nothing. */
+async function oldItem(t: TestContext, item: object, metadata: object = meta) {
 	const { db, sql } = database(t);
 	await itemSchema.onMigrate(db as never);
 	sql.prepare("INSERT INTO item(id, revision, data) VALUES(1,0,?)").run(JSON.stringify({ item, meta: metadata }));
-	let reads = 0;
 	const ctx = {
 		...auth,
 		db,
-		client: () => ({
-			agentSession: {
-				get: () => ({
-					internalSummary: async () => {
-						reads++;
-						assert.ok(session, "a waiting builder has no session");
-						return session;
-					},
-				}),
-			},
-		}),
+		client: () => assert.fail("waking an item read another actor"),
 	};
 	const wake = () => wakeItem(ctx as never, undefined);
 	const first = await wake(),
 		second = await wake();
 	assert.deepEqual(second.stored, JSON.parse(JSON.stringify(first.stored)));
-	assert.equal(reads, session ? 1 : 0);
 	return { ...ctx, vars: second };
 }
-
-test("C2 wakes an old pending builder with its filed policy, and Pay with decides who pays without asking", async t => {
-	const pendingBuilder = {
-		policy: oldPolicy,
-		repository: { id: 1 },
-		title: task.title,
-		mode: "single",
-		model: null,
-		effort: null,
-		machineModel: "opus",
-		machineEffort: "high",
-		hostedProfile: "e2b",
-		hostedSize: "small",
-	};
-	const item = { ...createItem({ ...base, mode: "single" }), awaitingPlace: "Waiting for the Mac." };
-	const c = await oldItem(t, item, { ...meta, defaultPlace: oldPolicy, pendingBuilder });
-	const {
-		item: loaded,
-		meta: { pendingBuilder: job },
-	} = c.vars.stored!;
-	assert.deepEqual(job!.context, loaded.context);
-	const run = resolveRun(job!.context, job!.role);
-	assert.deepEqual(
-		[job!.role, run.agent, run.model, run.effort, run.size, run.place],
-		["builder", "claude", "opus", "high", "small", oldPolicy.place],
-	);
-	// An item filed before Pay with is not asked who pays: the turn's start decides (pay-with.ts).
-	assert.doesNotMatch(checkRunPlace(run, []).wait ?? "", /payer|sign-in/);
-	assert.equal(run.payer, "machine");
-	const started = advance(loaded, { kind: "start", by: "owner", at: 2 }).item;
-	assert.ok(!started.question?.choices.some(c => /own sign-in/.test(c.label)));
-});
-
-test("C2 resumes a pre-resolver Plan-first job on its available machine", async t => {
-	const pendingBuilder = {
-		policy: oldPolicy,
-		repository: { id: 1 },
-		title: task.title,
-		mode: "orchestrate",
-		model: "filed-planner",
-		effort: "high",
-		hostedProfile: null,
-	};
-	const item = { ...createItem({ ...base, mode: "orchestrate" }), state: "waiting", awaitingPlace: "Offline" };
-	const c = await oldItem(t, item, { ...meta, defaultPlace: oldPolicy, pendingBuilder });
-	const {
-		item: loaded,
-		meta: { pendingBuilder: job },
-	} = c.vars.stored!;
-	const run = resolveRun(job!.context, job!.role);
-	const inventory = [
-		{
-			machineId: "mac",
-			name: "Mac",
-			status: "online",
-			profile: { id: "docker-hardened", available: true },
-			warnings: [],
-			sandboxes: [],
-		},
-	];
-	const destination = checkRunPlace(run, inventory as never);
-	assert.deepEqual(
-		[run.agent, run.model, destination.place, destination.wait],
-		["windlass", "filed-planner", machine, undefined],
-	);
-	const ready = advance(loaded, {
-		kind: "default_place_ready",
-		at: 3,
-		reviewer: { off: "deployment" },
-		reviewerSessionId: null,
-		place: destination.place,
-		agent: { harness: "windlass", model: run.model!, tokens: "counted", reportedTokens: 0, cost: null, fiveHour: null },
-	});
-	assert.equal(ready.item.awaitingPlace, undefined);
-	assert.equal(ready.item.run?.step.kind, "refine");
-});
 
 test("C2 keeps the defaults a waiting item started on, from a ready place or a waiting reviewer", async t => {
 	const context = { deployment: { hostedSize: "small" }, item: {} };
@@ -408,7 +237,7 @@ test("C2 keeps the defaults a waiting item started on, from a ready place or a w
 		defaults,
 	}).item;
 	assert.deepEqual(waiting.context?.deployment, defaults);
-	assert.equal(resolveRun(waiting.context!, "builder").agent, "claude");
+	assert.equal(itemRun(undefined, waiting.context!, "builder").agent, "claude");
 	const ready = advance(loaded, {
 		kind: "default_place_ready",
 		at: 3,
@@ -421,7 +250,7 @@ test("C2 keeps the defaults a waiting item started on, from a ready place or a w
 	assert.deepEqual(ready.context?.deployment, defaults);
 	assert.deepEqual([ready.resolved?.agent, ready.resolved?.model], ["claude", "opus"]);
 	// With the run its builder was made from, the item shows that run, not one worked out again from its settings.
-	const made = { ...resolveRun({ item: { harness: "windlass", place: "hosted" } }, "builder"), effort: null };
+	const made = { ...itemRun(undefined, { item: { harness: "windlass", place: "hosted" } }, "builder"), effort: null };
 	const shown = advance(loaded, {
 		kind: "default_place_ready",
 		at: 4,
@@ -474,59 +303,13 @@ test("C2 keeps only what placing reads of Windlass's lists, never replacing a kn
 	assert.deepEqual(again.vars.stored!.item.windlassModels, kept);
 });
 
-test("C2 recovers the bound planner and the approved route for an already queued part", async t => {
-	const part = {
-		key: "build",
-		title: "Build",
-		brief: "Implement",
-		acceptance: [],
-		dependsOn: [],
-		budget: { tokens: 200 },
-		place: { prefer: "Old display name", reason: "Approved" },
-	};
-	const plan = { status: "approved", version: 1, subtasks: [part], questions: [], spec: "Approved" };
-	const route = { preferred: { kind: "machine", machineId: "other-id" }, alternatives: [] };
-	const item = {
-		...createItem({ ...base, mode: "orchestrate", agent: { harness: "windlass", model: "filed", effort: "high" } }),
-		featurePlan: plan,
-		approvedPlan: plan,
-		routes: { build: route },
-		state: "waiting",
-		run: { n: 1, step: { n: 2, kind: "subtasks", attempt: 1 } },
-		jobs: [{ id: "child", state: "draft", task: part, route }],
-	};
-	const c = await oldItem(
-		t,
-		item,
-		{ ...meta, defaultPlace: oldPolicy },
-		// The session as the user actor answers with it: read through `readStored`, so in its place's profile.
-		{ place: machine, harness: "windlass", model: "bound-model", profile: "docker-hardened" },
-	);
-	const stored = c.vars.stored!.item;
-	assert.equal(resolveRun(stored.context!, "planner").model, "bound-model");
-	const request = await workItem.config.actions!.internalChildRequest(c as never, "child");
-	assert.ok(request);
-	const resolved = request.job.task.resolved!;
-	assert.deepEqual(
-		[resolved.place, resolved.agent, resolved.model, resolved.effort],
-		[{ machine: "other-id" }, "windlass", "bound-model", "high"],
-	);
-	assert.deepEqual(stored.approvedPlan!.subtasks[0]!.resolved, resolved);
-	assert.deepEqual(stored.featurePlan!.subtasks[0]!.resolved, resolved);
-});
-
 test("C2 keeps planning in the item's own session for a Plan-first item filed before planners had one", async t => {
 	const filed = createItem({ ...base, mode: "orchestrate" });
 	const planning = advance(filed, { kind: "start", by: "owner", at: 2 });
 	const delivery = planning.effects.find(e => e.kind === "deliver");
 	assert.equal(planning.item.run?.step.kind, "refine");
 	assert.equal(delivery?.to, "planner");
-	const c = await oldItem(t, planning.item, meta, {
-		place: machine,
-		harness: "windlass",
-		model: "planning-model",
-		profile: "docker-hardened",
-	});
+	const c = await oldItem(t, planning.item, meta);
 	const stored = c.vars.stored!;
 	assert.equal(stored.meta.plannerSessionId, undefined);
 	// Its planning turn, a withdrawal of it, and the builder after it all go to the item's own session.
@@ -549,20 +332,20 @@ test("M13 renders both retired reviewer reasons from stored top-level items", as
 	}
 });
 
-test("H2 loads pre-payer origins with the payer they were filed with", async t => {
+test("H2 a session wakes with the payer decideRun gave it at launch, and an older one with none: none is made up", async t => {
 	const { sql, db } = database(t);
 	sql.exec("CREATE TABLE meta(id INTEGER PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE timeline(seq INTEGER)");
 	const ctx = { db, client: () => ({ user: { get: () => ({}) } }) };
-	async function load(harness: string, fields: object) {
+	async function load(fields: object) {
 		const origin = { kind: "item", itemId: "i_filed", role: "builder", ...fields };
 		sql
 			.prepare("INSERT OR REPLACE INTO meta VALUES(1,?)")
-			.run(JSON.stringify({ uid: "owner", place: machine, harness, origin }));
+			.run(JSON.stringify({ uid: "owner", place: machine, harness: "claude", origin, ...fields }));
 		return (await wakeSession(ctx as never, undefined)).meta!;
 	}
-	for (const signIn of ["subscription", "chatgpt"])
-		assert.equal((await load(signIn === "chatgpt" ? "codex" : "claude", { signIn })).origin?.payer, "machine");
-	assert.equal((await load("claude", { filedWithKey: true, signIn: "api-key" })).origin?.payer, "key");
-	assert.equal((await load("opencode", {})).origin?.payer, undefined);
-	assert.equal((await load("codex", { signIn: "api-key" })).origin?.payer, undefined);
+	assert.equal((await load({ payer: "key anthropic" })).payer, "key anthropic");
+	for (const old of [{ signIn: "subscription" }, { filedWithKey: true, signIn: "api-key" }]) {
+		const meta = await load(old);
+		assert.deepEqual([meta.payer, meta.origin && "payer" in meta.origin], [undefined, false]);
+	}
 });

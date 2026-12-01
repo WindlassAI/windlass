@@ -18,7 +18,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { FeatureRepository, HarnessId, ItemAgent, Verified, VerifiedCheck } from "../contract.js";
 import { ciPollEvery } from "../codehost/ci.js";
 import { spellSeconds } from "../usage.js";
-import { contextAtPlace, partRun, resolveRun, runPlace } from "./resolve-run.js";
+import { runPlace } from "./decide-run.js";
 import {
 	reviewPart,
 	bindRoute,
@@ -28,8 +28,8 @@ import {
 	placementRetryAt,
 	type PlacementInventory,
 	keptWindlassLists,
-	shownPartRun,
-	shownRunAt,
+	itemPartRun,
+	itemRun,
 } from "./placement.js";
 import { answeredWords, choice } from "./answered.js";
 import { feedbackWords } from "./feedback.js";
@@ -380,10 +380,10 @@ function waitForDefaultPlace(
 function recordRun(item: FactoryItem, fact: Extract<Fact, { kind: "turn_started" }>) {
 	if (!fact.actual) return;
 	const role = fact.role ?? item.runRole ?? "builder";
-	const run = role === item.runRole && item.resolved ? item.resolved : resolveRun(item.context ?? {}, role);
-	const { size, payerSource, ...actual } = fact.actual;
+	const run =
+		role === item.runRole && item.resolved ? item.resolved : itemRun(item.windlassModels, item.context ?? {}, role);
+	const { size, ...actual } = fact.actual;
 	const sources = { ...run.sources };
-	if (payerSource) sources.payer = payerSource;
 	if (item.useHosted) sources.place = "item";
 	(item.ranWith ??= {})[role] = { ...run, ...actual, sources, size: size ?? null };
 }
@@ -706,8 +706,8 @@ function apply(c: Change, fact: Fact): boolean {
 			// What the builder was made from, held to its place: what the item shows is what runs.
 			if (fact.resolved) item.resolved = structuredClone(fact.resolved);
 			else if (item.context && (item.useHosted || fact.defaults)) {
-				const context = item.useHosted ? contextAtPlace(item.context, "hosted") : item.context;
-				item.resolved = shownRunAt(context, item.runRole ?? "builder", item.windlassModels);
+				const place = item.useHosted ? "hosted" : undefined;
+				item.resolved = itemRun(item.windlassModels, item.context, item.runRole ?? "builder", place);
 			}
 			if (item.resolved) {
 				item.resolved.model ??= fact.agent.model;
@@ -831,7 +831,14 @@ function stepFact(c: Change, fact: StepFact): boolean {
 			}
 			if (job.placement) return false;
 			job.route ??= bindRoute(job.task, c.item.place, false, fact.inventory.machines);
-			const fit = choosePlacement(job.task, job.route, { ...fact.inventory, defaults: c.item.context }, job.warm, c.at);
+			const fit = choosePlacement(
+				job.task,
+				job.route,
+				{ ...fact.inventory, defaults: c.item.context },
+				job.warm,
+				c.at,
+				repair(job) ? "repair" : "part",
+			);
 			if (fit.decision) {
 				delete job.placementWaitSince;
 				job.placement = fit.decision;
@@ -1677,7 +1684,7 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 	for (const task of plan.subtasks) {
 		if (completed.some(job => job.task.key === task.key)) continue;
 		if (fact.inventory) reviewPart(task, item.context, item.place, !!plan.overflow, fact.inventory);
-		else if (item.context) task.resolved = shownPartRun(item.context, task, item.windlassModels);
+		else if (item.context) task.resolved = itemPartRun(item.windlassModels, item.context, task);
 	}
 	const proposed = {
 		...plan,
@@ -1738,7 +1745,7 @@ function considerCritic(c: Change, criticProblem?: string) {
 	if (
 		context &&
 		plan.subtasks.some(s => {
-			const defaults = partRun(context, { repo: s.repo });
+			const defaults = itemPartRun(item.windlassModels, context, { repo: s.repo });
 			return (
 				(defaults.place !== "hosted" && (s.place?.prefer === "hosted" || s.place?.allow?.includes("hosted"))) ||
 				(!!s.needs?.hostedSize && s.needs.hostedSize !== defaults.size)
@@ -1959,6 +1966,7 @@ const replacementAgents: Partial<Record<ChoiceId, HarnessId>> = {
 	use_windlass: "windlass",
 	use_claude: "claude",
 	use_opencode: "opencode",
+	use_codex: "codex",
 };
 
 function takeChoice(
@@ -1978,7 +1986,7 @@ function takeChoice(
 		for (const task of plan.subtasks)
 			if (task.requestedLargerSize) {
 				task.needs = { ...task.needs, hostedSize: task.requestedLargerSize };
-				task.resolved = shownPartRun(item.context ?? {}, task, item.windlassModels);
+				task.resolved = itemPartRun(item.windlassModels, item.context ?? {}, task);
 				delete task.placementProblem;
 				delete task.placementCannotRun;
 				delete task.requestedLargerSize;
@@ -1992,7 +2000,7 @@ function takeChoice(
 		const plan = item.featurePlan!;
 		for (const task of unsupportedParts(plan, completedKeys(item))) {
 			task.agent = { harness };
-			task.resolved = shownPartRun(item.context ?? {}, task, item.windlassModels);
+			task.resolved = itemPartRun(item.windlassModels, item.context ?? {}, task);
 			delete task.placementProblem;
 			delete task.placementCannotRun;
 		}
@@ -2015,10 +2023,10 @@ function takeChoice(
 	}
 	if (refused && harness) {
 		refused.task.agent = { harness };
-		refused.task.resolved = shownPartRun(
+		refused.task.resolved = itemPartRun(
+			item.windlassModels,
 			item.context ?? {},
 			refused.task,
-			item.windlassModels,
 			repair(refused) ? "repair" : "part",
 		);
 		delete refused.placementRefusal;
@@ -2033,7 +2041,7 @@ function takeChoice(
 		else {
 			refused.route = { preferred: { kind: "hosted" }, alternatives: [] };
 			refused.task = { ...refused.task, place: { prefer: "hosted", reason: "The owner chose Hosted for this part." } };
-			refused.task.resolved = shownPartRun(item.context ?? {}, refused.task, item.windlassModels);
+			refused.task.resolved = itemPartRun(item.windlassModels, item.context ?? {}, refused.task);
 		}
 		delete refused.askMachine;
 		delete refused.offerHosted;

@@ -174,7 +174,7 @@ it("connects the ChatGPT plan from a terminal, and says it runs only on the user
 			"Plus",
 		]);
 		expect(row().textContent).toContain("Used by Windlass");
-		expect(row().textContent).toContain("2 models on this plan");
+		expect(row().textContent).toContain("3 models on this plan");
 		expect(row().textContent).toContain("Also runs Codex");
 		const check = [...row().querySelectorAll("button")].find(b => b.textContent === "Check ChatGPT plan")!;
 		await act(async () => check.click());

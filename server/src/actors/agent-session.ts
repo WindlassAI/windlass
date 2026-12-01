@@ -63,7 +63,8 @@ import { OFFLINE_REPOSITORY } from "../runner/egress.js";
 import { HOSTED_OFFLINE_REPOSITORY, isHostName } from "../sandbox/hosted-network.js";
 import { BaseMergeConflict, describePull, openFromPushed } from "../github/publish.js";
 import { GithubProblem, resolveBoundRepository } from "../github/repos.js";
-import { runPlace } from "../factory/resolve-run.js";
+import { isRefusal } from "../actor-errors.js";
+import { runPlace } from "../factory/decide-run.js";
 import { ModelProblem, chosenModel, standInModels, turnEffort } from "../account-models.js";
 import type { SandboxHandle, TurnCheckpoint } from "../sandbox/api.js";
 import { MachineUnreachable, machineActor } from "../sandbox/runner-layer.js";
@@ -85,7 +86,7 @@ import { serverSealer } from "../signin/seal.js";
 import { agentTurn, turnUsd } from "../factory/budget.js";
 import { modelPrices } from "../model-prices.js";
 import { turnMeter } from "../factory/cost.js";
-import { cutTurnUsage, cutTurnUsageNote, usesPlatformModel, freedNote, hostedLimitsApply } from "../usage.js";
+import { cutTurnUsage, cutTurnUsageNote, paidByPlan, freedNote, hostedLimitsApply } from "../usage.js";
 import { type BaseTestResult, type NamedTests } from "../factory/base-tests.js";
 import {
 	itemActor,
@@ -107,7 +108,8 @@ import { plansAllowed } from "../credentials/plans.js";
 import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
 import {
-	rawKeyProvider,
+	canonicalModelId,
+	providerOf,
 	hostedKeyMessage,
 	selectedKey,
 	machinePayerProblem,
@@ -420,18 +422,34 @@ export async function turnCredential(
 	}
 	if (hosted) {
 		if (harness === "opencode" && model === "default") model = meta.harnessModels?.defaultModel ?? model;
-		const answer = await userActor(c, meta.uid).internalTurnPayer({ sessionId: meta.sessionId, model, keyOnce });
+		const answer = await userActor(c, meta.uid).internalTurnPayer({
+			sessionId: meta.sessionId,
+			model,
+			keyOnce,
+			...(meta.payer && { payer: meta.payer }),
+		});
 		if (!answer)
 			throw new UserError(hostedKeyMessage(harness, model, plansAllowed(meta.uid)), { code: "harness_signed_out" });
 		return payerCredential(meta, answer, model);
 	}
 	const machineName = c.vars.runner?.known?.name || meta.machineName || "your machine";
-	if (machinePaysWith(harness, offered)) {
+	// A run decided for the machine's own login of its agent stays on it: where that login is gone, Pay with does not
+	// take over (a plan or a key would pay where the run was decided not to); the turn refuses and says so. A runner
+	// that could not check for the login starts the turn on it.
+	const ownLogin = meta.payer === "machine" && offered?.signIn !== "unknown";
+	if (ownLogin && machinePaysWith(harness, offered)) {
+		const own = machineHarness(harness);
+		throw new UserError(own ? machineLoginMessage(own, machineName) : hostedKeyMessage(harness, model, true), {
+			code: "harness_signed_out",
+		});
+	}
+	if (meta.payer !== "machine" && machinePaysWith(harness, offered)) {
 		const answer = await userActor(c, meta.uid).internalTurnPayer({
 			sessionId: meta.sessionId,
 			model,
 			keyOnce,
 			machine: true,
+			...(meta.payer && { payer: meta.payer }),
 		});
 		// The runner could not check for a login of the agent's own there: where nothing connected pays, an item's turn
 		// starts on that login, and the agent says so if it has none.
@@ -1090,7 +1108,7 @@ async function steerTurn(
 	message: string,
 	submission: Submission | null,
 ): Promise<PromptAnswer> {
-	if (usesPlatformModel(meta.harness, meta.model)) {
+	if (paidByPlan(meta.payer)) {
 		const wait = await userActor(c, meta.uid).internalDailyTokenWait();
 		if (wait) throw new UserError(wait, { code: "daily_token_cap" });
 	}
@@ -1244,15 +1262,36 @@ async function startPrompt(
 		if (c.vars.idling) await c.vars.idling.catch(() => undefined);
 		const caps = capabilitiesOf(meta.harness);
 		let model = meta.model;
+		// A switch to another model is decided again, as a launch is (decideRun, in the user's actor): what pays for it,
+		// or the refusal. The payer is the session's from the turn it starts; until then its turns hold to the one before.
+		let payer = meta.payer;
+		if (
+			input.model &&
+			!meta.demo &&
+			!meta.environmentBuild &&
+			canonicalModelId(input.model, meta.harness) !== canonicalModelId(meta.model, meta.harness)
+		) {
+			// decideRun's refusal, said in the user actor, is the person's to read here too (`bad_model`, `bad_input`).
+			const run = await userActor(c, meta.uid)
+				.internalSwitchedRun({ sessionId: meta.sessionId, model: input.model })
+				.catch((error: unknown) => {
+					if (!isRefusal(error)) throw error;
+					const { message, code } = error as { message: string; code: string };
+					throw new UserError(message, { code });
+				});
+			payer = run.payer ?? undefined;
+			if (run.model) input = { ...input, model: run.model };
+		}
+		const paying: SessionMeta = payer === meta.payer ? meta : { ...meta, payer };
 		const requested = input.model || model;
 		let credential: ActiveTurn["credential"];
 		// A Settings key, or the ChatGPT plan, hosted or on a machine: refused here, before anything is taken.
 		if (caps.events === "windlass")
-			credential = await turnCredential(c, meta, undefined, requested, undefined, undefined, input.payWith === "key");
+			credential = await turnCredential(c, paying, undefined, requested, undefined, undefined, input.payWith === "key");
 		if (
 			caps.events === "windlass" &&
 			meta.windlassSessionId &&
-			rawKeyProvider(requested) !== rawKeyProvider(meta.model)
+			providerOf(canonicalModelId(requested)) !== providerOf(canonicalModelId(meta.model))
 		)
 			throw new UserError("Start a new Windlass session to change providers.", { code: "bad_model" });
 		const switches = input.model !== undefined && input.model !== null && input.model !== "";
@@ -1301,7 +1340,7 @@ async function startPrompt(
 				throw new UserError(`${harnessName("codex")} runs in “${CODEX_MODE.name}” only.`, { code: "bad_input" });
 			// Pay with decides here as hosted: what pays, or the prompt waits or asks.
 			if (machinePaysWith(offered.id, offered))
-				credential = await turnCredential(c, meta, offered, model, undefined, undefined, input.payWith === "key");
+				credential = await turnCredential(c, paying, offered, model, undefined, undefined, input.payWith === "key");
 			else if (offered.signIn === "none") {
 				const keys = offered.keyRelay ? await modelKeyActor(c, meta.uid).internalModelKeys() : [];
 				if (
@@ -1316,7 +1355,7 @@ async function startPrompt(
 					});
 			}
 		} else if (meta.place.kind === "hosted" && caps.events === "acp") {
-			credential = await turnCredential(c, meta, undefined, model, undefined, undefined, input.payWith === "key");
+			credential = await turnCredential(c, paying, undefined, model, undefined, undefined, input.payWith === "key");
 		}
 
 		// The user row and default title are published before the agent starts, for every agent. Scrub them with the same secrets as its output.
@@ -1324,16 +1363,16 @@ async function startPrompt(
 			if (error instanceof TurnProblem) throw new UserError(error.message, { code: "secrets_unavailable" });
 			throw error;
 		});
-		// A turn the key pays in place of the ChatGPT plan (`openai/<model>`) spends none of the daily ChatGPT allowance.
-		const runs = credential?.model ?? model;
-		if (usesPlatformModel(meta.harness, runs)) {
+		// A turn a key pays spends none of the daily plan allowance.
+		const planPaid = credential ? !!credential.key?.plan : paidByPlan(payer);
+		if (planPaid) {
 			await settleTokenReceipts(c, meta.uid).catch(() => {
 				throw new UserError("Your previous turn’s model usage could not be settled. Try again in a moment.", {
 					code: "usage_unavailable",
 				});
 			});
 		}
-		const claim = await userActor(c, meta.uid).internalAcquireRun(meta.sessionId, runs);
+		const claim = await userActor(c, meta.uid).internalAcquireRun(meta.sessionId, credential?.model ?? model, planPaid);
 		if (!claim.known || c.vars.destroying)
 			throw new UserError("That agent does not exist any more.", { code: "session_not_found" });
 		if (!claim.ok) {
@@ -1359,6 +1398,7 @@ async function startPrompt(
 		delete meta.secretRequest;
 		meta.turns = turn;
 		meta.model = model;
+		meta.payer = payer;
 		meta.effort = effort;
 		meta.status = "starting";
 		delete meta.pauseNow;
@@ -1758,14 +1798,14 @@ async function itemTurnStarted(
 			model: credential.model,
 			effort,
 			size: meta.place.kind === "machine" ? (meta.origin?.size ?? 1) : (meta.hostedSize ?? null),
-			// Windlass's ChatGPT models are the platform's, whether a machine's sign-in or the hosted plan pays.
-			payer:
-				credential.key && !usesPlatformModel(meta.harness, credential.model)
-					? "key"
-					: meta.harness && meta.harness !== "windlass"
-						? "machine"
-						: "windlass",
-			payerSource: meta.origin?.payerSource,
+			// What paid this turn: the plan or the key handed to it, else the agent's own login on the machine.
+			payer: credential.key
+				? credential.key.plan
+					? `plan ${credential.key.provider as import("../contract.js").PlanProvider}`
+					: `key ${credential.key.provider}`
+				: meta.place.kind === "machine"
+					? "machine"
+					: null,
 		},
 	};
 	await serial(c, () => queueMessage(c.db, { to: "item", itemId: item.row.itemId, fact }));
@@ -1797,7 +1837,14 @@ async function itemTurnEnded(
 		return;
 	}
 	let fact: EndedFact;
-	const agent = agentTurn(meta.harness, ended.usage, ended.acp?.usage, ended.acp?.fiveHourAtStart, ended.itemSignIn);
+	const agent = agentTurn(
+		meta.harness,
+		ended.usage,
+		ended.acp?.usage,
+		ended.acp?.fiveHourAtStart,
+		ended.itemSignIn,
+		ended.credential?.key,
+	);
 	if (meta.origin?.role === "reviewer") {
 		fact = {
 			...reviewEndedFactOf(
@@ -2045,6 +2092,7 @@ export const agentSession = actor({
 				...(input.harnessOptions && { harnessModels: initialHarnessModels(input.harnessOptions) }),
 				...(input.mode !== undefined && { mode: input.mode }),
 				model: String(input.model),
+				...(input.payer && { payer: input.payer }),
 				effort: input.origin?.effort ?? (!input.origin && typeof input.effort === "string" ? input.effort : null),
 				repoUrl: typeof input.repoUrl === "string" ? input.repoUrl : null,
 				repo: typeof input.repo === "object" && input.repo !== null ? input.repo : null,
@@ -2090,12 +2138,6 @@ export const agentSession = actor({
 		const [row] = await c.db.execute<{ data: string }>("SELECT data FROM meta WHERE id = 1");
 		const [last] = await c.db.execute<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM timeline");
 		const meta = row ? readStored<SessionMeta>(row.data) : null;
-		if (meta?.origin && meta.place.kind === "machine" && machineHarness(meta.harness) && !meta.origin.payer) {
-			const origin = meta.origin as typeof meta.origin & { filedWithKey?: true };
-			if (origin.filedWithKey) origin.payer = "key";
-			else if (origin.signIn === "subscription" || origin.signIn === "chatgpt") origin.payer = "machine";
-			delete origin.filedWithKey;
-		}
 		if (meta?.place.kind === "machine" && typeof meta.machineName === "string" && isMachineIdName(meta.machineName)) {
 			const system = await userActor(c, meta.uid)
 				.internalMachineSystem(meta.place.machineId)

@@ -26,7 +26,7 @@
  * the sign-in, and scripts/models-check.ts runs it against a database of its own.
  */
 
-import { chatgptPays, windlassModels, rawKeyProvider, type CheckedProvider } from "./sandbox/harnesses.js";
+import { chatgptPays, windlassModels, providerOf, type CheckedProvider } from "./sandbox/harnesses.js";
 import { PROVIDER_NAMES, type ModelChoice, type ModelList, type ModelProvider } from "./contract.js";
 import { errorText } from "./util.js";
 
@@ -291,13 +291,13 @@ export const uncheckedProviderModel = (provider: ModelProvider): string =>
  * (`ModelList.standIn`) knows none of the plan's models, so it refuses none of them, nor their efforts; the turn says
  * if one is truly gone. A key's model is held to the keys' part of the list, which is real.
  */
-const unknownTo = (list: ModelList, model: string) => !!list.standIn && !rawKeyProvider(model);
+const unknownTo = (list: ModelList, model: string) => !!list.standIn && !providerOf(model);
 
 /** Why a model that was named cannot be used, in a sentence that says whose list it is not in; null when the list has it. */
 export function modelRefusal(list: ModelList, named: unknown): string | null {
 	if (typeof named === "string" && list.models.some(model => model.id === named)) return null;
 	if (typeof named === "string" && named !== "" && unknownTo(list, named)) return null;
-	const provider = typeof named === "string" && rawKeyProvider(named);
+	const provider = typeof named === "string" && providerOf(named);
 	if (provider && list.source !== "harness") return `That model ${uncheckedProviderModel(provider)}`;
 	const names = list.models.map(model => model.id).join(", ");
 	return list.source === "account"

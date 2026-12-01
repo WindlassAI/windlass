@@ -200,10 +200,10 @@ class Server {
 
 type Client = ReturnType<typeof createClient<Registry>>;
 
-async function fixtureLogin(client: Client, standin: GithubStandin, code: string) {
+async function fixtureLogin(client: Client, standin: GithubStandin, code: string, person = "ada") {
 	const login = loginHttp(API, ORIGIN);
 	const { url } = await login.start("github");
-	const auth = await login.finish(standin.authorize("ada", url));
+	const auth = await login.finish(standin.authorize(person, url));
 	const user = client.user.getOrCreate([auth.profile.uid], { params: { token: auth.token } });
 	const { fakeSignInFiles } = await import("../server/src/sandbox-fake.js");
 	await connectChatgpt(API, user, { files: fakeSignInFiles(code) });
@@ -574,7 +574,7 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 			["setup-startup", "The drafting agent could not start. The model is unavailable.", []],
 		] as const) {
 			const repo = repos.find(r => r.name === name)!;
-			if (name === "setup-startup") await user.saveAccountDefaults({ model: "saved-choice" });
+			if (name === "setup-startup") await user.saveAccountDefaults({ model: "openai/saved-choice" });
 			await user.runReadiness(repo.id);
 			const run = await waitFor(
 				"the failed setup record",
@@ -786,14 +786,19 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 				const { config } = await import("../server/src/config.js");
 				const { issueServiceToken } = await import("../server/src/tokens.js");
 				const { limitsSubject } = await import("../server/src/user-limits.js");
-				const { user, client, auth } = await world(server, standin, {
-					WLP_SECRET: config.signingKeys[0].secret.toString(),
-					WLP_DAILY_TOKENS: "9000000",
-				});
+				// The daily allowance counts the turns a plan pays for (`paidByPlan`): both accounts are signed in with the
+				// ChatGPT plan connected, so their Windlass turns are the plan's. A demo's turns are judged by nothing.
+				const { user, client, auth } = await world(
+					server,
+					standin,
+					{ WLP_SECRET: config.signingKeys[0].secret.toString(), WLP_DAILY_TOKENS: "9000000" },
+					"limits",
+				);
 				try {
 					const uid = auth.profile.uid,
 						operator = "test-operator";
-					const second = await loginHttp(API).demo();
+					if (!standin.users.has("bea")) standin.addUser("bea");
+					const second = await fixtureLogin(client, standin, "limits-other", "bea");
 					const other = client.user.getOrCreate([second.profile.uid], { params: { token: second.token } });
 					const params = { token: issueServiceToken(limitsSubject(uid, operator)) };
 					const admin = client.user.get([uid], { params });
@@ -820,6 +825,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 						"one account changed another",
 					);
 					const ownSession = await other.createSession({});
+					assert(ownSession.payer === "plan openai", `the session is paid by ${ownSession.payer}`);
 					const own = client.agentSession.get([second.profile.uid, ownSession.id], { params: { token: second.token } });
 					await own.prompt({ text: "Run two parallel tool calls." });
 					const ownEnd = await waitFor(
@@ -4365,6 +4371,8 @@ async function memoryChecks(): Promise<void> {
 			status: "idle",
 			sandbox: "none",
 			place: { kind: "hosted" },
+			// Windlass on the ChatGPT plan, as decided at launch: its turns spend the daily allowance.
+			payer: "plan openai",
 			...(item ? { item: { id: `i_${id}` } } : {}),
 		});
 		const sessions = new Map([
@@ -4675,11 +4683,21 @@ async function memoryChecks(): Promise<void> {
 					q.c.vars.sessions.set(ids.sessionId, summary as never);
 					return summary;
 				},
-				// Every real context lists the account's models at the place (user.ts `modelsOf`): here, the key's, which
-				// are also what a run is held to there (user.ts `placeRules`).
+				// The account as decideRun reads it (user.ts `runAccount`): a checked Anthropic key, its models Windlass's list.
 				{
-					accountModels: async () => keyModels,
-					placeRules: async () => async () => keyModels,
+					runAccount: async () => ({
+						paying: {
+							keys: [
+								{ provider: "anthropic", ok: true, last4: "", addedAt: 1, checkedAt: 1, models: ["claude-sonnet-5"] },
+							],
+							plans: [],
+							plansAllowed: false,
+							payWith: [],
+							machinesOffered: true,
+						},
+						machines: [],
+						models: () => ({ windlass: keyModels }),
+					}),
 				},
 			);
 			const file = (title: string, reviewModel?: string) =>
@@ -4762,20 +4780,23 @@ async function memoryChecks(): Promise<void> {
 				(q.c as { client: unknown }).client = () => ({
 					workItem: { get: () => ({ internalSummary: async () => ({ awaitingPlace: true, state: "waiting" }) }) },
 				});
-				// On "any machine" no machine's lists are known; on the machine, Codex's list there, which the machine pays.
+				// On the machine, Codex's list there; the demo's payment is not judged.
 				const codex = { defaultModel: "gpt-5.5-codex", models: [{ id: "gpt-5.5-codex", efforts: [] }] };
-				const rules = async (place: unknown) =>
-					typeof place === "object" ? { lists: { codex }, paidBy: () => "machine" } : { lists: {} };
-				const made: { model?: string | null; gaveWay?: unknown }[] = [];
+				const account = {
+					paying: null,
+					machines: [box],
+					models: (place: unknown) => (typeof place === "object" ? { codex } : {}),
+				};
+				const made: { model?: string | null; place?: unknown }[] = [];
 				const makeSession = Object.assign(
 					async (_owner: unknown, input: { place: unknown }, ids: { sessionId: string; run: (typeof made)[0] }) => {
 						made.push(ids.run);
 						return { id: ids.sessionId, place: input.place, repository: { id: 1, branch: "main" } };
 					},
-					{ accountModels: async () => codex, placeRules: async () => rules },
+					{ runAccount: async () => account },
 				);
 				const job = {
-					context: { account: { harness: "codex", place: "any-machine", machineModel: "gpt-gone" } },
+					context: { account: { harness: "codex", place: "any-machine", model: "openai/gpt-5.5-codex" } },
 					role: "builder",
 					repository: { id: 1 },
 					title: "Retried",
@@ -4786,13 +4807,12 @@ async function memoryChecks(): Promise<void> {
 					makeSession as never,
 				);
 				const run = result && "run" in result ? result.run : null;
+				const held = JSON.stringify({ machine: box.machineId });
 				assert(
-					made[0]?.model === null &&
-						run?.model === null &&
-						JSON.stringify(run?.gaveWay) === JSON.stringify({ model: "gpt-gone" }),
-					`session made from ${JSON.stringify(made[0])}; recorded ${JSON.stringify(run && { model: run.model, gaveWay: run.gaveWay })}`,
+					made[0]?.model === "gpt-5.5-codex" && run?.model === "gpt-5.5-codex" && JSON.stringify(run?.place) === held,
+					`session made from ${JSON.stringify(made[0])}; recorded ${JSON.stringify(run && { model: run.model, place: run.place })}`,
 				);
-				return "the session and the recorded run both gave way from gpt-gone on the machine";
+				return "the session and the recorded run both run gpt-5.5-codex, held to the machine it went to";
 			} finally {
 				config.machines = machines;
 				q.close();
@@ -6023,7 +6043,12 @@ async function subtaskAgentChecks(): Promise<void> {
 							}),
 						"bad_input",
 					);
-					assert(/Claude Code: That model is not offered/.test(notOffered), notOffered);
+					// decideRun's refusal, the model named as Claude Code names it.
+					assert(
+						/\bOpus isn't offered to Claude Code on this machine/.test(notOffered) &&
+							!notOffered.includes("anthropic/"),
+						notOffered,
+					);
 					const edited = await user.actOnItem({
 						id: filed.id,
 						action: { kind: "edit_plan", version: off.plan!.version, plan },

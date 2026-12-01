@@ -53,7 +53,17 @@ async function open(
 		| ((sessions: SessionSummary[]) => SessionSummary | undefined),
 	machine?: MachineSummary,
 ): Promise<void> {
-	client = createMockClient({ origin: "http://localhost:5173", machine: typeof id === "object" ? "fresh" : "online" });
+	// On a fresh machine Claude Code and Codex are signed out and pay with the account's key there: the account has
+	// one, since a session nothing pays for is refused (decideRun). OpenCode uses its own sign-in.
+	const key =
+		typeof id === "object"
+			? ({ claude: "anthropic", codex: "openai", opencode: undefined } as const)[id.harness]
+			: undefined;
+	client = createMockClient({
+		origin: "http://localhost:5173",
+		machine: typeof id === "object" ? "fresh" : "online",
+		...(key && { keys: key }),
+	});
 	const begun = client.login.start();
 	vi.advanceTimersByTime(1000);
 	const { redirectPrefix, url } = await begun;

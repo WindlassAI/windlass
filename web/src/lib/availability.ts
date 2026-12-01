@@ -12,7 +12,7 @@ import {
 	DEFAULT_AGENT,
 	type HostedCredential,
 	NO_HOSTED_PROFILE,
-	usesAccountModels,
+	capabilitiesOf,
 } from "../../../server/src/sandbox/harnesses.js";
 import { type ModelSources, runnable, modelsAt } from "../../../server/src/factory/agent-models.js";
 import { narrowingChoice } from "../../../server/src/pay-with.js";
@@ -151,7 +151,7 @@ export function agentModelsAt(
 	agent: HarnessId,
 	at: { onMachine: boolean; machine: MachineSummary | null; catalog?: HarnessOptions },
 ): ModelList | null {
-	if (usesAccountModels(agent)) return windlassModelsAt(read.list, read.inputs, at.onMachine);
+	if (capabilitiesOf(agent).models === "account") return windlassModelsAt(read.list, read.inputs, at.onMachine);
 	if (at.machine)
 		return runnable(
 			modelsAt({ machines: machineSources(at.machine, { [agent]: at.catalog }) }, { machine: at.machine.machineId })[

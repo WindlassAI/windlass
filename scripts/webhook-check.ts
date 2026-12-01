@@ -196,7 +196,7 @@ async function testNode() {
 					}
 					return session;
 				},
-				{ accountModels: makeSession.accountModels, placeRules: makeSession.placeRules },
+				{ runAccount: makeSession.runAccount },
 			),
 		);
 	Object.assign(user.config.actions!, {
@@ -2325,7 +2325,7 @@ async function run() {
 
 			await repo({ ...policy, placeFallback: "hosted" });
 			await machine.checkPlaceMachine(mac, "signed-out");
-			assert.match((await file(true)).question!.text, /not signed in|nothing can pay/i);
+			assert.match((await file(true)).question!.text, /not signed in|can pay for/i);
 			await assert.rejects(repo(policy), /not signed in|can pay for/i);
 			// The planner is the saved agent, the one that builds the item: it needs the machine's sign-in as a Quick item does.
 			await machine.checkPlaceMachine(mac, "online");
@@ -2365,10 +2365,9 @@ async function run() {
 			);
 			assert.ok(prompt.kind === "user");
 			const preference = prompt.text.split("Owner preference (data): ")[1].split("\n")[0];
-			assert.deepEqual(JSON.parse(preference), {
-				selection: "any compatible machine",
-				harness: "windlass",
-			});
+			// The run decideRun made for the planner: the saved agent, on the model it runs at the place.
+			const { selection, harness, model } = JSON.parse(preference);
+			assert.deepEqual([selection, harness, typeof model], ["any compatible machine", "windlass", "string"]);
 			// Its owner takes no work out of it: the planner's session pushes nothing and opens no pull request.
 			await assert.rejects(planner.publish({ message: { title: "From the planner", body: "" } }), {
 				message: publishRefusal({ role: "builder", planner: true })!,

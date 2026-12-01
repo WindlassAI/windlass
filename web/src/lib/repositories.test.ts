@@ -1,6 +1,6 @@
-/** How the list of agents is grouped and folded, which pull requests a repository's page lists, and what a new agent on a repository starts with. */
+/** How the list of agents is grouped and folded, and which pull requests a repository's page lists */
 import { describe, expect, it } from "vitest";
-import type { ItemFeed, ItemSummary, ModelList, SessionRepository, SessionSummary } from "@contract";
+import type { ItemFeed, ItemSummary, SessionRepository, SessionSummary } from "@contract";
 import { itemFeed } from "../../../server/src/item-pages";
 import { MAX_TITLE_CHARS } from "@contract";
 import { sessionCapabilities } from "../../../server/src/sandbox/harnesses.js";
@@ -12,15 +12,11 @@ import {
 	feedRepositories,
 	foldGroup,
 	groupSessions,
-	keptModel,
 	lastRepository,
-	layerChoices,
 	openPulls,
 	ownAgents,
 	sessionsOn,
 	shownLimit,
-	startingChoices,
-	startingModel,
 	titleOf,
 	itemOf,
 	workingCounts,
@@ -209,107 +205,6 @@ describe("a repository's page", () => {
 	});
 });
 
-describe("what a new agent on a repository starts with", () => {
-	const plan = (source: ModelList["source"] = "account"): ModelList => ({
-		source,
-		models: ["gpt-6.1-sol", "gpt-6-luna"].map(id => ({ id, name: null, efforts: ["low"] })),
-		defaultModel: "gpt-6.1-sol",
-		fetchedAt: source === "account" ? 1 : null,
-	});
-	const models = plan();
-	const saved = (model: string | null) => ({ model, updatedAt: 1 });
-
-	it("is the repository's default model where the user's list still has it", () => {
-		const choices = startingChoices(saved("gpt-6-luna"), models);
-		expect(choices).toEqual({ model: "gpt-6-luna", ignored: { model: null } });
-		expect(startingModel("", choices, models)).toBe("gpt-6-luna");
-	});
-
-	it("leaves out a default model the list no longer has, and says so", () => {
-		const gone = startingChoices(saved("gpt-5.5-terra"), models);
-		expect(gone.model).toBeNull();
-		expect(gone.ignored.model).toContain("GPT-5.5 Terra");
-		// The form then starts where it would without a default.
-		expect(startingModel("", gone, models)).toBe("gpt-6.1-sol");
-	});
-
-	it("lets the user's own choice in the form come first, for that agent", () => {
-		const choices = startingChoices(saved("gpt-6-luna"), models);
-		expect(startingModel("gpt-6.1-sol", choices, models)).toBe("gpt-6.1-sol");
-		// A choice that cannot be used is no choice.
-		expect(startingModel("gpt-3", choices, models)).toBe("gpt-6-luna");
-	});
-
-	it("goes by the repository's default, then the account's, then the list's", () => {
-		const account = startingChoices(saved("gpt-6-luna"), models, "account");
-		// A repository that says nothing leaves the model to the account.
-		expect(layerChoices(startingChoices(null, models), account)).toEqual({
-			model: "gpt-6-luna",
-			from: { model: "account" },
-		});
-		const own = layerChoices(startingChoices(saved("gpt-6.1-sol"), models), account);
-		expect(own).toEqual({ model: "gpt-6.1-sol", from: { model: "repository" } });
-		expect(startingModel("", own, models)).toBe("gpt-6.1-sol");
-		// The user's own choice in the form comes before both.
-		expect(startingModel("gpt-6-luna", own, models)).toBe("gpt-6-luna");
-		// Without either, the list's default.
-		const none = layerChoices(startingChoices(null, models), startingChoices(null, models, "account"));
-		expect(none.from).toEqual({ model: null });
-		expect(startingModel("", none, models)).toBe("gpt-6.1-sol");
-	});
-
-	it("holds a model against the user's own list, says of a stand-in that it only stands in, and judges nothing before the list is known", () => {
-		const nova = saved("gpt-7-nova");
-		// The plan's list has another default than its first model: that one is what a launch starts on.
-		const luna = { ...models, defaultModel: "gpt-6-luna" };
-		expect(startingModel("", startingChoices(null, luna), luna)).toBe("gpt-6-luna");
-		// A stand-in may lack a model the plan has: the default is left out for now, and the sentence says why.
-		expect(startingChoices(nova, plan("unavailable")).ignored.model).toBe(
-			"The default model, GPT-7 Nova, is not in the list that stands in for your plan's models, so it is ignored for now.",
-		);
-		// No plan is connected: nothing stands in for anything, the model is a ChatGPT plan's and none pays.
-		expect(startingChoices(nova, plan("signed-out"), "account").ignored.model).toBe(
-			"Your account's default model, GPT-7 Nova, is a ChatGPT plan model, and no ChatGPT plan is connected, so it is ignored.",
-		);
-		expect(startingChoices(nova, plan("plan-stopped")).ignored.model).toBe(
-			"The default model, GPT-7 Nova, is a ChatGPT plan model, and your ChatGPT plan stopped working, so it is ignored.",
-		);
-		expect(startingChoices(nova, plan("demo")).ignored.model).toBe(
-			"The default model, GPT-7 Nova, is not offered here any more, so it is ignored.",
-		);
-		// Until the list is read nothing is said of the model.
-		const early = startingChoices(nova, null);
-		expect(early).toEqual({ model: null, ignored: { model: null } });
-		expect(startingModel("gpt-7-nova", early, null)).toBe("gpt-7-nova");
-		expect(startingModel("", early, null)).toBe("");
-	});
-
-	it("passes over a default that cannot be used, of the repository or of the account, and says whose it was", () => {
-		const account = startingChoices(saved("gpt-5.5-terra"), models, "account");
-		expect(account.model).toBeNull();
-		expect(account.ignored.model).toBe(
-			"Your account's default model, GPT-5.5 Terra, is not among the models your ChatGPT plan offers now, so it is ignored.",
-		);
-		// A provider's model whose key was removed: its key is the reason, not the ChatGPT plan.
-		const keyGone = startingChoices(saved("openai/gpt-5.5"), models);
-		expect(keyGone.ignored.model).toBe(
-			"The default model, GPT-5.5, is not in your checked OpenAI models. Add or check your OpenAI key on Connections. It is ignored until then.",
-		);
-		// The repository's usable default stands over the account's unusable one.
-		expect(layerChoices(startingChoices(saved("gpt-6-luna"), models), account)).toEqual({
-			model: "gpt-6-luna",
-			from: { model: "repository" },
-		});
-	});
-
-	it("is the default of the user's models without defaults, and nothing before the list is known", () => {
-		const none = startingChoices(null, models);
-		expect(startingModel("", none, models)).toBe("gpt-6.1-sol");
-		expect(startingChoices(saved("gpt-6-luna"), null)).toEqual(none);
-		expect(startingModel("", none, null)).toBe("");
-	});
-});
-
 it("keeps the repository from the newest personal agent", () => {
 	const latest = session({ repository: tides, createdAt: 50 });
 	expect(lastRepository([latest, session({ repository: harbor, createdAt: 60, item: { id: "i_1" } })])).toEqual({
@@ -425,58 +320,5 @@ describe("the work items' counts, from the live feed", () => {
 		expect(feedCounts(feed).total).toBe(71);
 		expect(feedCounts(null, { repository: harbor.id }).total).toBe(0);
 		expect(feedRepositories(null)).toEqual([]);
-	});
-});
-
-describe("a saved model under a stand-in list", () => {
-	it("is kept and shown as saved: a list made up in place of an unreadable plan's judges nothing", () => {
-		const standIn = {
-			source: "unavailable" as const,
-			standIn: true as const,
-			fetchedAt: null,
-			defaultModel: "gpt-6.1-sol",
-			models: [{ id: "gpt-6.1-sol", name: null, efforts: ["high"] }],
-		};
-		const saved = { model: "gpt-real-7", updatedAt: 1 };
-		const choices = startingChoices(saved, standIn);
-		expect([choices.model, choices.ignored.model]).toEqual(["gpt-real-7", null]);
-		expect(startingModel("", choices, standIn)).toBe("gpt-real-7");
-	});
-});
-
-describe("a model picked, kept whatever agent runs", () => {
-	const windlass: ModelList = {
-		source: "account",
-		models: ["gpt-6.1-sol", "gpt-6-luna"].map(id => ({ id, name: null, efforts: ["low"] })),
-		defaultModel: "gpt-6.1-sol",
-		fetchedAt: 1,
-	};
-	const claude: ModelList = {
-		source: "account",
-		models: [{ id: "opus", name: "Opus", efforts: [] }],
-		defaultModel: "opus",
-		fetchedAt: 1,
-	};
-
-	it("is used where the agent's list offers it, and where the list is not read yet (reads pending)", () => {
-		expect(keptModel("opus", "claude", claude, "claude", "Opus")).toEqual({ model: "opus", note: null });
-		expect(keptModel("opus", "windlass", null, "claude", "Opus")).toEqual({ model: "opus", note: null });
-		expect(keptModel("", "windlass", windlass)).toEqual({ model: "", note: null });
-	});
-
-	it("is not used where the agent's list does not offer it, and says whose it is and what runs instead", () => {
-		expect(keptModel("opus", "windlass", windlass, "claude", "Opus")).toEqual({
-			model: "",
-			note: "Opus is Claude Code's model; Windlass here runs its default. Pick a model or switch back.",
-		});
-		// Picked under the same agent, which no longer lists it here (another place's list).
-		expect(keptModel("gpt-6-sol", "windlass", windlass, "windlass").note).toBe(
-			"GPT-6 Sol is not one of Windlass's models here; it runs its default. Pick a model or switch back.",
-		);
-	});
-
-	it("takes any model of no key's provider on a stand-in list, as the composer's starting model does", () => {
-		const standIn = { ...windlass, source: "unavailable" as const, standIn: true as const, fetchedAt: null };
-		expect(keptModel("gpt-7-nova", "windlass", standIn, "windlass").model).toBe("gpt-7-nova");
 	});
 });

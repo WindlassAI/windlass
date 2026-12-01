@@ -12,15 +12,14 @@ import {
 	type ItemSummary,
 	type ItemView,
 	type MachineSummary,
-	type ModelList,
-	type PayWithChoice,
+	type DefaultPlace,
 	type PlanSubtask,
 	type SubtaskAgent,
 	type Waiting,
 } from "@contract";
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
-import { approvalHeld, singleAfterPlanning, subtaskHarness } from "../../../server/src/factory/feature-plan.js";
-import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { approvalHeld, singleAfterPlanning } from "../../../server/src/factory/feature-plan.js";
+import { canonicalModelId } from "../../../server/src/sandbox/harnesses.js";
 import { ArrowDownIcon, ChevronIcon, InfoIcon, WarnIcon } from "../components/Icons";
 import { ItemSpend } from "../components/ItemSpend";
 import { FOLD_WORDS, FoldList, FoldToggle, LongText, PathList } from "../components/Fold";
@@ -28,17 +27,21 @@ import { showsSubtasks } from "../components/Subtasks";
 import { Menu, type MenuItem, type MenuSpec } from "../components/ui/Menu";
 import { AgentGlyph, Pill } from "../components/ui/Pill";
 import { machineLabel } from "../lib/machines";
-import { useConnectionInputs, usePayerInputs } from "../state/connections";
 import {
 	SOURCE_WORDS,
-	agentDefaultWords,
-	defaultAgentOf,
+	agentsFor,
+	automaticWords,
+	offeredModels,
 	placeName,
 	payerWords,
+	runEfforts,
 	runModelName,
+	shownRun,
 	sourceOf,
 } from "../lib/run";
-import { runAgent, type ResolvedRun } from "../../../server/src/factory/resolve-run";
+import type { ResolvedRun, RunAccount, RunAsk, RunContext } from "../../../server/src/factory/decide-run";
+import { HARNESS_NAMES } from "../lib/acp";
+import { RefusalNote } from "../components/RefusalNote";
 import {
 	HOSTED,
 	OWNER_REASON,
@@ -59,20 +62,10 @@ import {
 } from "../lib/placement";
 import { compact, plural } from "../lib/format";
 import { subscriptionSpend } from "../lib/item-agent";
-import { type useHostedCredentials, useCostRates } from "../state/hooks";
-import { effortsOf } from "../lib/models";
-import { agentModelsAt } from "../lib/availability";
-import { modelMenu as sharedModelMenu } from "../components/ModelPicker";
+import { useCostRates } from "../state/hooks";
+import { offeredGroups } from "../components/ModelPicker";
 import { effortGroup } from "../components/TrayControls";
-import {
-	agentChanged,
-	agentChoices,
-	agentParts,
-	cleanAgent,
-	machineModels,
-	preferredMachine,
-	type Catalogs,
-} from "../lib/subtask-agents";
+import { agentChanged, agentParts, cleanAgent, preferredMachine } from "../lib/subtask-agents";
 import { subtaskFloor, sumBudgets } from "../lib/feature";
 import { figureWords, moneyFields, partBudget, planOnly, spendWords } from "../lib/budget";
 import { planValue, summaryCost } from "../lib/cost";
@@ -164,16 +157,7 @@ export function PlanQuestion({
 					</div>
 				</div>
 			)}
-			{plan.subtasks.length > 0 ? (
-				<PlanRoutes
-					view={view}
-					plan={plan}
-					machines={review.machines}
-					catalogs={review.catalogs}
-					accountModels={review.accountModels}
-					refusal={refused}
-				/>
-			) : null}
+			{plan.subtasks.length > 0 ? <PlanRoutes view={view} plan={plan} refusal={refused} /> : null}
 
 			{plan.questions.length > 0 ? (
 				<div className="plan-asks">
@@ -622,32 +606,17 @@ function PlanBody({
 			task.review ? placeName(task.review.inherited.place, machines) : parent,
 			machines,
 		);
-		// With no agent of its own, a part runs the resolved default: the feature's, the repository's or yours.
-		const inherited = task.review?.inherited ?? (!task.agent ? task.resolved : undefined);
-		const harness = draft?.harness ?? inherited?.agent ?? "windlass";
 		return {
+			task,
 			draft,
-			inherited,
+			// With no agent of its own, a part runs what decideRun gives it: the feature's, the repository's or your settings.
+			inherited: task.review?.inherited ?? (!task.agent ? task.resolved : undefined),
 			resolved: edited.resolved,
 			changed: editing && agentChanged(task, review.agents[task.key]),
 			editable: (editing && !done.has(task.key)) || later,
-			machine,
-			hostedCredentials: review.hostedCredentials,
-			keyProfile: review.keyProfile,
-			plansAllowed: review.plansAllowed,
-			payWith: review.payWith,
-			windlass: review.windlass(machine !== null),
-			list: usesAccountModels(harness)
-				? review.accountModels(machine !== null)
-				: agentModelsAt(
-						{ list: null, inputs: null, credentials: review.hostedCredentials, payWith: review.payWith },
-						harness,
-						{
-							onMachine: machine !== null,
-							machine,
-							catalog: machine ? review.catalogs[machine.machineId]?.[harness] : undefined,
-						},
-					),
+			place: machine ? { machine: machine.machineId } : "hosted",
+			account: review.account,
+			context: review.context,
 			onAgent: agent =>
 				later ? void acting.act({ kind: "set_subtask_agent", key: task.key, agent }) : review.setAgent(task.key, agent),
 		};
@@ -1308,33 +1277,35 @@ function SubtaskPlace({
 }
 
 interface AgentRow {
+	task: PlanSubtask;
+	/** The run the server decided for the part as saved; absent once its agent is edited. */
 	resolved?: ResolvedRun;
 	inherited: ResolvedRun | undefined;
-	hostedCredentials: ReturnType<typeof useHostedCredentials>;
-	keyProfile: boolean;
-	plansAllowed: boolean;
-	payWith?: readonly PayWithChoice[];
-	/** Why nothing connected pays for Windlass (`windlassProblem`). */
-	windlass: string | null;
 	draft: SubtaskAgent | undefined;
 	changed: boolean;
 	editable: boolean;
-	machine: MachineSummary | null;
-	list: ModelList | null;
+	/** Where the part runs, as decideRun takes it. */
+	place: DefaultPlace;
+	account: RunAccount | null;
+	context: RunContext;
 	onAgent(agent: SubtaskAgent | null): void;
 }
 
+/** What decideRun is asked for a part: its needs, the agent drafted for it (none: decideRun's), at its place. */
+const partAsk = (row: AgentRow, agent?: SubtaskAgent): RunAsk => ({
+	part: { needs: row.task.needs, agent },
+	place: row.place,
+});
+
+/** The part's run as shown: the server's, else decideRun's over the draft. */
+const partShown = (row: AgentRow): ResolvedRun | undefined =>
+	row.resolved ?? (row.account ? shownRun(row.account, row.context, "part", partAsk(row, row.draft)) : undefined);
+
 function agentMenu(row: AgentRow, title: string): MenuSpec {
 	const current = row.draft?.harness ?? null;
-	const inherited = row.inherited;
-	const choices = agentChoices(
-		row.machine,
-		row.hostedCredentials,
-		row.keyProfile,
-		row.plansAllowed,
-		row.windlass,
-		row.payWith,
-	);
+	const model = row.draft?.model ? canonicalModelId(row.draft.model, row.draft.harness) : null;
+	const automatic = row.account ? shownRun(row.account, row.context, "part", partAsk(row)) : row.inherited;
+	const agents = row.account ? agentsFor(row.account, row.context, "part", partAsk(row), model) : [];
 	return {
 		label: `Agent for ${title}`,
 		width: 300,
@@ -1344,13 +1315,10 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 				items: [
 					{
 						id: "default",
-						label: inherited ? agentDefaultWords(defaultAgentOf(inherited)) : "Automatic",
-						// The automatic agent says what is against it here, as its own row below does.
+						label: automaticWords(automatic),
 						description:
-							(inherited && choices.find(choice => choice.id === inherited.agent)?.problem) ||
-							(inherited
-								? `${runModelName(inherited, usesAccountModels(inherited.agent) ? row.list : null)}, ${SOURCE_WORDS[sourceOf(inherited, ["agent", "model"])]}.`
-								: "What the feature runs with."),
+							automatic?.refused ??
+							(automatic && `${runModelName(automatic)}, ${SOURCE_WORDS[sourceOf(automatic, ["agent", "model"])]}.`),
 						wrap: true,
 						checked: current === null,
 						onSelect: () => row.onAgent(null),
@@ -1359,40 +1327,41 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 			},
 			{
 				id: "agents",
-				items: choices.map(choice => ({
-					id: choice.id,
-					label: choice.name,
-					description: choice.problem ?? undefined,
-					disabled: choice.problem !== null,
-					wrap: true,
-					checked: current === choice.id,
-					onSelect: () => row.onAgent({ harness: choice.id }),
+				items: agents.map(agent => ({
+					id: agent,
+					label: HARNESS_NAMES[agent],
+					checked: current === agent,
+					onSelect: () => row.onAgent(cleanAgent({ ...row.draft, harness: agent }) ?? null),
 				})),
 			},
 		],
 	};
 }
 
-function modelMenu(row: AgentRow, harness: HarnessId): MenuSpec {
-	const entry = row.machine?.harnesses?.find(one => one.id === harness) ?? null;
-	return sharedModelMenu({
-		harness,
-		list: row.list,
-		chosen: row.draft?.model ?? "",
-		inherit: { label: usesAccountModels(harness) ? "The feature's model" : "Its default model" },
-		entry,
-		machine: row.machine ? machineLabel(row.machine) : null,
-		onChoose: model =>
-			model
-				? row.onAgent({ harness, model })
-				: row.onAgent(
-						usesAccountModels(harness)
-							? row.draft?.effort
-								? { harness, effort: row.draft.effort }
-								: null
-							: { harness },
-					),
-	});
+function modelMenu(row: AgentRow): MenuSpec {
+	const harness = row.draft?.harness;
+	const offered = row.account
+		? offeredModels(row.account, row.context, "part", partAsk(row, harness && { harness }))
+		: null;
+	return {
+		label: "Model",
+		width: 340,
+		maxHeight: 460,
+		filter: (offered?.length ?? 0) > 7 ? { placeholder: "Filter models…" } : undefined,
+		groups: offeredGroups({
+			offered,
+			chosen: canonicalModelId(row.draft?.model, harness) ?? "",
+			inherit: { label: "The feature's model" },
+			// A model is the part's choice with the agent that runs it, the one chosen or decideRun's.
+			onChoose: model => {
+				const runs = offered?.find(one => one.model === model)?.run.agent;
+				const agent = harness ?? runs;
+				row.onAgent(agent ? { harness: agent, ...(model && { model }) } : null);
+			},
+		}),
+		empty: offered === null ? "Reading the models…" : "No model runs here with what you connected.",
+		hints: false,
+	};
 }
 
 function effortMenu(row: AgentRow, harness: HarnessId, efforts: string[], model: string): MenuSpec {
@@ -1426,12 +1395,27 @@ function SubtaskAgentFact({
 	disabled: boolean;
 }) {
 	const { inherited } = row;
-	const shown = row.resolved ? runAgent(row.resolved) : (row.draft ?? (inherited && runAgent(inherited)));
-	const harness = shown?.harness ?? "windlass";
-	const parts = agentParts(shown, row.list);
+	// "Pick another model" under a refusal for the part's model opens its model picker.
+	const [picking, setPicking] = useState(false);
+	const run = partShown(row);
+	// The part's agent as decideRun runs it, else as drafted: nothing until one is known.
+	const harness = run?.agent ?? row.draft?.harness ?? null;
+	const parts = run
+		? { name: HARNESS_NAMES[run.agent], model: runModelName(run), effort: run.effort }
+		: agentParts(row.draft);
+	const payer = payerWords(run?.payer);
 	const why =
 		!row.draft && inherited ? (
 			<span className="plan-agent-why"> — {SOURCE_WORDS[sourceOf(inherited, ["agent", "model", "effort"])]}</span>
+		) : null;
+	// A refusal the place's own problem already says is not said twice.
+	const said =
+		run?.refused && run.refused !== row.task.placementProblem ? (
+			<RefusalNote
+				run={run}
+				className="plan-route-problem"
+				onPickModel={editing && !disabled ? () => setPicking(true) : undefined}
+			/>
 		) : null;
 	if (child?.agent) {
 		const ran = cleanAgent({
@@ -1439,7 +1423,7 @@ function SubtaskAgentFact({
 			model: child.agent.model,
 			...(child.agent.effort && { effort: child.agent.effort }),
 		});
-		const words = agentParts(ran ?? { harness: child.agent.harness, model: child.agent.model }, null);
+		const words = agentParts(ran ?? { harness: child.agent.harness, model: child.agent.model });
 		return (
 			<div className="plan-agent">
 				<dt>agent</dt>
@@ -1455,12 +1439,8 @@ function SubtaskAgentFact({
 			</div>
 		);
 	}
-	// A model that reports its efforts only once selected: any effort its agent reported (account-models.ts, `checkItemEffort`).
-	const list = row.list;
-	const model = shown?.model ?? list?.defaultModel ?? "";
-	const own = effortsOf(list, model);
-	const efforts =
-		own.length > 0 || usesAccountModels(harness) ? own : [...new Set((list?.models ?? []).flatMap(one => one.efforts))];
+	const efforts = run && row.account ? runEfforts(row.account, run) : [];
+	if (!harness || !parts) return null;
 	return (
 		<div className="plan-agent">
 			<dt>agent</dt>
@@ -1485,7 +1465,9 @@ function SubtaskAgentFact({
 							)}
 						/>
 						<Menu
-							spec={modelMenu(row, harness)}
+							spec={modelMenu(row)}
+							open={picking}
+							onOpenChange={setPicking}
 							trigger={props => (
 								<Pill
 									{...props}
@@ -1512,6 +1494,7 @@ function SubtaskAgentFact({
 								)}
 							/>
 						) : null}
+						{payer && <span className="tone-dim"> · {payer}</span>}
 						{why}
 					</span>
 				) : (
@@ -1522,10 +1505,12 @@ function SubtaskAgentFact({
 							{" "}
 							· {parts.model}
 							{parts.effort ? ` · ${parts.effort} effort` : ""}
+							{payer ? ` · ${payer}` : ""}
 						</span>
 						{why}
 					</>
 				)}
+				{said}
 			</dd>
 		</div>
 	);
@@ -1552,24 +1537,8 @@ function SecretsTag({ sent, done = false }: { sent: boolean | null; done?: boole
 	);
 }
 
-function PlanRoutes({
-	view,
-	plan,
-	machines,
-	catalogs,
-	accountModels,
-	refusal,
-}: {
-	view: ItemView;
-	plan: FeaturePlan;
-	machines: MachineSummary[] | null;
-	catalogs: Catalogs;
-	accountModels(onMachine: boolean): ModelList | null;
-	refusal: string | null;
-}) {
+function PlanRoutes({ view, plan, refusal }: { view: ItemView; plan: FeaturePlan; refusal: string | null }) {
 	const heading = useId();
-	const payerInputs = usePayerInputs(useConnectionInputs());
-	const parent = parentPlaceName(view.place, machines);
 	const done = new Set(view.completedSubtasks ?? []);
 	return (
 		<div className="plan-routes" role="group" aria-labelledby={heading}>
@@ -1591,15 +1560,16 @@ function PlanRoutes({
 							</li>
 						);
 					const route = task.review;
-					const problem = refusalFor(task, refusal) ?? task.placementProblem;
+					const problem = refusalFor(task, refusal) ?? task.placementProblem ?? task.resolved?.refused;
 					const wait = !problem && task.placementWait;
-					const harness = subtaskHarness(task);
-					const agent = agentParts(
-						task.resolved ? runAgent(task.resolved) : task.agent,
-						usesAccountModels(harness)
-							? accountModels(preferredMachine(task, parent, machines) !== null)
-							: machineModels(preferredMachine(task, parent, machines), harness, catalogs),
-					);
+					const agent = task.resolved
+						? {
+								harness: task.resolved.agent,
+								name: HARNESS_NAMES[task.resolved.agent],
+								model: runModelName(task.resolved),
+								effort: task.resolved.effort,
+							}
+						: task.agent && { harness: task.agent.harness, ...agentParts(task.agent) };
 					return (
 						<li key={task.key} className="plan-route">
 							<span className="plan-route-n" aria-hidden="true">
@@ -1607,15 +1577,17 @@ function PlanRoutes({
 							</span>
 							<div className="plan-route-main">
 								<p className="plan-route-title">{task.title}</p>
-								<p className="plan-route-agent">
-									<AgentGlyph harness={harness} size={11} inline />
-									<span className="plan-agent-name">{agent.name}</span>
-									<span className="tone-dim">
-										{" "}
-										· {agent.model}
-										{agent.effort ? ` · ${agent.effort} effort` : ""}
-									</span>
-								</p>
+								{agent ? (
+									<p className="plan-route-agent">
+										<AgentGlyph harness={agent.harness} size={11} inline />
+										<span className="plan-agent-name">{agent.name}</span>
+										<span className="tone-dim">
+											{" "}
+											· {agent.model}
+											{agent.effort ? ` · ${agent.effort} effort` : ""}
+										</span>
+									</p>
+								) : null}
 								{problem ? <p className="plan-route-problem">Can't be placed: {problem}</p> : null}
 								{wait ? <p className="plan-route-wait">If approved now: {wait}</p> : null}
 							</div>
@@ -1625,17 +1597,9 @@ function PlanRoutes({
 										{i > 0 && <span className="tone-faint">or </span>}
 										<span className="plan-place-name">{placeWord(name)}</span>
 										<SecretsTag sent={sendSecrets} />
-										{(() => {
-											if (!task.resolved) return null;
-											const at = place.kind === "hosted" ? "hosted" : { machine: place.machineId };
-											const words =
-												payerWords(
-													{ ...task.resolved, place: at, payer: payer ?? task.resolved.payer },
-													machines,
-													payerInputs,
-												) ?? (task.resolved.agent === "windlass" ? "Windlass usage" : null);
-											return words ? <span> · {words}</span> : null;
-										})()}
+										{payerWords(payer ?? task.resolved?.payer) && (
+											<span> · {payerWords(payer ?? task.resolved?.payer)}</span>
+										)}
 										{place.kind === "hosted" && route.hosted && (
 											<p>
 												Saved {HOSTED_SIZE_NAMES[route.hosted.saved]} · Proposed {HOSTED_SIZE_NAMES[route.hosted.size]}{" "}

@@ -1,4 +1,3 @@
-import { GaveWayLine } from "../components/GaveWayLine";
 import { filingSource, originIssue } from "../lib/origin";
 import {
 	MAX_NOTE_CHARS,
@@ -28,6 +27,7 @@ import { budgetNote, figureWords, heldFigures, planOnly, tokenDetail, usdLabel }
 import { countedSpend } from "../../../server/src/factory/budget.js";
 import { costWords, planValue, summaryCost } from "../lib/cost";
 import { agentFacts, agentLine, agentWhenStarts, subscriptionSpend } from "../lib/item-agent";
+import { payerWords } from "../lib/run";
 import { Menu, type MenuItem } from "../components/ui/Menu";
 import { Dialog } from "../components/Dialog";
 import { InlineMarkdown, Output } from "../components/Blocks";
@@ -1149,6 +1149,12 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 	const hosted = view.place.kind === "hosted";
 	const children = view.children ?? [];
 	const partAgents = [...new Set(children.flatMap(child => (child.agent ? [agentLine(child.agent)] : [])))];
+	// What paid for the item's own agent, as decideRun decided it when it ran (else as it would run now).
+	const payer = payerWords(
+		view.ranWith?.[view.mode === "orchestrate" ? "planner" : "builder"]?.payer ?? view.resolved?.payer,
+	);
+	// The agent that built it, as it ran, else as decideRun decided it: no glyph until one is known.
+	const builtBy = view.agent?.harness ?? view.resolved?.agent;
 	// A part on a subscription agent spends no counted token: its turns and time are what it cost.
 	const subscribed = children.filter(child => child.agent?.tokens === "subscription");
 	const facts = [
@@ -1170,17 +1176,18 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 			</h2>
 			{agentWhenStarts(view) ? (
 				<p className="usage-note">
-					{view.mode === "orchestrate" ? "Planned by" : "Built by"} the agent your connections pay for when it starts.
+					{view.mode === "orchestrate" ? "Planned by" : "Built by"} the agent your connections pay for when it starts
+					{view.resolved?.refused ? `: ${view.resolved.refused}` : "."}
 				</p>
 			) : (
 				<p className="usage-note">
 					{partAgents.length > 0 ? "Planned by" : "Built by"}{" "}
-					<AgentGlyph harness={view.agent?.harness ?? "windlass"} size={11} inline />
+					{builtBy ? <AgentGlyph harness={builtBy} size={11} inline /> : null}
 					{agentLine(view.agent)}
+					{payer ? `, paid by ${payer}` : ""}
 					{partAgents.length > 0 ? `; parts built by ${partAgents.join(" and ")}` : ""}.
 				</p>
 			)}
-			{view.resolved ? <GaveWayLine run={view.resolved} /> : null}
 			{view.state === "working" && view.spent.turns === 0 && step?.turn === "started" && (
 				<p className="usage-note">
 					Spend is counted when the running turn ends. This step started {sandboxTime((now - step.startedAt) / 1000)}{" "}

@@ -3,12 +3,11 @@ import { useEffect, useState } from "react";
 import { openPlanQuestions } from "../../../server/src/factory/feature-plan.js";
 import { budgetProblems, featureTotal, parseTokenInput, sumBudgets, tokenInput } from "../lib/feature";
 import { placeChanged, placeDraftOf, withPlace, type PlaceDraft } from "../lib/placement";
-import { agentChanged, cleanAgent, withAgent } from "../lib/subtask-agents";
-import { windlassModelsAt, windlassProblem } from "../lib/availability";
+import { agentChanged, cleanAgent, featureContext, partBase, withAgent } from "../lib/subtask-agents";
 import { useApp } from "../state/app";
 import { useConnectionInputs } from "../state/connections";
-import { useCatalogs, useHostedCredentials, useModels } from "../state/hooks";
 import { useMachines } from "../state/machines";
+import { useRunAccount } from "../state/run";
 
 export interface PlanActing {
 	busy: string | null;
@@ -57,20 +56,13 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 		view?.mode === "orchestrate" && plan?.status === "proposed" && PLAN_QUESTIONS.has(view.question?.kind ?? "");
 	const draft = usePlanDraft(plan);
 	const { platform } = useApp();
-	const machines = useMachines(
-		platform.info?.machines != null && view?.mode === "orchestrate" && plan !== null && plan.status !== "superseded",
-	).list;
-	const listed = useModels().list;
-	const hostedCredentials = useHostedCredentials();
-	// Why nothing connected pays for Windlass on Hosted or on a machine; null where something does (availability.ts).
-	const connections = useConnectionInputs().inputs;
-	const windlass = (onMachine: boolean) => windlassProblem(connections, undefined, onMachine);
-	// Windlass's models at a part's place, as the server lists them there (`windlassModelsAt`).
-	const accountModels = (onMachine: boolean) => windlassModelsAt(listed, connections, onMachine);
-	// A plan is offered for a hosted agent only where the user may pay with plans.
-	const plansAllowed = connections?.plans.allowed ?? false;
-	const keyProfile = platform.info?.profile.available === true && platform.info.profile.platformKeys === true;
-	const catalogs = useCatalogs(open || plan?.status === "approved" ? machines : null);
+	const listsMachines =
+		platform.info?.machines != null && view?.mode === "orchestrate" && plan !== null && plan.status !== "superseded";
+	const machines = useMachines(listsMachines).list;
+	// What a part runs and what its pickers offer: decideRun over the account and the feature's own run.
+	const account = useRunAccount(listsMachines ? machines : [], useConnectionInputs());
+	const base = partBase(view);
+	const context = featureContext(base.run, base.planning);
 
 	// Feed updates to the same version keep edits.
 	useEffect(() => {
@@ -127,14 +119,8 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 		save,
 		approve,
 		machines,
-		catalogs,
-		hostedCredentials,
-		keyProfile,
-		plansAllowed,
-		/** Connections → Pay with: a part's agent its choice leaves nothing to pay for is refused, as approval refuses it. */
-		payWith: connections?.payWith,
-		windlass,
-		accountModels,
+		account,
+		context,
 		refusal: acting.failed?.kind === "approve_plan" && acting.failed.reason === "bad_input" ? acting.error : null,
 		unansweredLeft: plan ? openPlanQuestions(plan, draft.answers).length : 0,
 		pool: plan ? featureTotal(plan, budgets) : null,

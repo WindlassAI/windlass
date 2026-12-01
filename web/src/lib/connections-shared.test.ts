@@ -1,7 +1,7 @@
 /**
  * What the composer, run settings, the feature plan and the first-run setup say about what pays is what the server
  * decides: the functions they call from the shared connection libraries (lib/connections.ts `hostedCell` and
- * `paidByWords`, lib/run.ts `payerWords`, lib/availability.ts's launch checks and `windlassProblem`, state/connections.ts
+ * `paidByWords`, lib/availability.ts's launch checks and `windlassProblem`, state/connections.ts
  * `connectionInputsOf`) are run over an enumerated space of accounts and places, and each answer is held to the
  * server's own (paying.ts `whatPays`: the launch check with the inputs the launch passes, then the turn's start). The
  * Connections page has its own library (lib/connections-page.ts) and its own test (connections-server.test.ts).
@@ -17,15 +17,16 @@ import type {
 } from "@contract";
 import { describe, expect, it } from "vitest";
 import { standInModels } from "../../../server/src/account-models.js";
-import { listedPaying } from "../../../server/src/pay-with.js";
-import { type Paying, whatPays } from "../../../server/src/paying.js";
+import { listedPaying, viaOf } from "../../../server/src/pay-with.js";
+import { windlassCredentials, windlassRefusal } from "../../../server/src/sandbox/availability.js";
+import { heldPaying, payerOfPaying } from "../../../server/src/factory/decide-run.js";
+import type { Paying } from "../../../server/src/paying.js";
 import { machineHarness, planAllowedAt, windlassModels } from "../../../server/src/sandbox/harnesses.js";
 import { connectionInputsOf } from "../state/connections";
 import { HARNESS_DISPLAY_ORDER } from "./acp";
-import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "./availability";
-import { type ConnectionInputs, hostedCell, hostedCredentialsFrom, paidByWords } from "./connections";
+import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt } from "./availability";
+import { type ConnectionInputs, connectionsOf, hostedCell, hostedCredentialsFrom, paidByWords } from "./connections";
 import { payingAccount } from "./connections-page";
-import { payerWords } from "./run";
 
 /** A fixed time: no output may depend on the clock (no limited plan is in here, whose badge names a local time). */
 const NOW = 1_800_000_000_000;
@@ -82,9 +83,9 @@ const PLANS: ModelPlanStatus[][] = [
 ];
 const CHOICES: PayWithChoice[][] = [
 	[],
-	[{ harness: "claude", payWith: "key", whenLimited: null, updatedAt: 1 }],
-	[{ harness: "claude", payWith: "plan", whenLimited: null, updatedAt: 1 }],
-	[{ harness: "codex", payWith: "key", whenLimited: null, updatedAt: 1 }],
+	[{ harness: "claude", payWith: "key", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+	[{ harness: "claude", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+	[{ harness: "codex", payWith: "key", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
 ];
 
 const profile = (id: SandboxProfile["id"]): SandboxProfile => ({
@@ -134,6 +135,7 @@ const machineFor = (inputs: ConnectionInputs, agents: Reported[], index: number)
 				.filter(p => p.provider !== "openai" || inputs.chatgpt)
 				.map(p => p.provider),
 			inputs.payWith ?? [],
+			payingAccount(inputs).plans.map(p => p.provider),
 		),
 	),
 });
@@ -195,7 +197,7 @@ describe("the shared connection functions say what the server decides", () => {
 					const where = place === "hosted" ? "hosted" : place.name;
 					const windlass = !machineHarness(harness);
 					const model = windlass ? windlassModelAt(inputs, onMachine) : undefined;
-					const server = whatPays(account, {
+					const server = heldPaying(account, {
 						agent: harness,
 						place: place === "hosted" ? { kind: "hosted" } : { kind: "machine", machine: place },
 						...(model && { model }),
@@ -208,22 +210,18 @@ describe("the shared connection functions say what the server decides", () => {
 						wrong.push(
 							`${name} ${harness} ${where}: says “${words.words}”, server ${paid(server) ? "pays" : "refuses"}`,
 						);
-					// The run line says what the cell says (and so what the server decides).
-					const line = payerWords(
-						{
-							agent: harness,
-							place: place === "hosted" ? "hosted" : { machine: place.machineId },
-							payer: "unconfirmed",
-							...(model && { model }),
-						},
-						machines,
-						inputs,
-					);
-					if (!windlass && line !== (words?.words ?? null))
-						wrong.push(`${name} ${harness} ${where}: the run line says “${line}”, the cell “${words?.words}”`);
 					// The pickers' launch checks: no screen offers a launch the server refuses, nor refuses one it takes.
+					// Windlass's launch is passed what the run was decided to pay with (user.ts `makeSession`, `viaOf`).
 					const problem = windlass
-						? windlassProblem(inputs, model, onMachine)
+						? windlassRefusal(
+								windlassCredentials(
+									connectionsOf(inputs, [], null),
+									onMachine,
+									inputs.machinesOffered ?? true,
+									viaOf(payerOfPaying(server)),
+								),
+								model,
+							)
 						: place === "hosted"
 							? hostedItemAgentProblem(PROFILE, hostedCredentialsFrom(inputs), harness, inputs.payWith)
 							: itemAgentProblem(place, harness, inputs.payWith);

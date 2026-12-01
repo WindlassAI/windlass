@@ -1,24 +1,20 @@
 /** Item fixtures, replay and feed updates for the mock client. Each user owns a separate item store. */
 import { sandboxTime } from "../lib/format";
 import { flagWords } from "../../../server/src/verified";
-import type { ItemPlaceDefaults } from "@contract";
-import {
-	type DefaultDestination,
-	defaultPlaceRetryAt,
-	resolveDefaultPlace,
-} from "../../../server/src/factory/default-place";
+import { type DefaultDestination, checkRunPlace, defaultPlaceRetryAt } from "../../../server/src/factory/default-place";
 import type { PayingAccount } from "../../../server/src/paying.js";
-import { placeRulesOf } from "../lib/run";
 import {
-	filedAgentSettings,
+	asShown,
+	canonicalLayer,
+	decideRun,
+	isRefused,
 	runAgent,
-	resolveRun,
 	runPlace,
-	withConnectedDefault,
-	runFor,
+	type ResolvedRun,
+	type RunAccount,
 	type RunContext,
-} from "../../../server/src/factory/resolve-run";
-import type { Connections } from "../../../server/src/sandbox/connected-default.js";
+} from "../../../server/src/factory/decide-run";
+import type { Connections } from "../../../server/src/paying.js";
 import {
 	approvalText,
 	planRecovery,
@@ -42,15 +38,15 @@ import {
 import { finishedItems, itemSize } from "../../../server/src/factory/usage-summary.js";
 import { withAgent } from "../lib/subtask-agents";
 import { harnessName, knownHarness, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
-import { itemAgentProblem } from "../lib/availability";
-import { checkItemEffort } from "../../../server/src/account-models.js";
 import {
 	reviewPart,
 	approveRoutes,
 	bindRoute,
 	choosePlacement,
 	type PlacementInventory,
-	shownPartRun,
+	namedPlace,
+	partRunAt,
+	replacementChoices,
 } from "../../../server/src/factory/placement.js";
 import { plannerMachines } from "../../../server/src/machines/details.js";
 import { answeredWords, choice } from "../../../server/src/factory/answered.js";
@@ -131,11 +127,12 @@ export type MockItemsState = (typeof MOCK_ITEMS_STATES)[number];
 
 export interface MockItemsDeps {
 	hosted(auth: AuthResult): Pick<PlacementInventory, "hosted" | "hostedCredentials" | "hostedSizes" | "hostedRates">;
-	defaultPlace(auth: AuthResult, repo: GithubId): ItemPlaceDefaults | undefined;
 	/** The settings layers a new item resolves over, as the server reads them (user-items.ts, `makeItem`). */
 	runContext(auth: AuthResult, repo: GithubId): RunContext;
 	/** What the account connected, as the server reads it for the default agent and place (`accountConnections`); null for the demo. */
 	connections(auth: AuthResult): Connections | null;
+	/** The account as decideRun reads it (user.ts `runAccount`). */
+	runAccount(auth: AuthResult): RunAccount;
 	/** The same account as `whatPays` reads it (paying.ts `PayingAccount`); null for the demo. */
 	paying(auth: AuthResult): PayingAccount | null;
 	waitingRepository(auth: AuthResult, input: CreateItemInput["repository"]): Promise<SessionRepository>;
@@ -4524,24 +4521,21 @@ export function createMockItems(deps: MockItemsDeps) {
 
 	/** Each item's settings layers: its plan's parts resolve over them. */
 	const contexts = new WeakMap<ItemView, RunContext>();
-	/**
-	 * An item's run context as the server keeps it (`item.context`): the defaults read now, with what filing fixed, its
-	 * own layer and the connected default it was filed under (`withConnectedDefault`, the deployment layer). A seeded
-	 * item, which was never filed here, takes the connected default now, as a planner's would.
-	 */
+	/** An item's run context as the server keeps it (`item.context`): the defaults read now, with its own layer. */
 	function itemContext(auth: AuthResult, item: ItemView): RunContext {
-		const kept = contexts.get(item);
-		const read = deps.runContext(auth, item.repository.id);
-		const context: RunContext = {
-			...read,
-			item: kept?.item,
-			deployment: { ...read.deployment, ...kept?.deployment },
-		};
-		return kept?.deployment?.harness ? context : withConnectedDefault(context, deps.connections(auth), "planner");
+		return { ...deps.runContext(auth, item.repository.id), item: contexts.get(item)?.item };
 	}
+	const accountOf = (auth: AuthResult) => deps.runAccount(auth);
+	/** The agents a part can be moved to, as the server offers them (change.ts, `replacementChoices`). */
+	const replacements = (auth: AuthResult, item: ItemView) => (part: PlanSubtask) =>
+		replacementChoices(
+			{ ...windlassListsOf(auth), ...(deps.paying(auth) && { paying: deps.paying(auth)! }) },
+			itemContext(auth, item),
+			part,
+		);
 	const pendingPlaces = new WeakMap<
 		ItemView,
-		{ policy: ItemPlaceDefaults; input: CreateItemInput; attempts: number; resolving?: boolean }
+		{ run: ResolvedRun; input: CreateItemInput; attempts: number; resolving?: boolean }
 	>();
 	let linksAsked = 0;
 
@@ -4562,13 +4556,17 @@ export function createMockItems(deps: MockItemsDeps) {
 			const machines = (deps.machines(auth)?.list ?? []).map(m => ({ name: m.name, machineId: m.machineId }));
 			for (const item of items) {
 				item.sessionId = deps.seededSession(auth, item);
+				// A feature records the run it was filed with, as the server records it (`resolved`): its parts' pickers
+				// are judged over it (`featureContext`), as its parts were.
+				if (item.plan)
+					item.resolved ??= asShown(decideRun(accountOf(auth), deps.runContext(auth, item.repository.id), "builder"));
 				for (const task of item.plan?.subtasks ?? [])
-					task.resolved ??= shownPartRun(
+					task.resolved ??= partRunAt(
+						accountOf(auth),
 						deps.runContext(auth, item.repository.id),
 						task,
-						windlassListsOf(auth),
 						"part",
-						machines,
+						namedPlace(task, machines),
 					);
 				if (item.report) {
 					item.report.sessionId = item.sessionId;
@@ -4656,7 +4654,15 @@ export function createMockItems(deps: MockItemsDeps) {
 				Object.fromEntries((m.harnesses ?? []).map(h => [h.id, deps.models(auth, h.id, m.machineId)])),
 			]),
 		);
-		return { machines, models: { machines: catalogs }, ...deps.hosted(auth) };
+		const paying = deps.paying(auth);
+		const connections = deps.connections(auth);
+		return {
+			machines,
+			models: { ...windlassListsOf(auth), machines: catalogs },
+			...(paying && { paying }),
+			...(connections && { connections }),
+			...deps.hosted(auth),
+		};
 	}
 
 	function machineOfItem(auth: AuthResult, item: ItemView): { machine: MachineSummary | null } | null {
@@ -4741,11 +4747,7 @@ export function createMockItems(deps: MockItemsDeps) {
 	async function resolveWaiting(auth: AuthResult, item: ItemView) {
 		const pending = pendingPlaces.get(item);
 		if (!pending || pending.resolving) return;
-		const destination = resolveDefaultPlace(
-			pending.policy,
-			deps.machines(auth)?.list ?? [],
-			pending.input.mode ?? "orchestrate",
-		);
+		const destination = checkRunPlace(pending.run, deps.machines(auth)?.list ?? []);
 		const wait = (sentence: string) => {
 			const at = deps.now();
 			const retryAt = defaultPlaceRetryAt(at, pending.attempts++);
@@ -4845,8 +4847,9 @@ export function createMockItems(deps: MockItemsDeps) {
 			});
 			const context = itemContext(auth, item);
 			const machines = (deps.machines(auth)?.list ?? []).map(m => ({ name: m.name, machineId: m.machineId }));
+			const account = accountOf(auth);
 			for (const task of plan.subtasks)
-				task.resolved = shownPartRun(context, task, windlassListsOf(auth), "part", machines);
+				task.resolved = partRunAt(account, context, task, "part", namedPlace(task, machines));
 			const text = approvalText(plan);
 			return change(
 				auth,
@@ -5032,7 +5035,7 @@ export function createMockItems(deps: MockItemsDeps) {
 				if (reviewPart(task, context, item.place, !!item.plan.overflow, inventory) && reviewed) changed = true;
 			}
 			if (item.question && !item.plan.singleSuggested) {
-				const recovery = planRecovery(item.plan, completed);
+				const recovery = planRecovery(item.plan, completed, replacements(auth, item));
 				if (changed) {
 					item.plan.version++;
 					item.question.id = item.id + ":plan" + item.plan.version;
@@ -5151,7 +5154,8 @@ export function createMockItems(deps: MockItemsDeps) {
 				const completed = currentParts(auth, item);
 				if (action.version !== plan.version || plan.singleSuggested || plan.questions.some(q => !q.answer))
 					throw conflict("Answer all questions on the current plan first.");
-				if (planRecovery(plan, completed)) throw conflict("Review the requested changes before approval.");
+				if (planRecovery(plan, completed, replacements(auth, item)))
+					throw conflict("Review the requested changes before approval.");
 				if (deps.checks && deps.checks(auth, item.repository.id) === 0)
 					throw new PlatformError(
 						"user",
@@ -5644,90 +5648,40 @@ export function createMockItems(deps: MockItemsDeps) {
 				const partProblem = input.mode !== "single" && subtaskHarnessProblem(requested);
 				if (partProblem) throw new PlatformError("user", partProblem, { reason: "bad_input" });
 				const role = input.mode === "single" ? "builder" : "planner";
-				const filed = {
-					place: input.place && runPlace(input.place),
-					harness: input.harness,
-					hostedSize: input.hostedSize,
+				// As the server files it (user-items.ts `makeItem`): the person's choices kept as one id each, then the run
+				// decideRun gives, or its refusal, which files nothing.
+				const context: RunContext = {
+					...deps.runContext(auth, input.repository.id),
+					item: canonicalLayer({
+						place: input.place && runPlace(input.place),
+						harness: input.harness,
+						hostedSize: input.hostedSize,
+						model: input.model ?? null,
+						effort: input.effort,
+						reviewModel: canonicalLayer({ model: input.reviewModel ?? null }).model,
+					}),
 				};
-				// As the server files it (user-items.ts `makeItem`): the connected default first, then the model and
-				// effort filed under the agent that runs them.
-				const context = withConnectedDefault(
-					{ ...deps.runContext(auth, input.repository.id), item: filed },
-					deps.connections(auth),
-					role,
-				);
-				// The run is held to the list where it runs (user-items.ts `placedRun`).
-				const filedAt = resolveRun(context, role).place;
-				const offered = deps.models(
-					auth,
-					"windlass",
-					filedAt === "hosted" ? null : typeof filedAt === "object" ? filedAt.machine : "any-machine",
-				);
-				Object.assign(
-					filed,
-					{ reviewModel: input.reviewModel },
-					filedAgentSettings(context, input.model ?? null, input.effort ?? null),
-				);
-				// Held as the server's launch holds it (user.ts `placeRules`).
-				const paying = deps.paying(auth);
-				const rules = paying ? placeRulesOf(paying, offered, filedAt, deps.connections(auth)?.machines) : offered;
-				const resolved = runFor(context, role, rules, filedAt === "hosted" ? "hosted" : "machine");
-				input.model = resolved.model ?? undefined;
-				input.effort = resolved.effort ?? undefined;
-				const policy = !input.place ? deps.defaultPlace(auth, input.repository.id) : undefined;
-				const destination =
-					policy && resolveDefaultPlace(policy, deps.machines(auth)?.list ?? [], input.mode ?? "orchestrate");
-				if (destination) {
-					input.place = destination.place;
-					input.harness = destination.harness;
-				} else if (!input.place && typeof resolved.place === "object")
-					input.place = { kind: "machine", machineId: resolved.place.machine };
-				// On a machine, its first available sandbox unless the one asked for is available (user-items.ts, `itemProfile`).
-				const place: SandboxPlace =
-					input.place?.kind === "machine" ? { kind: "machine", machineId: input.place.machineId } : { kind: "hosted" };
-				// The builder's agent, as user-items.ts `cleanItemInput` and user.ts `makeSession` take it.
-				const harness = resolved.agent;
-				if (!destination?.wait && place.kind === "machine") {
-					const machine = machineFor(auth, place.machineId);
-					// Where the server lets a work item run this agent on the machine; else its rule, in its words.
-					if (itemAgentProblem(machine, harness) !== null || !machine.profile?.available) {
-						const offered = machine.harnesses?.find(one => one.id === harness);
-						throw new PlatformError(
-							"user",
-							itemAgentProblem(machine, harness, deps.connections(auth)?.payWith) ??
-								`Your machine "${machine.name}" offers no available sandbox profile for this item.`,
-							{
-								reason:
-									harness === "windlass"
-										? "bad_profile"
-										: offered && offered.signIn !== "token"
-											? "harness_signed_out"
-											: "bad_input",
-							},
-						);
-					}
-				}
-				// The effort every turn runs at: one the agent reported for the item's model, as the server holds it.
-				if (input.effort !== undefined && input.effort !== null) {
-					const list = deps.models(auth, harness, place.kind === "machine" ? place.machineId : null);
-					const model = input.model || list.defaultModel;
-					try {
-						checkItemEffort(list, model, input.effort, harness !== "windlass");
-					} catch (problem) {
-						throw new PlatformError("user", (problem as Error).message, { reason: "bad_effort" });
-					}
-				}
-				const session = destination?.wait
-					? null
-					: destination
-						? await openDefaultSession(auth, input, destination)
-						: await deps.session(auth, {
-								title,
-								repository: input.repository,
-								...(place.kind === "machine" && { place }),
-								...(harness !== "windlass" && { harness }),
-								...(input.model ? { model: input.model } : {}),
-							});
+				const account = accountOf(auth);
+				const decision = decideRun(account, context, role);
+				if (isRefused(decision))
+					throw new PlatformError("user", decision.refused, {
+						reason: decision.code === "nothing_pays" ? "harness_signed_out" : decision.code,
+					});
+				const run: ResolvedRun = decision;
+				// Where it goes now (user-items.ts `defaultBuilder`): a filed choice that never can is refused; else it waits.
+				const destination = checkRunPlace(run, deps.machines(auth)?.list ?? []);
+				if ([run.sources.place, run.sources.agent].includes("item") && destination.refusal)
+					throw new PlatformError("user", destination.refusal.message, { reason: destination.refusal.code });
+				const place = destination.place;
+				const harness = run.agent;
+				// A Plan-first item's session is its builder's, on the build model where it goes.
+				const built =
+					role === "planner" && !destination.wait
+						? decideRun(account, context, "builder", { place: runPlace(place), agent: harness })
+						: run;
+				input.model = isRefused(built) ? undefined : (built.model ?? undefined);
+				input.effort = run.effort ?? undefined;
+				const session = destination.wait ? null : await openDefaultSession(auth, input, destination);
 				const repository = session?.repository ?? (await deps.waitingRepository(auth, input.repository));
 				const at = deps.now();
 				const id = `i_${fresh(16)}`;
@@ -5767,10 +5721,18 @@ export function createMockItems(deps: MockItemsDeps) {
 					reviews: [],
 					reviewerSessionId: null,
 				};
-				item.resolved = resolved;
+				// What the item records it runs: its run, completed by what its session was made with.
+				item.resolved = session
+					? {
+							...run,
+							model: run.model ?? session.model,
+							size: session.hostedSize ?? run.size,
+							place: run.place === "any-machine" ? runPlace(session.place) : run.place,
+						}
+					: run;
 				contexts.set(item, context);
-				if (policy && destination?.wait) pendingPlaces.set(item, { policy, input, attempts: 0 });
-				if (destination?.wait) item.events.push({ at, by: "platform", step: null, said: destination.wait });
+				if (destination.wait) pendingPlaces.set(item, { run, input, attempts: 0 });
+				if (destination.wait) item.events.push({ at, by: "platform", step: null, said: destination.wait });
 				mine.items.unshift(item);
 				if (typeof idempotencyKey === "string") mine.made.set(idempotencyKey, { content, id });
 				if (input.start) beginRun(auth, item, "Started.");
@@ -5839,30 +5801,6 @@ export function createMockItems(deps: MockItemsDeps) {
 				return [...mine.tokens];
 			},
 		};
-	}
-
-	/** The machine an item is filed on, refused as user-machines.ts refuses it (`launchMachineProfiles`), in its words. */
-	function machineFor(auth: AuthResult, machineId: string): MachineSummary {
-		const machines = deps.machines(auth);
-		if (machines === null)
-			throw new PlatformError("user", "Machines are not available on this platform.", { reason: "machines_off" });
-		const machine = machines.list.find(one => one.machineId === machineId);
-		if (!machine)
-			throw new PlatformError("user", "That machine is not in your account.", { reason: "machine_not_found" });
-		if (machine.warnings.some(warning => warning.kind === "outdated")) {
-			throw new PlatformError(
-				"user",
-				`Update your runner on “${machine.name}” to ${machines.minRunnerVersion} or later, then start the agent again.`,
-				{ reason: "runner_outdated" },
-			);
-		}
-		if (machine.profile === null)
-			throw new PlatformError(
-				"user",
-				`"${machine.name}" has not connected yet. Start its runner, and once the Machines page shows it online, start the agent again.`,
-				{ reason: "machine_not_connected" },
-			);
-		return machine;
 	}
 
 	/** Seeds the user's items, and with them their sessions, before anything is asked of either. */

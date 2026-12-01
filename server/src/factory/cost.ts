@@ -28,7 +28,7 @@ import {
 	type UsageTokens,
 } from "../contract.js";
 import {
-	itemTokensOf,
+	paidPerToken,
 	machineHarness,
 	modelIdParts,
 	providerOf,
@@ -61,7 +61,7 @@ export function turnPayer(
 	// Windlass without a key runs its unqualified models on the user's ChatGPT sign-in.
 	if (!machine) return { payer: "plan", provider: "openai" };
 	const provider = selectedKey(harness, model, MODEL_PROVIDERS) ?? null;
-	return { payer: itemTokensOf(machine, signIn) === "budget" ? "machine-key" : "machine-plan", provider };
+	return { payer: paidPerToken(undefined, signIn, machine) ? "machine-key" : "machine-plan", provider };
 }
 
 /** The meter of a turn that ended. `cost` is the agent's last `usage_update` cost. */

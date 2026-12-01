@@ -91,6 +91,8 @@ export interface SessionMeta {
 	place: SandboxPlace;
 	profile: SandboxProfileId;
 	model: string;
+	/** What pays for its turns, as decideRun decided it at launch. */
+	payer?: import("../../contract.js").RunPayer;
 	/** The effort its turns run at unless a prompt names another; null is the model's default. Absent on older sessions. */
 	effort?: string | null;
 	mode: string;

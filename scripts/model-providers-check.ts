@@ -26,7 +26,6 @@ import {
 	listedHarness,
 	modelIdParts,
 	providerOf,
-	rawKeyProvider,
 	runnableModelId,
 	selectedKey,
 	windlassKeyModel,
@@ -335,6 +334,16 @@ test("Settings key usage and refusals follow the provider and key generation acr
 		],
 	);
 	assert.equal(await tokensOn(db, at), 0);
+	// A Claude Code turn its Claude plan paid spends the daily allowance, like Windlass's on ChatGPT, and is no key's.
+	const plan = { provider: "anthropic" as const, generation: "plan-1", plan: true as const };
+	assert.ok(await recordTurnTokens(db, "claude-code", { seq: 3, tokens: 7, at, key: plan }));
+	assert.equal(await recordTurnTokens(db, "claude-code", { seq: 3, tokens: 7, at, key: plan }), false);
+	assert.equal(await tokensOn(db, at), 7);
+	assert.equal(
+		sql.prepare("SELECT COUNT(*) AS n FROM model_key_usage WHERE provider = 'anthropic'").get()?.n,
+		0,
+		"a plan's turn is not written as key usage",
+	);
 });
 
 test("a Settings change retries a waiting subtask even while its former account is limited", async () => {
@@ -509,7 +518,7 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 		sql.exec("DELETE FROM machines");
 		sql
 			.prepare("INSERT INTO machines(id,name,os,arch,facts) VALUES ('desk','Desk','linux','x64',?)")
-			.run(JSON.stringify({ report, status: "online" }));
+			.run(JSON.stringify({ report, status: "online", warnings: [] }));
 	};
 	machineWith("none");
 	sql.exec(
@@ -533,6 +542,9 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 	const ctx = { ...context, vars: { ...context.vars, sessions: new Map() } };
 	const { plannerMachines } = await import("../server/src/machines/details.js");
 	const { choosePlacement } = await import("../server/src/factory/placement.js");
+	const { payingAccountOf } = await import("../server/src/actors/user-items.js");
+	const { readConnections } = await import("../server/src/credentials/index.js");
+	// As user-items.ts `placementInventory` passes them for a judged account: decideRun's payer picks the limit.
 	const place = async (machine: MachineSummary) =>
 		choosePlacement(
 			{
@@ -550,6 +562,8 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 				machines: plannerMachines([machine]),
 				hosted: null,
 				limited: limitedAccounts(await providerAccounts(context.db as never, Date.now())),
+				paying: await payingAccountOf(context as never),
+				connections: await readConnections(context.db, "owner", { machines: [machine], hosted: null }),
 			},
 		);
 	await t.test(
@@ -557,6 +571,8 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 		async () => {
 			const [machine] = await listMachines(ctx as never);
 			assert.equal(machine.harnesses?.[0]?.paysWith, true);
+			// SPEC: one link does everything; with no plan connected and no Pay with saved, the key is what pays
+			// (decision A refuses only where a plan is connected but stopped or switched off).
 			assert.equal(machine.harnesses?.[0]?.method, "api-key");
 			assert.equal(machine.providerAccounts?.[0]?.provider, "anthropic");
 			assert.equal((await place(machine)).accountKey, usage.account.key);
@@ -767,13 +783,10 @@ test("a model has one id, and each agent's spellings convert to it and back", as
 		assert.equal(canonicalModelId("ANTHROPIC/Claude-Sonnet-5", "opencode"), "anthropic/Claude-Sonnet-5");
 		assert.equal(canonicalModelId("Sonnet", "claude"), "anthropic/Sonnet");
 		assert.equal(providerOf(canonicalModelId("OpenRouter/Qwen/Qwen3")), "openrouter");
-		// A raw stored id is still read exactly, as every list compares it: `OpenAI/x` names no key until ids are
-		// stored canonically.
+		// An id not written canonically names no key: lists compare ids exactly.
 		assert.equal(providerOf("OpenAI/gpt-5.5"), undefined);
-		assert.equal(rawKeyProvider("OpenAI/gpt-5.5"), undefined);
 		assert.equal(selectedKey("windlass", "OpenAI/gpt-5.5", MODEL_PROVIDERS), undefined);
 		assert.equal(selectedKey("opencode", "OpenAI/gpt-5.5", MODEL_PROVIDERS), undefined);
-		assert.equal(planPays("windlass", "OpenAI/gpt-5.5"), true);
 		const key: CheckedProvider[] = [{ provider: "openai", checkedAt: 1, models: ["gpt-5.5"] }];
 		assert.equal(windlassKeyModel("gpt-5.5", key), "openai/gpt-5.5");
 		assert.equal(windlassKeyModel("OpenAI/gpt-5.5", key), null);
@@ -828,17 +841,18 @@ test("a model has one id, and each agent's spellings convert to it and back", as
 				? `openai/${model}`
 				: null;
 		for (const model of [undefined, ...raw]) {
-			assert.equal(rawKeyProvider(model), wasProvider(model), model);
-			assert.equal(planPays("windlass", model), !wasProvider(model), model);
+			assert.equal(providerOf(model), wasProvider(model), model);
 			for (const agent of HARNESS_IDS)
 				for (const saved of [MODEL_PROVIDERS, ["google"], ["openai", "anthropic"], []] as ModelProvider[][])
 					assert.equal(selectedKey(agent, model, saved), wasSelected(agent, model, saved), `${agent} ${model}`);
 			// A session's row may record no model: the key stands in for none then, as before.
 			assert.equal(windlassKeyModel(model, keys), wasKeyModel(model), model);
 		}
-		// A model its key runs keeps running on that key; a bare one is the plan's.
-		assert.equal(planPays("windlass", "openai/gpt-5.5"), false);
-		assert.equal(planPays("windlass", "gpt-5.5"), true);
+		// What pays is the run's payer, never the model's spelling: a run decided for the key is the key's.
+		assert.equal(planPays("windlass", "key"), false);
+		assert.equal(planPays("windlass", "plan"), true);
+		assert.equal(planPays("windlass"), true);
+		assert.equal(planPays("opencode", "plan"), false);
 		assert.equal(windlassKeyModel("gpt-5.5", keys), "openai/gpt-5.5");
 		assert.equal(windlassKeyModel("gpt-unlisted", keys), null);
 	});

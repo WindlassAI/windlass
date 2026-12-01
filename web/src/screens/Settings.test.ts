@@ -206,10 +206,10 @@ it("chooses the default agent in Settings → Models, and says what plans and re
 		expect(planning.textContent).toBe("Same as building");
 		await act(async () => planning.click());
 		await act(async () =>
-			document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="gpt-6-luna"]')!.click(),
+			document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="openai/gpt-6-luna"]')!.click(),
 		);
 		await s.settle();
-		expect((await s.user.account()).defaults).toMatchObject({ model: null, reviewModel: "gpt-6-luna" });
+		expect((await s.user.account()).defaults).toMatchObject({ model: null, reviewModel: "openai/gpt-6-luna" });
 		await s.select("Agent", "claude");
 		expect((await s.user.account()).defaults.harness).toBe("claude");
 		expect(s.field("Agent")?.dataset.value).toBe("claude");

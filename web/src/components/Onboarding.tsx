@@ -16,7 +16,6 @@ import {
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { PAY_WITH_HARNESSES } from "../../../server/src/pay-with.js";
 import { keyProviders, machineHarness } from "../../../server/src/sandbox/harnesses.js";
-import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { HARNESS_NAMES } from "../lib/acp";
 import { type ConnectionInputs, anyAgentConnected, hostedCell } from "../lib/connections";
 import { relativeTime } from "../lib/format";
@@ -38,7 +37,9 @@ import { itemOf } from "../lib/repositories";
 import { linkProps, navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
-import { useConnectionInputs, useConnections, useDefaultReads } from "../state/connections";
+import { useConnectionInputs, useDefaultReads } from "../state/connections";
+import { useRunAccount } from "../state/run";
+import { runContext, shownRun } from "../lib/run";
 import { useMachines } from "../state/machines";
 import { DefaultsProblem } from "./StartComposer";
 import { useGithub } from "../state/github";
@@ -761,12 +762,14 @@ function FirstItemStep({ repository, onFiled }: { repository: PickedRepository; 
 	const connectionRead = useConnectionInputs();
 	const defaultReads = useDefaultReads(connectionRead, machinesInfo !== null ? machinesRead : null);
 	const machines = machinesInfo === null ? [] : machinesRead.list;
-	const connections = useConnections(machines, connectionRead);
+	const account = useRunAccount(machines, connectionRead);
+	// What decideRun runs with nothing saved: the agent filed by name, so that what the step says is what builds.
+	const run = account && shownRun(account, runContext({}));
 	const agent =
-		connections && connectionRead.inputs && anyAgentConnected(connectionRead.inputs, connections.machines)
-			? connectedDefault(connections).harness
+		run && !run.refused && connectionRead.inputs && anyAgentConnected(connectionRead.inputs, account.machines)
+			? run.agent
 			: null;
-	const known = connections !== undefined && !defaultReads.pending && defaultReads.problem === null;
+	const known = account !== null && !defaultReads.pending && defaultReads.problem === null;
 	const own = chosen === OWN ? itemOf(text) : null;
 	const task = own
 		? { title: own.title, body: own.body || text.trim() }

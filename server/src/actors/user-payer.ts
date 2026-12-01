@@ -13,7 +13,7 @@
  */
 
 import { config } from "../config.js";
-import { type CredentialRef, type PlanProvider, type SessionSummary } from "../contract.js";
+import { type CredentialRef, type PlanProvider, type RunPayer, type SessionSummary } from "../contract.js";
 import { providerStatuses, savedModelKeys } from "../credentials/keys.js";
 import { readPaying } from "../credentials/index.js";
 import { plansAllowed, usablePlan } from "../credentials/plans.js";
@@ -24,9 +24,10 @@ import {
 	type PayRule,
 	planPays,
 	readPayWith,
+	viaOf,
 	turnPayerDecision,
 } from "../pay-with.js";
-import { type CheckedProvider, DEFAULT_AGENT, machineHarness, planProviders } from "../sandbox/harnesses.js";
+import { type CheckedProvider, machineHarness, planProviders } from "../sandbox/harnesses.js";
 import type { ItemsCtx } from "./user-items.js";
 
 /** How long a session's place stays held after it was taken, while its summary has not yet said it started. */
@@ -125,12 +126,12 @@ export interface PayerAnswer {
  * (`planPays`); or on a machine (`onMachine`, from the session's turn), of a plan agent with no login of its own there.
  */
 export function paysWithRule(
-	session: Pick<SessionSummary, "place" | "harness">,
+	session: Pick<SessionSummary, "place" | "harness" | "payer">,
 	onMachine = false,
 	model?: string,
 ): boolean {
-	if (session.place.kind === "hosted") return planPays(session.harness, model);
-	return onMachine && PAY_WITH_HARNESSES.includes(session.harness ?? DEFAULT_AGENT);
+	if (session.place.kind === "hosted") return planPays(session.harness, viaOf(session.payer));
+	return onMachine && !!session.harness && PAY_WITH_HARNESSES.includes(session.harness);
 }
 
 /** Pay with for one turn of `session`, synchronously from `context` (pay-with.ts `turnPayerDecision` is the rule). */
@@ -148,7 +149,12 @@ export function payerOf(
 	const unpaid = machineHarness(harness)
 		? null
 		: windlassRefusal(
-				windlassCredentials({ ...context.paying, payWith: context.choices }, onMachine, config.machines !== null),
+				windlassCredentials(
+					{ ...context.paying, payWith: context.choices },
+					onMachine,
+					config.machines !== null,
+					viaOf(session.payer),
+				),
 				model,
 			);
 	const { key: _key, ...answer } = turnPayerDecision(context, {
@@ -160,7 +166,9 @@ export function payerOf(
 		running: provider && machineHarness(harness) ? planRunning(c, provider, session.id, context.at) : 0,
 		cap: config.planParallelTurns,
 		keyOnce: keyOnce || context.keyOnce.has(session.id),
+		...(viaOf(session.payer) && { via: viaOf(session.payer) }),
 		...(unpaid && { unpaid }),
+		planConnected: context.paying.credentials.some(one => one.plan && one.provider === provider),
 	});
 	return answer;
 }
@@ -171,9 +179,17 @@ export function sessionModel(session: SessionSummary, model?: string): string {
 	return chosen === "default" ? (session.harnessModels?.defaultModel ?? chosen) : chosen;
 }
 
+/** A session with the payer its turn holds to (`payer`, from the session's own record), where it says one. */
+export function withPayer(session: SessionSummary, payer: RunPayer | null | undefined): SessionSummary {
+	if (payer === undefined) return session;
+	const { payer: _recorded, ...rest } = session;
+	return payer === null ? rest : { ...rest, payer };
+}
+
 /**
  * Decides at a turn's start and, when the plan pays, holds the session's place under its cap. A key chosen once for an
- * item's next turn is used up here.
+ * item's next turn is used up here. `payer`: what the session's own record says pays (decideRun's, at its launch or at
+ * its last model switch); absent, the index's copy of it.
  */
 export async function turnPayer(
 	c: ItemsCtx,
@@ -181,9 +197,11 @@ export async function turnPayer(
 	model: string,
 	keyOnce: boolean,
 	onMachine = false,
+	payer?: RunPayer | null,
 ): Promise<PayerAnswer | null> {
-	const session = c.vars.sessions.get(sessionId);
-	if (!session) return null;
+	const stored = c.vars.sessions.get(sessionId);
+	if (!stored) return null;
+	const session = withPayer(stored, payer);
 	// Hosted, it decides for every agent and model: one no plan pays for pays with its key (`payWithFor`).
 	if (session.place.kind !== "hosted" && !paysWithRule(session, onMachine)) return null;
 	const context = await payerContext(c, onMachine);

@@ -5,6 +5,7 @@
 import type { ItemSummary, StepKind } from "@contract";
 import type { ReactNode } from "react";
 import { HARNESS_NAMES } from "../lib/acp";
+import { capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
 import { absoluteTime, relativeTime } from "../lib/format";
 import { CI_WORD, inSecondReview, questionLine, verdictWord } from "../lib/items";
 import { agentWhenStarts } from "../lib/item-agent";
@@ -464,7 +465,7 @@ export function ItemRow({
 						</span>
 					) : null}
 					{origin && !origin.trusted ? <span>from an outside author</span> : null}
-					{item.agent && item.agent.harness !== "windlass" && !agentWhenStarts(item) ? (
+					{item.agent && capabilitiesOf(item.agent.harness).models !== "account" && !agentWhenStarts(item) ? (
 						<span>
 							<AgentGlyph harness={item.agent.harness} size={11} inline />
 							{HARNESS_NAMES[item.agent.harness]}

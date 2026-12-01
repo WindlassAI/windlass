@@ -3,7 +3,6 @@
 import type { HarnessId, IdempotencyKey, SandboxPlace, SandboxProfileId } from "../contract.js";
 import type { GithubId, HostId, RepoAddress, SessionRepository } from "./github.js";
 import type { HostedSize } from "./hosted-sizes.js";
-import type { CredentialSource } from "./machines.js";
 import type { CheckStatus, Verified, VerifiedFlag } from "./repository.js";
 import type { ItemReport, ItemReview, PartScreenshots, ReviewRecommendation } from "./reviews.js";
 import type { SourceId } from "../sources/types.js";
@@ -256,6 +255,7 @@ export type ChoiceId =
 	| "use_windlass"
 	| "use_claude"
 	| "use_opencode"
+	| "use_codex"
 	| "send_back"
 	| "dismiss"
 	| "send"
@@ -504,8 +504,8 @@ export interface GitlabIssueOrigin {
 export type ItemOrigin = GithubIssueOrigin | LinearIssueOrigin | JiraIssueOrigin | GitlabIssueOrigin;
 
 export interface ItemSummary {
-	resolved?: import("../factory/resolve-run.js").ResolvedRun;
-	ranWith?: Partial<Record<import("../factory/resolve-run.js").RunRole, import("../factory/resolve-run.js").ActualRun>>;
+	resolved?: import("../factory/decide-run.js").ResolvedRun;
+	ranWith?: Partial<Record<import("../factory/decide-run.js").RunRole, import("../factory/decide-run.js").ActualRun>>;
 	record?: import("../factory/readiness-track.js").ItemRecord | null;
 	/** Its builder session has not been created yet. */
 	awaitingPlace?: boolean;
@@ -706,7 +706,8 @@ export interface SubtaskAgent {
 }
 
 export interface ChildPlacement {
-	payer?: CredentialSource;
+	/** What pays for it there, as decideRun decided it. */
+	payer?: import("../factory/decide-run.js").RunPayer;
 	place: SandboxPlace;
 	name: string;
 	reason: string;
@@ -720,12 +721,12 @@ export interface ChildPlacement {
 
 export interface PlanSubtask {
 	review?: {
-		inherited: import("../factory/resolve-run.js").ResolvedRun;
+		inherited: import("../factory/decide-run.js").ResolvedRun;
 		places: {
 			place: SandboxPlace;
 			name: string;
 			sendSecrets: boolean | null;
-			payer: import("../factory/resolve-run.js").ResolvedRun["payer"];
+			payer?: import("../factory/decide-run.js").RunPayer;
 		}[];
 		hosted?: { saved: HostedSize; size: HostedSize; rate: number; usdPerHour: number | null };
 	};
@@ -737,7 +738,7 @@ export interface PlanSubtask {
 	placementCannotRun?: true;
 	placementWait?: string;
 	requestedLargerSize?: HostedSize;
-	resolved?: import("../factory/resolve-run.js").ResolvedRun;
+	resolved?: import("../factory/decide-run.js").ResolvedRun;
 	/** Older plans inherit the feature's place. */
 	place?: { prefer: string; reason: string; allow?: string[] };
 	needs?: PlacementNeeds;

@@ -1811,6 +1811,32 @@ function machineReport(
 import { plannerMachines, machineDetails } from "../server/src/machines/details.js";
 import { choosePlacement } from "../server/src/factory/placement.js";
 import type { MachineSummary, PlacementNeeds, SubtaskAgent } from "../server/src/contract.js";
+/** What pays as decideRun reads it: the ChatGPT plan, connected and checked, and these keys. */
+function chatgptPaying(
+	plansAllowed = true,
+	keys: readonly import("../server/src/contract.js").ModelProviderStatus[] = [],
+): import("../server/src/paying.js").PayingAccount {
+	return {
+		keys,
+		plans: [
+			{
+				provider: "openai",
+				account: null,
+				addedAt: 0,
+				checkedAt: 1,
+				ok: true,
+				health: "ok",
+				limitedUntil: null,
+				resetKnown: false,
+				windows: [],
+				healthAt: null,
+			},
+		],
+		plansAllowed,
+		payWith: [],
+		machinesOffered: true,
+	};
+}
 function placementFeature(
 	machines: MachineSummary[],
 	needs: PlacementNeeds = {},
@@ -1818,6 +1844,7 @@ function placementFeature(
 	overflow = false,
 	prefer = "Mac",
 	agent?: SubtaskAgent,
+	paying?: import("../server/src/paying.js").PayingAccount,
 ) {
 	const plan = proposal();
 	plan.overflow = overflow;
@@ -1828,9 +1855,12 @@ function placementFeature(
 			...(agent && { agent }),
 		});
 	const item = proposed(plan);
+	// Each part is decided from the feature's settings (none saved), as a filed item has them.
+	item.context ??= {};
 	const inventory = {
 		machines: plannerMachines(machines),
 		hosted: { id: "docker-hardened" as const, available: true },
+		...(paying && { paying }),
 	};
 	const approved = advance(item, { kind: "approve_plan", at: 4, by: "person", version: 1, inventory }).item;
 	return advance(approved, { kind: "feature_ready", key: currentKey(approved)!, at: 5, head, pr }).item;
@@ -1868,7 +1898,7 @@ test("a daily token cap waits on hosted and machine routes, including approved o
 		["hosted", ["Mac"]],
 		["Mac", ["hosted"]],
 	] as const) {
-		const item = placementFeature(machines, {}, [...allow], true, prefer);
+		const item = placementFeature(machines, {}, [...allow], true, prefer, undefined, chatgptPaying());
 		const wait = "Your daily model token cap has been reached until 00:00 UTC.";
 		const waiting = advance(item, {
 			kind: "place_child",
@@ -1878,9 +1908,11 @@ test("a daily token cap waits on hosted and machine routes, including approved o
 				machines: plannerMachines(machines),
 				hosted: { id: "docker-hardened" as const, available: true },
 				dailyTokenWait: wait,
+				// The plan pays: its turns count against the daily allowance.
+				paying: chatgptPaying(),
 			},
 		}).item;
-		assert.equal(waiting.wait?.reason, "capacity");
+		assert.equal(waiting.wait?.reason, "capacity", JSON.stringify(waiting.jobs!.at(-1)));
 		assert.equal(waiting.wait?.sentence, wait);
 		assert.equal(waiting.question, null);
 		assert.equal(waiting.jobs!.at(-1)!.placement, undefined);
@@ -2193,6 +2225,12 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 		: first;
 	const raw = new DatabaseSync(":memory:");
 	t.after(() => raw.close());
+	// The account's machines are its own only where the deployment lets users pair them (`itemMachines`).
+	const machinesConfig = config.machines;
+	config.machines ??= { runnerImage: null, publicUrl: "http://localhost" };
+	t.after(() => {
+		config.machines = machinesConfig;
+	});
 	for (const sql of [...ITEM_TABLES, ...CREDENTIAL_TABLES]) raw.exec(sql);
 	raw.exec((await import("../server/src/repository-defaults.js")).DEFAULTS_TABLE);
 	raw.exec("INSERT INTO repository_defaults (project,label,updated_at,screenshots) VALUES ('github:42','fixture',1,1)");
@@ -2285,11 +2323,21 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 					return { ...input, model: model ?? "default", repository, id: origin.sessionId } as never;
 				},
 				{
-					// The account's Windlass list at the part's place: the feature's model, with the efforts it takes.
-					accountModels: async () => options.models?.windlass ?? featureList,
-					// The same list as the place's rules: on Hosted the one listed there, where the test gives one.
-					placeRules: async () => async (place: unknown) =>
-						(place === "hosted" ? options.models?.windlassHosted : null) ?? options.models?.windlass ?? featureList,
+					// The account at the part's place: the feature's model, with the efforts it takes, for Windlass.
+					runAccount: async () => {
+						const { runAccountOf } = await import("../server/src/factory/placement.js");
+						const { payingAccountOf } = await import("../server/src/actors/user-items.js");
+						const windlass = options.models?.windlass ?? featureList;
+						return runAccountOf(
+							{
+								windlass,
+								windlassHosted: options.models?.windlassHosted ?? windlass,
+								machines: options.models?.machines,
+								paying: await payingAccountOf(ctx as never),
+							},
+							[...machines.values()],
+						);
+					},
 				},
 			),
 			async () => options.models ?? {},
@@ -2362,18 +2410,22 @@ test("child creation rechecks the owner's policy after dispatch", async t => {
 	assert.ok(facts[0]?.kind === "placement_wait" && facts[0].refused && facts[0].sentence.includes("Mac"));
 });
 
-test("a Windlass part of an account that connected nothing is refused at child creation, as its launch would be", async t => {
-	const { create, delivered, facts } = await childCreation(t, false, { signedOut: true });
-	await create();
-	assert.deepEqual(delivered, []);
-	const fact = facts[0];
-	assert.ok(
-		fact?.kind === "placement_wait" &&
-			fact.refused &&
-			fact.sentence ===
-				"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.",
-		JSON.stringify(fact),
+test("a part of an account that connected nothing but a machine's signed-in agent runs that agent there", async t => {
+	// Rule 2: no agent or model saved, nothing pays for Windlass, so the one connected agent that runs there.
+	const any = await childCreation(t, false, { signedOut: true });
+	await any.create();
+	assert.deepEqual(
+		[any.delivered.map(d => d.place), any.sessions.map(s => s.harness)],
+		[[{ kind: "machine", machineId: macId }], ["claude"]],
 	);
+	// Windlass chosen for the part: refused at creation, saying what to connect, as its launch would be.
+	const windlass = await childCreation(t, false, { signedOut: true, agent: { harness: "windlass" } });
+	const why = await windlass.create().then(
+		() => windlass.facts.find(f => f.kind === "placement_wait")?.sentence,
+		(error: Error) => error.message,
+	);
+	assert.deepEqual(windlass.delivered, []);
+	assert.match(String(why), /Nothing connected can pay for Windlass/);
 });
 
 test("cancelling a placement wait creates no child session", async t => {
@@ -2446,7 +2498,7 @@ test("fresh placement retries the soonest approved wait and caps a long provider
 
 test("provider placement rechecks at UTC rollover when the daily cap also holds", () => {
 	const machines = [machineReport()];
-	const item = placementFeature(machines);
+	const item = placementFeature(machines, {}, [], false, "Mac", undefined, chatgptPaying());
 	const midnight = Date.UTC(2026, 10, 23),
 		at = midnight - 1000,
 		providerUntil = midnight + 3600_000;
@@ -2455,6 +2507,7 @@ test("provider placement rechecks at UTC rollover when the daily cap also holds"
 		machines: plannerMachines(machines),
 		hosted: null,
 		dailyTokenWait: "Daily tokens used.",
+		paying: chatgptPaying(),
 		limited: [{ machineId: "plan/openai", harness: "windlass", limitedUntil: providerUntil }],
 	};
 	for (const result of [
@@ -2614,10 +2667,12 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 	});
 	const models = { machines: { [macId]: { claude: claudeModels } }, windlass: windlassModels };
 	const refused = (agent: SubtaskAgent, machine: MachineSummary, pattern: RegExp) => {
+		// The feature's settings are known (none saved): decideRun judges the part's own agent and model at the place.
 		const fit = choosePlacement(task(agent), route, {
 			machines: plannerMachines([machine]),
 			hosted: { id: "docker-hardened" as const, available: true },
 			models,
+			defaults: {},
 		});
 		assert.equal(fit.decision, undefined, JSON.stringify(agent));
 		assert.equal(fit.permanent, true);
@@ -2640,17 +2695,9 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 		models,
 	});
 	assert.equal(unchecked.decision?.harness, "claude");
-	refused({ harness: "claude", model: "opus" }, agentMac(), /Claude Code: That model is not offered/);
-	refused(
-		{ harness: "claude", model: "sonnet", effort: "max" },
-		agentMac(),
-		/effort for sonnet must be one of: low, high/,
-	);
-	refused(
-		{ harness: "windlass", model: "o9" },
-		agentMac(),
-		/Windlass: That model is not among the ones your ChatGPT plan offers/,
-	);
+	refused({ harness: "claude", model: "opus" }, agentMac(), /Opus isn't offered to Claude Code on this machine/);
+	refused({ harness: "claude", model: "sonnet", effort: "max" }, agentMac(), /Sonnet doesn't take max effort/);
+	refused({ harness: "windlass", model: "o9" }, agentMac(), /o9 isn't offered to Windlass on this machine/);
 	// Codex builds parts too: this machine was not started with it, which is the reason given.
 	refused({ harness: "codex" }, agentMac(), /The runner on “Mac” was not started with Codex/);
 	const hosted = choosePlacement(
@@ -2666,29 +2713,36 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 		{ machines: [], hosted: { id: "docker-hardened" as const, available: true } },
 	);
 	assert.match(String(noRelay.refused), /can't use your plans or keys, which Claude Code needs/);
-	const keyed = choosePlacement(
-		task({ harness: "claude" }),
-		{ preferred: { kind: "hosted" }, alternatives: [] },
-		{
-			machines: [],
-			hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
-			hostedCredentials: [{ provider: "anthropic", checkedAt: null }],
-		},
-	);
-	assert.equal(keyed.decision?.harness, "claude");
+	// An Anthropic key and no Claude plan, nothing saved in Pay with: the key pays for Claude Code on Hosted.
+	// SPEC: rule 4 ("on Hosted: plan then key by default"); decision A refuses only a plan stopped or switched off.
+	const anthropicKey = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-haiku-5-5"] };
 	const hostedRoute = { preferred: { kind: "hosted" as const }, alternatives: [] };
 	const inventory = {
 		machines: plannerMachines([agentMac()]),
 		hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
-		hostedCredentials: [{ provider: "anthropic" as const, checkedAt: 1, models: ["claude-haiku-5-5"] }],
+		hostedCredentials: [anthropicKey],
+		paying: {
+			...chatgptPaying(true, [{ ...anthropicKey, last4: "", addedAt: 0, ok: true }]),
+			plans: [],
+		},
 		models,
+		defaults: {},
 	};
+	const keyed = choosePlacement(task({ harness: "claude" }), hostedRoute, inventory);
+	assert.deepEqual(
+		[keyed.decision?.harness, keyed.decision?.payer],
+		["claude", "key anthropic"],
+		JSON.stringify(keyed),
+	);
 	assert.equal(
 		choosePlacement(task({ harness: "claude", model: "haiku" }), hostedRoute, inventory).decision?.place.kind,
 		"hosted",
 	);
 	const withModel = task({ harness: "claude", model: "sonnet" });
-	assert.match(String(choosePlacement(withModel, hostedRoute, inventory).refused), /model is not offered/);
+	assert.match(
+		String(choosePlacement(withModel, hostedRoute, inventory).refused),
+		/isn't offered to Claude Code on Hosted/,
+	);
 	// Claude Code files screenshots where its screenshots image is: hosted where the deployment lists it, on a
 	// machine whose runner says it has it. Elsewhere the part is refused up front, saying what is missing.
 	const withScreenshots = { ...task({ harness: "claude" }), needs: { screenshots: true } };
@@ -2755,9 +2809,9 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 			}),
 		/index: The runner on “Mac” was not started with OpenCode/,
 	);
-	// Windlass children name no harness, and no placement names a profile: a session's is its place's.
+	// Windlass children name their agent like any other, and no placement names a profile: a session's is its place's.
 	const windlass = dispatch(placementFeature([agentMac()]), [agentMac()]).jobs![0].placement;
-	assert.equal(windlass?.harness, undefined);
+	assert.equal(windlass?.harness, "windlass");
 	assert.equal("profile" in (windlass ?? {}), false);
 });
 
@@ -2877,15 +2931,17 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 		place: { prefer: "Mac", reason: "here" },
 		agent: { harness: "windlass" as const, effort },
 	});
-	// The model a part naming none runs is its place's default (`windlassListAt`), as its session is made there.
+	// The model a part naming none runs is its place's default, as its session is made there; the effort chosen for
+	// the part that model does not take is refused (decideRun, rule 6).
 	const fit = (effort: string, defaultModel?: string) =>
 		choosePlacement(task(effort), route, {
 			machines: plannerMachines([agentMac()]),
 			hosted: null,
 			...(defaultModel && { models: { windlass: { ...windlassModels, defaultModel } } }),
+			defaults: {},
 		});
-	assert.match(String(fit("max", "gpt-5.5").refused), /Windlass: .*effort for gpt-5\.5 must be one of: medium, high/);
-	assert.match(String(fit("high", "gpt-5.5-mini").refused), /Windlass: gpt-5\.5-mini takes no reasoning effort/);
+	assert.match(String(fit("max", "gpt-5.5").refused), /GPT-5\.5 doesn't take max effort/);
+	assert.match(String(fit("high", "gpt-5.5-mini").refused), /GPT-5\.5 Mini doesn't take high effort/);
 	assert.equal(fit("high", "gpt-5.5").decision?.place.kind, "machine");
 	// No list known: the child's creation judges it.
 	assert.equal(fit("max").decision?.place.kind, "machine");
@@ -2893,9 +2949,11 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 	const p = proposal();
 	for (const sub of p.subtasks) sub.place = { prefer: "Mac", reason: "here" };
 	p.subtasks[0].agent = { harness: "windlass", effort: "max" };
+	const filed = proposed(p);
+	filed.context = {};
 	assert.throws(
 		() =>
-			advance(proposed(p), {
+			advance(filed, {
 				kind: "approve_plan",
 				version: 1,
 				at: 4,
@@ -2906,7 +2964,7 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 					models: { windlass: windlassModels },
 				},
 			}),
-		/index: ‘Mac’: Windlass: .*effort for gpt-5\.5/,
+		/index: .*GPT-5\.5 doesn't take max effort/,
 	);
 });
 
@@ -2925,14 +2983,13 @@ test("dispatch places a subtask by its agent's models: overflow skips a machine 
 		agent: { harness: "claude", model: "sonnet" },
 		models: { machines: { [macId]: { claude: without }, [linuxId]: { claude: without } } },
 	});
-	await nowhere.create();
-	assert.deepEqual(nowhere.delivered, []);
-	assert.ok(
-		nowhere.facts[0]?.kind === "placement_wait" &&
-			nowhere.facts[0].refused &&
-			/Claude Code: That model is not offered/.test(nowhere.facts[0].sentence),
-		JSON.stringify(nowhere.facts),
+	const why = await nowhere.create().then(
+		() => nowhere.facts.find(f => f.kind === "placement_wait")?.sentence,
+		(error: Error) => error.message,
 	);
+	assert.deepEqual(nowhere.delivered, []);
+	// SPEC: rule 8. The reason names what to change (the model the machines don't list), not Hosted's reason.
+	assert.match(String(why), /Sonnet isn't offered to Claude Code/);
 });
 
 test("the models each agent offers are read from every machine at once", async () => {
@@ -2973,7 +3030,7 @@ test("the models each agent offers are read from every machine at once", async (
 	assert.deepEqual(Object.keys(models.machines![macId]!).sort(), ["claude", "opencode"]);
 });
 
-test("child items count tokens only for metered agents; a budgeted agent's silent turn stops the child", async () => {
+test("child items count tokens by what paid the turn, for every agent; a counted agent's silent turn stops the child", async () => {
 	const { agentTurn, turnSpend } = await import("../server/src/factory/budget.js");
 	const usage = {
 		inputTokens: 3000,
@@ -3007,13 +3064,24 @@ test("child items count tokens only for metered agents; a budgeted agent's silen
 				spend,
 			}).item;
 	};
-	const claude = child("claude")(turnSpend(usage, agentTurn("claude", usage, null)));
+	// A subscription's or a plan's turns are its flat fee: shown, not counted.
+	const claude = child("claude")(turnSpend(usage, agentTurn("claude", usage, null, undefined, "subscription")));
 	assert.equal(claude.spent.tokens, 0);
 	assert.equal(claude.agent?.tokens, "subscription");
-	const openCode = child("opencode")(turnSpend(usage, agentTurn("opencode", usage, { cost: null })));
+	const plan = child("opencode")(
+		turnSpend(usage, agentTurn("opencode", usage, null, undefined, undefined, { plan: true })),
+	);
+	assert.equal(plan.spent.tokens, 0);
+	// A key's turns count, whichever agent ran them: a Settings key, or the agent's own login on a key.
+	const keyed = child("claude")(turnSpend(usage, agentTurn("claude", usage, null, undefined, undefined, {})));
+	assert.ok(keyed.spent.tokens > 0);
+	assert.equal(keyed.agent?.tokens, "counted");
+	const openCode = child("opencode")(
+		turnSpend(usage, agentTurn("opencode", usage, { cost: null }, undefined, "api-key")),
+	);
 	assert.ok(openCode.spent.tokens > 0);
 	assert.equal(openCode.agent?.tokens, "counted");
-	const silent = child("opencode")(turnSpend(null, agentTurn("opencode", null, { cost: null })));
+	const silent = child("opencode")(turnSpend(null, agentTurn("opencode", null, { cost: null }, undefined, "api-key")));
 	assert.equal(silent.question?.text, "OpenCode did not report token use, so the item's budget can't be enforced.");
 });
 
@@ -3032,19 +3100,33 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	);
 	assert.equal(claude.child()?.placement?.harness, "claude");
 	assert.deepEqual(claude.started, ["start"]);
-	// An OpenCode subtask with no model chosen starts on OpenCode's own default.
-	const openCode = await childCreation(t, false, { ...feature, agent: { harness: "opencode" } });
+	// An OpenCode subtask with no model chosen or saved starts on OpenCode's own default.
+	const openCode = await childCreation(t, false, { agent: { harness: "opencode" } });
 	await openCode.create();
 	assert.deepEqual(openCode.sessions, [{ harness: "opencode", model: undefined, effort: undefined }]);
 	assert.equal(openCode.child()?.agent?.model, "default");
+	// The feature's saved model goes to every agent (rule 1). Nothing pays for it on OpenCode's machine login, nor for
+	// its default the same way, so the part is refused, and the reason names that model (rules 5 and 8).
+	// SPEC: rule 8. The refusal must say what to change at the place the part runs, not another place's reason.
+	const saved = await childCreation(t, false, { ...feature, agent: { harness: "opencode" } });
+	const why = await saved.create().then(
+		() => saved.facts.find(f => f.kind === "placement_wait")?.sentence,
+		(error: Error) => error.message,
+	);
+	assert.deepEqual(saved.sessions, []);
+	assert.match(String(why), /GPT-5\.5 isn't offered/);
 	// The fixture’s saved Windlass model and effort apply to a part with no override.
 	const windlass = await childCreation(t, false, feature);
 	await windlass.create();
 	assert.deepEqual(windlass.sessions, [{ harness: "windlass", model: "gpt-5.5", effort: "medium" }]);
 	assert.equal(windlass.child()?.agent?.harness, "windlass");
 	// A Windlass subtask with its own model takes only the effort chosen with it: the feature's saved effort was saved
-	// with the feature's saved model, which is not the one this part runs (`runFor`).
-	const mini = await childCreation(t, false, { ...feature, agent: { harness: "windlass", model: "gpt-5.5-mini" } });
+	// with the feature's saved model, which is not the one this part runs (decideRun, rule 6).
+	const mini = await childCreation(t, false, {
+		...feature,
+		agent: { harness: "windlass", model: "gpt-5.5-mini" },
+		models: { windlass: windlassModels },
+	});
 	await mini.create();
 	assert.deepEqual(mini.sessions, [{ harness: "windlass", model: "gpt-5.5-mini", effort: undefined }]);
 	// Through the blueprint: both subtasks of one mixed plan are approved and placed on their own agents.
@@ -3063,12 +3145,12 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	item = advance(item, { kind: "feature_ready", key: currentKey(item)!, at: 5, head, pr }).item;
 	item = advance(item, { kind: "place_child", key: currentKey(item)!, at: 6, inventory }).item;
 	assert.equal(item.jobs![0].placement?.harness, "claude");
-	const { resolveRun } = await import("../server/src/factory/resolve-run.js");
-	const context = { account: { model: "gpt-5.5", effort: "medium" } };
-	const run = resolveRun(context, "part", item.jobs![0].task);
-	assert.equal(run.model, "sonnet");
-	assert.equal(run.effort, "high");
-	assert.equal(resolveRun(context, "part", item.featurePlan!.subtasks[1]).model, "gpt-5.5");
+	const { partRunAt, runAccountOf } = await import("../server/src/factory/placement.js");
+	const context = { account: { model: "openai/gpt-5.5", effort: "medium" } };
+	const account = runAccountOf(inventory.models, [agentMac()]);
+	const run = partRunAt(account, context, item.jobs![0].task, "part", { machine: macId });
+	assert.deepEqual([run.agent, run.model, run.effort], ["claude", "sonnet", "high"]);
+	assert.equal(partRunAt(account, context, item.featurePlan!.subtasks[1]).model, "gpt-5.5");
 });
 
 test("a child its place refuses at creation can't be placed: the feature asks with the reason, and nothing stays pinned", async t => {
@@ -4411,6 +4493,7 @@ test("a sibling's Hosted route, secrets and explicit size are bound to the revie
 		hosted: { id: "docker-hardened" as const, available: true },
 		hostedRates: { large: 0.33 },
 		hostedSizes: ["small", "large"] as import("../server/src/contract.js").HostedSize[],
+		paying: chatgptPaying(),
 		defaults: {
 			account: { place: { machine: macId }, hostedSize: "small" as const },
 			repositories: { [task.repo!]: { place: "hosted" as const } },
@@ -4419,7 +4502,7 @@ test("a sibling's Hosted route, secrets and explicit size are bound to the revie
 	const review = advance(item, { kind: "refresh_plan", at: 4, version: 1, inventory }).item;
 	const result = review.featurePlan!.subtasks[0]!;
 	assert.deepEqual(result.review!.places, [
-		{ place: { kind: "hosted" }, name: "hosted", sendSecrets: true, payer: "windlass" },
+		{ place: { kind: "hosted" }, name: "hosted", sendSecrets: true, payer: "plan openai" },
 	]);
 	assert.deepEqual(result.review!.hosted, { saved: "small", size: "large", rate: 2, usdPerHour: 0.33 });
 	const repriced = advance(review, {
@@ -4486,8 +4569,7 @@ test("a part asks for Hosted when its machine is offline and the owner allowed H
 });
 
 test("a Hosted fallback uses its own isolation while an explicit part profile stays required", async () => {
-	const { partRun } = await import("../server/src/factory/resolve-run.js");
-	const { bindRoute } = await import("../server/src/factory/placement.js");
+	const { bindRoute, itemPartRun } = await import("../server/src/factory/placement.js");
 	const context = {
 		repository: {
 			place: { machine: macId },
@@ -4497,7 +4579,7 @@ test("a Hosted fallback uses its own isolation while an explicit part profile st
 	} as const;
 	const machines = plannerMachines([machineReport("Mac", macId, { status: "offline" })]);
 	const inventory = { machines, defaults: context, hosted: { id: "e2b-open" as const, available: true } };
-	const task = { ...proposal().subtasks[0], resolved: partRun(context, {}) };
+	const task = { ...proposal().subtasks[0], resolved: itemPartRun(undefined, context, {}) };
 	const route = bindRoute(task, { kind: "hosted" }, false, machines);
 	const offered = choosePlacement(task, route, inventory);
 	assert.equal(offered.offerHosted, true);
@@ -4505,13 +4587,16 @@ test("a Hosted fallback uses its own isolation while an explicit part profile st
 		...context,
 		item: { place: { machine: macId } },
 	} as const;
-	assert.equal(partRun(stored, { place: { prefer: "hosted", reason: "Owner accepted" } }).place, "hosted");
+	assert.equal(
+		itemPartRun(undefined, stored, { place: { prefer: "hosted", reason: "Owner accepted" } }).place,
+		"hosted",
+	);
 });
 
-test("filing checks the current catalog and can use a second machine when the first read fails", async () => {
+test("filing reads the current catalog and runs on a second machine when the first read fails", async () => {
 	const { machineModelLists } = await import("../server/src/actors/user-machines.js");
-	const { resolveRun } = await import("../server/src/factory/resolve-run.js");
-	const { checkRunPlace } = await import("../server/src/factory/default-place.js");
+	const { decideRun } = await import("../server/src/factory/decide-run.js");
+	const { runAccountOf } = await import("../server/src/factory/placement.js");
 	const entry = { ...signedIn[0], optionsDigest: "old", method: "subscription" as const };
 	const machines = [
 		machineReport("Mac", macId, { harnesses: [entry] }),
@@ -4531,19 +4616,22 @@ test("filing checks the current catalog and can use a second machine when the fi
 			},
 		}),
 	};
-	const models = { machines: await machineModelLists(c, machines, id => id === "claude") };
-	const account = { harness: "claude", machineModel: "opus" } as const;
-	const named = (id: string) =>
-		checkRunPlace(resolveRun({ account: { ...account, place: { machine: id } } }, "builder"), machines, models);
-	assert.match(named(macId).wait!, /current model list/);
-	assert.equal(named(macId).refusal, undefined);
-	assert.equal(named(linuxId).wait, undefined);
-	const any = resolveRun({ account: { ...account, place: "any-machine" } }, "builder");
-	assert.deepEqual(checkRunPlace(any, machines, models).place, { kind: "machine", machineId: linuxId });
+	const lists = await machineModelLists(c, machines, id => id === "claude");
+	assert.equal(lists[macId]?.claude, undefined);
+	assert.equal(lists[linuxId]?.claude?.defaultModel, "opus");
+	const account = runAccountOf({ machines: lists }, machines);
+	const run = decideRun(account, { account: { harness: "claude", model: "anthropic/opus" } }, "builder", {
+		place: { machine: linuxId },
+	});
+	assert.deepEqual("refused" in run ? run.refused : [run.agent, run.model, run.place], [
+		"claude",
+		"opus",
+		{ machine: linuxId },
+	]);
 });
 
 test("placement identifies screenshot permission, storage, runner flag and hosted size separately", async () => {
-	const { resolveRun } = await import("../server/src/factory/resolve-run.js");
+	const { itemRun } = await import("../server/src/factory/placement.js");
 	const inventory = {
 		hostedSizes: ["small", "standard", "large"] as import("../server/src/contract.js").HostedSize[],
 		hosted: { id: "docker-hardened" as const, available: true },
@@ -4551,7 +4639,7 @@ test("placement identifies screenshot permission, storage, runner flag and hoste
 	};
 	const task = {
 		...proposal().subtasks[0],
-		resolved: resolveRun({ item: { hostedSize: "small" } }, "part"),
+		resolved: itemRun(undefined, { item: { hostedSize: "small" } }, "part"),
 		needs: { screenshots: true },
 	};
 	const route = { preferred: { kind: "hosted" as const }, alternatives: [] };
@@ -4622,15 +4710,13 @@ test("both sandbox caps exclude a machine with free slots", () => {
 	}
 });
 
-test("a Plan-first item's planner session is made from a run placed for the builder's place, or refused in words", async () => {
+test("a Plan-first item's planner runs where its builder runs, as decideRun decides, or is refused in words", async () => {
 	const { itemActions } = await import("../server/src/actors/user-items.js");
-	const { serviceParams, clientError } = await import("../server/src/auth.js");
+	const { serviceParams } = await import("../server/src/auth.js");
 	const { isRefusal } = await import("../server/src/actor-errors.js");
-	const { unpaidPlanModels, chosenModel } = await import("../server/src/account-models.js");
-	const { checkPlacedFor } = await import("../server/src/factory/resolve-run.js");
-	const { PLAN_OFF, windlassCredentials, windlassLaunchProblem } = await import(
-		"../server/src/sandbox/availability.js"
-	);
+	const { unpaidPlanModels } = await import("../server/src/account-models.js");
+	const { runAccountOf } = await import("../server/src/factory/placement.js");
+	type RunContext = import("../server/src/factory/decide-run.js").RunContext;
 	const owner = "u_planner";
 	const builder = {
 		id: "s_item",
@@ -4641,35 +4727,26 @@ test("a Plan-first item's planner session is made from a run placed for the buil
 		profile: "docker-hardened",
 		harness: "windlass",
 	};
-	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, an Anthropic key; its saved planning model is a
-	// ChatGPT one, with an effort.
+	// The ordinary account: a ChatGPT sign-in with plans off on Hosted, and maybe an Anthropic key.
 	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
-	const context = {
-		account: { model: "gpt-6.1-sol", effort: "high", reviewModel: "gpt-6.1-sol", reviewEffort: "high" },
-	};
-	const plan = async (credentials: (typeof key)[]) => {
-		const list = unpaidPlanModels(false, false, credentials)!;
-		const paying = windlassCredentials({ credentials, chatgpt: { connected: true, plansAllowed: false } }, false, true);
+	const plan = async (credentials: (typeof key)[], context: RunContext) => {
+		const list = unpaidPlanModels(false, false, credentials);
+		const paying = chatgptPaying(
+			false,
+			credentials.map(k => ({ ...k, last4: "", addedAt: 0, ok: true, windlassModels: k.models })),
+		);
 		const sessions = new Map<string, unknown>([[builder.id, builder]]);
 		const made: {
 			input: { place?: { kind: string } };
 			item: import("../server/src/actors/user-items.js").ItemSessionInput;
 		}[] = [];
-		// What the launch does with an item's run (user.ts `makeSession`): its place checked, then what pays and the model.
 		const makeSession = Object.assign(
-			async (
-				_owner: unknown,
-				input: { place?: { kind: "hosted" | "machine" } },
-				item: (typeof made)[number]["item"],
-			) => {
-				checkPlacedFor(item.run, input.place?.kind);
-				const problem = windlassLaunchProblem(paying, list, item.run);
-				if (problem) throw clientError({ error() {} }, new Error(problem.message), problem.message, problem.code);
+			async (_owner: unknown, input: (typeof made)[number]["input"], item: (typeof made)[number]["item"]) => {
 				made.push({ input, item });
 				sessions.set(item.sessionId, { id: item.sessionId });
 				return { id: item.sessionId } as never;
 			},
-			{ accountModels: async () => list, placeRules: async () => async () => list },
+			{ runAccount: async () => runAccountOf({ windlass: list, windlassHosted: list, paying }) },
 		);
 		const ctx = {
 			key: [owner],
@@ -4682,18 +4759,23 @@ test("a Plan-first item's planner session is made from a run placed for the buil
 				() => null,
 				(error: unknown) => error,
 			);
-		return { done, made, sessions, list };
+		return { done, made, sessions };
 	};
-	// With the key: on Hosted's default, the key's model, with no effort, placed for the builder's place.
-	const paid = await plan([key]);
-	assert.equal(paid.done, null);
+	// With the key and nothing saved: the agent's default at the builder's place, paid by the key.
+	const paid = await plan([key], {});
+	assert.equal(paid.done, null, String(paid.done));
 	const run = paid.made[0]!.item.run;
-	assert.deepEqual([run.model, run.effort, run.placedFor, paid.made[0]!.item.planner], [null, null, "hosted", true]);
-	assert.equal(chosenModel(paid.list, run.model), "anthropic/claude-sonnet-5");
+	assert.deepEqual(
+		[run.agent, run.place, run.payer, paid.made[0]!.input.place?.kind, paid.made[0]!.item.planner],
+		["windlass", "hosted", "key anthropic", "hosted", true],
+	);
 	assert.equal(paid.sessions.size, 2);
-	// With nothing that pays: refused in words, the plan-off sentence, and no planner session made.
-	const unpaid = await plan([]);
+	// SPEC: rules 4 and 5. A saved ChatGPT planning model nothing pays for here never moves to the Anthropic key: refused.
+	const moved = await plan([key], { account: { reviewModel: "openai/gpt-6.1-sol", reviewEffort: "high" } });
+	assert.ok(isRefusal(moved.done), String(moved.done ?? JSON.stringify(moved.made[0]?.item.run)));
+	assert.deepEqual([moved.made.length, moved.sessions.size], [0, 1]);
+	// With nothing that pays: refused in words, and no planner session made.
+	const unpaid = await plan([], {});
 	assert.ok(isRefusal(unpaid.done), String(unpaid.done));
-	assert.match(String((unpaid.done as Error).message), new RegExp(`^${PLAN_OFF.replace(/[.']/g, ".")}`));
 	assert.deepEqual([unpaid.made.length, unpaid.sessions.size], [0, 1]);
 });

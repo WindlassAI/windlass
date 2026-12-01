@@ -77,7 +77,7 @@ export type NoModels =
 export type PlaceModels = Partial<Record<HarnessId, ModelList | NoModels | null>>;
 
 /** The list an agent runs at a place; null where none runs or none is known yet. */
-export const runnable = (models: ModelList | NoModels | null | undefined): ModelList | null =>
+export const runnable = <L extends PlaceList>(models: L | NoModels | null | undefined): L | null =>
 	!models || "none" in models ? null : models;
 
 /**
@@ -146,7 +146,7 @@ function hostedModels(
 }
 
 /**
- * What the run rule reads of one of these lists (resolve-run.ts): each model's id and efforts, the default, and whether
+ * What the run rule reads of one of these lists (decide-run.ts): each model's id and efforts, the default, and whether
  * it is a stand-in (`standInModels`), which knows nothing of the account and so judges nothing. A `ModelList` is one.
  */
 export type PlaceList = Pick<ModelList, "defaultModel" | "standIn"> & {

@@ -24,7 +24,7 @@ import type {
 	SandboxProfileId,
 	SessionSummary,
 } from "../contract.js";
-import { resolveRun, type RunSettings } from "../factory/resolve-run.js";
+import type { RunSettings } from "../factory/decide-run.js";
 import { machineLabel } from "../contract.js";
 import { machineHarness } from "../sandbox/harnesses.js";
 import {
@@ -267,15 +267,8 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 	const machine = place !== HOSTED ? (await host.machines()).find(m => m.machineId === place) : undefined;
 	const wanted = saved.demo ? "windlass" : (latest?.harness ?? "windlass");
 	const deployment = saved.deployment ?? {};
-	const run = resolveRun(
-		{
-			deployment,
-			account: saved.account,
-			repository: saved.defaults,
-			item: { place: place === HOSTED ? "hosted" : { machine: place } },
-		},
-		"environment",
-	);
+	// The size the item's agents run at: the nearest saved one.
+	const size = saved.defaults.hostedSize ?? saved.account?.hostedSize ?? deployment.hostedSize;
 	// The place's one profile, where a sandbox can be made in it now.
 	const profile =
 		place === HOSTED ? saved.hosted : machine && machine.profile?.available ? machine.profile.id : undefined;
@@ -284,7 +277,7 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 		profile,
 		harness: buildable(wanted, place, saved, machine) ? wanted : "windlass",
 		screenshots: latest ? itemScreenshots(latest.item, latest.harness, allowed) : allowed,
-		...(place === HOSTED && (run.sources.size !== "deployment" || deployment.hostedSize) && { hostedSize: run.size }),
+		...(place === HOSTED && size && { hostedSize: size }),
 	};
 }
 

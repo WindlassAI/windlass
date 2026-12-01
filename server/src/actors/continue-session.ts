@@ -6,7 +6,7 @@
 
 import type { CreateSessionInput } from "../contract.js";
 import type { SandboxLayer } from "../sandbox/api.js";
-import { DEFAULT_AGENT, capabilitiesOf } from "../sandbox/harnesses.js";
+import { capabilitiesOf } from "../sandbox/harnesses.js";
 import { privateSessionData } from "../sandbox/session-data.js";
 import { errorText } from "../util.js";
 import type { Continuation, ForkSource } from "./internal.js";
@@ -14,8 +14,8 @@ import type { Continuation, ForkSource } from "./internal.js";
 /** What `makeSession` is asked for: the earlier session's settings, on its repository's default branch or, stacked, on its pushed branch. */
 export function continuedInput(source: ForkSource, stacked: boolean): CreateSessionInput {
 	return {
-		// The earlier session's agent, by name: a session that records none is Windlass's, never the account's default.
-		harness: source.harness ?? DEFAULT_AGENT,
+		// The earlier session's agent, by name: one that records none is decided again (decideRun).
+		...(source.harness && { harness: source.harness }),
 		place: source.place,
 		profile: source.profile,
 		model: source.model,

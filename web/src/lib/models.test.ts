@@ -1,7 +1,7 @@
 /** The user's models as the screens read them, and the mock's list held against the server's own. */
 import { describe, expect, it, vi } from "vitest";
 import type { ModelList } from "@contract";
-import { ModelProblem, checkEffort, chosenModel, standInModels } from "../../../server/src/account-models";
+import { ModelProblem, checkEffort, standInModels } from "../../../server/src/account-models";
 import { PlatformError } from "../api/client";
 import { createMockClient, mockStandInModels } from "../api/mock";
 import { cleanModelName, credentialWords, effortsOf, modelIds, modelWords, modelsNote, sourceOf } from "./models";
@@ -56,13 +56,8 @@ describe("the user's models", () => {
 		expect(modelsNote(plan)).toMatch(/^The models of your ChatGPT plan, as read at \d\d:\d\d /);
 		expect(modelsNote(mockStandInModels("demo"))).toBe("The demo uses a scripted model for every choice.");
 		expect(modelsNote(mockStandInModels("unavailable"))).toContain("could not be loaded");
-		// No plan connected: offered as one way, neutrally; where a key's models are listed, nothing is said of the plan.
+		// No plan connected: offered as one way, neutrally.
 		expect(modelsNote(mockStandInModels("signed-out"))).toBe("ChatGPT plan models appear here if you connect one.");
-		const keysOnly = {
-			...mockStandInModels("signed-out"),
-			models: [{ id: "anthropic/claude-opus-5-5", name: null, efforts: [] }],
-		};
-		expect(modelsNote(keysOnly)).toBeNull();
 		expect(modelsNote(mockStandInModels("plan-stopped"))).toContain("stopped working");
 		expect(modelsNote(mockStandInModels("demo"))).toContain("scripted model");
 	});
@@ -109,10 +104,10 @@ describe("the mock's models", () => {
 		const list = await user.models();
 		const none = list.models.find(model => model.efforts.length === 0)!;
 		const some = list.models.find(model => model.efforts.length > 0 && !model.efforts.includes("max"))!;
+		// A session's model is decideRun's to judge, as the server's `makeSession` does: no agent linked runs it.
 		const unknown = await refusal(user.createSession({ model: "gpt-nope" }));
-		expect({ code: unknown.reason, message: unknown.message }).toEqual(
-			serverRefusal(() => chosenModel(list, "gpt-nope")),
-		);
+		expect(unknown.reason).toBe("bad_model");
+		expect(unknown.message).toBe("GPT-Nope isn't offered on Hosted. Pick another model.");
 		const session = await user.createSession({ model: some.id });
 		expect(session.model).toBe(some.id);
 		expect((await user.createSession({})).model).toBe(list.defaultModel);
@@ -175,8 +170,8 @@ describe("the picker's model names and credentials", () => {
 		expect(credentialWords("opencode", "opencode", { ...entry, machineProviders: ["free"] }, "nas")).toBe("free");
 	});
 
-	it("puts each model under its provider", () => {
-		expect(sourceOf("windlass", "gpt-6.1-sol")).toBe("chatgpt");
+	it("puts each model under its vendor, never under what pays", () => {
+		expect(sourceOf("windlass", "gpt-6.1-sol")).toBe("openai");
 		expect(sourceOf("windlass", "anthropic/claude-opus-5-5")).toBe("anthropic");
 		expect(sourceOf("claude", "opus")).toBe("anthropic");
 		expect(sourceOf("opencode", "default")).toBeNull();

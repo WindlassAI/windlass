@@ -29,9 +29,12 @@ import {
 	payerUnder,
 	payWithCause,
 	payWithChange,
+	connectedRule,
 	payWithFor,
 	planStopped,
 	reconnect,
+	letKeyPay,
+	type Via,
 } from "../pay-with.js";
 import {
 	ON_CONNECTIONS,
@@ -58,7 +61,7 @@ import {
 	userServersUnaskedOnly,
 	userServersWithheld,
 	windlassKeyModel,
-	rawKeyProvider,
+	providerOf,
 	windlassKeyModels,
 	type CheckedProvider,
 } from "./harnesses.js";
@@ -143,8 +146,15 @@ export interface Credentials {
 	payWith?: readonly PayWithChoice[];
 	/** Connected plans that stopped working (health "invalid"): they pay for nothing, and a refusal says why. */
 	stopped?: readonly PlanProvider[];
+	/**
+	 * Every plan the account connected, whatever its health, its check or whether plans may pay here (`planConnected`).
+	 * Absent: the plans listed, working or stopped.
+	 */
+	connected?: readonly PlanProvider[];
 	/** The ChatGPT plan is connected and may pay here, but stopped working: a turn refuses it. */
 	chatgptStopped?: boolean;
+	/** What the run was decided to pay with (decideRun): Windlass's key's run is the key's. Absent: the plan's. */
+	via?: Via;
 }
 
 export interface Ask {
@@ -222,7 +232,12 @@ interface Words {
  * Why nothing pays for a plan agent though something is connected: its saved Pay with choice ("key" only, "plan" only)
  * leaves nothing, or its plan stopped working (`stopped`, naming the plan).
  */
-type Cause = { payWith: "plan" | "key" } | { stopped: string };
+/** `keyed`: a key of the plan's provider is saved, so the fix is letting it pay (`letKeyPay`), not adding one. */
+/** `key`: under "Key only", the vendor of the model a key would pay for. */
+type Cause =
+	| { payWith: "plan" | "key"; key?: ModelProvider }
+	| { stopped: string; keyed?: true }
+	| { held: string; keyed?: true };
 
 /**
  * What could pay for Windlass that does not now: whether a ChatGPT plan may pay here, whether there are keys, whether
@@ -236,6 +251,8 @@ interface Unpaid {
 	keyAgents: readonly string[];
 	signedIn: boolean;
 	machines: boolean;
+	/** The run was decided to pay with a key: the fix is that key. */
+	keyed?: boolean;
 }
 const UNPAID: Unpaid = { planMay: true, keys: "none", keyAgents: [], signedIn: false, machines: true };
 
@@ -251,9 +268,22 @@ const connect = (on: OnPage): Fix => ({ text: payWithHint(on), where: "connectio
 
 /** The cause in words, the same the turn says (pay-with.ts `payWithCause`, `payWithChange`, `decidePayer`). */
 const causeSays = (w: Words, cause: Cause) =>
-	"payWith" in cause ? payWithCause(w.id, cause.payWith) : planStopped(cause.stopped);
+	"payWith" in cause
+		? payWithCause(w.id, cause.payWith, cause.key)
+		: "stopped" in cause
+			? planStopped(cause.stopped)
+			: `Your ${cause.held} can't pay here now: its last check failed, or plans are off for your account.`;
 const causeFix = (w: Words, cause: Cause): Fix => ({
-	text: "payWith" in cause ? payWithChange(cause.payWith, w.on) : reconnect(w.on),
+	text:
+		"payWith" in cause
+			? payWithChange(cause.payWith, w.on)
+			: cause.keyed
+				? "stopped" in cause
+					? `${reconnect(w.on)} Or: ${letKeyPay(w.id, w.on)}`
+					: letKeyPay(w.id, w.on)
+				: "stopped" in cause
+					? reconnect(w.on)
+					: `Check it again${w.on}, or add a key.`,
 	where: "connections",
 });
 
@@ -361,7 +391,11 @@ export function hostedPays(
 		model,
 		(credentials.plans ?? []).map(provider => ({ provider, checkedAt: 0, plan: true as const })),
 	);
-	return payerUnder(payWithFor(credentials.payWith ?? [], agent, "item", key), plan, key);
+	const rule = payWithFor(credentials.payWith ?? [], agent, "item", key);
+	// With no plan of the agent's connected at all, the key is what pays (decideRun's `via`); a connected one that
+	// cannot pay holds it back (decided by the owner, 2026-12-01).
+	const connected = credentials.connected ?? [...(credentials.plans ?? []), ...(credentials.stopped ?? [])];
+	return payerUnder(connectedRule(rule, agent, connected), plan, key);
 }
 
 /**
@@ -391,9 +425,19 @@ export function hostedPayProblem(
 function causeOf(agent: HarnessId, credentials: Credentials): Cause | undefined {
 	const narrowed = narrowingChoice(credentials.payWith, agent);
 	if (narrowed === "key") return { payWith: narrowed };
+	const keyed = (provider: string) =>
+		credentials.keys.includes(provider as ModelProvider) ? { keyed: true as const } : {};
 	const stopped = planProviders(agent).find(provider => credentials.stopped?.includes(provider as PlanProvider));
-	if (stopped) return { stopped: PLAN_NAMES[stopped as PlanProvider] };
-	return narrowed ? { payWith: narrowed } : undefined;
+	// Under a saved "Plan only" the key is not offered in its place: the person chose the plan alone.
+	if (stopped) return { stopped: PLAN_NAMES[stopped as PlanProvider], ...(narrowed !== "plan" && keyed(stopped)) };
+	if (narrowed) return { payWith: narrowed };
+	// Connected, but its check failed or plans are off here: it holds the key back (decision A), which can be let pay.
+	const held = planProviders(agent).find(
+		provider =>
+			credentials.connected?.includes(provider as PlanProvider) &&
+			!credentials.plans?.includes(provider as PlanProvider),
+	);
+	return held ? { held: PLAN_NAMES[held as PlanProvider], ...keyed(held) } : undefined;
 }
 
 /**
@@ -405,7 +449,7 @@ function causeOf(agent: HarnessId, credentials: Credentials): Cause | undefined 
 function windlassPayer(credentials: Credentials, model: string | undefined): Refusal | null {
 	const { chatgpt, chatgptOff, keys, offers } = credentials;
 	if (chatgpt === undefined) return null;
-	const provider = rawKeyProvider(model);
+	const provider = credentials.via === "key" ? providerOf(model) : undefined;
 	// A key pays for the default only where it gives Windlass a model (`windlassKeyModels`).
 	const keyModels = offers ? windlassKeyModels(offers).length > 0 : keys.length > 0;
 	const key = provider
@@ -423,7 +467,10 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 	if (narrowed)
 		return {
 			code: "nothing_pays",
-			cause: stopped && narrowed === "plan" ? { stopped: PLAN_NAMES.openai } : { payWith: narrowed },
+			cause:
+				stopped && narrowed === "plan"
+					? { stopped: PLAN_NAMES.openai }
+					: { payWith: narrowed, ...(narrowed === "key" && providerOf(model) && { key: providerOf(model) }) },
 		};
 	const unpaid: Unpaid = {
 		planMay: credentials.chatgptMay ?? true,
@@ -431,6 +478,7 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 		keyAgents: credentials.keyAgents ?? [],
 		signedIn: chatgpt || !!chatgptOff || !!credentials.chatgptStopped,
 		machines: credentials.machines ?? true,
+		...(provider && { keyed: true }),
 	};
 	if (stopped) return { code: "plan_stopped", unpaid };
 	if (!provider && chatgptOff) return { code: "chatgpt_plan_off", unpaid };
@@ -490,7 +538,7 @@ function windlassUnpaid(
 		const text = planMay ? `Connect your ChatGPT plan or add a key${on}.` : `Add a key${on}${elsewhere}`;
 		return { says: `Nothing connected can pay for ${agent}.`, fix: { text, where: "connections" } };
 	}
-	const text = rawKeyProvider(model)
+	const text = unpaid.keyed
 		? `Add a key for its provider${on}, or choose another model.`
 		: planMay
 			? choice
@@ -540,18 +588,6 @@ function windlassUnpaidWords(credentials: Credentials, model: string | undefined
 /** Why automatic approval cannot check a plan: Windlass checks it, and nothing connected pays for Windlass. */
 export const CRITIC_UNPAID =
 	"Automatic approval runs a Windlass check of the plan, and nothing connected pays for Windlass, so this plan needs your approval.";
-
-/**
- * The plan critic's launch judged before it is tried (blueprint.ts `considerCritic`): `CRITIC_UNPAID`, then the
- * fix offered as an option, where nothing pays for Windlass with the critic's model (`asked`, else the default).
- */
-export function criticUnpaid(credentials: Credentials, models: ModelList, asked: string | null): string | null {
-	const words = windlassUnpaidWords(credentials, asked || models.defaultModel, ON_CONNECTIONS);
-	if (!words) return null;
-	// "Nothing connected can pay" is said already; another cause (a plan turned off or stopped) is said with its fix.
-	const option = words.code === "windlass_not_connected" ? words.fix : `${words.says} ${words.fix}`;
-	return `${CRITIC_UNPAID} If you want plans checked automatically: ${option}`;
-}
 
 /**
  * Why Windlass cannot launch on `asked` (absent: `models`' default, this place's list), judged before the model is
@@ -665,10 +701,11 @@ export const credentialsOf = (
 	payWith?: readonly PayWithChoice[],
 ): Credentials => ({
 	keys: hosted.filter(c => !c.plan).map(c => c.provider),
-	plans: hosted.flatMap(c => (c.plan && !c.stopped && isPlanProvider(c.provider) ? [c.provider] : [])),
+	plans: hosted.flatMap(c => (c.plan && !c.stopped && !c.held && isPlanProvider(c.provider) ? [c.provider] : [])),
 	...(hosted.some(c => c.plan && c.stopped) && {
 		stopped: hosted.flatMap(c => (c.plan && c.stopped && isPlanProvider(c.provider) ? [c.provider] : [])),
 	}),
+	connected: hosted.flatMap(c => (c.plan && isPlanProvider(c.provider) ? [c.provider] : [])),
 	...(payWith && { payWith }),
 });
 
@@ -681,6 +718,7 @@ export function windlassCredentials(
 	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn; payWith?: readonly PayWithChoice[] },
 	onMachine: boolean,
 	machinesOffered: boolean,
+	via?: Via,
 ): Credentials {
 	const chatgpt = chatgptPays(given.chatgpt, onMachine);
 	const chatgptMay = chatgptPays({ connected: true, plansAllowed: given.chatgpt.plansAllowed }, onMachine);
@@ -700,6 +738,7 @@ export function windlassCredentials(
 		chatgptMay,
 		machines: machinesOffered,
 		...(given.payWith && { payWith: given.payWith }),
+		...(via && { via }),
 	};
 }
 

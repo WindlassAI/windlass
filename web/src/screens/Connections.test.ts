@@ -12,7 +12,7 @@ import { createMockClient, type MockClient } from "../api/mock";
 import { App } from "../App";
 import { saveAuth } from "../lib/authStore";
 import { AppProvider } from "../state/app";
-import { chooseOption } from "../test/select";
+import { chooseOption, optionsOf } from "../test/select";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.setConfig({ testTimeout: 30_000 });
@@ -218,7 +218,7 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	);
 	expect(row("plan-openai")?.getAttribute("aria-current")).toBe("true");
 	expect(host.textContent).not.toMatch(/no openai key/i);
-	expect(uses("plan-openai")).toEqual(["Used by Windlass", "Also runs Codex", "2 models on this plan"]);
+	expect(uses("plan-openai")).toEqual(["Used by Windlass", "Also runs Codex", "3 models on this plan"]);
 	expect(
 		[...(row("plan-openai")?.querySelectorAll(".conn-row-meta > span") ?? [])].map(part => part.textContent),
 	).toEqual(["Connected as ada@example.com", "Plus"]);
@@ -241,9 +241,9 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	);
 	expect(card.querySelector("label[for='pay-codex-with']")?.textContent).toBe("Pay with");
 	const meaning = () => card.querySelector(".conn-pay-meaning")?.textContent;
-	// What Codex does today once its plan stops working is said too: its key pays.
+	// What Codex does once its plan stops working is said too: with nothing saved, it stops and tells you.
 	expect(meaning()).toBe(
-		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, your OpenAI key pays.",
+		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, Codex stops and tells you.",
 	);
 	// Nothing saved yet: the select marks its value as the default.
 	expect(card.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
@@ -252,11 +252,17 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	expect(limited.disabled).toBe(false);
 	await chooseOption(limited, "key");
 	await settle();
+	// The default saved with "Use my key": the key pays at the limit, never in place of a plan that stopped.
 	expect(meaning()).toBe(
-		"At the plan's limit, items and sessions switch to your OpenAI key. If the plan stops working, your OpenAI key pays.",
+		"At the plan's limit, items and sessions switch to your OpenAI key. If the plan stops working, Codex stops and tells you.",
 	);
-	// Saved now: no longer marked as the default.
-	expect(card.querySelector("#pay-codex-with")?.textContent).toBe("Plan first, then key");
+	// Saved now, and still the default: marked as one, listed once.
+	expect(card.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
+	expect(card.querySelector("#pay-codex-with")?.textContent).toBe("Plan first, then key (default)");
+	expect((await client.user(ada).payWith()).find(one => one.harness === "codex")).toMatchObject({
+		payWith: "plan-then-key",
+		whenLimited: "key",
+	});
 	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-codex-with")!, "plan");
 	await settle();
 	// Plan only: the limit choice no longer applies, but the one saved can still go back to the default.
@@ -293,25 +299,47 @@ it("gives Windlass the Pay with row the other agents have, each row led by its a
 	expect(meaning()).toBe(
 		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, Windlass stops and tells you.",
 	);
-	// Choosing "Plan first, then key" is a different rule there, so it is offered beside the default.
-	await chooseOption(payWith(), "plan-then-key");
-	await settle();
-	expect(payWith().textContent).toBe("Plan first, then key");
-	expect(meaning()).toBe(
-		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, your OpenAI key pays.",
-	);
-	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan/);
+	// The default is listed once: no second "Plan first, then key" beside it (decided by the owner, 2026-12-01).
+	expect((await optionsOf(payWith())).map(one => one.dataset.value)).toEqual(["default", "plan", "key"]);
+	// Under "Plan first", one tickbox, off by default: whether the key pays if the plan stops.
+	const box = () => card().querySelector<HTMLInputElement>(".conn-pay-stops input[type='checkbox']");
+	expect(card().querySelector(".conn-pay-stops")?.textContent).toBe("If the plan stops, let my key pay");
+	expect(box()?.checked).toBe(false);
 	// Codex, on the same plan, keeps a card and a choice of its own.
 	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
 	await chooseOption(payWith(), "key");
 	await settle();
+	expect(box()).toBeNull();
 	expect(meaning()).toBe("Only your OpenAI key pays. The plan is never used, so its limit changes nothing.");
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
 	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
 	await chooseOption(payWith(), "plan");
 	await settle();
+	expect(box()).toBeNull();
 	expect(meaning()).toBe(
 		"Only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then. If the plan stops working, Windlass stops and tells you.",
+	);
+	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
+	// The default chosen again saves "Plan first, then key": the same as nothing saved, still listed once.
+	await chooseOption(payWith(), "default");
+	await settle();
+	expect(payWith().dataset.value).toBe("default");
+	expect(payWith().textContent).toBe("Plan first, then key (default)");
+	expect((await client.user(ada).payWith()).find(one => one.harness === "windlass")?.payWith).toBe("plan-then-key");
+	expect(meaning()).toBe(
+		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, Windlass stops and tells you.",
+	);
+	expect(box()?.checked).toBe(false);
+	// Ticked: saved with the choice, and the only way the key pays once the plan stops working. The limit rule stays.
+	await act(async () => box()!.click());
+	await settle();
+	expect(box()?.checked).toBe(true);
+	expect(await client.user(ada).payWith()).toContainEqual(
+		expect.objectContaining({ harness: "windlass", payWith: "plan-then-key", keyIfStopped: true, whenLimited: null }),
+	);
+	expect(payWith().textContent).toBe("Plan first, then key (default)");
+	expect(meaning()).toBe(
+		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, your OpenAI key pays.",
 	);
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
 
@@ -399,7 +427,7 @@ it("names the machine and its own login for an account with only a machine", asy
 	client = createMockClient({ pace: 0, machine: "sources" });
 	render("/connections");
 	await settle();
-	expect(runLine()).toMatch(/^Claude Code on .+, on mac-mini, paid by this machine's own login\.$/);
+	expect(runLine()).toBe("Claude Code on its default model, on mac-mini, paid by its own sign-in there.");
 	expect(section("runs")?.textContent).not.toContain("nothing connected");
 	expect(section("runs")?.textContent).toContain("Picked from what you connected.");
 	// Nothing is connected on Windlass, and nothing reads as missing.
@@ -661,7 +689,7 @@ it("says the ChatGPT plan pays only on the user's machines where plans are off, 
 	await settle();
 	// It pays for nothing the account can run now (no machine): not shown as a working connection.
 	expect(tag("plan-openai")).toBe("Not in use");
-	expect(uses("plan-openai")).toEqual(["Pays only on your own machines", "2 models on this plan"]);
+	expect(uses("plan-openai")).toEqual(["Pays only on your own machines", "3 models on this plan"]);
 	expect(runLine()).toBe(
 		"Nothing pays for Windlass on GPT-6.1 Sol yet. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key.",
 	);
@@ -675,12 +703,12 @@ it("runs Windlass on the key's model where plans are off and a key is saved, as 
 		await client.user(ada).removeModelProvider(provider);
 	render("/connections");
 	await settle();
-	expect(uses("plan-openai")).toEqual(["Pays only on your own machines", "2 models on this plan"]);
+	expect(uses("plan-openai")).toEqual(["Pays only on your own machines", "3 models on this plan"]);
 	expect(uses("key-anthropic")[0]).toMatch(/^Used by Windlass/);
 	expect(runLine()).toBe("Windlass on Claude Opus 5.5, paid by your Anthropic key.");
 });
 
-it("shows a Claude plan whose check Anthropic refused as connected but failed, and lets its key pay", async () => {
+it("shows a Claude plan whose check Anthropic refused as connected but failed, and holds its key back", async () => {
 	client = createMockClient({ pace: 0, machine: "none", claudePlanRefused: true });
 	await client.user(ada).saveAccountDefaults({ harness: "claude" });
 	render("/connections");
@@ -706,12 +734,12 @@ it("shows a Claude plan whose check Anthropic refused as connected but failed, a
 		.saveModelProvider({ provider: "anthropic", key: ["sk", "ant", "api03", "x".repeat(32)].join("-") });
 	render("/connections");
 	await settle();
-	expect(runLine()).toBe("Claude Code on its default model, paid by your Anthropic key.");
-	expect(uses("key-anthropic")).toEqual([
-		"Used by Claude Code",
-		"Also runs Windlass and OpenCode",
-		"1 model on this key",
-	]);
+	// The plan is connected, so with no Pay with choice saved its key does not stand in: the run is refused, and the
+	// line says to fix the plan (decided by the owner, 2026-12-01). The key runs only the agents with no plan held.
+	expect(runLine()).toBe(
+		"Nothing pays for Claude Code on its default model yet. Your Claude plan failed its last check, so it pays for nothing until a check passes. Check it again or reconnect it above.",
+	);
+	expect(uses("key-anthropic")).toEqual(["Runs Windlass and OpenCode", "1 model on this key"]);
 });
 
 it("shows a plan's badge on a machine's agent whose answer there differs from Hosted", async () => {

@@ -128,6 +128,8 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		internalTurnPayer: async (input: { model: string; machine?: boolean }) => payer?.(input) ?? null,
 	};
 	let payer: ((input: { model: string; machine?: boolean }) => unknown) | null = null;
+	/** What the run was decided to pay with (decideRun's payer, which the user actor reads from the session). */
+	let via: "key" | undefined;
 	/** Pay with's own rule for Windlass over these keys and no plan (pay-with.ts `turnPayerDecision`). */
 	const windlassPayer = (input: { model: string; machine?: boolean }) =>
 		turnPayerDecision(
@@ -141,6 +143,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 				running: 0,
 				cap: 3,
 				keyOnce: false,
+				...(via && { via }),
 			},
 		);
 	const ctx = {
@@ -206,6 +209,8 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		keys.splice(0, keys.length, { provider: "google", generation: "g" });
 		await assert.rejects(turnCredential(ctx as never, meta, undefined, "gpt-5"), unpaid);
 		keys.length = 0;
+		// A run decided for a key: that key pays for its model.
+		via = "key";
 		for (const provider of MODEL_PROVIDERS) {
 			const model = provider + "/vendor/model";
 			const key = { provider, generation: provider + "-generation" };
@@ -226,6 +231,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 			);
 			await assert.rejects(turnCredential(ctx as never, meta, undefined, model), /key on Connections/);
 		}
+		via = undefined;
 	}
 	payer = null;
 	console.log(
@@ -1935,7 +1941,7 @@ async function clientCheck(state: string) {
 	);
 	ok("Codex -32000 names the machine, where to make a plan or key pay, and its own login");
 
-	// Codex runs Quick items, not Plan-first subtasks. Its sign-in method decides how its tokens count; items take ChatGPT only for now.
+	// Codex runs Quick items, not Plan-first subtasks. Tokens count by what paid the turn.
 	{
 		const {
 			CODEX,
@@ -1945,7 +1951,7 @@ async function clientCheck(state: string) {
 			subtaskHarnessProblem,
 			itemSignInMethodProblem,
 			itemSignInChanged,
-			itemTokensOf,
+			paidPerToken,
 		} = await import("../server/src/sandbox/harnesses.js");
 		const { permission } = await import("../server/src/sandbox/acp-harness.js");
 		assert.deepEqual(
@@ -1958,21 +1964,22 @@ async function clientCheck(state: string) {
 			[null, null, null, null],
 		);
 		assert.deepEqual([CODEX.items, CODEX.subtasks], [true, true]);
+		// Tokens count by what paid the turn, the same for every agent: a key's turns count, a plan's or a login's on
+		// a subscription do not.
 		assert.deepEqual(
 			[
-				itemTokensOf(CODEX, "chatgpt"),
-				itemTokensOf(CODEX, "api-key"),
-				itemTokensOf(CODEX, undefined),
-				itemTokensOf(CLAUDE, "api-key"),
-				itemTokensOf(OPENCODE, undefined),
+				paidPerToken({ plan: true }, undefined),
+				paidPerToken({}, undefined),
+				paidPerToken(undefined, "chatgpt"),
+				paidPerToken(undefined, "subscription"),
+				paidPerToken(undefined, "api-key"),
 			],
-			["subscription", "budget", "budget", "budget", "budget"],
+			[false, true, false, false, true],
 		);
 		assert.equal(itemSignInMethodProblem(CODEX, "Bench", "chatgpt"), null);
 		assert.equal(itemSignInMethodProblem(CODEX, "Bench", "api-key"), null);
 		assert.match(itemSignInMethodProblem(CODEX, "Bench", undefined) ?? "", /pays with a method it did not report/);
 		assert.equal(itemSignInMethodProblem(CLAUDE, "Bench", "subscription"), null);
-		assert.equal(itemTokensOf(CLAUDE, "subscription"), "subscription");
 		assert.equal(itemSignInChanged(CODEX, "Bench", "chatgpt", "chatgpt"), null);
 		assert.equal(
 			itemSignInChanged(CODEX, "Bench", "chatgpt", "api-key"),

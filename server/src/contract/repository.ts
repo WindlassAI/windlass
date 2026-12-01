@@ -563,10 +563,8 @@ export type DefaultPlace = "hosted" | "any-machine" | { machine: string };
 export interface ItemPlaceDefaults {
 	place?: DefaultPlace | null;
 	placeFallback?: "wait" | "hosted" | null;
+	/** The agent, where one is saved or chosen over the one the model and what pays pick (decideRun). */
 	harness?: HarnessId | null;
-	/** The machine agent's model and effort, by id; null runs its default. Plan-first subtasks on that agent start with them. */
-	machineModel?: string | null;
-	machineEffort?: string | null;
 }
 
 export type StartPlace = { kind: "hosted" } | { kind: "machine"; machineId: string };
@@ -578,10 +576,11 @@ export interface RepositoryDefaults extends RepositoryAutonomy, ItemPlaceDefault
 	previousStartPlace?: StartPlace;
 	/** Allow item agents to file screenshots for this repository. Defaults to false. */
 	screenshots: boolean;
+	/** The planning model (`provider/model`): planner, reviewer and critic. */
 	reviewModel?: string | null;
 	reviewEffort?: string | null;
 	effort?: string | null;
-	/** The model; null when none is saved. */
+	/** The model (`provider/model`), for whichever agent runs it; null when none is saved. Nothing here says what pays. */
 	model: string | null;
 	/** The hosted sandbox size of the repository's agents and work items; null when none is saved (agents small, work items standard). */
 	hostedSize?: HostedSize | null;

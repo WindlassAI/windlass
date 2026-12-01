@@ -16,6 +16,8 @@ export function summaryOf(meta: SessionMeta): SessionSummary {
 		profile: meta.profile,
 		...(meta.hostedSize && { hostedSize: meta.hostedSize }),
 		model: meta.model,
+		// What pays, as decideRun decided it (at launch, or at a model switch): the user's index keeps it from this report.
+		...(meta.payer && { payer: meta.payer }),
 		effort: meta.effort ?? null,
 		mode: meta.mode,
 		availableModes: meta.availableModes,

@@ -13,12 +13,7 @@
  */
 
 import { DatabaseSync } from "node:sqlite";
-import {
-	MAX_REPOSITORY_DEFAULTS,
-	type MachineSummary,
-	type ModelList,
-	type RepositoryDefaults,
-} from "../server/src/contract.js";
+import { MAX_REPOSITORY_DEFAULTS, type MachineSummary, type RepositoryDefaults } from "../server/src/contract.js";
 import { readAccountDefaults, saveAccountDefaults } from "../server/src/repository-defaults.js";
 import { resolveStartPlace } from "../server/src/start-place.js";
 import {
@@ -26,6 +21,7 @@ import {
 	type DefaultsChange,
 	type DefaultsDb,
 	DefaultsProblem,
+	type SaveOffer,
 	cleanDefaults,
 	readDefaults,
 	saveDefaults,
@@ -39,11 +35,10 @@ const plain = (value: unknown) => JSON.stringify(value);
 
 // ---- what may be saved ---------------------------------------------------------------------------
 
-const MODELS: ModelList = {
-	source: "account",
-	models: ["gpt-6.1-sol", "gpt-6-luna"].map(id => ({ id, name: null, efforts: [] })),
-	defaultModel: "gpt-6.1-sol",
-	fetchedAt: 1,
+/** What the layer's picker lists, as decideRun judges it (`savedModels`): canonical ids, and the efforts they take. */
+const MODELS: SaveOffer = {
+	models: () => ["openai/gpt-6.1-sol", "openai/gpt-6-luna"],
+	efforts: () => ["low", "high"],
 };
 
 function refused(raw: unknown): { code: string; message: string } | null {
@@ -59,17 +54,17 @@ function refused(raw: unknown): { code: string; message: string } | null {
 
 expect(
 	"one of the user's models is taken, and a sandbox profile a client still sends is not read",
-	plain(cleanDefaults({ profile: "docker-windlass-sandbox", model: "gpt-6-luna" }, MODELS)) ===
-		plain({ model: "gpt-6-luna" }) && plain(cleanDefaults({ profile: 7 }, MODELS)) === "{}",
+	plain(cleanDefaults({ profile: "docker-windlass-sandbox", model: "openai/gpt-6-luna" }, MODELS)) ===
+		plain({ model: "openai/gpt-6-luna" }) && plain(cleanDefaults({ profile: 7 }, MODELS)) === "{}",
 );
 expect(
 	"a review model must be offered by the account or a checked key",
 	refused({ reviewModel: "anthropic/missing" })?.code === "bad_model" &&
-		cleanDefaults({ reviewModel: "gpt-6-luna" }, MODELS).reviewModel === "gpt-6-luna",
+		cleanDefaults({ reviewModel: "openai/gpt-6-luna" }, MODELS).reviewModel === "openai/gpt-6-luna",
 );
 expect(
 	"a field that is left out is not part of the change",
-	plain(cleanDefaults({ model: "gpt-6-luna" }, MODELS)) === plain({ model: "gpt-6-luna" }) &&
+	plain(cleanDefaults({ model: "openai/gpt-6-luna" }, MODELS)) === plain({ model: "openai/gpt-6-luna" }) &&
 		plain(cleanDefaults({}, MODELS)) === "{}",
 );
 expect(
@@ -93,15 +88,24 @@ expect(
 expect(
 	"nothing else a client sends is kept",
 	plain(
-		cleanDefaults({ repositoryId: 7, model: "gpt-6-luna", publishUnasked: true, setupCommand: "rm -rf /" }, MODELS),
-	) === plain({ model: "gpt-6-luna" }),
+		cleanDefaults(
+			{ repositoryId: 7, model: "openai/gpt-6-luna", publishUnasked: true, setupCommand: "rm -rf /" },
+			MODELS,
+		),
+	) === plain({ model: "openai/gpt-6-luna" }),
 );
 expect(
-	"a model that is not among the user's is refused, and the sentence names the ones that are",
-	refused({ model: "gpt-3" })?.code === "bad_model" &&
-		(refused({ model: "gpt-3" })?.message ?? "").includes("gpt-6.1-sol, gpt-6-luna") &&
+	"a model the picker does not list is refused, and a bare id even of one it lists, saying to save the full id",
+	refused({ model: "openai/gpt-3" })?.code === "bad_model" &&
+		refused({ model: "gpt-6-luna" })?.code === "bad_model" &&
+		(refused({ model: "gpt-6-luna" })?.message ?? "").includes("provider/model") &&
 		refused({ model: "" })?.code === "bad_model" &&
 		refused({ model: ["gpt-6-luna"] })?.code === "bad_model",
+);
+expect(
+	"an effort is one the listed models take",
+	cleanDefaults({ effort: "high", reviewEffort: "low" }, MODELS).effort === "high" &&
+		refused({ effort: "max" })?.code === "bad_input",
 );
 expect(
 	"what is not an object changes nothing",

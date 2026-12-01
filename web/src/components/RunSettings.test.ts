@@ -100,10 +100,11 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		await press(row("Plans & reviews"), "Override for this repository");
 		await press(row("Plans & reviews"), "Same as building");
 		await act(async () =>
-			document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="gpt-6-sol"]')!.click(),
+			document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="openai/gpt-6-sol"]')!.click(),
 		);
 		await settle();
-		expect((await user.repository(7103)).defaults).toMatchObject({ model: null, reviewModel: "gpt-6-sol" });
+		expect(host.querySelector(".run-said")?.textContent).toBe("Saved.");
+		expect((await user.repository(7103)).defaults).toMatchObject({ model: null, reviewModel: "openai/gpt-6-sol" });
 		expect(row("Plans & reviews").textContent).toContain("set for this repository");
 		await press(row("Plans & reviews"), "Use your default");
 		expect(row("Plans & reviews").textContent).toContain("your default");
@@ -133,12 +134,57 @@ it("warns of what pays for the agent that plans and reviews, not of Windlass whe
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
 		expect(host.textContent).toContain("Claude Code plans, reviews and summarizes its own work.");
 		expect(host.textContent).toContain(
-			"You approve its plans, unless automatic approval is on and something pays for Windlass: then a Windlass check may approve them.",
+			"You approve its plans. With automatic approval on, only Windlass's plan check can approve one, where something pays for Windlass.",
 		);
 		expect(host.textContent).not.toContain("Nothing connected can pay for Windlass");
 	} finally {
 		act(() => root.unmount());
 		host.remove();
 		client.dispose();
+	}
+});
+
+it("refuses on a repository's page a saved model no agent lists, with a way to pick another, and swaps in none", async () => {
+	// The demo judges no payment; ada/tide-tables saves GPT-5.5 Terra, which no agent's list has: no other model runs in
+	// its place (rule 5), and the page says why and opens the model picker.
+	const client = createMockClient({ pace: 0 });
+	const auth = await client.login.demo();
+	const user = client.user(auth);
+	const start = (await user.repository(7102)).defaults;
+	saveAuth("mock", auth);
+	function Page() {
+		const { client } = useApp();
+		const signedIn = useAuth();
+		const [defaults, setDefaults] = useState<RepositoryDefaults>(start);
+		return createElement(RepositoryOverrides, {
+			account: useAccount(),
+			defaults,
+			save: change => client.user(signedIn).saveRepositoryDefaults(7102, change),
+			onSaved: setDefaults,
+		});
+	}
+	const host = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(host);
+	const row = (title: string) =>
+		[...host.querySelectorAll<HTMLElement>(".run-row")].find(
+			r => r.querySelector(".run-row-title")?.textContent === title,
+		);
+	try {
+		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
+		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
+		expect(row("Agent")?.textContent).not.toContain("Automatic (");
+		expect(row("Agent")?.textContent).toContain("GPT-5.5 Terra isn't offered on Hosted any more");
+		// One sentence with the display name: the raw id is not said, and "Pick another model" is the button.
+		expect(row("Agent")?.textContent).not.toContain("openai/gpt-5.5-terra");
+		expect(row("Agent")?.textContent).not.toContain("paid the same way");
+		const pick = row("Agent")?.querySelector<HTMLButtonElement>('[data-action="pick-model"]');
+		expect(pick?.textContent).toBe("Pick another model");
+		await act(async () => pick!.click());
+		expect(document.querySelector('[role="menuitemradio"][data-value="openai/gpt-6.1-sol"]')).not.toBeNull();
+	} finally {
+		act(() => root.unmount());
+		host.remove();
+		client.dispose();
+		localStorage.clear();
 	}
 });

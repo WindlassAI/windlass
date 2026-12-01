@@ -1,31 +1,14 @@
 import {
 	machineLabel,
 	type HarnessId,
-	type ItemMode,
 	type ItemPlaceDefaults,
 	type MachineSummary,
 	type SandboxPlace,
 } from "../contract.js";
 import { type Code, availability, refusalText } from "../sandbox/availability.js";
-import { machinePayerProblem, knownHarness } from "../sandbox/harnesses.js";
-import { runnable, modelsAt } from "./agent-models.js";
-import { resolveRun, runAgent, type ResolvedRun } from "./resolve-run.js";
-import { agentModelRefusal, machineSlots, runnerProblem, windlassListAt, type AgentModels } from "./placement.js";
-
-export function savedPlace(
-	repo?: ItemPlaceDefaults | null,
-	account?: ItemPlaceDefaults | null,
-): ItemPlaceDefaults | undefined {
-	if (!repo?.place && !account?.place && !repo?.harness && !account?.harness) return;
-	const run = resolveRun({ repository: repo ?? undefined, account: account ?? undefined }, "builder");
-	return {
-		place: run.place,
-		harness: run.agent,
-		placeFallback: run.fallback,
-		machineModel: run.model,
-		machineEffort: run.effort,
-	};
-}
+import { knownHarness } from "../sandbox/harnesses.js";
+import type { ResolvedRun } from "./decide-run.js";
+import { machineSlots, runnerProblem } from "./placement.js";
 
 export function placeMachines(place: ItemPlaceDefaults["place"], machines: readonly MachineSummary[]) {
 	if (place === "any-machine") return machines;
@@ -51,14 +34,7 @@ const NO_WAIT_CURES: readonly Code[] = ["machine_lacks_agent", "profile_unknown"
 const NO_CREDENTIALS = { keys: [] };
 
 export function placeProblem(policy: ItemPlaceDefaults, machines: readonly MachineSummary[]): string | null {
-	const { place, harness, placeFallback, machineModel, machineEffort } = policy;
-	if (
-		[machineModel, machineEffort].some(
-			id => id != null && (typeof id !== "string" || !/^[\w.:/@+\[\]-]{1,200}$/.test(id)),
-		)
-	)
-		return "Choose a model and effort from the list.";
-	if ((machineModel || machineEffort) && harness === "windlass") return "Choose a machine agent for this model.";
+	const { place, harness, placeFallback } = policy;
 	if (placeFallback != null && placeFallback !== "wait" && placeFallback !== "hosted")
 		return "Choose whether to wait or run hosted.";
 	if (harness != null && !knownHarness(harness)) return "Choose an agent from the list.";
@@ -97,21 +73,17 @@ export interface DefaultDestination {
 	place: SandboxPlace;
 	harness: HarnessId;
 	wait?: string;
-	refusal?: { code: "harness_signed_out" | "bad_effort" | "bad_model" | "bad_input"; message: string };
+	refusal?: { code: "bad_input"; message: string };
 }
 
-export function resolveDefaultPlace(
-	defaults: ItemPlaceDefaults,
-	machines: readonly MachineSummary[],
-	mode: ItemMode,
-): DefaultDestination {
-	return checkRunPlace(resolveRun({ account: defaults }, mode === "orchestrate" ? "planner" : "builder"), machines);
-}
-
+/**
+ * Where a decided run goes now: Hosted, or the machine it was decided for (on "any machine", the first that takes it).
+ * Its model and payer are decideRun's; here only what the machine says of itself: online, its runner, the agent's
+ * rules there and room. A saved default waits for these; a chosen machine that never can is refused.
+ */
 export function checkRunPlace(
-	run: ResolvedRun,
+	run: Pick<ResolvedRun, "place" | "agent">,
 	machines: readonly MachineSummary[],
-	models?: AgentModels,
 ): DefaultDestination {
 	const harness = run.agent;
 	if (run.place === "hosted") return { place: { kind: "hosted" }, harness };
@@ -121,33 +93,10 @@ export function checkRunPlace(
 	for (const machine of candidates) {
 		const label = machineLabel(machine);
 		const verdict = itemAvailability(machine, harness);
-		const offered = machine.harnesses?.find(h => h.id === harness);
 		const runner = runnerProblem(machine.warnings);
-		const source = "machine";
-		const payer = offered && machinePayerProblem(offered, run.model ?? undefined, offered.platformKeys ?? [], label);
-		// Given lists are judged as given; without them, the machine's as `modelsAt` lists it (one not read yet is not judged).
-		const at = { machine: machine.machineId };
-		const list =
-			harness === "windlass"
-				? windlassListAt(models, true)
-				: models
-					? models.machines?.[machine.machineId]?.[harness]
-					: runnable(modelsAt({ machines: { [at.machine]: machine.harnesses ?? [] } }, at)[harness]);
-		const model = agentModelRefusal(runAgent(run), list);
 		if (machine.status !== "online") reasons.push(`“${label}” is offline.`);
 		else if (runner) reasons.push(`“${label}”: ${runner}`);
-		else if (payer) {
-			if (source === "machine" && offered.signIn !== "token") {
-				refusal = { code: "harness_signed_out", message: payer };
-				reasons.push(payer);
-			} else reasons.push(`“${label}”: ${payer}`);
-		} else if (offered?.optionsDigest && (run.model || run.effort) && !list) {
-			reasons.push(`“${label}”: waiting for its current model list.`);
-		} else if (model) {
-			const catalogModel = model.code === "bad_model" && list?.source === "harness" && list.fetchedAt != null;
-			refusal = { code: catalogModel ? "bad_input" : model.code, message: model.message };
-			reasons.push(`“${label}”: ${model.reason}.`);
-		} else if (!verdict.ok) {
+		else if (!verdict.ok) {
 			const line = refusalText(verdict);
 			if (NO_WAIT_CURES.includes(verdict.code)) refusal = { code: "bad_input", message: line };
 			reasons.push(line);
@@ -169,19 +118,13 @@ export function checkRunPlace(
 }
 
 export const changesPlace = (change: ItemPlaceDefaults) =>
-	[change.place, change.harness, change.placeFallback, change.machineModel, change.machineEffort].some(
-		v => v !== undefined,
-	);
+	[change.place, change.harness, change.placeFallback].some(v => v !== undefined);
 
 export function changedPlace(before: ItemPlaceDefaults, change: ItemPlaceDefaults): ItemPlaceDefaults {
 	const place = change.place === undefined ? before.place : change.place;
-	// Another agent starts on its own default model.
-	const agent = change.harness === undefined || change.harness === before.harness ? before : {};
 	return {
 		place: typeof place === "object" && place ? { machine: place.machine } : (place ?? null),
 		harness: change.harness === undefined ? (before.harness ?? null) : change.harness,
 		placeFallback: change.placeFallback === undefined ? (before.placeFallback ?? null) : change.placeFallback,
-		machineModel: change.machineModel === undefined ? (agent.machineModel ?? null) : change.machineModel,
-		machineEffort: change.machineEffort === undefined ? (agent.machineEffort ?? null) : change.machineEffort,
 	};
 }

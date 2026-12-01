@@ -13,8 +13,8 @@ export const subscriptionSpend = (spent: Pick<ItemSpend, "turns" | "activeSecond
 	`${plural(spent.turns, "turn")}, ${sandboxTime(spent.activeSeconds)}`;
 
 /**
- * A waiting item whose agent is the default of the account's connections: worked out again when it starts
- * (`withConnectedDefault`), so the agent named at filing may not be the one that builds.
+ * A waiting item with no agent saved or chosen: decideRun picks it again when it starts (its agent's source is the
+ * deployment's), so the agent named at filing may not be the one that builds.
  */
 export const agentWhenStarts = (item: Pick<ItemSummary, "awaitingPlace" | "resolved">): boolean =>
 	!!item.awaitingPlace && item.resolved?.sources.agent === "deployment";

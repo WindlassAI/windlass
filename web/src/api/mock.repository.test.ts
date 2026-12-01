@@ -4,13 +4,14 @@
  * something is saved for. The refusals are held against the server's own words.
  */
 import { describe, expect, it } from "vitest";
-import type { ModelList, TimelineItem } from "@contract";
+import type { TimelineItem } from "@contract";
 import { ChecksProblem, cleanChecks } from "../../../server/src/repository-checks";
 import { DefaultsProblem, cleanDefaults } from "../../../server/src/repository-defaults";
 import { NetworkProblem, cleanEntries } from "../../../server/src/repository-network";
 import { readinessItem } from "../../../server/src/factory/readiness";
 import { PlatformError, type SessionFeed } from "./client";
 import { MOCK_FORGETTING, createMockClient } from "./mock";
+import { withChatgpt } from "../test/connected";
 
 const ada = {
 	token: "mock:user:u_repo:ada@example.com",
@@ -28,9 +29,10 @@ async function refusal(call: Promise<unknown>): Promise<PlatformError> {
 	throw new Error("the call was not refused");
 }
 
-function serverRefusal(raw: unknown, models: ModelList): { code: string; message: string } {
+/** The server's refusal of a save, where the layer's picker lists `models` (`savedModels`). */
+function serverRefusal(raw: unknown, models: readonly string[] = []): { code: string; message: string } {
 	try {
-		cleanDefaults(raw, models);
+		cleanDefaults(raw, { models: () => models, efforts: () => [] });
 	} catch (error) {
 		if (error instanceof DefaultsProblem) return { code: error.code, message: error.message };
 		throw error;
@@ -45,7 +47,7 @@ describe("the mock's repository page", () => {
 		expect(view).toMatchObject({
 			id: 7101,
 			name: "acme/harbor",
-			defaults: { model: "gpt-6-luna" },
+			defaults: { model: "openai/gpt-6-luna" },
 			forgetting: MOCK_FORGETTING,
 			saved: { setup: true, secrets: 4 },
 		});
@@ -65,7 +67,8 @@ describe("the mock's repository page", () => {
 	});
 
 	it("shows the current setup checks, finishes setup and files a failed check once", async () => {
-		const mock = make();
+		// Something pays for Windlass: an item is filed only where decideRun runs it.
+		const mock = withChatgpt(make());
 		const user = mock.user(ada);
 		const partial = (await user.repository(7101)).readiness;
 		expect(partial).toMatchObject({ weekly: false, run: "new", latest: { passed: 3 } });
@@ -88,10 +91,13 @@ describe("the mock's repository page", () => {
 	});
 
 	it("saves a default field by field, and keeps nothing once both are cleared", async () => {
-		const mock = make();
+		// Something pays for Windlass: a model is saved only where decideRun runs it as the layer's choice.
+		const mock = withChatgpt(make());
 		const user = mock.user(ada);
-		expect(await user.saveRepositoryDefaults(7103, { model: "gpt-6-luna" })).toMatchObject({ model: "gpt-6-luna" });
-		expect(await user.saveRepositoryDefaults(7103, {})).toMatchObject({ model: "gpt-6-luna" });
+		expect(await user.saveRepositoryDefaults(7103, { model: "openai/gpt-6-luna" })).toMatchObject({
+			model: "openai/gpt-6-luna",
+		});
+		expect(await user.saveRepositoryDefaults(7103, {})).toMatchObject({ model: "openai/gpt-6-luna" });
 		expect(await user.saveRepositoryDefaults(7103, { model: null })).toEqual({
 			place: null,
 			harness: null,
@@ -103,22 +109,23 @@ describe("the mock's repository page", () => {
 		});
 		expect((await user.savedRepositories()).some(repository => repository.id === 7103)).toBe(false);
 		// Something saved for a repository no agent is on is listed under the name GitHub has for it.
-		await user.saveRepositoryDefaults(7110, { model: "gpt-6-luna" });
+		await user.saveRepositoryDefaults(7110, { model: "openai/gpt-6-luna" });
 		expect((await user.savedRepositories()).find(repository => repository.id === 7110)?.name).toBe("ada/knots");
 		mock.dispose();
 	});
 
-	it("reads no sandbox a client still sends, and refuses a model that is not among the user's in the server's words", async () => {
-		const mock = make();
+	it("reads no sandbox a client still sends, and refuses a model the picker does not list in the server's words", async () => {
+		const mock = withChatgpt(make());
 		const user = mock.user(ada);
-		const models = await user.models();
 		for (const change of [{ profile: "docker-hardened" }, { profile: "nowhere" }])
 			expect(await user.saveRepositoryDefaults(7101, change as never)).not.toHaveProperty("profile");
-		const change = { model: "gpt-3" };
-		const refused = await refusal(user.saveRepositoryDefaults(7101, change));
-		const server = serverRefusal(change, models);
-		expect([refused.reason, refused.message]).toEqual([server.code, server.message]);
-		expect((await user.repository(7101)).defaults).toMatchObject({ model: "gpt-6-luna" });
+		// A bare id is not taken, even of a model the list has; a canonical one only where decideRun runs it.
+		for (const change of [{ model: "gpt-6-luna" }, { model: "openai/gpt-3" }, { reviewModel: "anthropic/missing" }]) {
+			const refused = await refusal(user.saveRepositoryDefaults(7101, change));
+			const server = serverRefusal(change);
+			expect([refused.reason, refused.message]).toEqual([server.code, server.message]);
+		}
+		expect((await user.repository(7101)).defaults).toMatchObject({ model: "openai/gpt-6-luna" });
 		mock.dispose();
 	});
 
@@ -253,7 +260,7 @@ describe("the mock's repository page", () => {
 
 	it("keeps a default the user's plan stopped offering as it was saved", async () => {
 		const mock = make();
-		expect((await mock.user(ada).repository(7102)).defaults).toMatchObject({ model: "gpt-5.5-terra" });
+		expect((await mock.user(ada).repository(7102)).defaults).toMatchObject({ model: "openai/gpt-5.5-terra" });
 		expect((await mock.user(ada).models()).models.map(model => model.id)).not.toContain("gpt-5.5-terra");
 		mock.dispose();
 	});

@@ -27,7 +27,6 @@
 	},
 	"server/src/actors/agent-session.ts": {
 		"harness === \"opencode\"": 2,
-		"meta.harness !== \"windlass\"": 1,
 		"meta.harness === \"codex\"": 1,
 		"offered.id === \"codex\"": 1
 	},
@@ -38,10 +37,6 @@
 	"server/src/actors/internal.ts": {
 		"session.harness !== \"windlass\"": 1
 	},
-	"server/src/actors/user-items.ts": {
-		"run.agent !== \"windlass\"": 1,
-		"session.harness === \"windlass\"": 1
-	},
 	"server/src/actors/user-machines.ts": {
 		"input.id !== \"claude\"": 1,
 		"input.id !== \"codex\"": 1,
@@ -51,22 +46,14 @@
 		"location.harness === \"windlass\"": 1,
 		"session.harness !== \"windlass\"": 1
 	},
-	"server/src/actors/work-item.ts": {
-		"settings.harness === \"windlass\"": 1
-	},
 	"server/src/factory/budget.ts": {
 		"harness === \"windlass\"": 1
 	},
 	"server/src/factory/change.ts": {
 		"harness === \"opencode\"": 1,
-		"harness === \"windlass\"": 2,
-		"job.task.resolved?.agent === \"codex\"": 1
-	},
-	"server/src/factory/default-place.ts": {
 		"harness === \"windlass\"": 2
 	},
 	"server/src/factory/placement.ts": {
-		"harness === \"windlass\"": 2,
 		"limit.harness === \"windlass\"": 1
 	},
 	"server/src/model-relay-route.ts": {
@@ -92,25 +79,13 @@
 	"web/src/components/AgentLogos.tsx": {
 		"case \"opencode\":": 1
 	},
-	"web/src/components/ItemRow.tsx": {
-		"item.agent.harness !== \"windlass\"": 1
-	},
 	"web/src/components/ModelPicker.tsx": {
 		"harness === \"windlass\"": 1
-	},
-	"web/src/components/RunSettings.tsx": {
-		"run.agent === \"windlass\"": 1
 	},
 	"web/src/components/SidePanel.tsx": {
 		"summary.harness !== \"windlass\"": 1,
 		"summary.harness === \"codex\"": 1,
 		"summary.harness === \"opencode\"": 1
-	},
-	"web/src/components/StartComposer.tsx": {
-		"harness !== \"windlass\"": 1,
-		"harness === \"windlass\"": 3,
-		"wantedHarness !== \"windlass\"": 2,
-		"wantedHarness === \"windlass\"": 1
 	},
 	"web/src/components/TrayControls.tsx": {
 		"harness === \"windlass\"": 1
@@ -132,20 +107,10 @@
 		"agent.harness === \"claude\"": 1
 	},
 	"web/src/lib/models.ts": {
-		"entry.id === \"opencode\"": 1,
-		"harness === \"windlass\"": 1
-	},
-	"web/src/lib/run.ts": {
-		"planner === \"windlass\"": 1
-	},
-	"web/src/lib/subtask-agents.ts": {
-		"harness === \"windlass\"": 2
+		"entry.id === \"opencode\"": 1
 	},
 	"web/src/lib/timeline.ts": {
 		"case \"windlass\":": 1
-	},
-	"web/src/screens/FeaturePlan.tsx": {
-		"task.resolved.agent === \"windlass\"": 1
 	},
 	"web/src/screens/Machines.tsx": {
 		"info.runnerHarnesses?.includes(\"claude\")": 1,

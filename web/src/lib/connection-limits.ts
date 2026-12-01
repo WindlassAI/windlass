@@ -25,15 +25,16 @@ import {
 	hostedKeyMessage,
 	planAllowedAt,
 	planProviders,
-	usesAccountModels,
-	windlassKeyModel,
-	rawKeyProvider,
+	agentModelIds,
+	canonicalModelId,
+	capabilitiesOf,
+	windlassKeyModels,
 } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
 import { SOURCE_NAMES } from "./models";
 
 import { PLAN_ORDER } from "./connection-rows";
-import { type ConnectionInputs, machineCell, type PayPlace, usablePlan } from "./connections-page";
+import { type ConnectionInputs, connectedPlan, machineCell, type PayPlace, usablePlan } from "./connections-page";
 
 /** A plan's limit on Connections: one agent's plan, the key beside it, and the agent's Pay with choice. */
 export interface LimitRow {
@@ -45,6 +46,11 @@ export interface LimitRow {
 	 * agent pays through the platform there (`where`); null where a choice saved earlier outlived it.
 	 */
 	plan: ModelPlanStatus | null;
+	/**
+	 * The plan as connected where it cannot pay now (its check failed, or plans are off here): its card still offers
+	 * Pay with and "If the plan stops, let my key pay", which the run's refusal tells the person to tick (decision A).
+	 */
+	stopped?: ModelPlanStatus;
 	/** Where the choice applies: Hosted, or only the user's own machines (the ChatGPT plan with plans off). */
 	where: PayPlace;
 	/** The key that can pay in the plan's place: for an agent on the account's models, one that offers its model. */
@@ -81,43 +87,37 @@ export function limitRows(
 		const plan = hosted ?? (throughPlatform ? usablePlan(provider, "machine", inputs) : null);
 		const choice = choices.find(one => one.harness === harness);
 		const changed = choice !== undefined && (choice.payWith !== "plan-then-key" || choice.whenLimited !== null);
-		// No card for a plan that cannot pay (not connected, or its check failed): a saved choice is undone on the row
-		// it sets aside instead.
-		if (!plan) return [];
+		// A plan connected that cannot pay now (its check failed, or plans are off here) keeps its card where a key could
+		// pay in its place: the run is refused until "If the plan stops, let my key pay" is ticked. None for a plan not
+		// connected: a saved choice is undone on the row it sets aside instead.
+		const stopped = plan ? null : connectedPlan(provider, inputs);
+		if (!plan && !stopped) return [];
 		// An agent on the account's models pays with the key only for a model the key offers (pay-with.ts `keyFor`).
 		const model = context.model;
+		const spelled = agentModelIds(harness, canonicalModelId(model, harness), ["key"]);
 		const offered =
-			!usesAccountModels(harness) ||
-			(!!model && (rawKeyProvider(model) === provider || windlassKeyModel(model, keys) !== null));
+			capabilitiesOf(harness).models !== "account" || windlassKeyModels(keys).some(one => spelled.includes(one.id));
 		const key = (offered && keys.find(one => one.provider === provider)) || null;
+		if (stopped && key === null && !changed) return [];
 		return [
 			{
 				provider,
 				harness,
 				plan,
+				...(stopped && { stopped }),
 				where: hosted || !plan ? ("hosted" as const) : ("machine" as const),
 				key,
 				planMay: planAllowedAt(provider, inputs.plans.allowed, !hosted && plan !== null),
-				choosable: (plan !== null && key !== null) || changed,
+				choosable: key !== null || changed,
 			},
 		];
 	});
 }
 
 /**
- * Whether a choice the person saves for `harness` would pay differently from having none saved, where the plan cannot
- * pay at all (pay-with.ts `keyStandsIn`): the page then offers "Plan first, then key" beside the default.
- */
-export function savingChanges(choices: readonly PayWithChoice[], harness: HarnessId): boolean {
-	const saved = [{ harness, payWith: "plan-then-key" as const, whenLimited: null, updatedAt: 0 }];
-	const pays = (given: readonly PayWithChoice[]) => payerUnder(payWithFor(given, harness, "item", true), false, true);
-	return !choices.some(one => one.harness === harness && one.updatedAt !== null) && pays(choices) !== pays(saved);
-}
-
-/**
  * What happens to `harness`'s turns once its plan stops working (or cannot pay where they run), as their start
- * decides it (`payerUnder`): the key pays, or the agent stops and says why. Null where the plan never pays ("Key
- * only") or there is none.
+ * decides it (`payerUnder`): the key pays (only with "If the plan stops, let my key pay" ticked), or the agent stops
+ * and says why. Null where the plan never pays ("Key only") or there is none.
  */
 export function stoppedMeaning(choices: readonly PayWithChoice[], harness: HarnessId, row: LimitRow): string | null {
 	const rule = payWithFor(choices, harness, "item", row.key !== null);
@@ -189,7 +189,7 @@ export function limitMeaning(
 	}
 	if (!row.plan) {
 		if (item.payWith === "plan") return `${payWithCause(harness, "plan")} ${payWithChange("plan", " here")}`;
-		return hasKey
+		return payerUnder(item, false, hasKey)
 			? said(`no ${planName} can pay, so your ${keyName} key does.`)
 			: said(`no ${planName} can pay. ${refusal()}`);
 	}

@@ -1,46 +1,41 @@
 /**
  * Where work runs and which agent does it: the account's defaults (Machines: the place; Settings →
  * Models: the agent), a repository's overrides, and the line that says what an item will run with.
- * Every value shown comes from the server's resolver (lib/run.ts); a save patches only what changed.
+ * Every value shown is decideRun's answer (lib/run.ts); a save patches only what changed.
  */
-import type { AccountDefaultsPatch, HarnessId, MachineSummary, ModelList, RepositoryDefaults } from "@contract";
+import type { AccountDefaultsPatch, HarnessId, MachineSummary, RepositoryDefaults } from "@contract";
 import { useId, useState, type ReactNode } from "react";
-import { machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
-import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
-import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
-import {
-	hostedAgentPayProblem,
-	hostedItemAgentProblem,
-	itemAgentProblem,
-	agentModelsAt,
-	windlassProblem,
-} from "../lib/availability";
+import { canonicalModelId, capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
+import type { ResolvedRun, RunAccount, RunContext, RunSettings } from "../../../server/src/factory/decide-run";
+import { HARNESS_NAMES } from "../lib/acp";
 import { machineLabel } from "../lib/machines";
-import { effortsOf } from "../lib/models";
-import { machineModels } from "../lib/subtask-agents";
 import {
 	SOURCE_WORDS,
+	agentOptions,
+	agentsFor,
+	modelKey,
+	offeredModels,
 	payerWords,
 	placeName,
+	runContext,
+	runEfforts,
 	runModelName,
-	runOf,
 	runWords,
+	shownRun,
 	sourceOf,
-	AGENT_DEFAULT_NOTES,
 	OTHER_AGENT_PLAN_APPROVAL,
-	agentDefaultWords,
-	defaultAgentOf,
-	type DefaultAgent,
 	type RunSource,
 } from "../lib/run";
 import { sizeLabel, sizeName } from "../lib/sizes";
 import { linkProps } from "../lib/router";
 import { useMachines } from "../state/machines";
-import { useConnectionInputs, useConnections, usePayerInputs } from "../state/connections";
+import { useConnectionInputs } from "../state/connections";
+import { useRunAccount } from "../state/run";
 import { useApp, useAuth } from "../state/app";
-import { useCatalogs, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
+import type { AccountState } from "../state/hooks";
 import { CloudIcon, MachineIcon } from "./Icons";
-import { EffortSelect, ModelSelect } from "./ModelPicker";
+import { EffortSelect, OfferedModelSelect } from "./ModelPicker";
+import { RefusalNote } from "./RefusalNote";
 import { AgentGlyph } from "./ui/Pill";
 import { Segmented } from "./ui/Segmented";
 import { Select } from "./ui/Select";
@@ -76,47 +71,14 @@ function useSave() {
 	return { saving, save, status };
 }
 
-/** Everything the fields need to know about the account and this deployment. */
+/** The machines, the sizes and the account as decideRun reads it (null while read). */
 function useRunInputs() {
 	const { platform } = useApp();
 	const info = platform.info;
 	const machines = useMachines(!!info?.machines);
-	const models = useModels();
-	const keys = useHostedCredentials();
-	const connectionRead = useConnectionInputs();
-	const catalogs = useCatalogs(machines.list);
 	const list = machines.list ?? (info?.machines ? null : []);
-	const connections = useConnections(list ?? (machines.error === null ? null : []), connectionRead);
-	const keyProfile = info?.profile.available === true && info.profile.platformKeys === true;
-	const sizes = info?.hostedSizes ?? [];
-	const modelsOf = (run: Pick<ResolvedRun, "agent" | "place">): ModelList | null => {
-		const place = run.place;
-		const at = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
-		const host = run.place === "hosted" ? null : (at ?? list?.find(m => machineModels(m, run.agent, catalogs)) ?? null);
-		// Windlass's as the server lists them at the run's place: a ChatGPT model only where the sign-in pays there.
-		return agentModelsAt({ list: models.list, inputs: connectionRead.inputs, credentials: keys }, run.agent, {
-			onMachine: run.place !== "hosted",
-			machine: host,
-			catalog: host ? catalogs[host.machineId]?.[run.agent] : undefined,
-		});
-	};
-	const agentProblem = (agent: HarnessId, place: ResolvedRun["place"], model: ResolvedRun["model"]): string | null => {
-		// What pays for Windlass at the run's place, as the launch check judges it.
-		if (usesAccountModels(agent)) return windlassProblem(connectionRead.inputs, model, place !== "hosted");
-		const acp = machineHarness(agent);
-		// The rule the server applies when an item is filed with these defaults, and what to do about it.
-		if (place === "hosted") {
-			if (!keys || !acp) return null;
-			const payWith = connectionRead.inputs?.payWith;
-			return (
-				hostedAgentPayProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false, payWith) ??
-				(info ? hostedItemAgentProblem(info.profile, keys, acp.id, payWith) : null)
-			);
-		}
-		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
-		return machine ? itemAgentProblem(machine, agent, connectionRead.inputs?.payWith) : null;
-	};
-	return { info, machines, list, models, sizes, connections, modelsOf, agentProblem };
+	const account = useRunAccount(list ?? (machines.error === null ? null : []), useConnectionInputs());
+	return { info, list, sizes: info?.hostedSizes ?? [], account };
 }
 type RunInputs = ReturnType<typeof useRunInputs>;
 
@@ -227,37 +189,41 @@ function HostedFields({
 	);
 }
 
+/**
+ * One layer's model, effort and agent, model first: the models decideRun accepts here (`offeredModels`), each with
+ * the agent and what pays; then the agent, an optional override, among those decideRun runs the model on.
+ */
 function AgentFields({
 	run,
-	inputs,
+	account,
+	context,
+	layer,
 	disabled,
 	onChange,
-	review,
-	inherited,
-	shown,
+	review = false,
 }: {
 	run: ResolvedRun;
-	inputs: RunInputs;
+	account: RunAccount;
+	context: RunContext;
+	/** The layer these fields save to. */
+	layer: "account" | "repository";
 	disabled: boolean;
 	onChange(patch: AccountDefaultsPatch): void;
-	review?: Pick<AccountDefaultsPatch, "reviewModel" | "reviewEffort">;
-	/**
-	 * The layer these fields save to, and the agent it runs when none is named on it: the server's default under the
-	 * layers below (`defaultAgentOf`), its agent null while what that is worked out from is still read.
-	 */
-	inherited?: { layer: "account" | "repository"; automatic: DefaultAgent };
-	/** A warning the builder's fields above already show: not said a second time under the planning model. */
-	shown?: string | null;
+	/** The planning model (planner, reviewer, critic) in place of the builder's. */
+	review?: boolean;
 }) {
 	const id = useId();
-	const list = inputs.modelsOf(run);
-	const windlass = run.agent === "windlass";
-	const model = run.model ?? "";
-	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
-	const problem = inputs.agentProblem(run.agent, run.place, review?.reviewModel ?? run.model);
-	// An agent named on this page. Otherwise it is the one inherited: your default's on a repository, else the one
-	// the connections pay for.
-	const chosenAgent = !!inherited && run.sources.agent === inherited.layer;
+	const role = review ? "critic" : "builder";
+	const key = modelKey(role);
+	const saved = context[layer] ?? {};
+	const without = (change: object): RunContext => ({ ...context, [layer]: { ...saved, ...change } });
+	// What runs with nothing saved on this layer: its inherited model and agent.
+	const below = shownRun(account, without({ [key]: null }), role);
+	const automatic = shownRun(account, without({ harness: null }), role);
+	const efforts = runEfforts(account, run);
+	const own = review ? saved.reviewModel : saved.model;
+	// "Pick another model" under a refusal for the model opens this picker.
+	const [picking, setPicking] = useState(false);
 	return (
 		<>
 			<div className="run-fields">
@@ -265,26 +231,24 @@ function AgentFields({
 					<label className="label" htmlFor={id + "-model"}>
 						{review ? "Planning model" : "Model"}
 					</label>
-					<ModelSelect
+					<OfferedModelSelect
 						id={id + "-model"}
-						harness={run.agent}
-						list={list}
-						value={review ? (review.reviewModel ?? "") : model}
+						label={review ? "Planning model" : "Model"}
+						offered={offeredModels(account, without({ [key]: null }), role)}
+						value={canonicalModelId(own) ?? ""}
 						disabled={disabled}
+						open={picking}
+						onOpenChange={setPicking}
 						inherit={{
 							label: review
 								? "Same as building"
-								: windlass
-									? `${runModelName({ agent: "windlass", model: null }, list)} (default)`
-									: `${HARNESS_NAMES[run.agent]}'s default`,
+								: below.model
+									? `${runModelName(below)} (${layer === "account" ? "default" : "your default"})`
+									: `${HARNESS_NAMES[below.agent]}'s default`,
 						}}
 						onChange={next =>
 							onChange(
-								review
-									? { reviewModel: next || null, reviewEffort: null }
-									: windlass
-										? { model: next || null }
-										: { harness: run.agent, machineModel: next || null, machineEffort: null },
+								review ? { reviewModel: next || null, reviewEffort: null } : { model: next || null, effort: null },
 							)
 						}
 					/>
@@ -298,23 +262,16 @@ function AgentFields({
 							id={id + "-effort"}
 							efforts={efforts}
 							value={run.effort ?? ""}
-							model={runModelName(run, list)}
+							model={runModelName(run)}
 							disabled={disabled || (!efforts.length && !run.effort)}
 							onChange={level => {
 								const effort = level && level !== "default" ? level : null;
-								onChange(
-									review
-										? { reviewEffort: effort }
-										: windlass
-											? { effort }
-											: { harness: run.agent, machineEffort: effort },
-								);
+								onChange(review ? { reviewEffort: effort } : { effort });
 							}}
 						/>
 					</div>
 				) : null}
 				{!review ? (
-					// Last and optional: the agent follows from what is connected unless one is named here.
 					<div className="field">
 						<label className="label" htmlFor={id}>
 							Agent<span className="label-optional">optional</span>
@@ -322,24 +279,21 @@ function AgentFields({
 						<Select<HarnessId | "">
 							id={id}
 							menuLabel="Agent"
-							value={chosenAgent ? run.agent : ""}
+							value={saved.harness ?? ""}
 							disabled={disabled}
 							onChange={harness => onChange({ harness: harness || null })}
 							options={[
-								{
-									value: "" as const,
-									label: agentDefaultWords(inherited?.automatic ?? defaultAgentOf(run)),
-									description: AGENT_DEFAULT_NOTES[(inherited?.automatic ?? defaultAgentOf(run)).from],
-								},
-								...HARNESS_DISPLAY_ORDER.map(agent => ({ value: agent, label: HARNESS_NAMES[agent] })),
+								...agentOptions(automatic, agentsFor(account, without({ harness: null }), role)),
+								// A saved agent decideRun does not run here: shown, so the refusal below reads against it.
+								...(saved.harness && !agentsFor(account, without({ harness: null }), role).includes(saved.harness)
+									? [{ value: saved.harness, label: HARNESS_NAMES[saved.harness], disabled: true }]
+									: []),
 							]}
 						/>
 					</div>
 				) : null}
 			</div>
-			{problem && problem !== shown ? (
-				<p className="field-note tone-warn">{problem} Items on it stop and ask.</p>
-			) : null}
+			<RefusalNote run={run} onPickModel={() => setPicking(true)} />
 		</>
 	);
 }
@@ -350,7 +304,6 @@ function AgentFields({
 export function RunLine({
 	run,
 	machines,
-	list,
 	lead = "Runs on",
 	why,
 	onChange,
@@ -359,7 +312,6 @@ export function RunLine({
 }: {
 	run: ResolvedRun;
 	machines: readonly MachineSummary[] | null;
-	list: ModelList | null;
 	lead?: string;
 	why?: string;
 	onChange?: () => void;
@@ -367,7 +319,7 @@ export function RunLine({
 	children?: ReactNode;
 }) {
 	const source = sourceOf(run, ["place", "agent", "model", "effort"]);
-	const payer = payerWords(run, machines, usePayerInputs(useConnectionInputs()));
+	const payer = payerWords(run.payer);
 	return (
 		<p className="run-line" data-source={source}>
 			<span className="run-line-icon" aria-hidden="true">
@@ -376,7 +328,7 @@ export function RunLine({
 			<span className="run-line-lead">{lead}</span>
 			<AgentGlyph harness={run.agent} size={11} inline />
 			<strong className="run-line-value">
-				{runWords(run, machines, list)}
+				{runWords(run, machines)}
 				{payer && ` · ${payer}`}
 			</strong>
 			<span className="run-line-why">— {why ?? SOURCE_WORDS[source]}</span>
@@ -444,14 +396,10 @@ export function DefaultPlace({ account }: { account: AccountState }) {
 	const inputs = useRunInputs();
 	const { saving, save, status } = useSave();
 	const defaults = account.settings?.defaults ?? null;
-	if (!defaults || !inputs.info) return <DefaultPlaceSkeleton />;
-	const run = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections });
-	const hosted = runOf({
-		account: defaults,
-		item: { place: "hosted" },
-		sizes: inputs.sizes,
-		connections: inputs.connections,
-	});
+	if (!defaults || !inputs.info || !inputs.account) return <DefaultPlaceSkeleton />;
+	const context = runContext({ account: defaults, sizes: inputs.sizes });
+	const run = shownRun(inputs.account, context);
+	const hosted = shownRun(inputs.account, context, "builder", { place: "hosted" });
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
 			const next = await client.user(auth).saveAccountDefaults(patch);
@@ -491,7 +439,7 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 	const { saving, save, status } = useSave();
 	const defaults = account.settings?.defaults ?? null;
 	// One skeleton while the account and the deployment are read, the shape of the fields that replace it.
-	if (!defaults || !inputs.info)
+	if (!defaults || !inputs.info || !inputs.account)
 		return (
 			<Loading label="Loading your defaults" className="run-default">
 				<h3 className="usage-title">Builds with</h3>
@@ -507,42 +455,23 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 				</div>
 			</Loading>
 		);
-	const run = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections });
-	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans for automatic approval.
-	// Another agent plans, reviews and summarizes what it builds itself, on the model it builds with.
-	const planning = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections }, "critic");
+	const context = runContext({ account: defaults, sizes: inputs.sizes });
+	const run = shownRun(inputs.account, context);
+	const planning = shownRun(inputs.account, context, "critic", { agent: run.agent, place: run.place });
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
 			const next = await client.user(auth).saveAccountDefaults(patch);
 			account.replace({ ...account.settings!, defaults: next });
 		});
+	const fields = { account: inputs.account, context, layer: "account" as const, disabled: saving, onChange: change };
 	return (
 		<div className="run-default">
 			<h3 className="usage-title">Builds with</h3>
-			<AgentFields
-				run={run}
-				inputs={inputs}
-				disabled={saving}
-				onChange={change}
-				inherited={{
-					layer: "account",
-					automatic: defaultAgentOf(
-						runOf({ account: { ...defaults, harness: null }, sizes: inputs.sizes, connections: inputs.connections }),
-						!!inputs.connections,
-					),
-				}}
-			/>
-			{usesAccountModels(run.agent) ? (
+			<AgentFields run={run} {...fields} />
+			{plansOnModel(inputs.account, context, run, planning) ? (
 				<>
 					<h3 className="usage-title">Plans &amp; reviews with</h3>
-					<AgentFields
-						run={planning}
-						inputs={inputs}
-						disabled={saving}
-						review={defaults}
-						onChange={change}
-						shown={inputs.agentProblem(run.agent, run.place, run.model)}
-					/>
+					<AgentFields run={planning} {...fields} review />
 				</>
 			) : (
 				<p className="field-note">{ownWorkLine(run.agent)}</p>
@@ -550,6 +479,26 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 			{status}
 		</div>
 	);
+}
+
+/**
+ * Whether the planning model is used: the plan critic runs on the account's models (Windlass) where something pays
+ * for it, or Windlass builds; otherwise the building agent plans, reviews and checks its own work on its own model.
+ */
+const plansOnModel = (account: RunAccount, context: RunContext, run: ResolvedRun, planning: ResolvedRun) =>
+	[planning, ...(planning.refused ? [run] : [])].every(one => capabilitiesOf(one.agent).models === "account") ||
+	windlassPlans(account, context, run);
+
+/**
+ * Whether Windlass plans here on its own default where no model is saved: something pays for it. The planning model is
+ * then a choice even where a saved model Windlass does not run hands planning to the building agent for now.
+ */
+function windlassPlans(account: RunAccount, context: RunContext, run: ResolvedRun): boolean {
+	const bare = (layer?: RunSettings) =>
+		layer && { ...layer, model: null, effort: null, reviewModel: null, reviewEffort: null };
+	const unsaved = { ...context, account: bare(context.account), repository: bare(context.repository) };
+	const free = shownRun(account, unsaved, "critic", { agent: run.agent, place: run.place });
+	return !free.refused && capabilitiesOf(free.agent).models === "account";
 }
 
 /** What an agent other than Windlass does besides building: Windlass's planning model is not used for its work. */
@@ -620,28 +569,23 @@ export function RepositoryOverrides({
 	const inputs = useRunInputs();
 	const { saving, save: persist, status } = useSave();
 	const [open, setOpen] = useState<"place" | "agent" | "review" | "hosted" | null>(null);
-	if (!account.settings || !inputs.info)
+	if (!account.settings || !inputs.info || !inputs.account)
 		return (
 			<Loading label="Loading your defaults">
 				<SkeletonLines title={false} lines={[100, 100, 100]} />
 			</Loading>
 		);
-	const layers = {
-		account: account.settings.defaults,
-		repository: defaults,
-		machines: inputs.list,
-		sizes: inputs.sizes,
-		connections: inputs.connections,
-	};
-	const run = runOf(layers);
-	const planning = runOf(layers, "critic");
-	const hosted = runOf({ ...layers, item: { place: "hosted" } satisfies RunSettings });
+	const runAccount = inputs.account;
+	const context = runContext({ account: account.settings.defaults, repository: defaults, sizes: inputs.sizes });
+	const run = shownRun(runAccount, context);
+	const planning = shownRun(runAccount, context, "critic", { agent: run.agent, place: run.place });
+	const hosted = shownRun(runAccount, context, "builder", { place: "hosted" });
 	const change = (patch: AccountDefaultsPatch) => persist(async () => onSaved(await save(patch)));
 	const reset = (patch: AccountDefaultsPatch) => {
 		setOpen(null);
 		void change(patch);
 	};
-	const list = inputs.modelsOf(run);
+	const fields = { account: runAccount, context, layer: "repository" as const, disabled: saving, onChange: change };
 	const placeValue = [
 		placeName(run.place, inputs.list),
 		run.place !== "hosted" && (run.fallback === "wait" ? "waits when offline" : "offers Hosted when offline"),
@@ -649,6 +593,8 @@ export function RepositoryOverrides({
 		.filter(Boolean)
 		.join(" · ");
 	const hostedValue = inputs.sizes.length > 1 ? sizeName(hosted.size) : "";
+	const agentValue = (shown: ResolvedRun) =>
+		[runWords(shown, inputs.list, { place: false }), payerWords(shown.payer)].filter(Boolean).join(" · ");
 	return (
 		<div className="run-overrides">
 			<PreviousStartPlace defaults={defaults} inputs={inputs} disabled={saving} onChange={change} />
@@ -671,32 +617,19 @@ export function RepositoryOverrides({
 			</OverrideRow>
 			<OverrideRow
 				title="Agent"
-				value={runWords(run, inputs.list, list, { place: false })}
+				value={agentValue(run)}
 				source={sourceOf(run, ["agent", "model", "effort"])}
 				open={open === "agent"}
 				disabled={saving}
 				onOpen={() => setOpen("agent")}
-				onReset={() => reset({ harness: null, machineModel: null, machineEffort: null, model: null, effort: null })}
+				onReset={() => reset({ harness: null, model: null, effort: null })}
 			>
-				<AgentFields
-					run={run}
-					inputs={inputs}
-					disabled={saving}
-					onChange={change}
-					inherited={{
-						layer: "repository",
-						// Your default needs no read; the agent the connections pay for does.
-						automatic: defaultAgentOf(
-							runOf({ ...layers, repository: { ...defaults, harness: null } }),
-							!!inputs.connections,
-						),
-					}}
-				/>
+				<AgentFields run={run} {...fields} />
 			</OverrideRow>
-			{usesAccountModels(run.agent) && (
+			{plansOnModel(runAccount, context, run, planning) && (
 				<OverrideRow
 					title="Plans & reviews"
-					value={runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false })}
+					value={agentValue(planning)}
 					source={sourceOf(planning, ["model", "effort"]) === "repository" ? "repository" : "account"}
 					overridden={defaults.reviewModel != null || defaults.reviewEffort != null}
 					open={open === "review"}
@@ -704,14 +637,7 @@ export function RepositoryOverrides({
 					onOpen={() => setOpen("review")}
 					onReset={() => reset({ reviewModel: null, reviewEffort: null })}
 				>
-					<AgentFields
-						run={planning}
-						inputs={inputs}
-						disabled={saving}
-						review={defaults}
-						onChange={change}
-						shown={inputs.agentProblem(run.agent, run.place, run.model)}
-					/>
+					<AgentFields run={planning} {...fields} review />
 				</OverrideRow>
 			)}
 			{hostedValue ? (

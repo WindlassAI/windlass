@@ -1,7 +1,7 @@
 // node scripts/agent-id-guard.ts [--update]
 //
 // The platform and the screens decide by the capability flags on an agent's record (`capabilitiesOf`,
-// `usesAccountModels`, `machineHarness` in server/src/sandbox/harnesses.ts), never by comparing an agent's id, so one
+// `machineHarness` in server/src/sandbox/harnesses.ts), never by comparing an agent's id, so one
 // shared path serves every agent. This guard finds such comparisons. Those already in the code are listed in
 // agent-id-baseline.json; a new one fails, and so does a listed one that is gone, so the list only shrinks.
 import { execFileSync } from "node:child_process";
@@ -192,7 +192,7 @@ function main() {
 		console.error("A comparison against an agent id is new:");
 		for (const line of added) console.error(`  ${line}`);
 		console.error(
-			"Decide by a capability on the agent's record instead (capabilitiesOf, usesAccountModels, machineHarness in\n" +
+			"Decide by a capability on the agent's record instead (capabilitiesOf, machineHarness in\n" +
 				"server/src/sandbox/harnesses.ts), adding the flag there if none fits.",
 		);
 	}

@@ -18,13 +18,17 @@ import {
 } from "../../server/src/contract.js";
 import { standInModels } from "../../server/src/account-models.js";
 import type { ModelSources } from "../../server/src/factory/agent-models.js";
-import type { RunSettings } from "../../server/src/factory/resolve-run.js";
+import type { RunSettings as Settings } from "../../server/src/factory/decide-run.js";
 import { machineProfile } from "../../server/src/machines/profiles.js";
 import { PAY_WITH_HARNESSES, listedPaying } from "../../server/src/pay-with.js";
 import { type PayingAccount, hostedCredentialsOf } from "../../server/src/paying.js";
 import type { Role } from "../../server/src/sandbox/availability.js";
-import type { Connections } from "../../server/src/sandbox/connected-default.js";
-import { planAllowedAt, planProviders, usesAccountModels, windlassModels } from "../../server/src/sandbox/harnesses.js";
+import type { Connections } from "../../server/src/paying.js";
+import { machineHarness, planAllowedAt, planProviders, windlassModels } from "../../server/src/sandbox/harnesses.js";
+
+/** A layer as main stored it when the outcomes were frozen: another agent's model and effort in their own fields. */
+export type RunSettings = Settings & { machineModel?: string | null; machineEffort?: string | null };
+const usesAccountModels = (id: HarnessId) => !machineHarness(id);
 
 /** A fixed clock: a limited plan's reset is an hour after it, and nothing here reads the time of day. */
 export const NOW = 1_800_000_000_000;
@@ -214,6 +218,46 @@ export const SPACE_HASH = createHash("sha256")
 	.digest("hex")
 	.slice(0, 16);
 
+/**
+ * What the frozen outcomes predate, walked for the invariants only (they have no outcome before): a saved "Plan first,
+ * then key" with and without its tickbox, an OpenRouter key and its model, a machine offline. Each case of the frozen
+ * space is the one with these all at their first value.
+ */
+const MORE_CHOICES = PLAN_AGENTS.flatMap(harness => [false, true].map(keyIfStopped => ({ harness, keyIfStopped })));
+const OPENROUTER = "openrouter/qwen/qwen3-coder";
+const EXTRA_DIMENSIONS: { name: string; values: string[] }[] = [
+	{
+		name: "Pay with, saved",
+		values: [
+			"as above",
+			...MORE_CHOICES.map(
+				c => `${c.harness}: plan then key${c.keyIfStopped ? ", “If the plan stops, let my key pay” ticked" : ""}`,
+			),
+		],
+	},
+	{
+		name: "OpenRouter",
+		values: ["none", "an OpenRouter key", `an OpenRouter key, ${OPENROUTER} saved`, `${OPENROUTER} saved, no key`],
+	},
+	{ name: "machine online", values: ["yes", "offline"] },
+];
+const EXTRA_RADICES = EXTRA_DIMENSIONS.map(d => d.values.length);
+const EXTRA_TOTAL = EXTRA_RADICES.reduce((a, b) => a * b, 1);
+/** How many cases of the whole space (the frozen dimensions and these) the invariants walk besides the frozen sample. */
+export const EXTRA_SAMPLE = 40_000;
+const EXTRA_STRIDE = 1_000_000_007;
+
+/** The `n`th case of the walk over the whole space, numbered after the frozen sample. */
+export function extraCaseOf(n: number): Case {
+	let index = (n * EXTRA_STRIDE) % (TOTAL * EXTRA_TOTAL);
+	const digits = [...RADICES, ...EXTRA_RADICES].map(radix => {
+		const digit = index % radix;
+		index = Math.floor(index / radix);
+		return digit;
+	});
+	return caseAt(digits, SAMPLE + n);
+}
+
 export interface Case {
 	/** Its place in the sample. */
 	n: number;
@@ -245,6 +289,7 @@ export const caseOf = (n: number): Case => caseAt(digitsOf(n), n);
 
 /** The case of these digits, one per dimension in order: any case of the space, in the sample or not. */
 export function caseAt(digits: number[], n = -1): Case {
+	const [more = 0, openrouter = 0, offline = 0] = digits.slice(RADICES.length);
 	const [k, p, on, pay, where, box, agent, model, own, effort, review, repo, cAgent, cModel, cEffort, role] =
 		digits as [
 			number,
@@ -264,15 +309,23 @@ export function caseAt(digits: number[], n = -1): Case {
 			number,
 			number,
 		];
-	const keys = KEYS[k]!.map(keyStatus);
+	const keys = [
+		...KEYS[k]!,
+		...(openrouter === 1 || openrouter === 2
+			? [{ provider: "openrouter" as const, windlass: ["qwen/qwen3-coder"] }]
+			: []),
+	].map(keyStatus);
 	const plans = PLANS[p]!.map(planStatus);
 	const plansAllowed = on === 0;
 	const choice = CHOICES[pay]!;
-	const harnesses = [...new Set([...PAY_WITH_HARNESSES, ...(choice ? [choice.harness] : [])])];
+	const thenKey = more > 0 ? MORE_CHOICES[more - 1]! : null;
+	const harnesses = [...new Set([...PAY_WITH_HARNESSES, ...[choice, thenKey].flatMap(c => (c ? [c.harness] : []))])];
 	const payWith: PayWithChoice[] = harnesses.map(harness =>
-		choice?.harness === harness
-			? { harness, payWith: choice.payWith, whenLimited: null, updatedAt: 1 }
-			: { harness, payWith: "plan-then-key", whenLimited: null, updatedAt: null },
+		thenKey?.harness === harness
+			? { harness, payWith: "plan-then-key", whenLimited: null, keyIfStopped: thenKey.keyIfStopped, updatedAt: 1 }
+			: choice?.harness === harness
+				? { harness, payWith: choice.payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 }
+				: { harness, payWith: "plan-then-key", whenLimited: null, keyIfStopped: false, updatedAt: null },
 	);
 	const credentials = hostedCredentialsOf(keys, plans, plansAllowed);
 	const chatgpt = plans.find(plan => plan.provider === "openai" && plan.ok);
@@ -288,7 +341,7 @@ export function caseAt(digits: number[], n = -1): Case {
 		os: "linux",
 		arch: "x64",
 		runnerVersion: "9.9.9",
-		status: "online",
+		status: offline ? "offline" : "online",
 		since: 0,
 		agents: 0,
 		sandboxes: [],
@@ -297,7 +350,15 @@ export function caseAt(digits: number[], n = -1): Case {
 		egress: "open",
 		warnings: [],
 		profile: machineProfile("box", { docker: { ok: true }, egress: "open" } as never),
-		harnesses: MACHINES[box]!.report.map(entry => listedPaying(entry, okKeys, machinePlans, payWith)),
+		harnesses: MACHINES[box]!.report.map(entry =>
+			listedPaying(
+				entry,
+				okKeys,
+				machinePlans,
+				payWith,
+				plans.map(plan => plan.provider),
+			),
+		),
 	};
 	// The account's list as signin.ts `modelsOf` reads it: the plan's own, then the keys' models.
 	const listed: ModelList = chatgpt
@@ -326,6 +387,7 @@ export function caseAt(digits: number[], n = -1): Case {
 		...(place && { place }),
 		...(saved && { harness: saved }),
 		...(SAVED_MODELS[model] && { model: SAVED_MODELS[model] }),
+		...(openrouter >= 2 && { model: OPENROUTER }),
 		...(machineModel && { machineModel }),
 		...(effort === 1 && { effort: "high", ...(saved && !usesAccountModels(saved) && { machineEffort: "high" }) }),
 		...REVIEW[review],
@@ -356,17 +418,10 @@ export function caseAt(digits: number[], n = -1): Case {
 	};
 }
 
-/**
- * How dear a model is, among the ones here: Opus-class above the rest, Haiku below. The comparison holds that no run
- * moves to a dearer one the person did not save for that agent.
- */
-export const tierOf = (model: string | null): number =>
-	!model ? 2 : model.includes("opus") ? 3 : model.includes("haiku") ? 1 : 2;
-
 /** A case in plain words: every dimension that is not at its plain value. Its size is how many those are. */
 export function caseWords(one: Pick<Case, "digits">): string {
-	const said = DIMENSIONS.flatMap((d, i) =>
-		one.digits[i] === 0 && d.name !== "role" ? [] : [`${d.name}: ${d.values[one.digits[i]!]}`],
+	const said = [...DIMENSIONS, ...EXTRA_DIMENSIONS].flatMap((d, i) =>
+		!one.digits[i] && d.name !== "role" ? [] : [`${d.name}: ${d.values[one.digits[i]!]}`],
 	);
 	return said.join("; ");
 }

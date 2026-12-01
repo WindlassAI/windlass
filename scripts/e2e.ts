@@ -21,6 +21,7 @@
  */
 
 import { loginHttp } from "./login-http.js";
+import { canonicalModelId } from "../server/src/sandbox/harnesses.js";
 import { wholeSnapshot } from "./whole-snapshot.js";
 import { connectChatgpt } from "./chatgpt-connect.js";
 import { imageId } from "./check-image.js";
@@ -6144,7 +6145,8 @@ async function githubChecks(
 
 		await check(page, async () => {
 			const user = userOf(alice);
-			const offered = (await user.models()).models.map(candidate => candidate.id);
+			// Saved by their full ids (provider/model), as the pickers name them: Windlass's list spells plan models bare.
+			const offered = (await user.models()).models.map(candidate => canonicalModelId(candidate.id, "windlass")!);
 			const [model, other] = [offered[0], offered[1] ?? offered[0]];
 			const NONE = {
 				place: null,
@@ -7677,7 +7679,7 @@ async function serverApprovalChecks(
 			);
 
 			// The defaults are saved field by field, and a deleted server is gone from the sandbox with its next turn.
-			const models = (await mine.models()).models.map(model => model.id);
+			const models = (await mine.models()).models.map(model => canonicalModelId(model.id, "windlass")!);
 			await mine.saveAccountDefaults({ model: models[models.length - 1] });
 			const defaults = await mine.saveAccountDefaults({ profile } as never);
 			assert(defaults.model === models[models.length - 1], `the defaults: ${plain(defaults)}`);

@@ -128,8 +128,6 @@ const hasOverrides = (view: RepositoryView) =>
 		view.defaults.effort,
 		view.defaults.reviewModel,
 		view.defaults.reviewEffort,
-		view.defaults.machineModel,
-		view.defaults.machineEffort,
 		view.defaults.hostedSize,
 	].some(value => value != null);
 

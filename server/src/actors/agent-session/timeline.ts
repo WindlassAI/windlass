@@ -4,7 +4,7 @@ import type { AcpUpdate, LiveDelta, TimelineItem, WindlassEvent } from "../../co
 import type { ModelKeySpend } from "../../contract.js";
 import { OutgoingJournal, saveCheckpoint, saveReceived } from "../../runner/journal.js";
 import { turnTokens } from "../../factory/budget.js";
-import { reportedModelUsage, usesPlatformModel } from "../../usage.js";
+import { paidByPlan, reportedModelUsage } from "../../usage.js";
 import { ACP_ITEM_LIMIT, boundedAcpItem, jsonPrefix } from "../acp-item.js";
 import { flushOutbox, queueMessage, sendOutbox } from "../session-inbox.js";
 import type { Ctx, SessionMeta, NewItem, SessionVars } from "./state.js";
@@ -73,9 +73,7 @@ function turnReceipts(meta: SessionMeta | null, batch: TimelineItem[]) {
 			item.kind === "turn.ended" || item.kind === "platform" || item.kind === "windlass" ? item.modelKey : undefined;
 		const tokens =
 			key?.tokens ??
-			(meta && item.kind === "windlass" && usesPlatformModel(meta.harness)
-				? turnTokens(reportedModelUsage(item.event))
-				: 0);
+			(meta && item.kind === "windlass" && paidByPlan(meta.payer) ? turnTokens(reportedModelUsage(item.event)) : 0);
 		return Number.isSafeInteger(tokens) && tokens > 0 ? [{ seq: item.seq, at: item.at, tokens, key }] : [];
 	});
 }

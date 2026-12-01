@@ -13,7 +13,7 @@ import type {
 } from "../contract.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
 import { choice } from "./answered.js";
-import { runAgent } from "./resolve-run.js";
+import { runAgent } from "./decide-run.js";
 import { SUBTASK_HARNESSES, anyOf, subtaskHarnessProblem, harnessName, knownHarness } from "../sandbox/harnesses.js";
 import { MAX_ACCEPTANCE_CRITERIA, MAX_ITEM_BODY_CHARS, MAX_NOTE_CHARS, MAX_TITLE_CHARS } from "../contract.js";
 
@@ -71,17 +71,17 @@ export function unsupportedParts(plan: Pick<FeaturePlanEdit, "subtasks">, comple
 }
 
 /** These answers change the proposal; approval is offered on the resulting version. */
-export function planRecovery(plan: FeaturePlan, completed: ReadonlySet<string>) {
+export function planRecovery(
+	plan: FeaturePlan,
+	completed: ReadonlySet<string>,
+	/** The agents something pays to build them (placement.ts `replacementChoices`). */
+	replacements: (part: PlanSubtask) => readonly ChoiceId[],
+) {
 	const unsupported = unsupportedParts(plan, completed);
 	if (unsupported.length)
 		return {
 			text: `${harnessName(subtaskHarness(unsupported[0]!))} cannot build Plan-first parts. Choose another agent for those parts, then review the updated plan.`,
-			choices: [
-				{ id: "use_windlass" as const, label: "Use Windlass for these parts" },
-				choice("use_claude"),
-				choice("use_opencode"),
-				choice("revise"),
-			],
+			choices: [...replacements(unsupported[0]!).map(id => choice(id)), choice("revise")],
 		};
 	const larger = plan.subtasks.filter(t => !completed.has(t.key) && t.requestedLargerSize);
 	if (larger.length)

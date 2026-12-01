@@ -2,7 +2,6 @@
 import type { MachineSummary } from "@contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { OPENCODE } from "../../../server/src/sandbox/harnesses.js";
-import { agentChoices } from "../lib/subtask-agents";
 import { offeredHarnesses, onPullRequest } from "./PlaceChoice";
 
 const machine = (harnesses: { id: string; signIn: string; modes?: string[] }[]) =>
@@ -27,19 +26,6 @@ describe("offeredHarnesses", () => {
 			{ id: "codex", signIn: "token" },
 		]);
 		expect(offeredHarnesses(bench).map(h => h.id)).toEqual(["claude", "opencode", "codex"]);
-	});
-
-	it("lists every agent for a Plan-first subtask, Codex among them, and says why one the machine lacks cannot build one", () => {
-		const bench = machine([
-			{ id: "claude", signIn: "token" },
-			{ id: "codex", signIn: "token" },
-		]);
-		const choices = agentChoices(bench);
-		expect(choices.map(choice => choice.id)).toEqual(["windlass", "claude", "codex", "opencode"]);
-		expect(choices.map(choice => choice.problem === null)).toEqual([true, true, true, false]);
-		expect(choices[3]?.problem).toBe(
-			"The runner on “Bench” was not started with OpenCode. Restart it with --harness opencode added.",
-		);
 	});
 });
 

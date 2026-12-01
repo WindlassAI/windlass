@@ -116,7 +116,7 @@ passed while no server ran runs once, not once for each time it missed. Each fir
 
 ## Where an item runs
 
-For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`resolve-run.ts`: the planner, like the reviewer, resolves the builder's agent and model; Windlass keeps the planning model for itself, the plan's critic and the summary) and can pass the saved machine agent and its model and effort to parts. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
+For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`decide-run.ts`: the planner and the reviewer run the builder's agent where it runs, on the planning model; the plan's critic runs Windlass where something pays for it there, else the builder's agent) and passes the saved agent and model to parts. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
 uses the requested `profile` if the machine offers it, otherwise the first available profile in its
 last report. The runner must have reported an available profile at least once. When a turn is due
 and the machine is offline or does not answer, the item waits without spending its budget and resumes
@@ -454,8 +454,8 @@ An older plan's `needs.harness` is read as the agent. A machine harness with `ne
 Placement (`agentFit` in `server/src/factory/placement.ts`) refuses permanently, at approval and at
 dispatch: a machine harness on hosted; a machine that does not report it, reports it signed out
 (`signIn: "none"`) or does not allow `docker-hardened`; and a model or effort outside the
-lists in `PlacementInventory.models` (`agentModelProblem`, the same `chosenModel` and `checkItemEffort` a
-session is held to). `work-item.ts` fills those lists from the user actor's `internalAgentModels`: the
+lists in `PlacementInventory.models` (decideRun's answer for the part at that place, as a session's
+run is decided). `work-item.ts` fills those lists from the user actor's `internalAgentModels`: the
 account's models for Windlass, each machine harness's catalog, or only its default where it reported none.
 A list it cannot read is left out and the child's creation judges it. A placed machine-harness child has
 `ChildPlacement.harness` and the hardened profile. Usage limits apply only where `limited[].harness` is
