@@ -56,7 +56,7 @@ export interface HarnessCapabilities {
 	 * (ACP's `mcpServers`, acp-servers.ts); or not at all (`withheld`, why in one clause). In `session/new`, an agent
 	 * that cannot be held to asking gets only those set to run without asking (`unaskedOnly`, why in one clause); one
 	 * that can asks before their tools as the person set, by rules the platform writes for the session
-	 * (`AcpQuirks.serverRules`). Where the agent's image allows a server only by naming it, the platform names the
+	 * (`AcpQuirks.sessionRules`). Where the agent's image allows a server only by naming it, the platform names the
 	 * session's in a file only root can change (`AcpProfile.serverPolicy`). Settings and the launch form say each
 	 * clause after the agent's name.
 	 */
@@ -374,7 +374,7 @@ export const CLAUDE: AcpProfile = {
 	// drop-in file only root can change (`CLAUDE_SERVER_POLICY`): by address or by command, as saved. It is held to
 	// asking: an ask rule written for the session is asked about in every mode, with no "always", and outranks any
 	// allow rule a repository's or the home's settings hold; a repository's hooks, which could answer it, are off in
-	// such a session (acp-harness.ts, `claudeServerRules`; docs/known-limitations.md).
+	// such a session, and in a review turn (acp-harness.ts, `claudeSessionRules`; docs/known-limitations.md).
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		modes: "launch",

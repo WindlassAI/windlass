@@ -509,14 +509,18 @@ async function check() {
 		"the repository's SessionStart hook did not run as agent, or wrote the image's policy",
 	);
 	ok("A repository's hook ran in the sandbox as agent and could not write the image's managed settings.");
-	// A session that holds a server to be asked about runs no hooks (acp-harness.ts, `claudeServerRules`): a
-	// PermissionRequest hook could otherwise answer for the person.
+	// A session that holds a server to be asked about runs no hooks, nor does a review turn (acp-harness.ts,
+	// `claudeSessionRules`): a PermissionRequest hook could answer for the person, and the builder's hook for its reviewer.
 	await cmd(["exec", first, "rm", "-f", "/tmp/wlp-hook-ran"]);
-	await turn(first, [], false, undefined, undefined, {
-		claudeCode: { options: { settings: { disableAllHooks: true, permissions: { ask: ["mcp__asked"], allow: [] } } } },
-	});
-	assert.equal(await hookSaid(), "", "a hook ran in a session whose settings turn hooks off");
-	ok("With hooks turned off in the session's own settings, the repository's hook did not run.");
+	// The settings of a session with a server to be asked about, then those of a review turn.
+	for (const settings of [
+		{ disableAllHooks: true, permissions: { ask: ["mcp__asked"], allow: [] } },
+		{ disableAllHooks: true },
+	]) {
+		await turn(first, [], false, undefined, undefined, { claudeCode: { options: { settings } } });
+		assert.equal(await hookSaid(), "", "a hook ran in a session whose settings turn hooks off");
+	}
+	ok("With hooks turned off in the session's own settings, as for a review, the repository's hook did not run.");
 	const input = (await cmd(["logs", upstream])).match(
 		/^first-turn input bytes=(\d+) instructions=true language=true repoCommand=true extras=false$/m,
 	);

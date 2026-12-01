@@ -2328,6 +2328,14 @@ async function platformToolsCheck(state: string) {
 	);
 	ok("a plain session and the plan critic get no server, a planner gets one; an older adapter is noted");
 
+	// A review turn's own settings turn the repository's hooks off: the builder's branch does not decide what its
+	// reviewer runs or files. A builder's turn carries no such settings, and its hooks run.
+	assert.equal((await harness.runTurn(handle, { prompt: "plain", onReview: async () => "" })).failure, null);
+	assert.deepEqual(openedMeta.at(-1), { claudeCode: { options: { settings: { disableAllHooks: true } } } });
+	assert.equal((await harness.runTurn(handle, { prompt: "plain", ...builder })).failure, null);
+	assert.equal(openedMeta.at(-1), undefined);
+	ok("a reviewer turn's session settings turn hooks off; a builder turn's do not");
+
 	variant = { acp: true, late: false };
 	await mcpPushCheck(harness, handle, opened, said);
 
