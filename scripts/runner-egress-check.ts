@@ -81,7 +81,7 @@ test("new pairing, migration, persisted opt-in and invalid owner flags", async (
 			});
 			assert.equal(
 				state.egressNote(listed),
-				"Network egress is restricted. Only these public hosts: api.openai.com (always: Windlass's model requests use it; refused to commands in Codex and OpenCode sessions), github.com (always until the platform names its git host: the platform's git uses it), registry.npmjs.org, registry.yarnpkg.com. Allowed hosts: git.internal",
+				"Network egress is restricted. Only these public hosts: api.openai.com (always: Windlass's model requests use it), github.com (always until the platform names its git host: the platform's git uses it), registry.npmjs.org, registry.yarnpkg.com. Allowed hosts: git.internal",
 			);
 			state.pairingEgress(listed, policy.egressFlags("restricted", "git.internal")!);
 			assert.deepEqual(printed, [state.DOMAINS_REMOVED]);
@@ -211,16 +211,15 @@ test("both platform clone paths hand only the runner proxy to clean Git", () => 
 	}
 });
 
-test("the restricted OpenCode broker refuses registry and login hosts before DNS, and retains repository egress", async () => {
+test("the restricted broker treats model hosts and public addresses alike for every agent", async () => {
 	// @ts-expect-error the standalone program also runs directly in the pinned sandbox image
 	const { selectAddress } = await import("../runner/src/egress-proxy.mjs");
-	const { providerHosts } = await import("../runner/src/opencode-providers.js");
-	const check = (host: string, policy: string[]) =>
-		selectAddress(host, [], async () => [{ address: "8.8.8.8" }], {}, policy);
-	for (const host of ["OPENCODE.AI.", "api.z.ai", "open.bigmodel.cn", "chatgpt.com", "auth.openai.com", "8.8.8.8"])
-		await assert.rejects(check(host, providerHosts), /blocked/);
-	assert.equal(await check("github.com", providerHosts), "8.8.8.8");
-	assert.equal(await check("opencode.ai", []), "8.8.8.8");
+	const check = (host: string) => selectAddress(host, [], async () => [{ address: "8.8.8.8" }], {});
+	// A command's own model request (an app test with the person's own key) goes where any public request goes.
+	for (const host of ["api.openai.com", "chatgpt.com", "api.anthropic.com", "OPENCODE.AI.", "api.z.ai", "8.8.8.8"])
+		assert.equal(await check(host), "8.8.8.8", host);
+	// The machine, its private network and cloud metadata stay refused, whatever the agent.
+	for (const host of ["169.254.169.254", "127.0.0.1", "10.0.0.4"]) await assert.rejects(check(host), /blocked/, host);
 });
 
 test("--egress-domains: presets as hosted names them, the platform's hosts always, and refused lists", async () => {
@@ -281,7 +280,6 @@ test("with a list, the proxy matches the name before DNS, keeps every range bloc
 			new URL(tunnel ? "http://" + target : target),
 			tunnel,
 			allow,
-			[],
 			list,
 			false,
 			async (host: string) => {
@@ -599,7 +597,7 @@ test("proxy refusals carry only bounded destination counts, reasons and times", 
 	const { proxyServer, refusalLedger, targetAddress } = await import("../runner/src/egress-proxy.mjs");
 	const { request } = await import("node:http");
 	const counts = refusalLedger();
-	const proxy = proxyServer([], ["provider.example"], false, [], counts.record).listen(0, "127.0.0.1");
+	const proxy = proxyServer([], false, [], counts.record).listen(0, "127.0.0.1");
 	await once(proxy, "listening");
 	try {
 		const ask = async (path: string, method: string) => {
@@ -619,7 +617,7 @@ test("proxy refusals carry only bounded destination counts, reasons and times", 
 		};
 		await ask("http://Registry.Example./private-path?token=query-secret", "POST");
 		await ask("http://registry.example/again", "GET");
-		await ask("provider.example:443", "CONNECT");
+		await ask("10.0.0.4:443", "CONNECT");
 		await ask("169.254.169.254:443", "CONNECT");
 		await ask("bad:authority/private-path", "CONNECT");
 		const snapshot = counts.read(1);
@@ -639,7 +637,7 @@ test("proxy refusals carry only bounded destination counts, reasons and times", 
 			),
 			[
 				["registry.example", 80, "machine_policy", 2],
-				["provider.example", 443, "provider", 1],
+				["10.0.0.4", 443, "private", 1],
 				["169.254.169.254", 443, "private", 1],
 				[null, null, "malformed", 1],
 			],
@@ -654,7 +652,6 @@ test("proxy refusals carry only bounded destination counts, reasons and times", 
 			targetAddress(
 				new URL("http://listed.example"),
 				false,
-				[],
 				[],
 				["listed.example"],
 				false,

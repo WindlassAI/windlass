@@ -29,8 +29,7 @@ export function listedHosts(domains: readonly string[], gitHost = DEFAULT_GIT_HO
 }
 /** The note `status` prints after each of the platform's hosts. */
 export function platformHostNote(host: string, gitHost?: string): string | undefined {
-	if (MODEL_HOSTS.includes(host))
-		return "always: Windlass's model requests use it; refused to commands in Codex and OpenCode sessions";
+	if (MODEL_HOSTS.includes(host)) return "always: Windlass's model requests use it";
 	if (host === (gitHost ?? DEFAULT_GIT_HOST))
 		return gitHost
 			? "always: the platform's git host"

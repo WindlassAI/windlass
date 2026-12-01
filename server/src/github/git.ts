@@ -708,19 +708,15 @@ export async function checkoutReview(
 	url: string,
 	token: string,
 	directory: string,
-	pr: number,
+	/** The pull request whose head is reviewed, or the branch whose commit a claim of no change is checked at. */
+	from: { pr: number } | { branch: string },
 	head: string,
 	signal?: AbortSignal,
 ) {
-	if (!Number.isSafeInteger(pr) || pr < 1) throw new Error("Invalid pull request number.");
-	const fetch = await fetchRefs(
-		sandbox,
-		token,
-		url,
-		directory,
-		[{ source: `refs/pull/${pr}/head`, destination: "refs/wlp/review" }],
-		signal,
-	);
+	if ("pr" in from && (!Number.isSafeInteger(from.pr) || from.pr < 1)) throw new Error("Invalid pull request number.");
+	if ("branch" in from && !isBranchName(from.branch)) throw new Error("Invalid branch name.");
+	const source = "pr" in from ? `refs/pull/${from.pr}/head` : `refs/heads/${from.branch}`;
+	const fetch = await fetchRefs(sandbox, token, url, directory, [{ source, destination: "refs/wlp/review" }], signal);
 	if (!fetch.ok) {
 		if (fetch.marks.has("unsafe"))
 			throw new GithubProblem("github_denied", unsafeWorkspace(fetch.marks.get("unsafe")!));

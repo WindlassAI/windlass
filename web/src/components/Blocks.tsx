@@ -1,5 +1,5 @@
 /** The pieces of a conversation: one component per kind of block the timeline reducer produces. */
-import type { Verified } from "@contract";
+import { NETWORK_SETTING_NAMES, type RepositoryNetworkSetting, type Verified } from "@contract";
 import {
 	createContext,
 	memo,
@@ -1155,7 +1155,7 @@ function SystemLine({ block }: { block: PlatformBlock | NoteBlock }) {
 	return (
 		<>
 			{line}
-			<BlockedHost host={block.blocked.host} repository={block.blocked.repository} />
+			<BlockedHost host={block.blocked.host} repository={block.blocked.repository} setting={block.blocked.setting} />
 		</>
 	);
 }
@@ -1232,13 +1232,28 @@ function SecretRequested({ secret }: { secret: NonNullable<PlatformBlock["secret
  * Under a line about a host a command could not reach (an older server's, or a turn whose
  * `network.blocked` row does not list it): "Allow for this repository" and the way to the list.
  */
-function BlockedHost({ host, repository }: { host: string; repository: boolean }) {
+function BlockedHost({
+	host,
+	repository,
+	setting,
+}: {
+	host: string;
+	repository: boolean;
+	setting?: RepositoryNetworkSetting;
+}) {
 	const interactive = useInteractive();
 	const repositoryId = interactive?.repositoryId ?? null;
-	if (!repository || repositoryId === null) return null;
+	if (repositoryId === null || (!repository && !setting)) return null;
 	return (
 		<p className="system-actions">
-			<AllowHost host={host} context={{ allow: interactive?.allowHost ?? null, repositoryId }} listLink />
+			{repository ? (
+				<AllowHost host={host} context={{ allow: interactive?.allowHost ?? null, repositoryId }} listLink={!setting} />
+			) : null}
+			{setting ? (
+				<a className="link" {...linkProps({ name: "repository", id: repositoryId, section: "network" })}>
+					Change the network setting ({NETWORK_SETTING_NAMES[setting]})
+				</a>
+			) : null}
 		</p>
 	);
 }

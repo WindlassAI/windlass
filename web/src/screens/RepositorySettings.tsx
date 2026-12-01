@@ -341,6 +341,7 @@ export function RepositorySettings({ page }: { page: RepositoryPage }) {
 							repositoryId={page.id}
 							name={name}
 							labelledBy="repo-network"
+							setup={view.saved.setup}
 							onSaved={page.reload}
 						/>
 					</SettingsSection>

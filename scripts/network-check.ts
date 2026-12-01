@@ -20,7 +20,14 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { MAX_REPOSITORY_HOSTS, NETWORK_PRESETS } from "../server/src/contract.js";
+import {
+	type EgressMode,
+	MAX_REPOSITORY_HOSTS,
+	NETWORK_PRESETS,
+	type RepositoryNetworkSetting,
+	repositoryEgress,
+	repositoryNetworkChoices,
+} from "../server/src/contract.js";
 import type { DefaultsDb } from "../server/src/repository-defaults.js";
 import {
 	NETWORK_TABLE,
@@ -44,6 +51,10 @@ import {
 	MAX_SOURCE_CHARS,
 	blockedHostNote,
 	hostsForTurn,
+	cleanSetting,
+	combineNetworks,
+	saveSetting,
+	unionHosts,
 } from "../server/src/repository-network.js";
 import { GithubApp, type GithubAppSettings } from "../server/src/github/app.js";
 import { MAX_HOSTS, PRESETS } from "../server/src/sandbox/hosted-network.js";
@@ -51,7 +62,10 @@ import {
 	DNS_STUB,
 	GUEST_DNS_SCRIPT,
 	readE2bNetwork,
+	networkChoices,
+	repositoryNetwork,
 	withHosts,
+	withPlanHosts,
 	blockedLookups,
 	guestDnsArgv,
 	networkConfig,
@@ -209,6 +223,177 @@ const RESTRICTED = readE2bNetwork({ WLP_E2B_NETWORK: "restricted" });
 	);
 }
 
+// ---- a repository's setting: what a sandbox is given, deployment mode by setting by list -----------
+
+{
+	const RANK: Record<EgressMode, number> = { none: 0, restricted: 1, open: 2 };
+	const deployments: Array<[string, ReturnType<typeof readE2bNetwork>]> = [
+		["open", readE2bNetwork({})],
+		["restricted", RESTRICTED],
+		[
+			"restricted with its own list",
+			readE2bNetwork({ WLP_E2B_NETWORK: "restricted", WLP_E2B_NETWORK_ALLOW: "@crates,mirror.example.net" }),
+		],
+		["none", readE2bNetwork({ WLP_E2B_NETWORK: "none" })],
+	];
+	const settings: Array<RepositoryNetworkSetting | null> = [null, "restricted", "listed", "none"];
+	const lists: string[][] = [[], ["registry.example.com"], ["registry.example.com", "registry.npmjs.org"]];
+	const platform = ["api.openai.com", "github.com"];
+	const defaults = expandEntries(["@npm", "@pypi", "@github"]);
+	const sorted = (hosts: string[]) => [...new Set(hosts)].sort();
+	for (const [name, deployment] of deployments)
+		for (const setting of settings)
+			for (const list of lists) {
+				const { network } = repositoryNetwork(deployment, setting, list);
+				const unset = withHosts(deployment, list).network;
+				const label = `${name} × ${setting ?? "unset"} × [${list.join(", ")}]`;
+				// Never wider: no looser mode than the deployment's, and in `restricted` no host the deployment and the list would not give.
+				expect(
+					`${label}: never wider than the deployment with the list`,
+					RANK[network.mode] <= RANK[deployment.mode] &&
+						network.mode === repositoryEgress(deployment.mode, setting) &&
+						(unset.mode !== "restricted" || network.hosts.every(host => unset.hosts.includes(host))) &&
+						(unset.mode !== "none" || network === deployment),
+					`${network.mode} ${plain(network.hosts)}`,
+				);
+				let want: { mode: EgressMode; hosts: string[] };
+				if (deployment.mode === "none" || !setting || (setting === "restricted" && deployment.mode === "restricted"))
+					want = { mode: unset.mode, hosts: unset.hosts };
+				else if (setting === "none") want = { mode: "none", hosts: sorted(platform) };
+				else if (setting === "listed") want = { mode: "restricted", hosts: sorted([...platform, ...list]) };
+				else want = { mode: "restricted", hosts: sorted([...platform, ...defaults, ...list]) };
+				expect(
+					`${label}: ${want.mode}${want.mode === "open" ? "" : ` with ${want.hosts.length} hosts`}`,
+					network.mode === want.mode && plain(network.hosts) === plain(want.hosts),
+					`${network.mode} ${plain(network.hosts)}`,
+				);
+				expect(
+					`${label}: E2B is asked for exactly that`,
+					network.mode === "open"
+						? networkConfig(network) === null
+						: plain(networkConfig(network)?.allowOut) === plain(network.hosts),
+				);
+			}
+	expect(
+		"the choices: open offers all three, restricted only the two that narrow it, none nothing",
+		plain(repositoryNetworkChoices("open")) === plain(["restricted", "listed", "none"]) &&
+			plain(repositoryNetworkChoices("restricted")) === plain(["listed", "none"]) &&
+			plain(repositoryNetworkChoices("none")) === plain([]),
+	);
+	const unnamed = readE2bNetwork({ WLP_GITHUB_URL: "http://git.example.internal" });
+	expect(
+		"an open deployment whose git host cannot be named still starts; a setting that narrows it, or the fail-closed `none`, is refused with a sentence, never given as a network with no model and no git host",
+		unnamed.mode === "open" &&
+			unnamed.parts === undefined &&
+			(["listed", "none", "restricted"] as const).every(setting =>
+				/WLP_GITHUB_URL/.test(repositoryNetwork(unnamed, setting, ["registry.example.com"]).refused ?? ""),
+			) &&
+			repositoryNetwork(unnamed, null, []).network === unnamed &&
+			repositoryNetwork(unnamed, null, []).refused === undefined &&
+			repositoryNetwork(RESTRICTED, "none", []).refused === undefined,
+	);
+	const planned = withPlanHosts(RESTRICTED, "claude");
+	const planHosts = planned.hosts.filter(host => !RESTRICTED.hosts.includes(host));
+	expect(
+		"an agent's own plan hosts stay under every setting, as the platform's own",
+		planHosts.length > 0 &&
+			(["listed", "none"] as const).every(setting =>
+				planHosts.every(host => repositoryNetwork(planned, setting, []).network.hosts.includes(host)),
+			),
+		plain(planHosts),
+	);
+	expect(
+		"in an open deployment a plan host is sent nowhere, but kept for a repository that narrows",
+		withPlanHosts(readE2bNetwork({}), "claude").hosts.length === 0 &&
+			planHosts.every(host =>
+				repositoryNetwork(withPlanHosts(readE2bNetwork({}), "claude"), "none", []).network.hosts.includes(host),
+			),
+	);
+	expect(
+		"the blocked-host line under GitHub and the model only names the setting, says nothing can be allowed, and on the first line names it as the cause",
+		/“GitHub and the model only”/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
+			/no host can be allowed/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
+			/so no other host can be reached or allowed\. Change the setting/.test(
+				blockedHostNote("cdn.example.org", "acme/harbor", "none", true),
+			) &&
+			blockedHostNote("cdn.example.org", "acme/harbor", "none", true).split(". ").length <= 2 &&
+			!/Change the setting/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
+			!/no host can be allowed|setting/.test(blockedHostNote("cdn.example.org", "acme/harbor")),
+	);
+	expect(
+		"the blocked-host line under Only this list names the setting as the likely cause, and still offers to allow the host",
+		/“Only this list”, may be why/.test(blockedHostNote("cdn.example.org", "acme/harbor", "listed", true)) &&
+			/or allow cdn\.example\.org for acme\/harbor\.$/.test(
+				blockedHostNote("cdn.example.org", "acme/harbor", "listed", true),
+			) &&
+			!/from this sandbox on/.test(blockedHostNote("cdn.example.org", "acme/harbor")),
+	);
+	expect(
+		"choices: the deployment's own, none in none, and none where the git host cannot be named, each with why",
+		plain(networkChoices(RESTRICTED).choices) === plain(["listed", "none"]) &&
+			networkChoices(readE2bNetwork({})).choices.length === 3 &&
+			networkChoices(readE2bNetwork({ WLP_E2B_NETWORK: "none" })).choices.length === 0 &&
+			/nothing to narrow/.test(networkChoices(readE2bNetwork({ WLP_E2B_NETWORK: "none" })).reason ?? "") &&
+			networkChoices(unnamed).choices.length === 0 &&
+			/WLP_GITHUB_URL/.test(networkChoices(unnamed).reason ?? ""),
+	);
+
+	// A cross-repository item's own session.
+	const hosted = { mode: "restricted" as const, hosts: RESTRICTED.hosts };
+	const a = { setting: null, hosts: ["a.example.org", "shared.example.org"] };
+	const b = { setting: null, hosts: ["b.example.org", "shared.example.org"] };
+	expect(
+		"cross-repository, nothing set: as before, the union of the lists",
+		plain(combineNetworks([a, b], hosted, 40)) === plain({ setting: null, hosts: unionHosts([a.hosts, b.hosts], 40) }),
+	);
+	const tight = {
+		setting: "listed" as const,
+		hosts: ["shared.example.org", "registry.npmjs.org", "tight.example.org"],
+	};
+	expect(
+		"cross-repository, one narrowed: its setting, and only hosts every repository allows (the deployment's count for an unset one)",
+		plain(combineNetworks([a, tight], hosted, 40)) ===
+			plain({ setting: "listed", hosts: ["registry.npmjs.org", "shared.example.org"] }),
+		plain(combineNetworks([a, tight], hosted, 40)),
+	);
+	expect(
+		"cross-repository, open deployment: an unset repository allows every host, so the narrowed one's list stands",
+		plain(combineNetworks([a, tight], { mode: "open", hosts: [] }, 40).hosts) === plain([...tight.hosts].sort()),
+	);
+	expect(
+		"cross-repository: the tightest setting wins",
+		combineNetworks([tight, { setting: "none", hosts: [] }, b], hosted, 40).setting === "none" &&
+			combineNetworks([{ setting: "restricted", hosts: [] }, tight], { mode: "open", hosts: [] }, 40).setting ===
+				"listed",
+	);
+	expect(
+		"cross-repository: a narrowed repository is never given a host only another one allows",
+		!combineNetworks([tight, b], hosted, 40).hosts.includes("b.example.org") &&
+			!combineNetworks([tight, b], hosted, 40).hosts.includes("tight.example.org"),
+	);
+	for (const [raw, deployment, ok] of [
+		["listed", "restricted", true],
+		["none", "restricted", true],
+		["restricted", "restricted", false],
+		["restricted", "open", true],
+		["none", "none", false],
+		["wide", "open", false],
+		[null, "restricted", true],
+	] as const) {
+		let said: string | null = null;
+		try {
+			cleanSetting(raw, { choices: repositoryNetworkChoices(deployment) });
+		} catch (error) {
+			said = error instanceof NetworkProblem ? error.message : String(error);
+		}
+		expect(
+			`the setting ${raw ?? "unset"} ${ok ? "can" : "cannot"} be saved where the deployment is ${deployment}`,
+			(said === null) === ok,
+			said ?? "saved",
+		);
+	}
+}
+
 // ---- how it is kept -----------------------------------------------------------------------------
 
 function database(): DefaultsDb {
@@ -229,7 +414,7 @@ const HARBOR = "github:7101";
 	const db = database();
 	expect(
 		"nothing is kept for a repository nobody saved a list for",
-		plain(await readNetwork(db, HARBOR)) === plain({ entries: [], hosts: [], updatedAt: null }),
+		plain(await readNetwork(db, HARBOR)) === plain({ setting: null, entries: [], hosts: [], updatedAt: null }),
 	);
 	const saved = await saveNetwork(db, HARBOR, "acme/harbor", ["@prisma", "registry.example.com"], 10);
 	expect(
@@ -339,7 +524,7 @@ const HARBOR = "github:7101";
 	await saveNetwork(db, HARBOR, "", [], 90);
 	expect(
 		"an empty list removes the row",
-		plain(await readNetwork(db, HARBOR)) === plain({ entries: [], hosts: [], updatedAt: null }),
+		plain(await readNetwork(db, HARBOR)) === plain({ setting: null, entries: [], hosts: [], updatedAt: null }),
 	);
 }
 
@@ -700,6 +885,79 @@ else {
 		stub.kill();
 		rmSync(dir, { recursive: true, force: true });
 	}
+}
+
+// ---- the setting, kept beside the list ------------------------------------------------------------
+
+{
+	const sqlite = new DatabaseSync(":memory:");
+	// A row from before settings: the table without the column, as an upgraded actor has it until it migrates.
+	sqlite.exec(
+		"CREATE TABLE repository_network (project TEXT PRIMARY KEY, label TEXT NOT NULL, entries TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+	);
+	sqlite.exec(REQUESTS_TABLE);
+	sqlite.prepare("INSERT INTO repository_network VALUES (?, 'acme/harbor', '[\"@prisma\"]', 5)").run(HARBOR);
+	sqlite.exec("ALTER TABLE repository_network ADD COLUMN setting TEXT");
+	const db: DefaultsDb = {
+		async execute<Row extends Record<string, unknown>>(query: string, ...args: unknown[]): Promise<Row[]> {
+			return sqlite.prepare(query).all(...(args as Array<string | number | null>)) as Row[];
+		},
+	};
+	const old = await readNetwork(db, HARBOR);
+	expect(
+		"a row from before settings reads as unset, its list kept",
+		old.setting === null && plain(old.entries) === plain(["@prisma"]),
+	);
+	sqlite.prepare("UPDATE repository_network SET setting = 'wide' WHERE project = ?").run(HARBOR);
+	expect("a saved setting this code would not save reads as unset", (await readNetwork(db, HARBOR)).setting === null);
+	const set = await saveSetting(db, HARBOR, "", "none", 6);
+	expect("a setting is kept beside the list", set.setting === "none" && plain(set.entries) === plain(["@prisma"]));
+	const emptied = await saveNetwork(db, HARBOR, "", [], 7);
+	expect(
+		"emptying the list keeps the row while it has a setting",
+		emptied.setting === "none" && emptied.entries.length === 0,
+	);
+	const cleared = await saveSetting(db, HARBOR, "", null, 8);
+	expect(
+		"clearing the setting of a row with no list removes the row",
+		cleared.setting === null && cleared.updatedAt === null,
+	);
+	const fresh = await saveSetting(db, "github:7102", "acme/other", "listed", 9);
+	expect(
+		"a setting can be saved with no list",
+		fresh.setting === "listed" && fresh.entries.length === 0 && fresh.updatedAt === 9,
+	);
+	await saveNetwork(db, "github:7102", "", ["registry.example.com"], 10);
+	expect("saving a list leaves the setting as it was", (await readNetwork(db, "github:7102")).setting === "listed");
+
+	// The caps count lists and settings apart: at the cap of lists, a setting can still be saved, and the refusal names what it counts.
+	const capped = new DatabaseSync(":memory:");
+	capped.exec(NETWORK_TABLE);
+	capped.exec(REQUESTS_TABLE);
+	const insert = capped.prepare(
+		"INSERT INTO repository_network (project, label, entries, updated_at, setting) VALUES (?, '', ?, 1, ?)",
+	);
+	for (let index = 0; index < 500; index += 1) insert.run(`github:${90000 + index}`, '["a.example.org"]', null);
+	const cdb: DefaultsDb = {
+		async execute<Row extends Record<string, unknown>>(query: string, ...args: unknown[]): Promise<Row[]> {
+			return capped.prepare(query).all(...(args as Array<string | number | null>)) as Row[];
+		},
+	};
+	const alone = await saveSetting(cdb, "github:1", "", "none", 2);
+	let listRefused = "";
+	await saveNetwork(cdb, "github:2", "", ["b.example.org"], 3).catch((error: unknown) => (listRefused = String(error)));
+	for (let index = 0; index < 499; index += 1)
+		capped.prepare("UPDATE repository_network SET setting = 'listed' WHERE project = ?").run(`github:${90000 + index}`);
+	let settingRefused = "";
+	await saveSetting(cdb, "github:3", "", "listed", 4).catch((error: unknown) => (settingRefused = String(error)));
+	expect(
+		"at the cap of lists a setting alone is still saved; a new list is refused in words about lists, a new setting at its own cap in words about settings",
+		alone.setting === "none" &&
+			/network lists/.test(listRefused) &&
+			/network settings/.test(settingRefused) &&
+			(await saveSetting(cdb, "github:90000", "", "none", 5)).setting === "none",
+		`${listRefused} | ${settingRefused}`,
+	);
 }
 
 if (tally.failures > 0) {

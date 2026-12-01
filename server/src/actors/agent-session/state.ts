@@ -19,7 +19,7 @@ import type {
 	WorkspaceFile,
 	HostedSize,
 } from "../../contract.js";
-import type { BlockedNetwork, NetworkBlockedItem } from "../../contract.js";
+import type { BlockedNetwork, NetworkBlockedItem, RepositoryNetworkSetting } from "../../contract.js";
 import type { StoredRepository } from "../../github/publish.js";
 import type { OutOfMemory, TurnAnswer, TurnCheckpoint, TurnControl, TurnPersonalServer } from "../../sandbox/api.js";
 import type { MachineUnreachable, RunnerLink } from "../../sandbox/runner-layer.js";
@@ -162,6 +162,10 @@ export interface SessionMeta {
 	setupDue?: string | null;
 	// Include hosts allowed after the turn read the repository list.
 	networkHosts?: string[];
+	/** The repository's narrower network setting as the session last read it (`SealedSecrets.networkSetting`, agent-session/network.ts); absent: as the deployment. */
+	networkSetting?: RepositoryNetworkSetting;
+	/** The session's change number for its network: one more each time a read is kept (agent-session/network.ts `keepNetwork`). */
+	networkSeq?: number;
 	/** The blocked hosts the timeline named for the sandbox it has now: each is named once per sandbox (`noteBlockedHosts`). */
 	hostsNoted?: string[];
 	/** Lifetime totals and a monotone receipt for the item actor. */
@@ -325,8 +329,12 @@ export interface HeldSecrets {
 	checks: RepositoryCheck[];
 	/** The hosts its repository's network list allows (repository-network.ts); absent when the user's actor did not say. */
 	network?: string[];
+	/** The repository's narrower network setting (`SealedSecrets.networkSetting`). */
+	networkSetting?: RepositoryNetworkSetting;
 	/** When they were asked for: a host allowed from the session after this is not in them (`SessionVars.hostsAllowed`). */
 	networkAt?: number;
+	/** Its ticket among the session's reads of the network (agent-session/network.ts `networkTicket`). */
+	networkTicket?: number;
 	redactor: Redactor;
 }
 
@@ -409,6 +417,17 @@ export interface SessionVars {
 	startClock: StartClock | null;
 	// Preserve concurrent allowHost additions newer than the turn's network list.
 	hostsAllowed: Map<string, number>;
+	/** The last ticket given to a read of the network, and the newest whose answer was kept (agent-session/network.ts). */
+	networkIssued?: number;
+	networkKept?: number;
+	/** The network could not be read and was narrowed to `none` until it can (`refreshNetwork`). */
+	networkDegraded?: boolean;
+	/** It could be read again: said in the timeline once the sandbox has been given it (`applyNetworkNow`). */
+	networkRestored?: boolean;
+	/** The actor slept or is being deleted: its readers of the network give nothing, and its retry has stopped (`stopNetwork`). */
+	networkStopped?: boolean;
+	/** The background read that tries again after a failed one. */
+	networkRetry?: ReturnType<typeof setTimeout> | null;
 	/** The user's token generation as this session knows it (`./generation.ts`), so a read need not ask `user`. */
 	generations: TokenGenerations;
 }

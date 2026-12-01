@@ -5,7 +5,13 @@ import { canReuseSnapshot, snapshotGeneration, DEFERRED_INPUTS, digest } from ".
 import { randomBytes } from "node:crypto";
 import { describeError } from "../../auth.js";
 import { snapshotsFor, config } from "../../config.js";
-import type { WorkspaceFile, NetworkBlockedItem, BlockedNetwork } from "../../contract.js";
+import {
+	type WorkspaceFile,
+	type NetworkBlockedItem,
+	type BlockedNetwork,
+	narrowsNetwork,
+	repositoryEgress,
+} from "../../contract.js";
 import { emptyNetwork, limitNetwork, unionNetwork, watchNetwork } from "../../blocked-network.js";
 import { blockedHostNote, hostsForTurn } from "../../repository-network.js";
 import { githubApp } from "../../github/app.js";
@@ -41,6 +47,15 @@ import {
 	putWorkspaceOnWork,
 } from "./setup.js";
 import { githubConnection, connectOptions, sandboxChanged, TurnProblem, tail } from "./common.js";
+import {
+	checkNetworkGiven,
+	connectMadeSandbox,
+	keepNetwork,
+	networkUnread,
+	sandboxesOf,
+	sessionConnectOptions,
+	sessionVoice,
+} from "./network.js";
 import { noteSandbox, applySandboxClamp, holdSandbox, carriedOver, markUsed, useOf } from "./meter.js";
 import { sessionRedactor } from "./secrets.js";
 
@@ -222,7 +237,12 @@ async function noteBlockedHosts(
 	layer: SandboxLayer,
 	observed: (hosts: string[]) => void,
 ): Promise<void> {
-	if (meta.place.kind !== "hosted" || !sandbox.blockedHosts || layer.sandboxes.egress?.() !== "restricted") return;
+	if (meta.place.kind !== "hosted" || !sandbox.blockedHosts) return;
+	// Named where the repository's list could allow a host, and where its own setting `none` makes that impossible, to say so.
+	const deployment = layer.sandboxes.egress?.() ?? "open";
+	const egress = repositoryEgress(deployment, meta.networkSetting);
+	const closed = egress === "none" && deployment !== "none";
+	if (egress !== "restricted" && !closed) return;
 	const allowed = new Set(meta.networkHosts ?? []);
 	const noted = new Set(meta.hostsNoted ?? []);
 	if (noted.size >= MAX_HOSTS_NOTED) return;
@@ -246,16 +266,21 @@ async function noteBlockedHosts(
 	observed(named);
 	meta.hostsNoted = [...noted, ...named];
 	const project = setupProjectOf(meta);
-	for (const host of named)
+	// The repository's own setting, where it narrows: the sandbox's first such line names it as the likely cause, with the way to it.
+	const narrowed = narrowsNetwork(deployment, meta.networkSetting) ? meta.networkSetting : undefined;
+	named.forEach((host, index) => {
+		const cause = !!narrowed && noted.size === 0 && index === 0;
 		append(c, {
 			turn,
 			kind: "platform",
 			level: "warn",
-			text: blockedHostNote(host, project?.label ?? null),
+			text: blockedHostNote(host, project?.label ?? null, narrowed, cause),
 			code: "host_blocked",
 			host,
-			...(project ? { repository: true } : {}),
+			...(project && !closed ? { repository: true } : {}),
+			...(project && cause && narrowed && { networkSetting: narrowed }),
 		});
+	});
 	if (meta.hostsNoted.length >= MAX_HOSTS_NOTED)
 		note(
 			c,
@@ -264,7 +289,7 @@ async function noteBlockedHosts(
 			`This sandbox's timeline names at most ${MAX_HOSTS_NOTED} hosts its commands could not reach, and has named them; it names no more until the agent has a new sandbox.`,
 		);
 	console.log(`[wlp] network.blocked session=${meta.sessionId} hosts=${named.length}`);
-	if (project) {
+	if (project && !closed) {
 		const filed = await userActor(c, meta.uid)
 			.internalNetworkRequests({ sessionId: meta.sessionId, hosts: named })
 			.catch((error: unknown) => {
@@ -528,17 +553,27 @@ export async function openSandbox(
 	// A setup cut off with the server is being stopped: let it finish first, or it could stop this turn's processes.
 	await c.vars.setupReap;
 	// Preserve hosts allowed after this turn read the repository list.
-	if (secrets?.network !== undefined) {
-		const hosts = hostsForTurn(secrets.network, secrets.networkAt ?? 0, c.vars.hostsAllowed);
-		meta.networkHosts = meta.place.kind === "hosted" && hosts.length > 0 ? hosts : undefined;
-	}
+	// Unless the session read its network since (a changed setting, a reconnect between turns): that read is newer.
+	const voice = sessionVoice(c, meta);
+	if (secrets?.network !== undefined)
+		keepNetwork(
+			c,
+			meta,
+			{
+				setting: secrets.networkSetting ?? null,
+				hosts: hostsForTurn(secrets.network, secrets.networkAt ?? 0, c.vars.hostsAllowed),
+			},
+			secrets.networkTicket ?? 0,
+		);
+	// An answer without the network, for a session on a repository, is a read that failed: it fails closed.
+	else if (secrets) networkUnread(c, meta, voice, secrets.networkTicket ?? 0, sandboxesOf(c, meta));
 	const connecting = Date.now();
 	// A sandbox made in the isolation mode that was removed is replaced at connect. Its files go with it; the
 	// agent's memory of the conversation is copied out first where copies are kept, and restored below.
 	let replaced: { memory: boolean } | null = null;
 	let handle = meta.sandboxId
 		? await layer.sandboxes.connect(meta.sandboxId, {
-				...connectOptions(meta),
+				...connectOptions(meta, c),
 				replacing: async former => {
 					replaced = { memory: false };
 					if (former) replaced.memory = await saveFormerMemory(meta, turn, former, layer);
@@ -551,6 +586,8 @@ export async function openSandbox(
 			})
 		: undefined;
 	if (handle) c.vars.startClock?.sandbox(Date.now() - connecting, false);
+	// The session's own check that the sandbox has the network it holds now (the push only makes it sooner).
+	if (handle) await checkNetworkGiven(c, meta, handle, layer.sandboxes, voice);
 	sandboxChanged(c);
 	// Accept positive ownership evidence only. Older runners may omit it.
 	if (handle?.ownData) meta.ownDataSandbox = handle.id;
@@ -622,7 +659,7 @@ export async function openSandbox(
 					},
 				}),
 			mirrorRepo: !meta.readiness && meta.repo?.provider === "github" ? String(meta.repo.id) : undefined,
-			...connectOptions(meta),
+			...connectOptions(meta, c),
 		});
 		console.log(`[wlp] sandbox.created id=${id} session=${meta.sessionId}`);
 		if (vars.destroying) {
@@ -639,7 +676,9 @@ export async function openSandbox(
 			await layer.sandboxes.destroy(id);
 			throw new TurnProblem("The agent was deleted.");
 		}
-		handle = await layer.sandboxes.connect(id, connectOptions(meta));
+		// A save while the sandbox was being made may not have found this session (it had no sandbox yet): the
+		// network is read again now, and the connect gives the sandbox what the session holds when it applies.
+		handle = await connectMadeSandbox(c, meta, voice, layer.sandboxes, options => layer.sandboxes.connect(id, options));
 		if (!handle) throw new SandboxConnectionLost("The new sandbox disappeared right after it was created.");
 		c.vars.startClock?.sandbox(Date.now() - making, true, handle.runnerStart);
 		// The repository's environment at this place: its image went missing (stale, build again), or it has none yet (build one).
@@ -839,7 +878,7 @@ export async function workspaceView(
 	// Starting a paused sandbox to read it uses its user's sandbox time, as a turn does: refused when none is left.
 	// So does a stretch carried over a wake: it is settled where it can have ended, and the read takes a hold of its own.
 	if (!c.vars.turn && (!meta.meter || carriedOver(c, meta))) await holdSandbox(c, meta, true);
-	const sandbox = await sandboxes.connect(meta.sandboxId, connectOptions(meta));
+	const sandbox = await sandboxes.connect(meta.sandboxId, await sessionConnectOptions(c, meta));
 	sandboxChanged(c);
 	if (!sandbox) {
 		noteSandbox(c, meta, "none");

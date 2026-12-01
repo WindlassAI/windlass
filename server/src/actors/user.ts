@@ -84,7 +84,7 @@ import type { GithubId, CreateItemInput, ItemListPage, ItemSummary, Schedule } f
 import { randomBytes } from "node:crypto";
 import { actor, event, UserError, type ActorCron } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
-import { IMPORT_SUBJECT, serviceParams } from "../auth.js";
+import { describeError, IMPORT_SUBJECT, serviceParams } from "../auth.js";
 import { MACHINE_ID } from "../runner/control.js";
 import { machineActor } from "../sandbox/runner-layer.js";
 import {
@@ -127,6 +127,8 @@ import {
 	type RepositoryCheck,
 	type RepositoryChecks,
 	type RepositoryNetwork,
+	type RepositoryNetworkSetting,
+	repositoryEgress,
 	type NetworkScan,
 	type EgressMode,
 	type RepositoryDefaults,
@@ -293,6 +295,8 @@ import {
 	addEntry,
 	cleanEntries,
 	cleanEntry,
+	cleanSetting,
+	combineNetworks,
 	dismissRequest,
 	fileRequests,
 	mayChangeNetwork,
@@ -301,9 +305,9 @@ import {
 	readNetwork,
 	readRequests,
 	saveNetwork,
+	saveSetting,
 	scanForHosts,
 	scanPaths,
-	unionHosts,
 } from "../repository-network.js";
 import { MAX_SETUP_COMMANDS, SetupCommandProblem, cleanSetupCommand, setupProjectKey } from "../setup-command.js";
 import { keyOf } from "../codehost/ref.js";
@@ -380,6 +384,7 @@ import {
 	modelKeyCaller,
 	secretsCaller,
 	sessionActor,
+	type HasClient,
 	userActor,
 } from "./internal.js";
 import { boundedText, type UserVars, type UserCtx } from "./user/state.js";
@@ -978,13 +983,152 @@ async function hostedNetwork(): Promise<{ mode: EgressMode; hosts: string[] } | 
 	return hosts === undefined || mode === undefined ? null : { mode, hosts: [...hosts] };
 }
 
+/**
+ * What a hosted session's sandbox is given of its repositories' settings and lists: the one combination a
+ * turn's start, a host allowed from the session and every reconnect between turns use. A session on one
+ * repository gets that repository's setting and hosts. A cross-repo feature's own session reads every
+ * repository of the feature: as before settings (`unionHosts`) while none is set, else the tightest setting
+ * and only the hosts every repository allows (`combineNetworks`).
+ */
+async function sessionNetwork(
+	c: UserCtx,
+	session: SessionSummary,
+	project: string,
+): Promise<{ setting: RepositoryNetworkSetting | null; hosts: string[] }> {
+	const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
+	const others = (feature?.repositories ?? []).filter(r => String(r.repositoryId) !== String(session.repository?.id));
+	const lists = [
+		await readNetwork(c.db, project),
+		...(await Promise.all(others.map(r => readNetwork(c.db, setupProjectKey(r.repositoryId)!)))),
+	];
+	if (lists.length === 1) return { setting: lists[0]!.setting, hosts: lists[0]!.hosts };
+	return combineNetworks(
+		lists,
+		await hostedNetwork(),
+		networkLimit(await deploymentHostsForLimit(), config.hosted?.network.maxHosts),
+	);
+}
+
+/** Whether a session's sandbox is given this project's setting and list: its own repository, or one of its cross-repo feature's. */
+function sessionUsesProject(c: UserCtx, session: SessionSummary, project: string): boolean {
+	if (sessionSetupKey(session) === project) return true;
+	const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
+	return (feature?.repositories ?? []).some(r => setupProjectKey(r.repositoryId) === project);
+}
+
+/** How long a session that read its network is told of a save though it has no sandbox (a turn's start, with room to spare). */
+const READER_MS = 2 * 60 * 60_000;
+
+/** Remembers that a session read its network now, for `pushNetwork`; the oldest go first past 500. */
+function noteReader(c: UserCtx, sessionId: string): void {
+	const readers = (c.vars.networkReaders ??= new Map());
+	readers.delete(sessionId);
+	readers.set(sessionId, Date.now());
+	if (readers.size > 500) readers.delete(readers.keys().next().value!);
+}
+
+/** How long a save waits on the sessions it tells, and how a failed one is tried again in the background. */
+const PUSH_WAIT_MS = 4_000;
+const PUSH_RETRY_MS = [5_000, 20_000, 60_000];
+
+/**
+ * Tells each of this person's hosted sessions on the project that has a sandbox (running or kept) that its
+ * network changed, so a running sandbox gets a tighter setting at once (`internalNetworkChanged` of the
+ * session). A session without one reads the setting at its next turn. The save waits at most PUSH_WAIT_MS:
+ * a session that has not answered by then is counted `pending` and goes on in the background; one that
+ * failed is tried again in the background a few times. Answers with what happened, for the page to say.
+ *
+ * The push is an accelerator, not what correctness rests on: a session checks after every connect that its
+ * sandbox has the network it holds, and reads it again right after making a sandbox (agent-session/network.ts
+ * `checkNetworkGiven`), so a save it misses reaches it at its next connect at the latest. Told, a running
+ * sandbox gets it at once.
+ */
+async function pushNetwork(
+	c: UserCtx &
+		HasClient & {
+			key: readonly string[];
+			log: { warn(entry: unknown): void };
+			keepAwake<T>(promise: Promise<T>): Promise<T>;
+		},
+	project: string,
+): Promise<NonNullable<RepositoryNetwork["pushed"]>> {
+	// A session with a sandbox, or one that read its network lately (a turn that may be making its first sandbox).
+	const lately = Date.now() - READER_MS;
+	const sessions = [...c.vars.sessions.values()].filter(
+		session =>
+			session.place.kind === "hosted" &&
+			(session.sandbox !== "none" || (c.vars.networkReaders?.get(session.id) ?? 0) > lately) &&
+			sessionUsesProject(c, session, project),
+	);
+	const tell = (id: string) =>
+		sessionActor(c, c.key[0]!, id)
+			.internalNetworkChanged()
+			.catch((error: unknown): "failed" => {
+				c.log.warn({ msg: "could not tell a session its network changed", session: id, error: describeError(error) });
+				return "failed";
+			});
+	const retry = async (id: string) => {
+		for (const wait of PUSH_RETRY_MS) {
+			await new Promise(done => setTimeout(done, wait));
+			if ((await tell(id)) !== "failed") return;
+		}
+		console.warn(`[wlp] network.push_gave_up uid=${c.key[0]} session=${id}: it gets the setting at its next connect`);
+	};
+	const pushed = { now: 0, later: 0, next: 0, failed: 0, pending: 0 };
+	await Promise.all(
+		sessions.map(async session => {
+			const told = tell(session.id);
+			const outcome = await Promise.race([
+				told,
+				new Promise<"pending">(done => setTimeout(() => done("pending"), PUSH_WAIT_MS).unref?.()),
+			]);
+			if (outcome === "applied") pushed.now += 1;
+			else if (outcome === "kept") pushed.later += 1;
+			else if (outcome === "next") pushed.next += 1;
+			else if (outcome === "failed") pushed.failed += 1;
+			else pushed.pending += 1;
+			// Still going, or failed: finished in the background, a failed one tried again.
+			if (outcome === "pending")
+				void c.keepAwake(told.then(late => (late === "failed" ? retry(session.id) : undefined)));
+			else if (outcome === "failed") void c.keepAwake(retry(session.id));
+		}),
+	);
+	return pushed;
+}
+
+/** The settings a repository may choose on this deployment (`networkChoices`), with why there are none. */
+async function networkChoicesHere(): Promise<{ choices: RepositoryNetworkSetting[]; reason?: string }> {
+	const { sandboxes } = await getLayer();
+	return sandboxes.repositoryChoices?.() ?? { choices: [] };
+}
+
+/** What a repository's hosted sandboxes reach with its setting and list (sandbox/e2b/network.ts `repositoryNetwork`): null where hosted sandboxes have no list of hosts. */
+async function repositoryReach(
+	setting: RepositoryNetworkSetting | null,
+	hosts: readonly string[],
+): Promise<RepositoryNetwork["reach"]> {
+	const { sandboxes } = await getLayer();
+	return (await hostedNetwork()) === null ? null : (sandboxes.repositoryReach?.(setting, hosts) ?? null);
+}
+
 async function networkView(c: UserCtx, project: string): Promise<RepositoryNetwork> {
 	const hosted = await hostedNetwork();
 	const saved = await readNetwork(c.db, project);
 	const deploymentHosts = hosted?.mode === "restricted" ? hosted.hosts : [];
+	const reach = await repositoryReach(saved.setting, saved.hosts);
+	const allowed: { choices: RepositoryNetworkSetting[]; reason?: string } = hosted
+		? await networkChoicesHere()
+		: { choices: [] };
 	return {
 		...saved,
-		requests: await readRequests(c.db, project, [...saved.hosts, ...deploymentHosts]),
+		choices: allowed.choices,
+		...(allowed.reason && { choicesNote: allowed.reason }),
+		reach,
+		requests: await readRequests(
+			c.db,
+			project,
+			reach?.mode === "restricted" ? reach.hosts : [...saved.hosts, ...deploymentHosts],
+		),
 		presets: networkPresets(),
 		hosted,
 		limit: networkLimit(deploymentHosts, config.hosted?.network.maxHosts),
@@ -1484,7 +1628,12 @@ async function makeSession(
 				continuedFrom: { id: continued.continuation.from.id, title: continued.continuation.from.title },
 			}),
 		};
+		// What its repository's setting narrows its hosted sandbox to, from the start: the side panel says it before the first turn.
+		const networkProject = summary.place.kind === "hosted" ? sessionSetupKey(summary) : null;
+		const networkSetting = networkProject ? (await sessionNetwork(c, summary, networkProject)).setting : null;
+		if (networkSetting) summary = { ...summary, networkSetting };
 		await createSessionActor(c, profile.uid, summary.id, {
+			...(networkSetting && { networkSetting }),
 			...(item
 				? {
 						origin: {
@@ -2210,6 +2359,7 @@ export const user = actor({
 				["sessions", "changed", "INTEGER"],
 				["setup_command", "snapshot_connection", "INTEGER"],
 				["model_provider", "windlass_models", "TEXT"],
+				["repository_network", "setting", "TEXT"],
 				...MODEL_PLAN_COLUMNS,
 			] as const) {
 				const columns = await db.execute<{ name: string }>(`PRAGMA table_info(${table})`);
@@ -3249,9 +3399,33 @@ export const user = actor({
 				console.log(
 					`[wlp] network.saved uid=${profile.uid} project=${project} entries=${entries.length} hosts=${saved.hosts.length}`,
 				);
-				return await networkView(c, project);
+				// A host taken off reaches running sandboxes at once too.
+				const pushed = await pushNetwork(c, project);
+				return { ...(await networkView(c, project)), pushed };
 			} catch (error) {
 				throw clientError(c.log, error, "The network list could not be saved. Try again.");
+			}
+		},
+
+		saveRepositoryNetworkSetting: async (
+			c,
+			input: { repositoryId: GithubId; setting: RepositoryNetworkSetting | null },
+		): Promise<RepositoryNetwork> => {
+			const profile = requireUser(c);
+			const project = setupKeyOf(input?.repositoryId);
+			if (!mayChangeNetwork(profile.uid, c.key[0]!))
+				throw new UserError("Only whoever changes this repository's settings can change its network setting.", {
+					code: "forbidden",
+				});
+			const allowed = await networkChoicesHere();
+			const setting = networkInput(() => cleanSetting(input?.setting, allowed));
+			try {
+				await saveSetting(c.db, project, await labelFor(c, input.repositoryId, project), setting, Date.now());
+				console.log(`[wlp] network.setting uid=${profile.uid} project=${project} setting=${setting ?? "deployment"}`);
+				const pushed = await pushNetwork(c, project);
+				return { ...(await networkView(c, project)), pushed };
+			} catch (error) {
+				throw clientError(c.log, error, "The network setting could not be saved. Try again.");
 			}
 		},
 
@@ -3291,13 +3465,10 @@ export const user = actor({
 				throw githubError(c.log, error, "The repository's files could not be read at GitHub. Try again.");
 			}
 			try {
-				const hosted = await hostedNetwork();
 				const saved = await readNetwork(c.db, project);
+				const reach = await repositoryReach(saved.setting, saved.hosts);
 				const setup = (await setupRow(c.db, project))?.command ?? "";
-				const proposals = scanForHosts(read.files, setup, [
-					...saved.hosts,
-					...(hosted?.mode === "restricted" ? hosted.hosts : []),
-				]);
+				const proposals = scanForHosts(read.files, setup, reach?.mode === "restricted" ? reach.hosts : saved.hosts);
 				return {
 					proposals,
 					commit: read.commit,
@@ -3319,7 +3490,12 @@ export const user = actor({
 		internalAllowHost: async (
 			c,
 			input: { sessionId: string; host: string; by: string },
-		): Promise<{ allowed: boolean; hosts: string[]; network: RepositoryNetwork }> => {
+		): Promise<{
+			allowed: boolean;
+			hosts: string[];
+			setting: RepositoryNetworkSetting | null;
+			network: RepositoryNetwork;
+		}> => {
 			requireService(c);
 			const session = c.vars.sessions.get(boundedText(input?.sessionId, 200));
 			const project = sessionSetupKey(session);
@@ -3332,10 +3508,16 @@ export const user = actor({
 			if (host === null || host.startsWith("@"))
 				throw new UserError("That is not an exact host name.", { code: "bad_network" });
 			const allowed = mayChangeNetwork(typeof input?.by === "string" ? input.by : null, c.key[0]!);
+			const hosted = await hostedNetwork();
+			if (hosted && repositoryEgress(hosted.mode, (await readNetwork(c.db, project)).setting) === "none")
+				throw new UserError(
+					`${session.repository ? `${session.repository.owner}/${session.repository.name}` : "This repository"} is set to "GitHub and the model only", so no host can be allowed for it. Its owner can change that in its settings, under Network.`,
+					{ code: "bad_network" },
+				);
 			try {
 				if (allowed) {
 					const label = session.repository ? `${session.repository.owner}/${session.repository.name}` : "";
-					const saved = await addEntry(
+					await addEntry(
 						c.db,
 						project,
 						label,
@@ -3347,15 +3529,31 @@ export const user = actor({
 					console.log(
 						`[wlp] network.allowed uid=${c.key[0]} project=${project} host=${host} session=${input.sessionId}`,
 					);
-					return { allowed, hosts: saved.hosts, network: await networkView(c, project) };
+					// The session's whole network, as a turn's start combines it: a cross-repo session's other repositories may not allow the host.
+					return { allowed, ...(await sessionNetwork(c, session, project)), network: await networkView(c, project) };
 				}
 				await fileRequests(c.db, project, [host], input.sessionId, Date.now());
-				return { allowed, hosts: (await readNetwork(c.db, project)).hosts, network: await networkView(c, project) };
+				return { allowed, ...(await sessionNetwork(c, session, project)), network: await networkView(c, project) };
 			} catch (error) {
 				if (error instanceof UserError) throw error;
 				if (error instanceof NetworkProblem) throw new UserError(error.message, { code: "bad_network" });
 				throw clientError(c.log, error, "The host could not be allowed. Try again.");
 			}
+		},
+
+		/** What the session's sandbox is given now (`sessionNetwork`), for a reconnect between turns. Null for a session this user does not have; no setting and no hosts for one with no repository of the GitHub connection. */
+		internalSessionNetwork: async (
+			c,
+			sessionId: string,
+		): Promise<{ setting: RepositoryNetworkSetting | null; hosts: string[] } | null> => {
+			requireService(c);
+			const session = c.vars.sessions.get(boundedText(sessionId, 200));
+			if (!session) return null;
+			const project = sessionSetupKey(session);
+			if (project === null || session.place.kind !== "hosted") return { setting: null, hosts: [] };
+			noteReader(c, session.id);
+			const network = await sessionNetwork(c, session, project);
+			return session.readiness ? { setting: network.setting, hosts: [] } : network;
 		},
 
 		internalNetworkRequests: async (
@@ -3638,27 +3836,11 @@ export const user = actor({
 			const project = sessionSetupKey(session);
 			if (project === null)
 				return { project: null, secrets: [], checks: [], account, ...(redactOnly && { redactOnly }) };
-			// The hosts its repository's list allows, for a hosted sandbox. A cross-repo feature's own session reads every
-			// repository of the feature, and is given the hosts of each one's list (`unionHosts`).
-			const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
-			const others = (feature?.repositories ?? []).filter(
-				r => String(r.repositoryId) !== String(session.repository?.id),
-			);
-			const lists =
-				!session.readiness && session.place.kind === "hosted"
-					? [
-							await readNetwork(c.db, project),
-							...(await Promise.all(others.map(r => readNetwork(c.db, setupProjectKey(r.repositoryId)!)))),
-						]
-					: [];
-			// The others fill only the room the deployment's own hosts leave: the primary's list comes first.
-			const network =
-				lists.length > 1
-					? unionHosts(
-							lists.map(list => list.hosts),
-							networkLimit(await deploymentHostsForLimit(), config.hosted?.network.maxHosts),
-						)
-					: (lists[0]?.hosts ?? []);
+			// What its sandbox may reach (`sessionNetwork`); a readiness check gets none of the list, as before, but the setting: it only ever narrows.
+			const combined = session.place.kind === "hosted" ? await sessionNetwork(c, session, project) : null;
+			if (combined) noteReader(c, session.id);
+			const network = session.readiness || !combined ? [] : combined.hosts;
+			const networkSetting = combined?.setting ?? undefined;
 			const rows =
 				send || redactOnly
 					? await c.db.execute<{ name: string; sealed: string }>(
@@ -3706,6 +3888,7 @@ export const user = actor({
 			return {
 				project,
 				network,
+				...(networkSetting && { networkSetting }),
 				...(snapshotSetup?.command && { snapshotSetup }),
 				...(environment && { environment }),
 				...(redactOnly && { redactOnly }),

@@ -48,6 +48,8 @@ import {
 	SESSION_HOSTED_SIZE,
 	PLAN_ASK,
 	PLAN_LIMITED,
+	repositoryEgress,
+	isNetworkSetting,
 	publishRefusal,
 } from "../contract.js";
 import { billing } from "../billing/config.js";
@@ -180,7 +182,19 @@ import {
 	sandboxChanged,
 	busy,
 	PlanWaitError,
+	networkReader,
 } from "./agent-session/common.js";
+import {
+	type NetworkOutcome,
+	applyNetworkNow,
+	keepNetwork,
+	networkTicket,
+	refreshNetwork,
+	sandboxesOf,
+	sessionConnectOptions,
+	sessionVoice,
+	stopNetwork,
+} from "./agent-session/network.js";
 import { machinePaysWith } from "../pay-with.js";
 import type { PayerAnswer } from "./user-payer.js";
 import { readSecrets, sessionRedactor } from "./agent-session/secrets.js";
@@ -2050,6 +2064,8 @@ export const agentSession = actor({
 					? { origin: input.origin, ...(input.origin.childBranch && { publishBranch: input.origin.childBranch.name }) }
 					: {}),
 				...(input.readiness && { readiness: input.readiness }),
+				...(input.place?.kind === "hosted" &&
+					isNetworkSetting(input.networkSetting) && { networkSetting: input.networkSetting }),
 				...(!input.origin &&
 				typeof input.environmentBuild?.project === "string" &&
 				typeof input.environmentBuild.place === "string"
@@ -2220,7 +2236,9 @@ export const agentSession = actor({
 				if (sandboxId)
 					c.vars.setupReap = c.keepAwake(
 						layerOf(c, meta)
-							.then(({ sandboxes }) => stopCutOffSetup(sandboxes, sandboxId))
+							.then(async ({ sandboxes }) =>
+								stopCutOffSetup(sandboxes, sandboxId, await sessionConnectOptions(c, meta)),
+							)
 							.then(
 								swept => {
 									if (swept) console.log(`[wlp] setup.reaped session=${meta.sessionId} sandbox=${sandboxId}`);
@@ -2280,6 +2298,8 @@ export const agentSession = actor({
 
 	onSleep: async c => {
 		c.vars.stopping = true;
+		// No timer of this instance may give the sandbox its state after it slept (agent-session/network.ts).
+		stopNetwork(c);
 		// The wake after a crash is not needed by a turn that pauses here, or by one the runner keeps (M1's own wake).
 		heartbeat(c, false);
 		// The runner lets go of what it ran for this instance however the rest ends, a throw included.
@@ -2343,6 +2363,7 @@ export const agentSession = actor({
 	onDestroy: async c => {
 		const alreadyDeleting = c.vars.destroying;
 		c.vars.stopping = true;
+		stopNetwork(c);
 		c.vars.destroying = true;
 		heartbeat(c, false);
 		try {
@@ -3043,10 +3064,18 @@ export const agentSession = actor({
 					`This deployment gives hosted sandboxes no network but the model API (WLP_E2B_NETWORK=none), so a host allowed for ${project.label} would be reached by nothing here.`,
 					{ code: "bad_network" },
 				);
-			if (sandboxes.egress?.() !== "restricted" || !sandboxes.setNetwork)
+			// The repository's own setting may narrow it (`SealedSecrets.networkSetting`, as the last turn read it).
+			const egress = repositoryEgress(sandboxes.egress?.() ?? "open", meta.networkSetting);
+			if (egress === "none")
+				throw new UserError(
+					`${project.label} is set to "GitHub and the model only", so no host can be allowed for it. Its owner can change that in its settings, under Network.`,
+					{ code: "bad_network" },
+				);
+			if (egress !== "restricted" || !sandboxes.setNetwork)
 				throw new UserError("Repository network settings apply to restricted hosted sandboxes.", {
 					code: "bad_network",
 				});
+			const ticket = networkTicket(c);
 			const answer = await userActor(c, meta.uid).internalAllowHost({ sessionId: meta.sessionId, host, by });
 			if (!answer.allowed) {
 				note(
@@ -3057,15 +3086,17 @@ export const agentSession = actor({
 				);
 				return { network: answer.network, applied: false };
 			}
-			meta.networkHosts = answer.hosts.length > 0 ? answer.hosts : undefined;
-			c.vars.hostsAllowed.set(host, Date.now());
+			// The session's whole network, combined as a turn's start does it: in a cross-repo session another repository may not allow it.
+			keepNetwork(c, meta, answer, ticket);
+			const reached = answer.hosts.includes(host);
+			if (reached) c.vars.hostsAllowed.set(host, Date.now());
 			let applied = false;
 			// At once only while a turn holds the sandbox, and so its time is on the meter: between turns a change
 			// would start a paused sandbox, or push a running one's timeout out, with nothing counting it.
 			const turn = c.vars.turn;
 			if (meta.sandboxId && turn && !turn.closed) {
 				try {
-					applied = (await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [])) ?? false;
+					applied = (await sandboxes.setNetwork?.(meta.sandboxId, { latest: networkReader(meta, c) })) ?? false;
 				} catch (error) {
 					c.log.warn({ msg: "could not change the running sandbox's network", error: describeError(error) });
 				}
@@ -3075,7 +3106,9 @@ export const agentSession = actor({
 				c,
 				meta.turns,
 				"info",
-				`${host} is allowed for ${project.label}. ${applied ? "This sandbox reaches it now; for the repository's other hosted agents it applies from the next turn." : "It applies from the next turn, in this agent's sandbox and the repository's other hosted agents'."}${wide ? ` ${wide}` : ""}`,
+				reached
+					? `${host} is allowed for ${project.label}. ${applied ? "This sandbox reaches it now; for the repository's other hosted agents it applies from the next turn." : "It applies from the next turn, in this agent's sandbox and the repository's other hosted agents'."}${wide ? ` ${wide}` : ""}`
+					: `${host} is allowed for ${project.label}, but this agent's sandbox still cannot reach it: another repository it works on does not allow it, or narrows its network.`,
 			);
 			await persist(c);
 			return { network: answer.network, applied };
@@ -3428,6 +3461,22 @@ export const agentSession = actor({
 		internalSummary: (c): SessionSummary => {
 			requireService(c);
 			return summaryOf(liveMeta(c));
+		},
+
+		/**
+		 * Its repository's network setting or list changed (`user` says so on a save): read it again, and give
+		 * the sandbox it at once where it runs (e2b/sandboxes.ts `applyEgress` with `unheld`): under a turn's
+		 * hold with the names pinned again, otherwise E2B's list alone, which neither starts nor extends it. A
+		 * paused sandbox gets it at its next connect, which reads it again.
+		 */
+		internalNetworkChanged: async (c): Promise<NetworkOutcome> => {
+			requireService(c);
+			const meta = liveMeta(c);
+			if (meta.place.kind !== "hosted") return "kept";
+			const voice = sessionVoice(c, meta);
+			await refreshNetwork(c, meta, voice, sandboxesOf(c, meta));
+			voice.saved();
+			return await applyNetworkNow(c, meta, await sandboxesOf(c, meta)(), voice);
 		},
 
 		/** Only `user` asks, for a session of its own (`continueSession`): the actor's key holds the user's id. */

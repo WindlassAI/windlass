@@ -19,15 +19,3 @@ export const providerName = (id: string) =>
 				: id === "free"
 					? "OpenCode public models"
 					: providers[id]!.name;
-
-export const providerHosts = [
-	...new Set([
-		"auth.openai.com",
-		"chatgpt.com",
-		...Object.values(providers).flatMap(p =>
-			[...Object.values(p.routes), ...Object.values(p.variants ?? {}).map(([, url]) => url!)].map(
-				url => new URL(url).hostname,
-			),
-		),
-	]),
-].sort();

@@ -353,6 +353,16 @@ Sometimes the commit handed over has no review of its own after a review asked f
 
 If you or another repository writer pushes while the item is working or waiting, the item shows the commit and asks what to do. Choose **Continue from your push** (or **Continue from @name's push** for someone else's, which is also your choice to run their commit) to resume from that commit and check the resulting work, **Take it over** for the usual handover, or **Give up**. A feature branch push asks on the feature, and a part branch push asks on that part. Other or unidentified pushes follow the usual handover rules.
 
+#### When the agent finds nothing to change
+
+An agent that changes nothing on a single item, before it has pushed anything, can say why in its report (`no_change_needed`): that the task is already done or needs no change, and what it checked. Then the item does not retry or ask you. A second agent checks the claim at the base branch's current commit, with no pull request: it reads the task, checks the code and runs what it needs, then reads the agent's reason.
+
+- **It agrees**: the item ends **Done without a change**. Its page shows the agent's reason under **Why no change is needed**, with the review. Slack and the issue say "Done without a change: the agent found the task needed none, and a second agent agreed."
+- **It finds work still to do**: its findings go to the agent, as after any review. If the agent then changes something, its commit is checked, pushed and reviewed as usual. If it says again that nothing needs changing, the second agent checks once more, and if it still disagrees the item asks you.
+- **It needs you**, or nobody can check the claim (second reviews are off, or the review could not run): the item asks you, with the agent's report.
+
+Without a reason in the report, or when the platform could not read the base branch's commit, a turn that changed nothing is tried once more, then the item asks you, and its question shows what the report said.
+
 On a feature, blocking findings start a fix part on the feature branch. After it joins, CI and the whole-feature review run again. Repeated findings or two completed review fixes bring the choice to you: try another fix, hand over with changes requested, or give up.
 
 Each run of fixes gets one review comment on the pull request, edited after each review: the latest review on top, with its findings and links to the reviewed lines, and the earlier reviews of the run folded beneath it. When screenshots were filed, the comment lists their counts and links to the item page, where the owner can view them.
@@ -599,12 +609,12 @@ Plan first starts with a plan whether the feature needs one implementer or sever
 
 ### What you need first
 
-Approving a split into subtasks needs two things on the repository:
+A split into subtasks can be approved in any one repository. What verifies it depends on what the repository has:
 
-- saved [checks](/docs/settings#checks);
-- CI that reports on pushes to the feature branch, `windlass/feature-<id>`. If **Wait for CI on each part** is enabled, CI must also report on subtask branches. An enabled GitHub Actions workflow with `on: push` will do, as long as its branch filters do not leave those branches out. CI of another kind counts once it has passed on an earlier `windlass/` branch pushed without a pull request. A workflow that runs only on pull requests is not enough.
+- saved [checks](/docs/settings#checks) run on each part before it joins the feature;
+- CI that reports on pushes to the feature branch, `windlass/feature-<id>`, is followed as the parts join. If **Wait for CI on each part** is enabled, each part also waits for CI on its own branch. An enabled GitHub Actions workflow with `on: push` will do, as long as its branch filters do not leave those branches out. CI of another kind counts once it has passed on an earlier `windlass/` branch pushed without a pull request.
 
-If these checks are missing, you can still run the plan with one implementer. The composer flags repositories with no saved checks.
+When the feature branch opens, the platform reads whether the repository's CI runs on those pushes. If it does not, each part joins on its saved checks (and **Wait for CI on each part** is set aside, which the feature's log says), and the feature is handed over on whatever CI its pull request shows. If no CI ran on the pull request either, the handover says what verified the feature: "only the saved checks, run on each part, verified it", or, with no saved checks, "nothing verified it". A part in a repository with no saved checks joins as it is and its log says so. The composer flags repositories with no saved checks.
 
 ### The plan
 
@@ -628,7 +638,7 @@ When the plan is ready, the item waits under **Needs you**: "Its plan waits for 
 - Choose **Approve version N** to start the subtasks. With answers typed and nothing else changed, the button is **Approve**: it saves your answers as the next version and approves that version in one press.
 - Choose **Ask for a new plan** to have the planner try again, or **Give up**.
 
-Before you approve, the plan names missing repository checks or push CI and offers **Run as a single item** if you prefer to proceed without adding checks or enabling pushes on `windlass/**`. The tokens spent on planning stay counted.
+The tokens spent on planning stay counted, whichever you choose.
 
 ### Placement
 
@@ -703,7 +713,7 @@ These stop the feature and ask you:
 
 - with per-part CI enabled, a subtask has no passing checks or no CI on its push: "Orchestration stopped because a subtask lacks passing local checks or push CI. Hand over the feature PR or give up.";
 - two subtasks stopped with the same failure, or one subtask stopped a second time;
-- with per-part CI enabled, the whole feature has no CI or every check was skipped or neutral: "No passing CI reported on the complete feature. Wait for a check or hand over the PR."
+- with per-part CI enabled, in a repository whose CI runs on pushes to `windlass/**`, the whole feature has no CI or every check was skipped or neutral: "No passing CI reported on the complete feature. Wait for a check or hand over the PR."
 
 Cancelling a feature cancels its subtasks too.
 

@@ -146,9 +146,9 @@ import {
 	plannerCapacityText,
 	nextPrPoll,
 	prPollKey,
-	singlePlanAlternative,
 	turnCheckEffect,
 	upgradeSubtaskQuestion,
+	noChangeReviewable,
 } from "../factory/blueprint.js";
 import {
 	commentText,
@@ -492,27 +492,6 @@ async function viewOf(c: Ctx): Promise<ItemView> {
 	}
 	const { item } = stored;
 	const q = view.question;
-	if (
-		q &&
-		(q.kind === "plan_approval" || q.kind === "replan_approval") &&
-		item.featurePlan?.status === "proposed" &&
-		item.filedTurn === currentKey(item) &&
-		!crossRepo(item)
-	) {
-		try {
-			await checkFeatureCi(c, stored, {}, true);
-		} catch (error) {
-			const fallback = singlePlanAlternative(item);
-			const block =
-				error instanceof PlanError
-					? error.message
-					: "The platform could not verify this repository’s push CI. Refresh the item to check again.";
-			q.approvalBlock = block;
-			q.text += "\n" + block;
-			q.choices = q.choices.filter(choice => choice.id !== "approve");
-			if (fallback) q.choices.unshift(fallback);
-		}
-	}
 	if (item.mode === "orchestrate" || (item.parent && featureCiQuestion(item))) {
 		const target = await targetStatus(c, stored).catch(() => null);
 		if (target && !item.parent) {
@@ -802,6 +781,19 @@ async function autoApprovePlans(c: Ctx, { item, meta }: Stored) {
 async function takeSessionFact(c: Ctx, stored: Stored, fact: Fact): Promise<void> {
 	if (fact.kind === "turn_ended" || fact.kind === "review_ended") {
 		const { item, meta } = stored;
+		// The builder says the task needs no change: a second agent checks that at the base branch's commit as it is now.
+		// Unread (GitHub out of reach, another host), the person is asked as before.
+		if (
+			fact.kind === "turn_ended" &&
+			currentKey(item) === fact.key &&
+			!fact.changes &&
+			typeof fact.report === "object" &&
+			fact.report?.noChangeNeeded &&
+			noChangeReviewable(item)
+		) {
+			const baseHead = await baseBranchHead(c, meta, item.task.base).catch(() => null);
+			if (baseHead) fact = { ...fact, baseHead };
+		}
 		if (currentKey(item) === fact.key && (item.run?.step.kind === "refine" || item.run?.step.kind === "plan_review")) {
 			const enabled = await autoApprovePlans(c, stored);
 			if (fact.kind === "turn_ended") {
@@ -1943,7 +1935,7 @@ async function checkCrossRepo(c: Ctx, stored: Stored, bases: Readonly<Record<str
 	if (problems.length) throw new PlanError("Approval needs every repository ready first. " + problems.join(" "));
 }
 
-type PreviewSlot = "push" | "target";
+type PreviewSlot = "target";
 type Preview = { head: string; value: number };
 export const FEATURE_CI_CACHE =
 	"CREATE TABLE IF NOT EXISTS feature_ci_preview(slot TEXT PRIMARY KEY, inputs TEXT NOT NULL, expires INTEGER NOT NULL, head TEXT, value INTEGER)";
@@ -2023,46 +2015,50 @@ async function targetStatus(c: Ctx, stored: Stored): Promise<TargetStatus | null
 	);
 }
 
-async function checkFeatureCi(c: Ctx, stored: Stored, bases: Readonly<Record<string, string>> = {}, preview = false) {
-	if (crossRepo(stored.item)) return checkCrossRepo(c, stored, bases);
-	const { item, meta } = stored;
-	if (!(await userActor(c, meta.uid).internalHasChecks(meta.repository.id)))
-		throw new PlanError(
-			item.replans
-				? "Add saved repository checks before approving the revised plan."
-				: "Use a single item or add saved repository checks before approving orchestration.",
-		);
-	const branches = await planCiBranches(c, stored);
-	const ref = item.pr ? featureBranch(item.id) : meta.repository.branch;
-	const read = async () => {
-		const hub = await appHost(c, meta, "write");
-		return hub.app.withToken(
-			hub.installationId,
-			{
-				repositoryId: meta.repository.id,
-				permissions: {
-					metadata: "read",
-					contents: "read",
-					actions: "read",
-					checks: "read",
-					statuses: "read",
-					pull_requests: "read",
-				},
-			},
-			async token => {
-				const head = await refHead(hub.app, token, hub.owner, hub.name, ref);
-				return { head, value: Number(await hasPushCiAt(hub.app, token, hub.owner, hub.name, head, branches)) };
-			},
-			{ reuse: true },
-		);
-	};
-	const { value: eligible } = preview
-		? await previewFeatureCi(c, "push", JSON.stringify([ref, branches]), read)
-		: await read();
-	if (!eligible)
-		throw new PlanError(
-			`This repository’s CI does not report on pushes to the ${branches.length === 1 ? "feature branch" : "feature and child branches"}. ${item.replans ? "Add" : "Run as a single item or add"} windlass/** to the workflow’s push branches.`,
-		);
+/** The commit a GitHub repository's `branch` is at now. */
+async function baseBranchHead(c: Ctx, meta: ItemMeta, branch: string): Promise<string> {
+	const hub = await appHost(c, meta);
+	return hub.app.withToken(
+		hub.installationId,
+		{ repositoryId: meta.repository.id, permissions: { metadata: "read", contents: "read" } },
+		token => refHead(hub.app, token, hub.owner, hub.name, branch),
+		{ reuse: true },
+	);
+}
+
+/**
+ * Whether a one-repository feature's CI runs on pushes to its feature branch, and with per-part CI also to its parts'
+ * branches, read at the commit it starts from when the feature branch opens (`noPushCi` in the factory).
+ */
+async function featurePushCi(c: Ctx, item: FactoryItem, meta: ItemMeta, seed: string, partCi: boolean) {
+	const hub = await appHost(c, meta, "write");
+	const permissions = {
+		metadata: "read",
+		contents: "read",
+		actions: "read",
+		checks: "read",
+		statuses: "read",
+		pull_requests: "read",
+	} as const;
+	return hub.app.withToken(
+		hub.installationId,
+		{ repositoryId: meta.repository.id, permissions },
+		async token => {
+			const has = (branches: string[]) => hasPushCiAt(hub.app, token, hub.owner, hub.name, seed, branches);
+			const feature = await has([featureBranch(item.id)]);
+			const parts = feature && partCi && (await has(requiredCiBranches(item, true)));
+			return { feature, parts };
+		},
+		{ reuse: true },
+	);
+}
+
+/**
+ * What approval needs of the feature's repositories: a cross-repo feature's each ready (`checkCrossRepo`). A
+ * one-repository feature needs no push CI or saved checks: it is verified by what it has (`noPushCi`).
+ */
+async function checkFeatureCi(c: Ctx, stored: Stored, bases: Readonly<Record<string, string>> = {}) {
+	if (crossRepo(stored.item)) await checkCrossRepo(c, stored, bases);
 }
 
 function repositoryDirectory(c: Ctx, meta: ItemMeta) {
@@ -3053,7 +3049,11 @@ async function dispatchFeature(
 					const sha = await refHead(app, token, owner, name, meta.repository.branch);
 					await take(c, { kind: "feature_seed", key, sha, at: Date.now() });
 				} else {
-					const waitForCiOnEachPart = await waitsForPartCi(c, meta);
+					const partCi = await waitsForPartCi(c, meta);
+					const pushCi = await featurePushCi(c, item, meta, item.seed, partCi);
+					const savedChecks = pushCi.feature
+						? undefined
+						: await userActor(c, meta.uid).internalHasChecks(meta.repository.id);
 					const opened = await openFeature(app, token, owner, name, {
 						id: item.id,
 						title: item.task.title,
@@ -3063,7 +3063,16 @@ async function dispatchFeature(
 						created: meta.createdAt,
 						body: descriptionBlock(networkBody(featureDraftText(item), itemNetwork(meta), hub.repository.private)),
 					});
-					await take(c, { kind: "feature_ready", key, ...opened, waitForCiOnEachPart, at: Date.now() });
+					await take(c, {
+						kind: "feature_ready",
+						key,
+						...opened,
+						waitForCiOnEachPart: partCi && pushCi.parts,
+						pushCi: pushCi.feature,
+						...(partCi && pushCi.feature && !pushCi.parts && { noPartCi: true as const }),
+						...(savedChecks !== undefined && { savedChecks }),
+						at: Date.now(),
+					});
 				}
 			},
 		);
@@ -3226,6 +3235,8 @@ async function pollCi(
 		const reading = await hub.host.readCi(target, {
 			since: branch.featureCi?.since ?? ci?.since,
 			branch: branch.featureCi ? featureBranch(item.id) : undefined,
+			// Read when the feature opened: default-branch CI does not mean a check will come to its pull request.
+			noPushCi: !!item.noPushCi,
 		});
 		// GitHub can still be computing mergeability, or the PR may have moved past the pushed head.
 		const pull = !number || item.parent ? null : await hub.pull(number).catch(() => null);
@@ -3999,12 +4010,14 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			}
 			let checkout: ReviewDelivery | null = null;
 			if (effect.to === "review") {
-				if (
-					!effect.checkout ||
-					!effect.reviewerInput ||
-					!meta.reviewBase ||
-					meta.reviewBase.head !== effect.checkout.head
-				) {
+				// A claim of no change is checked at the base branch's commit, which is its own base: no pull request pins one.
+				const claim = effect.checkout?.pr === null;
+				const baseSha = claim
+					? effect.checkout!.head
+					: meta.reviewBase?.head === effect.checkout?.head
+						? meta.reviewBase?.sha
+						: undefined;
+				if (!effect.checkout || !effect.reviewerInput || !baseSha) {
 					await take(c, {
 						kind: "review_ended",
 						key: effect.key,
@@ -4024,7 +4037,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					risk = report?.blocks.find(b => b.kind === "risk");
 				checkout = {
 					...effect.reviewerInput,
-					baseSha: meta.reviewBase.sha,
+					baseSha,
 					report: report
 						? {
 								title: report.title,
@@ -4970,7 +4983,7 @@ export const workItem = actor({
 				sessionId: s.meta.sessionId,
 				feature: summaryOf(s),
 				repository: repo && { id: repo.repositoryId, base: repo.baseRef, alias: repo.alias },
-				joinOnGate: !!(repo ?? s.item).featureCi,
+				joinOnGate: !!(repo ?? s.item).featureCi || !!s.item.noPushCi,
 				featureBody: s.item.task.body,
 				context: JSON.stringify({
 					spec: s.item.featurePlan.spec,

@@ -64,7 +64,7 @@ import {
 } from "../state/sessionChrome";
 import { clockTime } from "../lib/format";
 import { useMachines } from "../state/machines";
-import { machineLabel } from "../lib/machines";
+import { hostedSessionNetwork, machineLabel } from "../lib/machines";
 
 /** How long a turn waits for a machine that stopped answering before it ends: the grace of the runner's channel on the server. */
 const MACHINE_GRACE_MS = 10 * 60_000;
@@ -555,6 +555,11 @@ export function Session({
 	}
 
 	const { summary, profile, view } = state;
+	// A hosted sandbox reaches what its repository's setting narrows the deployment's network to.
+	const hosted =
+		summary.place.kind === "hosted"
+			? hostedSessionNetwork(profile, platform.info?.hostedEgress, summary.networkSetting)
+			: null;
 	const reach =
 		summary.place.kind === "machine"
 			? machineNote(
@@ -722,13 +727,14 @@ export function Session({
 				</a>
 			</div>
 			<SidePanel
-				egress={machine?.egress ?? (summary.place.kind === "hosted" ? platform.info?.hostedEgress : undefined)}
+				egress={machine?.egress ?? hosted?.egress}
+				network={hosted?.network}
 				hosted={summary.place.kind === "hosted"}
 				domains={machine?.egressDomains}
 				machineName={machine ? machineLabel(machine) : null}
 				sessionId={sessionId}
 				summary={summary}
-				profile={profile}
+				profile={hosted?.profile ?? profile}
 				view={view}
 				turnsEnded={state.turnsEnded}
 				question={flow.question}

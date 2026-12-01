@@ -107,10 +107,8 @@ export async function selectAddress(
 	allow,
 	resolve = lookup,
 	interfaces = networkInterfaces(),
-	denied = [],
 	privateOnly = false,
 ) {
-	if (denied.length && (net.isIP(host) || denied.includes(host.toLowerCase().replace(/\.$/, "")))) refuse("provider");
 	const answers = net.isIP(host) ? [{ address: host }] : await resolve(host, { all: true });
 	const hostAndBridges = new net.BlockList();
 	for (const [name, entries] of Object.entries(interfaces)) {
@@ -243,7 +241,6 @@ export async function targetAddress(
 	url,
 	tunnel,
 	allow,
-	denied,
 	domains = null,
 	device = false,
 	resolve = lookup,
@@ -261,7 +258,6 @@ export async function targetAddress(
 		)
 			refuse("private");
 	}
-	if (denied.length && (net.isIP(host) || denied.includes(host.toLowerCase()))) refuse("provider");
 	// A list also limits the ports: HTTPS tunnels to 443, plain HTTP to 80. A name only in --egress-allow
 	// passes it, but then only to a private address: the allow list never adds a public host.
 	let privateOnly = false;
@@ -278,10 +274,10 @@ export async function targetAddress(
 			privateOnly = true;
 		}
 	}
-	return selectAddress(host, allow, resolve, interfaces, denied, privateOnly);
+	return selectAddress(host, allow, resolve, interfaces, privateOnly);
 }
-export function proxyServer(allow, denied, device = false, domains = null, record = () => {}) {
-	const target = (url, tunnel) => targetAddress(url, tunnel, allow, denied, domains, device);
+export function proxyServer(allow, device = false, domains = null, record = () => {}) {
+	const target = (url, tunnel) => targetAddress(url, tunnel, allow, domains, device);
 	const server = http.createServer(async (req, res) => {
 		let url;
 		try {
@@ -378,7 +374,7 @@ export function proxyServer(allow, denied, device = false, domains = null, recor
 	server.maxConnections = 256;
 	return server;
 }
-function broker(allow, denied, device = false, domains = null) {
+function broker(allow, device = false, domains = null) {
 	const ledger = refusalLedger();
 	if (!device) {
 		// Separate Unix socket in the helpers' volume. The sandbox can only reach the HTTP forwarder.
@@ -407,18 +403,13 @@ function broker(allow, denied, device = false, domains = null) {
 			})
 			.listen(path);
 	}
-	const server = proxyServer(allow, denied, device, domains, ledger.record);
+	const server = proxyServer(allow, device, domains, ledger.record);
 	rmSync(socket, { force: true });
 	server.listen(socket);
 }
-if (process.argv[1] === "wlp-egress-device") broker([], [], true);
+if (process.argv[1] === "wlp-egress-device") broker([], true);
 if (process.argv[1] === "wlp-egress-broker")
-	broker(
-		JSON.parse(process.argv[2]),
-		JSON.parse(process.argv[3] ?? "[]"),
-		false,
-		JSON.parse(process.argv[4] ?? "null"),
-	);
+	broker(JSON.parse(process.argv[2]), false, JSON.parse(process.argv[3] ?? "null"));
 // Only the trusted forwarder mounts these sockets. Write its fixed-width identity before
 // connecting the agent byte stream so even a second HTTP request has the same identity.
 export function forward(port, path, nonce) {

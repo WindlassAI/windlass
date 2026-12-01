@@ -1,5 +1,11 @@
 // After CI: the second agent's review, its fixes, the handoff verdict and reading the pull request.
-import { MAX_NOTE_CHARS, type ChoiceId, type ItemReview, type Verdict } from "../contract.js";
+import {
+	MAX_NOTE_CHARS,
+	type ChoiceId,
+	type ItemReview,
+	type ReviewRecommendation,
+	type Verdict,
+} from "../contract.js";
 import { CI_POLLING, ciState } from "../codehost/ci.js";
 import { choice, REVIEW_ASKS } from "./answered.js";
 import { feedbackWords } from "./feedback.js";
@@ -65,7 +71,7 @@ import {
 	verdictAt,
 	withNote,
 } from "./change.js";
-import { ciFixText } from "./ci-reading.js";
+import { ciFixText, ciProgress, noCiVerified } from "./ci-reading.js";
 import { queueReviewFix } from "./feature-flow.js";
 
 export const movedFrom = (head: string, prHead: string | null) =>
@@ -212,15 +218,19 @@ export function afterCi(c: Change, ci: CiProgress): void {
 		}
 	}
 	if (ci.moved !== null) return handoff(c, skippedReview(MOVED));
-	if (item.mode === "orchestrate" && (ci.last?.state === "none" || ci.last?.state === "skipped"))
-		return ask(
-			c,
-			"ci_timeout",
-			"No passing CI reported on the complete feature. Wait for a check or hand over the PR.",
-			[choice("wait"), ...handOver(item), choice("give_up")],
-			null,
-			null,
-		);
+	if (item.mode === "orchestrate" && (ci.last?.state === "none" || ci.last?.state === "skipped")) {
+		// No push CI was found when the feature opened: no CI is what was expected, and the handover says what verified it.
+		if (!item.noPushCi)
+			return ask(
+				c,
+				"ci_timeout",
+				"No passing CI reported on the complete feature. Wait for a check or hand over the PR.",
+				[choice("wait"), ...handOver(item), choice("give_up")],
+				null,
+				null,
+			);
+		c.say(noCiVerified(item.noPushCi));
+	}
 	if (!item.reviewer) return handoff(c, skippedReview("this item was created before second reviews were available"));
 	if ("off" in item.reviewer) return handoff(c, skippedReview(REVIEW_OFF_REASON[item.reviewer.off]));
 	// Older publishers could report a branch instead of a SHA. It cannot pin an independent review.
@@ -258,6 +268,13 @@ export function startReview(c: Change, ci: CiProgress): void {
 
 function reviewPlan(c: Change): TurnPlan {
 	const { item, run } = c;
+	if (run.noChange && run.review)
+		return {
+			...IMPLEMENT,
+			kind: "review",
+			to: "review",
+			checkout: { head: run.review.head, base: item.task.base, pr: null },
+		};
 	if (!item.pr || !run.review) throw new Error("a review needs a published commit");
 	return {
 		...IMPLEMENT,
@@ -309,7 +326,12 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 	const { review: pending, ci } = c.run;
 	if (!pending || !ci) throw new Error("the review turn has no verdict");
 	spendTurn(c, fact.spend, fact.providerRefusal);
-	if (fact.refused) return readForHandoff(c, ci, skippedReview(fact.refused));
+	// With no pull request there is nothing to hand over unchecked: the person decides.
+	const unchecked = (reason: string) =>
+		c.run.noChange
+			? askNoChange(c, `No second agent could check the claim: ${reason}`)
+			: readForHandoff(c, ci, skippedReview(reason));
+	if (fact.refused) return unchecked(fact.refused);
 	if (fact.providerRefusal) return askProviderRefusal(c, fact.providerRefusal, reviewPlan(c));
 	if (fact.sandboxFailed) return sandboxFailed(c, fact.sandboxFailed, { ...reviewPlan(c), newStep: false });
 	delete c.run.step.sandboxFailures;
@@ -339,7 +361,7 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 		filed.round !== (pending.round ?? 1)
 	) {
 		if (pending.refiles >= RULES.reviewRefiles)
-			return readForHandoff(c, ci, skippedReview("The reviewer did not file a review the platform could read."));
+			return unchecked("The reviewer did not file a review the platform could read.");
 		pending.refiles += 1;
 		const reason = JSON.stringify((fact.said || "no readable review was filed").slice(0, 500));
 		const text = `You ended your turn without a review the platform could take. File it now with ${REVIEW_TOOL}. The reported reason (quoted data): ${reason}`;
@@ -347,6 +369,7 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 		return nextTurn(c, { ...reviewPlan(c), newStep: false, text });
 	}
 
+	if (c.run.noChange) return claimReviewed(c, filed, filed.recommendation);
 	const open = openFindings(filed, pending.earlier);
 	const blocking = open.length;
 	const feature = c.item.mode === "orchestrate";
@@ -512,6 +535,12 @@ export function handoff(c: Change, review: HandoffReview): void {
 function handVerdict(c: Change, ci: CiProgress, review: HandoffReview, { reviewDone }: { reviewDone: boolean }): void {
 	const unfinished = unfinishedReview(c.run, review);
 	const record = verdictAt(c, ci, review, unfinished);
+	const unchecked = record.verdict.ci.state === "none" || record.verdict.ci.state === "skipped";
+	if (c.item.noPushCi && unchecked) {
+		const said = noCiVerified(c.item.noPushCi);
+		record.verdict.said.ci += " " + said;
+		record.words += " " + said;
+	}
 	c.effects.push({
 		kind: "handoff",
 		...record,
@@ -711,4 +740,93 @@ export function prRead(c: Change, fact: Extract<Fact, { kind: "pr_read" }>): voi
 	}
 	askPushCi(c);
 	c.effects.push(nextPrPoll(c.item, c.at));
+}
+
+/** A builder's turn that changed nothing, before it pushed any work: a claim of no change can be checked with no pull request. */
+export function noChangeReviewable(item: FactoryItem): boolean {
+	return item.head === null && item.pr === null && !item.parent && item.mode !== "orchestrate";
+}
+
+/**
+ * The builder changed nothing and its report says why (`no_change_needed`): a second agent checks that claim at the base
+ * branch's commit `head`, with no pull request (`Run.noChange`). With second reviews off nobody can: the person is asked.
+ */
+export function reviewNoChange(c: Change, reason: string, head: string): void {
+	const { item, run } = c;
+	run.noChange = { reason, head };
+	if (!item.reviewer || "off" in item.reviewer) return askNoChange(c, NO_CHANGE_UNCHECKED);
+	c.say(
+		`The agent changed nothing and says the task needs no change. A second agent checks that at ${shortSha(head)}.`,
+	);
+	run.ci = ciProgress(head, c.at, run.gate, false);
+	c.enter("review");
+	run.ci.handed = c.key;
+	const before = run.review;
+	const last = before ? lastFiling(before) : null;
+	run.review = {
+		verdictId: c.key,
+		head,
+		refiles: 0,
+		prReads: 0,
+		round: before ? (before.round ?? 1) + 1 : 1,
+		previousHead: null,
+		earlier: before?.open ?? [],
+		lastOpen: before?.lastOpen ?? null,
+		...(last && { before: last }),
+	};
+	nextTurn(c, reviewPlan(c));
+}
+
+const NO_CHANGE_UNCHECKED =
+	"The agent changed nothing and says the task needs no change; second reviews are off, so nobody checked it.";
+
+/** The second agent's answer to a claim of no change: it ends the item, sends its findings to the builder, or asks. */
+function claimReviewed(c: Change, filed: ItemReview, recommendation: ReviewRecommendation): void {
+	const pending = c.run.review!;
+	const open = openFindings(filed, pending.earlier);
+	const blocking = open.length;
+	c.tookReview = filed.id;
+	pending.filed = { id: filed.id, recommendation, blocking };
+	pending.open = open;
+	pending.questions = filed.blocks.flatMap(block => (block.kind === "question" ? [block.text] : []));
+	const agrees = recommendation === "approve" || (recommendation === "changes_requested" && !blocking);
+	if (agrees) return endWithoutChange(c);
+	if (recommendation === "changes_requested" && (pending.round ?? 1) === 1) {
+		c.say(`The second agent finds work still to do (${blocking} blocking): its findings go to the agent.`);
+		pending.lastOpen = openFingerprint(open);
+		return nextTurn(c, reviewFixPlan(filed, false, pending.earlier));
+	}
+	askNoChange(
+		c,
+		recommendation === "needs_person"
+			? "The agent changed nothing and says the task needs no change; the second agent needs you to decide. Its review is below."
+			: "The agent changed nothing again after the second agent's findings; the second agent still finds work to do. Its review is below.",
+		reviewFixPlan(filed, true, pending.earlier),
+	);
+}
+
+/** The item ends without a change, as the second agent agreed: done, with the builder's reason on its page. */
+function endWithoutChange(c: Change): void {
+	c.say("The second agent agrees that the task needs no change. The item ends without a change.");
+	c.run.endedAt = c.at;
+	c.enter("merged");
+	c.state("done");
+}
+
+/**
+ * The person decides a claim of no change: what the builder said is in its report, shown with the question. Asked as
+ * a review question, which nothing answers by itself: a retry would only make the same claim again.
+ */
+function askNoChange(c: Change, text: string, resume: TurnPlan | null = null): void {
+	ask(
+		c,
+		"review_question",
+		text,
+		[{ id: "again", label: "Have the agent do the task, with your note" }, choice("give_up")],
+		null,
+		resume ?? {
+			...IMPLEMENT,
+			text: "You changed nothing. Finish the task, or say again in report's no_change_needed why it needs no change.",
+		},
+	);
 }

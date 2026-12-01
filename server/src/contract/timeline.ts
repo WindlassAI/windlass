@@ -4,7 +4,7 @@ import type { HarnessId, TurnOutcome } from "../contract.js";
 import type { ModelProvider } from "./account.js";
 import type { BlockedNetwork, OthersTextChoice, OthersTextQuestion, SecretRequest } from "./items.js";
 import { MAX_TITLE_CHARS } from "./limits.js";
-import type { Verified } from "./repository.js";
+import type { RepositoryNetworkSetting, Verified } from "./repository.js";
 
 /**
  * One of Windlass's own events, passed through untouched: the same JSON `windlass --json` prints. Durable events carry `v`, `data`, `seq`
@@ -187,6 +187,8 @@ export type TimelineItem =
 			 */
 			host?: string;
 			repository?: boolean;
+			/** With `code` "host_blocked", on a sandbox's first such line: the repository's own setting that narrows its network, named as the likely cause (the web links to it). */
+			networkSetting?: RepositoryNetworkSetting;
 	  }
 	/** A durable Windlass event, or one of the stored ephemeral ones (`notice`, `workspace.changes`, `cli.summary`). */
 	| { seq: number; at: number; turn: number; kind: "windlass"; event: WindlassEvent; modelKey?: ModelKeySpend }
