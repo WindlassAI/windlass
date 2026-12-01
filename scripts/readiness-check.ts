@@ -1812,6 +1812,9 @@ test("the wiring turn reads only, resolves its evidence in the checkout and neve
 		windlassSessionId: "drafter",
 		signal: AbortSignal.any([outer.signal]),
 		onSetup: async () => "filed",
+		// A platform tool added after the pass was written: it is not named among the callbacks the pass keeps.
+		onLaterTool: async () => "called",
+		onQuestion: async () => ({}),
 		onEvent: () => {},
 	} as unknown as import("../server/src/sandbox/api.js").RunTurnInput;
 	const result = await runWiring({ history, tracked }, setup, input, async turn => {
@@ -1821,6 +1824,9 @@ test("the wiring turn reads only, resolves its evidence in the checkout and neve
 	});
 	assert.equal(seen[0].windlassSessionId, undefined);
 	assert.equal(seen[0].onSetup, undefined);
+	assert.equal("onLaterTool" in seen[0], false);
+	assert.equal(typeof seen[0].onQuestion, "function");
+	assert.equal(seen[0].signal, input.signal);
 	assert.match(seen[0].prompt, /Collect notes of these kinds/);
 	assert.deepEqual(
 		result.notes.map(n => n.title),
