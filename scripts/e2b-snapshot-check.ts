@@ -417,6 +417,7 @@ async function fakeChecks() {
 			"refused scan",
 			"refused sign-in",
 			"refused key",
+			"refused home",
 		]) {
 			const w = world();
 			w.state.audit = answer;
@@ -553,11 +554,11 @@ async function fakeChecks() {
 			[
 				"every agent's sign-in file (Claude Code, Codex, OpenCode)",
 				[
-					"/home/agent/.claude/.credentials.json",
-					"/home/agent/.claude.json",
-					"/home/agent/.codex/auth.json",
+					'"$h/.claude/.credentials.json"',
+					'"$h/.codex/auth.json"',
 					"/opt/wlp-codex/home/auth.json",
-					"/home/agent/.local/share/opencode/auth.json",
+					'"$h/.local/share/opencode/auth.json"',
+					"getent passwd agent",
 				].every(path => AUDIT_SCRIPT.includes(path)),
 			],
 			["Anthropic and OpenAI keys in the agents' homes", AUDIT_SCRIPT.includes("sk-(ant-|proj-)?")],

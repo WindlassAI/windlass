@@ -83,7 +83,7 @@ assert.deepEqual(
 	containerEnv(["PATH=/bin", "INITIAL_AGENT_MODE=read-only"], { HTTP_PROXY: "http://p" }, ["INITIAL_AGENT_MODE=full"]),
 	["HTTP_PROXY=http://p", "INITIAL_AGENT_MODE=full", "PATH=/bin"],
 );
-assert.ok(AGENT_SECRETS_CHECK.join("\n").includes("/home/agent/.claude/.credentials.json"));
+assert.ok(AGENT_SECRETS_CHECK.join("\n").includes('"$h/.claude/.credentials.json"'));
 assert.equal(canSaveSnapshot(undefined, 0, true, 30000), true);
 for (const eligible of [
 	canSaveSnapshot(undefined, 1, true, 30000),

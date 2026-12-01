@@ -624,7 +624,7 @@ size: only that agent's sessions start from it, and another agent's start cold w
 of the person's own work with another agent asks for one build for it once the ready one is a day old
 (`AGENT_SWITCH_MS`), so two agents used in turn switch the environment at most once a day. The snapshot key holds the
 agent through its base image (Docker's image ID, E2B's per-agent template). Before a save, E2B's disk check and Docker
-both refuse a sandbox holding an agent's sign-in file or an Anthropic or OpenAI key in the agents' homes
+both refuse a sandbox holding an agent's sign-in file (found under the agent user's home as the sandbox reports it, and Codex's `CODEX_HOME`) or an Anthropic or OpenAI key in those directories; Claude Code's `~/.claude.json` holds settings, not a sign-in, so only the key scan reads it
 (`AGENT_SECRETS_CHECK`).
 
 **What a runner needs.** Builds use only what runners already do. A runner that names the `environment-image`
