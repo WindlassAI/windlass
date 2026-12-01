@@ -131,7 +131,7 @@ redaction. OpenCode’s ACP entry point sets its own client identifier. A single
 the pinned ACP harness and this relay returned HTTP 429. The private TLS check covers request
 parity and error propagation. [ACP entry point](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/acp.ts)
 
-The table includes OpenAI, Anthropic, Google, OpenRouter, both Moonshot regions, Kimi coding plans, MiniMax, DeepSeek and Groq. The `unavailable` section lists each excluded provider and the reason. These include local and tenant-specific endpoints, separate credential exchanges and adapters outside the supported wire protocols. A provider’s `blocked` list excludes individual model endpoints outside those protocols. The restricted OpenCode command proxy denies direct access to catalog inference hostnames. Its ordinary public repository access stays available.
+The table includes OpenAI, Anthropic, Google, OpenRouter, both Moonshot regions, Kimi coding plans, MiniMax, DeepSeek and Groq. The `unavailable` section lists each excluded provider and the reason. These include local and tenant-specific endpoints, separate credential exchanges and adapters outside the supported wire protocols. A provider’s `blocked` list excludes individual model endpoints outside those protocols.
 
 The image supplies OpenCode’s native OAuth client with a non-expiring session
 placeholder, keeping request formatting and model discovery in the client.

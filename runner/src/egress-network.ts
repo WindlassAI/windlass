@@ -190,9 +190,8 @@ export class EgressNetwork {
 			typeof EGRESS_SOURCE === "string"
 				? EGRESS_SOURCE
 				: readFileSync(join(import.meta.dirname, "egress-proxy.mjs"), "utf8");
-		const denied = !proxyEnabled || !record ? [] : record.deniedHosts();
 		const revision = createHash("sha256")
-			.update(JSON.stringify([image, source, this.policy, this.domains() ?? null, denied]))
+			.update(JSON.stringify([image, source, this.policy, this.domains() ?? null]))
 			.digest("hex");
 		const mounts: string[] = [],
 			probes: string[] = [];
@@ -207,7 +206,7 @@ export class EgressNetwork {
 				"host",
 				source,
 				["type=volume,dst=/workspace"],
-				[JSON.stringify(this.policy.allow), JSON.stringify(denied), JSON.stringify(this.domains() ?? null)],
+				[JSON.stringify(this.policy.allow), JSON.stringify(this.domains() ?? null)],
 				["/workspace/egress.sock"],
 			);
 			probes.push("17891");

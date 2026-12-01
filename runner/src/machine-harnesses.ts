@@ -3,7 +3,6 @@ import type { ModelProvider } from "../../server/src/contract.js";
 import { keyRelayUrl, openCodeCredentials, prepareRelay, type ProviderLogin } from "./claude-relay.js";
 import { changeClaudeLogin, claudeLoginFromStdin } from "./harness-login.js";
 import { changeProviderLogin, currentProvider } from "./opencode-login.js";
-import { providerHosts } from "./opencode-providers.js";
 import type { MachineDocker, MachineHarness } from "./policy.js";
 import { MODEL_RELAY_URL } from "../../server/src/sandbox/model-relay.js";
 import { Refusal } from "./state.js";
@@ -19,8 +18,6 @@ export interface MachineHarnessRecord {
 	missingImage?: string;
 	/** Whether its sandbox names may lack the harness prefix: Claude's predate it (`migrateClaudeNames`). */
 	unprefixedNames: boolean;
-	/** Hosts its sandbox may not reach under restricted egress: its provider must be reached through the relay. */
-	deniedHosts: () => readonly string[];
 	/** Whether its key relay shares the relay's port 17892 (the forwarder's "codex" mode); others take keys on 17894. */
 	keysOnRelayPort: boolean;
 	/** The machine's own sign-in the relay serves; none where the relay reads the login volume itself (Claude). */
@@ -54,7 +51,6 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 		missingImage:
 			"The pinned Claude Code image is missing on this machine. Update the runner and start it with --harness claude.",
 		unprefixedNames: true,
-		deniedHosts: () => [],
 		keysOnRelayPort: false,
 		machineLogin: () => undefined,
 		keyEnv: keys =>
@@ -69,7 +65,6 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	codex: {
 		notEnabled: "Start the runner with --harness codex.",
 		unprefixedNames: false,
-		deniedHosts: () => ["api.openai.com", "auth.openai.com", "chatgpt.com"],
 		keysOnRelayPort: true,
 		// No login of its own on the machine: the ChatGPT plan (its relay here) or a Settings key pays.
 		machineLogin: () => undefined,
@@ -92,7 +87,6 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	opencode: {
 		notEnabled: "Start the runner with --harness opencode.",
 		unprefixedNames: false,
-		deniedHosts: () => providerHosts,
 		keysOnRelayPort: false,
 		machineLogin: currentProvider,
 		noCredential: "Run windlass-runner login opencode on this machine.",
