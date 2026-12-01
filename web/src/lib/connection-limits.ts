@@ -154,7 +154,7 @@ export function limitMeaning(
 		return "refuse" in decision ? decision.refuse : "";
 	};
 	if (item.payWith === "key") {
-		if (hasKey) return said(`only your ${keyName} key pays. The plan is not used.`);
+		if (hasKey) return said(`only your ${keyName} key pays. The plan is never used, so its limit changes nothing.`);
 		// The choice leaves nothing: the server's sentence for that cause, which says how to undo it here.
 		return `${payWithCause(harness, "key")} ${payWithChange("key", " here")}`;
 	}

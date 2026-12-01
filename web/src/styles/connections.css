@@ -226,7 +226,8 @@ h3.conn-agent {
 	align-self: flex-start;
 }
 
-/* ---- when a plan hits its limit: a row per plan, the two choices beside it, what they mean under them */
+/* ---- when a plan hits its limit: a heading per plan, then a row per agent on it: the agent, the two choices
+   beside it, what they mean under them */
 
 .settings-card > .conn-pays {
 	padding: 0;
@@ -243,8 +244,32 @@ h3.conn-agent {
 	padding: 16px var(--card-gutter);
 	scroll-margin-top: calc(var(--topbar) + 80px);
 }
-.conn-pay + .conn-pay {
+.conn-pay + .conn-pay,
+.conn-pay-plan + .conn-pay-plan {
 	border-top: 1px solid var(--line);
+}
+/* The plan: its name, who it is connected as and the key beside it, once for every agent under it. */
+.conn-pay-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 12px;
+	padding: 14px var(--card-gutter) 0;
+}
+.conn-pay-head .conn-pay-what {
+	margin-top: 0;
+}
+.conn-pay-agent {
+	font-size: var(--text-14);
+	font-weight: var(--weight-strong);
+	line-height: 1.4;
+	color: var(--ink);
+}
+@media (min-width: 761px) {
+	/* Level with the selects beside it, below their labels. */
+	.conn-pay-who {
+		padding-top: 26px;
+	}
 }
 .conn-pay-who {
 	grid-area: who;
@@ -281,9 +306,9 @@ h3.conn-agent {
 	color: var(--ink-dim);
 }
 .conn-limit-name {
-	font-size: var(--text-14);
+	font-size: var(--text-12);
 	font-weight: var(--weight-strong);
-	color: var(--ink);
+	color: var(--ink-dim);
 }
 /* Nothing to choose: the plan and the one sentence saying what happens at its limit. */
 .conn-pay.conn-pay-plain {

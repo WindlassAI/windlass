@@ -16,7 +16,7 @@ import { ClaudePlan } from "../components/ClaudePlan";
 import { DefaultsProblem } from "../components/StartComposer";
 import { KeyRow } from "../components/ModelProviders";
 import { MachineCard } from "../components/ConnectionMachines";
-import { LimitCard, LimitsSkeleton } from "../components/ConnectionLimits";
+import { LimitCards, LimitsSkeleton } from "../components/ConnectionLimits";
 import { SettingsGroup, SettingsLayout } from "../components/SettingsGroups";
 import { LoadError, Loading, Skeleton, SkeletonButton } from "../components/ui";
 import { AgentGlyph } from "../components/ui/Pill";
@@ -477,17 +477,13 @@ export function Connections() {
 						lede="For an agent that can use both a plan and a key: which pays first, and what happens when the plan reaches its limit."
 					>
 						<div className="conn-pays">
-							{cards.map(row => (
-								<LimitCard
-									key={row.harness}
-									row={row}
-									choices={payWith.choices ?? []}
-									account={row.plan?.account ?? null}
-									target={target === `pay-${row.harness}`}
-									saving={payWith.saving === row.harness}
-									onSave={patch => void payWith.save(patch)}
-								/>
-							))}
+							<LimitCards
+								rows={cards}
+								choices={payWith.choices ?? []}
+								target={target}
+								saving={payWith.saving}
+								onSave={patch => void payWith.save(patch)}
+							/>
 							{payWith.error ? (
 								<p className="field-note tone-bad" role="alert">
 									{payWith.error}
