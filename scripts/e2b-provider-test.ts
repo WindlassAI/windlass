@@ -2858,7 +2858,12 @@ await section("network modes", async () => {
 		);
 		// The session slept while its sandbox was being resumed: its reader gives nothing.
 		const g = world({ network: restricted });
-		const gid = await g.sandboxes.create({ uid: "u1", sessionId: "s-slept", profile: "e2b-open", networkSetting: "listed" });
+		const gid = await g.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-slept",
+			profile: "e2b-open",
+			networkSetting: "listed",
+		});
 		await g.sandboxes.suspend(gid);
 		let slept = "";
 		await g.sandboxes
@@ -2953,7 +2958,12 @@ await section("network modes", async () => {
 		const r = world({ network: restricted });
 		const allowOf = (id: string) => r.fake.sandboxes.get(id)?.network?.allowOut ?? [];
 		const platform = JSON.stringify(restricted.parts?.platform);
-		const id = await r.sandboxes.create({ uid: "u1", sessionId: "s-resume", profile: "e2b-open", networkSetting: "none" });
+		const id = await r.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-resume",
+			profile: "e2b-open",
+			networkSetting: "none",
+		});
 		await r.sandboxes.suspend(id);
 		// E2B forgets the sandbox's configuration across the pause.
 		r.fake.sandboxes.get(id)!.network = null;
