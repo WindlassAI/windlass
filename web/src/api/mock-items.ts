@@ -774,6 +774,44 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 			],
 			spent: { tokens: 640_000, turns: 1, activeSeconds: 31 * 60, hostedSeconds: 31 * 60 },
 		},
+		// A builder that found nothing to change, a second agent that agreed: the person decides (review-flow.ts `askClaim`).
+		{
+			n: 209,
+			title: "Accept negative amounts in the converter",
+			body: "The converter should accept negative amounts and keep their sign.",
+			on: HARBOR,
+			state: "waiting",
+			filed: 80,
+			question: {
+				kind: "no_change_claim",
+				text: "The agent found the task needed no change, and a second agent agreed.\nWhy: convert() already keeps the sign: src/convert.ts line 12 takes Math.abs only for the rounding step, and the test 'negative amounts' in convert.test.ts passes.",
+				choices: [
+					...choices("accept_no_change"),
+					{ id: "again", label: "Have the agent work on it, with your note" },
+					...choices("give_up"),
+				],
+				asked: 41,
+			},
+			run: {
+				n: 1,
+				started: 79,
+				stopReason: null,
+				rounds: { plan: 0, gate: 0, ci: 0, conflict: 0 },
+				step: { n: 2, kind: "review", started: 60 },
+			},
+			events: [
+				[79, "Started.", undefined, true],
+				[78, "The turn started.", [1, 1, "implement"]],
+				[
+					60,
+					"The agent changed nothing and says the task needs no change. A second agent checks that at 4e1f2a9.",
+					[1, 1, "implement"],
+				],
+				[42, "The second agent agrees that the task needs no change. It goes to you to accept.", [1, 2, "review"]],
+				[41, "Asked: The agent found the task needed no change, and a second agent agreed.", [1, 2, "review"]],
+			],
+			spent: { tokens: 410_000, turns: 2, activeSeconds: 22 * 60, hostedSeconds: 22 * 60 },
+		},
 		{
 			n: 19,
 			title: "Run the integration tests in CI",

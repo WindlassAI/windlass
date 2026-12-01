@@ -224,7 +224,9 @@ async function check() {
 			"%{http_connect}",
 			"https://" + host,
 		]);
-		assert.notEqual(res.stdout.trim(), "403", host);
+		// The proxy answered CONNECT: 200 when it reached the host, 502 when this machine's network could not.
+		// 403 would be a refusal; 000 or nothing, a curl that never reached the proxy.
+		assert.match(res.stdout.trim(), /^(200|502)$/, host);
 	}
 	await cmd(["exec", first, "sh", "-ec", 'test ! -e "$CODEX_HOME/auth.json"']);
 	assert.equal(await scan(first), 0);

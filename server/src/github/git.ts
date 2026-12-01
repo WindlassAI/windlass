@@ -619,15 +619,22 @@ async function fetchRefs(
 	}
 }
 
-export function reviewCheckoutScript(directory: string, head: string): string {
+/**
+ * `onBranch`: the fetched ref is a branch that may have moved on since `head` was read from it (a claim of no change is
+ * checked at the commit it was made at): `head` must be in its history. Otherwise the ref must be `head` exactly.
+ */
+export function reviewCheckoutScript(directory: string, head: string, onBranch = false): string {
 	if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Invalid review head SHA.");
+	const found = onBranch
+		? `git cat-file -e '${head}^{commit}' && git merge-base --is-ancestor ${head} refs/wlp/review`
+		: `[ "$(git rev-parse --verify 'refs/wlp/review^{commit}')" = ${head} ] && git cat-file -e '${head}^{commit}'`;
 	// Setup has run here, and a retry can reuse a workspace where the reviewer ran commands.
 	return [
 		"set -eu",
 		`cd ${shellQuote(directory)}`,
 		privateStart({ refs: ["refs/wlp/review"] }),
 		VERIFY_OBJECTS,
-		`[ "$(git rev-parse --verify 'refs/wlp/review^{commit}')" = ${head} ] && git cat-file -e '${head}^{commit}' || { echo wlp:missing; exit 1; }`,
+		`${found} || { echo wlp:missing; exit 1; }`,
 		`git checkout -q -f --detach ${head}`,
 		`git reset -q --hard ${head}`,
 		"git clean -q -fd",
@@ -715,7 +722,21 @@ export async function checkoutReview(
 ) {
 	if ("pr" in from && (!Number.isSafeInteger(from.pr) || from.pr < 1)) throw new Error("Invalid pull request number.");
 	if ("branch" in from && !isBranchName(from.branch)) throw new Error("Invalid branch name.");
-	const source = "pr" in from ? `refs/pull/${from.pr}/head` : `refs/heads/${from.branch}`;
+	const onBranch = "branch" in from;
+	const source = onBranch ? `refs/heads/${from.branch}` : `refs/pull/${from.pr}/head`;
+	const words = onBranch
+		? {
+				gone: `the branch ${from.branch} is unavailable`,
+				fetch: `the branch ${from.branch} could not be fetched`,
+				missing: `the branch ${from.branch} no longer contains the commit the claim was made at`,
+				checkout: "the checkout of the claimed commit failed",
+			}
+		: {
+				gone: "the pull request head is unavailable",
+				fetch: "the pull request head could not be fetched",
+				missing: "the pull ref does not identify the expected commit",
+				checkout: "the checkout of the pull request failed",
+			};
 	const fetch = await fetchRefs(sandbox, token, url, directory, [{ source, destination: "refs/wlp/review" }], signal);
 	if (!fetch.ok) {
 		if (fetch.marks.has("unsafe"))
@@ -725,14 +746,11 @@ export async function checkoutReview(
 			fetch.failure === "gone" ||
 			(fetch.failure === "other" && /couldn't find remote ref/i.test(fetch.said))
 		) {
-			throw new GithubProblem(
-				fetch.failure === "denied" ? "github_denied" : "github_gone",
-				"the pull request head is unavailable",
-			);
+			throw new GithubProblem(fetch.failure === "denied" ? "github_denied" : "github_gone", words.gone);
 		}
-		throw new Error("the pull request head could not be fetched");
+		throw new Error(words.fetch);
 	}
-	const checkout = await run(sandbox, reviewCheckoutScript(directory, head), {
+	const checkout = await run(sandbox, reviewCheckoutScript(directory, head, onBranch), {
 		stdin: "",
 		timeoutMs: COMMIT_TIMEOUT_MS,
 		signal,
@@ -743,9 +761,9 @@ export async function checkoutReview(
 		checkout.failure !== "aborted" &&
 		checkout.failure !== "timeout"
 	) {
-		throw new GithubProblem("github_gone", "the pull ref does not identify the expected commit");
+		throw new GithubProblem("github_gone", words.missing);
 	}
-	if (!checkout.ok || checkout.marks.get("review") !== head) throw new Error("the checkout of the pull request failed");
+	if (!checkout.ok || checkout.marks.get("review") !== head) throw new Error(words.checkout);
 }
 
 export async function changedReviewPaths(

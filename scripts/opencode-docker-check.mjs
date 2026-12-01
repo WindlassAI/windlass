@@ -864,7 +864,8 @@ async function check() {
 		"%{http_connect}",
 		"https://api.z.ai/",
 	]);
-	assert.notEqual(direct.stdout.trim(), "403");
+	// The proxy answered CONNECT (200, or 502 where this machine cannot reach the host): not 403, not 000.
+	assert.match(direct.stdout.trim(), /^(200|502)$/);
 	await channelTurn(owner, "both", saved.get(both).id, "opencode-go/kimi-k3");
 	await channelTurn(owner, "both", saved.get(both).id, "zai-coding-plan/glm-5.3");
 	const log = await cmd(["logs", upstream]);

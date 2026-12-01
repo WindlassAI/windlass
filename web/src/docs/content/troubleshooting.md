@@ -220,12 +220,9 @@ The item paused at its budget. Its work is kept. Choose **Give it … more token
 **"The same failure came back after a fix, so the factory stopped instead of trying it again."**\
 The item is stuck on one failure. Read its log, then choose **Try it once more**, perhaps with a note to the agent, **Hand it over as it is**, or **Give up**.
 
-**"No checks are saved for this repository. Save checks before approving subtasks, or run the plan with one implementer."**\
-Shown before you file a feature. Save [checks](/docs/settings#checks) for the repository, or choose **Quick**.
-
-**"Use a single item or add saved repository checks before approving orchestration."**\
-**"This repository’s CI does not report on pushes to the feature branch."**\
-A split plan needs saved checks and push CI on the feature branch. With **Wait for CI on each part** enabled, it also needs push CI on child branches. See [What you need first](/docs/factory#what-you-need-first), or choose **Run as a single item**.
+**"This repository's CI does not run on pushes to windlass/\*\* branches: …"**\
+**"The platform could not read this repository's CI setup, so the feature goes on as if its CI did not run on pushes to windlass/\*\* branches: …"**\
+Said when a feature's branch opens. Nothing is wrong: each part joins on the repository's saved [checks](/docs/settings#checks), or as it is when there are none, and the feature is handed over on whatever CI its pull request shows. To have CI verify each step, add `windlass/**` to the push branches of a workflow. See [What you need first](/docs/factory#what-you-need-first).
 
 **"The plan changed while you read it, here or in another tab: version … is shown now. Check it, then approve again."**\
 Someone saved a new version of the plan. Read the version shown, then approve it.

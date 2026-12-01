@@ -603,12 +603,14 @@ export const NO_CHANGE_HEADING = "Why no change is needed";
 /** Only the parts the builder filed become blocks. Its concerns have the builder's 4,000-character allowance. */
 export function reportBlocks(
 	report: Omit<AgentReport, "screenshots"> & Partial<Pick<AgentReport, "screenshots">>,
+	/** The turn changed files: a reason no change was needed does not stand beside them, and is left out. */
+	changed = true,
 ): ReviewBlock[] {
 	const blocks: ReviewBlock[] = [];
 	if (report.description) blocks.push({ kind: "text", heading: "What it did", text: report.description, refs: [] });
 	if (report.lookAt) blocks.push({ kind: "text", heading: "Where to look", text: report.lookAt, refs: [] });
 	if (report.concerns) blocks.push({ kind: "risk", text: report.concerns, at: [] });
-	if (report.noChangeNeeded)
+	if (report.noChangeNeeded && !changed)
 		blocks.push({ kind: "text", heading: NO_CHANGE_HEADING, text: report.noChangeNeeded, refs: [] });
 	for (const shot of report.screenshots ?? []) blocks.push({ kind: "screenshot", attachment: shot.id });
 	return blocks;

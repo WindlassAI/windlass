@@ -585,7 +585,7 @@ export function nextTurn(c: Change, plan: TurnPlan): void {
 	const { item, run } = c;
 	if (plan.fingerprint !== null && failuresOf(run).includes(plan.fingerprint)) {
 		if (plan.fingerprint === NO_GATE)
-			return ask(c, "rounds", SUBTASK_CHECK_QUESTION, subtaskChoices(), "repeated", plan);
+			return ask(c, "rounds", SUBTASK_CHECK_QUESTION, subtaskChoices(item), "repeated", plan);
 		return stop(c, "repeated", repeatedWords(plan.kind, item.task), plan);
 	}
 	if (plan.charge === "interruptions" && run.step.interruptions >= RULES.interruptions)
@@ -971,7 +971,11 @@ export const SUBTASK_CHECK_QUESTION =
 /** What a review of a claim of no change is told in place of a verdict: there is nothing of the builder's to check. */
 export const NO_CHANGE_VERDICT =
 	"The agent changed nothing: there is no pull request, no commit of its own and no CI run to show. Your review decides whether the task needed no change.";
-export const subtaskChoices = () => [choice("run_checks"), choice("ci_alone"), choice("give_up")];
+/** A part that joins on its gate (its feature has no CI on the parts' pushes) has no CI to integrate on alone. */
+export const subtaskChoices = (item: FactoryItem) =>
+	item.joinOnGate
+		? [choice("run_checks"), choice("give_up")]
+		: [choice("run_checks"), choice("ci_alone"), choice("give_up")];
 
 function reviewerInput(c: Change, ci: CiProgress, pr: number | null): ReviewerInput {
 	// A refile gets the verdict originally pinned to the checkout, even if a PR read since observed a move.

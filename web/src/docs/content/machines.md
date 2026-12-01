@@ -463,7 +463,7 @@ A request over a limit waits at the relay for up to 90 seconds, in the order it 
 
 So commands in a session cannot read your login. They can still use that session's relay and consume your subscription or your providers' quota, within these limits, in every network mode, `none` included.
 
-In `restricted` mode, commands reach a model provider's host as they reach any other public host, in every agent's session: an app test that calls a model API with your own key, saved as a secret, works the same in a Codex, OpenCode, Claude Code or Windlass session. With `--egress-domains`, list that host for it. The agent's own model requests still go through the relay, and a Codex session holds only a placeholder for its relay, never your plan's token.
+In `restricted` mode, commands reach a model provider's host as they reach any other public host, in every agent's session: an app test that calls a model API with your own key, saved as a secret, works the same in a Codex, OpenCode, Claude Code or Windlass session. With `--egress-domains`, list that host for it. The agent's own model requests still go through the relay, and a Codex session holds only a placeholder for its relay, never your plan's token. This holds from the next runner release after 0.3.14; a runner of 0.3.14 or older still refuses model hosts to commands in Codex and OpenCode sessions, and every bare IP address in OpenCode sessions.
 
 OpenCode checks which providers are available at the start of each turn. Adding, changing or removing a Settings key takes effect in existing sessions. Logging out on the machine revokes that login’s placeholders.
 

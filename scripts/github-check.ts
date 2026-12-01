@@ -4319,6 +4319,28 @@ async function verifyReviewCheckout(box: SandboxHandle) {
 		"another existing commit cannot stand in for the pull head",
 		missing.exitCode !== 0 && missing.stdout.includes("wlp:missing"),
 	);
+	// A claim of no change is checked at the base commit it was made at, though main moved on before the review began.
+	const claim = (at: string) =>
+		app.withToken(
+			adaInstallation.id,
+			{ repositoryId: harbor.id, permissions: { contents: "read", metadata: "read" } },
+			token => checkoutReview(box, app.cloneUrl(harbor.owner, harbor.name), token, ".", { branch: "main" }, at),
+			{ revokeAfter: true },
+		);
+	await claim(base);
+	expect(
+		"a claim review checks out the claimed commit after the base branch moved on",
+		(await inspect("git rev-parse HEAD")) === base && standin.branchHead(harbor, "main") !== base,
+	);
+	const offBranch = await claim(head).then(
+		() => "checked out",
+		(error: Error) => error.message,
+	);
+	expect(
+		"a commit not in the base branch's history is refused in a claim's words",
+		offBranch === "the branch main no longer contains the commit the claim was made at",
+		offBranch,
+	);
 	expect("review leaves every remote ref unchanged", before === refs());
 }
 

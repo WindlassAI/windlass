@@ -68,6 +68,15 @@ export function githubCodeHost(app: GithubApp): CodeHost<StoredConnection, Store
 		listIssueComments: app.issueComments.bind(app),
 		createIssueComment: app.createIssueComment.bind(app),
 		updateIssueComment: app.updateIssueComment.bind(app),
+		async closeIssue(token, owner, name, number) {
+			await app.call({
+				method: "PATCH",
+				path: `/repos/${owner}/${name}/issues/${number}`,
+				auth: { bearer: token },
+				body: { state: "closed", state_reason: "completed" },
+				what: "close the issue",
+			});
+		},
 		react: app.react.bind(app),
 		listRepositories: (connection, query) => listRepositories(app, connection, query),
 

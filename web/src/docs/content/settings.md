@@ -209,7 +209,7 @@ Each row shows what this repository's work runs with and where it comes from: **
 
 **Auto-approve small plans** is an opt-in. See [Automatic plan approval](/docs/factory#automatic-plan-approval). Reviews do not merge by themselves: you merge.
 
-**Wait for CI on each part** is off by default. With it off, parts can join the feature after their local checks pass, and the Factory watches CI on the assembled branch. Turn it on before the branch opens to require push CI on each part as well. See [Subtasks](/docs/factory#subtasks).
+**Wait for CI on each part** is off by default. With it off, parts can join the feature after their local checks pass, and the Factory watches CI on the assembled branch. Turn it on before the branch opens to have each part also wait for CI on its own push. It applies only where the repository's CI runs on pushes to the parts' branches; otherwise parts join on their saved checks, and the feature's log says so. See [Subtasks](/docs/factory#subtasks).
 
 ### Screenshots
 

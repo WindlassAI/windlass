@@ -953,9 +953,10 @@ function featureToHandover(ready: Record<string, unknown>) {
 		openItems: 1,
 		webhooks: false,
 	}).item;
-	const read = (runs: unknown[]) =>
+	const read = (runs: unknown[], more: { savedChecks?: boolean } = {}) =>
 		advance({ ...item, reviewer: { off: "deployment" } }, {
 			kind: "ci_read",
+			...more,
 			key: currentKey(item)!,
 			at: 3_600_000,
 			head,
@@ -988,6 +989,34 @@ test("a feature with no push CI joins its parts on saved checks and is handed ov
 		]);
 		assert.doesNotMatch(passed.effects.find(e => e.kind === "handoff")!.words, /verified it/);
 	}
+	// What the feature's log says when its branch opens follows the saved checks, and a CI setup GitHub would not show.
+	const said = (ready: Record<string, unknown>) => {
+		const item = approved();
+		const o = advance(item, { kind: "feature_ready", key: currentKey(item)!, head, pr, at: 5, ...ready } as never);
+		return o.events.map(e => e.said).join(" | ");
+	};
+	assert.match(
+		said({ pushCi: false, savedChecks: true }),
+		/does not run on pushes to windlass\/\*\* branches: each part joins the feature on its saved checks/,
+	);
+	assert.match(
+		said({ pushCi: false, savedChecks: false }),
+		/the repository has no saved checks, so each part joins the feature as it is/,
+	);
+	assert.match(
+		said({ pushCi: false, savedChecks: true, pushCiUnread: true }),
+		/could not read this repository's CI setup/,
+	);
+	// Saved checks removed after the branch opened: the handover says what is true when it is worded, and says it once.
+	const { read: removed } = featureToHandover({ pushCi: false, savedChecks: true, waitForCiOnEachPart: false });
+	const handed = removed([], { savedChecks: false });
+	const words = handed.effects.find(e => e.kind === "handoff")!.words;
+	assert.match(words, /nothing verified it\.$/);
+	assert.equal(
+		handed.events.filter(e => /verified it/.test(e.said)).length,
+		1,
+		handed.events.map(e => e.said).join(" | "),
+	);
 	// Per-part CI asked for, and pushes to the parts' branches get no CI: the parts join on saved checks, and it is said.
 	const { opened: noParts } = featureToHandover({ pushCi: true, noPartCi: true, waitForCiOnEachPart: false });
 	assert.equal(noParts.noPushCi, undefined);
@@ -1000,6 +1029,27 @@ test("a feature with no push CI joins its parts on saved checks and is handed ov
 	assert.deepEqual(
 		perPart([]).item.question?.choices.map(c => c.id),
 		["wait", "hand_over", "give_up"],
+	);
+});
+
+test("a part that joins on its gate is never offered integration on CI alone", async () => {
+	const { subtaskChoices } = await import("../server/src/factory/change.js");
+	const child = createItem({
+		id: "i_child",
+		task: { ...task, base: "windlass/feature-i_feature" },
+		budget: single,
+		place: { kind: "hosted" },
+		reviewer: { off: "deployment" },
+	});
+	child.parent = { itemId: "i_feature", key: "index", title: task.title };
+	assert.ok(
+		subtaskChoices(child).some(c => c.id === "ci_alone"),
+		"a part that waits for its own CI may use it alone",
+	);
+	child.joinOnGate = true;
+	assert.deepEqual(
+		subtaskChoices(child).map(c => c.id),
+		["run_checks", "give_up"],
 	);
 });
 

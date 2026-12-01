@@ -124,8 +124,15 @@ export function repairChecks(c: Change, fact: CiReadFact, reading: ReadChecks, c
 export const featureCiBranch = (item: FactoryItem, repo?: string) => (crossRepo(item) ? repoOf(item, repo) : item);
 
 /** Said when a one-repository feature opens and its CI does not run on pushes to its branches (`noPushCi`). */
-export const NO_PUSH_CI =
-	"This repository's CI does not run on pushes to windlass/** branches: each part joins the feature on its saved checks, and the feature is handed over on whatever CI its pull request shows.";
+export function noPushCiWords({ savedChecks, unread }: { savedChecks: boolean; unread?: boolean }): string {
+	const cause = unread
+		? "The platform could not read this repository's CI setup, so the feature goes on as if its CI did not run on pushes to windlass/** branches"
+		: "This repository's CI does not run on pushes to windlass/** branches";
+	const parts = savedChecks
+		? "each part joins the feature on its saved checks"
+		: "the repository has no saved checks, so each part joins the feature as it is";
+	return `${cause}: ${parts}, and the feature is handed over on whatever CI its pull request shows.`;
+}
 
 /** Said when per-part CI is asked for and the repository's CI does not run on pushes to the parts' branches. */
 export const NO_PART_CI =
