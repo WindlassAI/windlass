@@ -441,6 +441,7 @@ function summaryOf({ item, meta }: Stored): ItemSummary {
 						...(item.question.criticReason && { criticReason: item.question.criticReason }),
 						...(item.question.criticFindings && { criticFindings: item.question.criticFindings }),
 						...(item.question.check && { check: item.question.check }),
+						...(item.question.claim && { claim: item.question.claim }),
 					},
 		pullRequest: item.pr,
 		verdict: meta.verdict,

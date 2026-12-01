@@ -419,7 +419,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		name: "answer_question",
 		title: "Answer an item's question",
 		description:
-			'Answers the question a waiting work item asks its owner. Give "choice", the id of one of the question\'s choices, or leave it out and write the answer to an agent\'s own question in "note". Use it when the person has decided; an answer the question does not offer is refused, and so is "run_anyway", which only the person can choose, on the item\'s page.',
+			'Answers the question a waiting work item asks its owner. Give "choice", the id of one of the question\'s choices, or leave it out and write the answer to an agent\'s own question in "note". Use it when the person has decided; an answer the question does not offer is refused, and so are "run_anyway" and "accept_no_change", which only the person can choose, on the item\'s page.',
 		action: "answer",
 		fields: {
 			question: QUESTION,

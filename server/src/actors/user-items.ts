@@ -2802,6 +2802,12 @@ export const itemActions = {
 				'"Run it anyway" runs text from someone else for the rest of the item, so choose it on the item\'s page in Windlass, signed in.',
 				{ code: "web_only" },
 			);
+		// Accepting "no change needed" ends the item and can close its issue as completed: the person decides that, signed in.
+		if (asked.kind === "act" && asked.action.kind === "answer" && asked.action.choice === "accept_no_change")
+			throw new UserError(
+				'Accepting "no change needed" ends the item and can close its issue, so choose it on the item\'s page in Windlass, signed in.',
+				{ code: "web_only" },
+			);
 		return apiAct(c, profile.uid, input.id, asked, input.idempotencyKey);
 	},
 

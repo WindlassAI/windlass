@@ -2,6 +2,7 @@
 import {
 	MAX_NOTE_CHARS,
 	type ChoiceId,
+	type ClaimCheck,
 	type ItemReview,
 	type ReviewRecommendation,
 	type Verdict,
@@ -326,7 +327,7 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 	// With no pull request there is nothing to hand over unchecked: the person decides.
 	const unchecked = (reason: string) =>
 		c.run.noChange
-			? askClaim(c, `The agent found the task needed no change. No second agent could check it: ${reason}`)
+			? askClaim(c, `The agent found the task needed no change. No second agent could check it: ${reason}`, "unchecked")
 			: readForHandoff(c, ci, skippedReview(reason));
 	if (fact.refused) return unchecked(fact.refused);
 	if (fact.providerRefusal) return askProviderRefusal(c, fact.providerRefusal, reviewPlan(c));
@@ -752,7 +753,11 @@ export function reviewNoChange(c: Change, reason: string, head: string): void {
 	const { item, run } = c;
 	run.noChange = { reason, head };
 	if (!item.reviewer || "off" in item.reviewer)
-		return askClaim(c, "The agent found the task needed no change. Second reviews are off, so nobody checked it.");
+		return askClaim(
+			c,
+			"The agent found the task needed no change. Second reviews are off, so nobody checked it.",
+			"unchecked",
+		);
 	c.say(
 		`The agent changed nothing and says the task needs no change. A second agent checks that at ${shortSha(head)}.`,
 	);
@@ -790,7 +795,7 @@ function claimReviewed(c: Change, filed: ItemReview, recommendation: ReviewRecom
 	pending.questions = filed.blocks.flatMap(block => (block.kind === "question" ? [block.text] : []));
 	if (recommendation === "approve") {
 		c.say("The second agent agrees that the task needs no change. It goes to you to accept.");
-		return askClaim(c, "The agent found the task needed no change, and a second agent agreed.");
+		return askClaim(c, "The agent found the task needed no change, and a second agent agreed.", "agreed");
 	}
 	if (recommendation === "changes_requested" && (pending.round ?? 1) === 1) {
 		c.say(`The second agent finds work still to do (${blocking} blocking): its findings go to the agent.`);
@@ -802,6 +807,7 @@ function claimReviewed(c: Change, filed: ItemReview, recommendation: ReviewRecom
 		recommendation === "needs_person"
 			? "The agent found the task needed no change; the second agent needs you to decide. Its review is below."
 			: "The agent changed nothing again after the second agent's findings, and the second agent still finds work to do. Its review is below.",
+		"disputed",
 		reviewFixPlan(filed, true, pending.earlier),
 	);
 }
@@ -816,22 +822,24 @@ export function acceptNoChange(c: Change): void {
 
 /**
  * The person decides a claim of no change, with the builder's reason: accept it, or have the agent work on the task with
- * their note. Nothing answers it by itself.
+ * their note. Nothing answers it by itself. `checked`: a second agent agreed, disputed it, or nobody checked it.
  */
-function askClaim(c: Change, text: string, resume: TurnPlan | null = null): void {
+function askClaim(c: Change, text: string, checked: ClaimCheck, resume: TurnPlan | null = null): void {
 	const reason = c.run.noChange!.reason;
 	const accept = choice("accept_no_change"),
 		work = { id: "again" as const, label: "Have the agent work on it, with your note" };
-	// Recommended first: accepting, unless the second agent found work to do or needs the person.
+	// Recommended first: accepting only when a second agent agreed; otherwise having the agent work on it.
 	ask(
 		c,
 		"no_change_claim",
 		`${text}\nWhy: ${reason}`,
-		[...(resume ? [work, accept] : [accept, work]), choice("give_up")],
+		[...(checked === "agreed" ? [accept, work] : [work, accept]), choice("give_up")],
 		null,
 		resume ?? {
 			...IMPLEMENT,
 			text: "The person did not accept that the task needs no change. Do the task, with their note if they gave one.",
 		},
+		undefined,
+		{ claim: { reason, checked } },
 	);
 }
