@@ -29,7 +29,7 @@ import { asPairingError, pairingGone } from "./machine-pairing.js";
 import { savedModelKeys } from "../credentials/keys.js";
 import { usablePlan } from "../credentials/plans.js";
 import { listedPaying, readPayWith } from "../pay-with.js";
-import { availableCatalog, initialHarnessModels } from "../sandbox/harnesses.js";
+import { modelsAt } from "../factory/agent-models.js";
 import { PROVIDER_TABLE, accountsAt, providerAccounts } from "./provider-accounts.js";
 
 interface Ctx {
@@ -287,8 +287,10 @@ export async function machineModelLists(
 			(m.harnesses ?? [])
 				.filter(h => include(h.id))
 				.map(async h => {
-					const options = h.optionsDigest ? await machineCatalog(c, m.machineId, h.id).catch(() => null) : h.options;
-					if (options !== null) (lists[m.machineId] ??= {})[h.id] = initialHarnessModels(availableCatalog(options, h));
+					const catalog = h.optionsDigest ? await machineCatalog(c, m.machineId, h.id).catch(() => null) : undefined;
+					const at = { machine: m.machineId };
+					const list = modelsAt({ machines: { [m.machineId]: [{ ...h, catalog }] } }, at)[h.id];
+					if (list) (lists[m.machineId] ??= {})[h.id] = list;
 				}),
 		),
 	);

@@ -3,7 +3,8 @@
  * timeline and broadcast transient deltas until the next durable event. This client owns the
  * timers for replay, pending questions and cancellation.
  */
-import { modelRefusal, turnEffort, unpaidPlanModels } from "../../../server/src/account-models.js";
+import { modelRefusal, turnEffort } from "../../../server/src/account-models.js";
+import { modelsAt } from "../../../server/src/factory/agent-models.js";
 import {
 	credentialsOf,
 	hostedPayProblem,
@@ -28,6 +29,7 @@ import type { AccountDefaultsPatch, RepositoryDefaultsPatch } from "@contract";
 import { shiftMonths } from "../../../server/src/billing/meter.js";
 import { machineDetails } from "../../../server/src/machines/details.js";
 import {
+	DEFAULT_AGENT,
 	windlassModels,
 	windlassProvider,
 	hostedCatalog,
@@ -5185,13 +5187,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					};
 		return windlassModels(account, [...(worlds.get(profile.uid)?.account.providers.values() ?? [])]);
 	}
-	/** Windlass's models at a place, as the server lists them there (`modelsOf` with the place, `unpaidPlanModels`). */
+	/** Windlass's models at a place, as the server lists them there (`modelsOf` with the place, `modelsAt`). */
 	function placedModelsFor(world: World, onMachine: boolean): ModelList {
 		if (world.profile.demo) return modelsFor(world.profile);
 		const keys = [...world.account.providers.values()];
 		const stopped = plansOf(world).some(p => p.provider === "openai" && p.ok && p.health === "invalid");
 		const signedIn = world.planConnected || !!world.chatgptOnly;
-		return unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn) ?? modelsFor(world.profile);
+		const sources = { account: modelsFor(world.profile), chatgpt: { plansAllowed, signedIn, stopped }, keys };
+		return modelsAt(sources, onMachine ? "any-machine" : "hosted")[DEFAULT_AGENT] ?? sources.account;
 	}
 	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
 	function windlassPaying(world: World, onMachine: boolean) {
