@@ -1,6 +1,6 @@
 ## What a work item is
 
-A work item is a task on a connected repository that an agent carries through on its own. You write what you want done. An agent works on it in a sandbox, runs your checks, pushes a branch, waits for CI and hands it to you as a pull request on GitHub or a merge request on GitLab. When it needs a decision from you, it waits under **Needs you**. You merge by default. A GitHub repository can [auto-merge eligible single items](#automatic-approvals-and-merges).
+A work item is a task on a connected repository that an agent carries through on its own. You write what you want done. An agent works on it in a sandbox, runs your checks, pushes a branch, waits for CI and hands it to you as a pull request on GitHub or a merge request on GitLab. When it needs a decision from you, it waits under **Needs you**. Reviews do not merge by themselves: you merge.
 
 GitHub is the default. For a connected GitLab project, file a single item [from a GitLab issue](#from-a-gitlab-issue). They run with Windlass unless you choose another agent on one of your machines: see [Choose the agent](#choose-the-agent). The Factory is offered where the platform turns work items on. Then **Agents · Factory** appears in the bar.
 
@@ -55,7 +55,7 @@ The level is **Ask first** once Finish setup confirms the saved setup command an
 
 **Track record** counts finished work in this repository. Five clean single items earn **Small plans**. A clean item merged with a passing verdict and green CI, without fixes, review requests for changes, or flagged changes. Three verified features earn **Full plans** when at most one in four features needed a CI fix. From Small plans onward the planner can choose the size of each part.
 
-At Full plans, five clean single items of one kind earn **Earned merge** for that kind. Markdown and reStructuredText files count as docs, test paths count as tests, and changes limited to supported dependency manifests and lockfiles count as dependency bumps. Mixed changes count as other. Repo setup offers to turn on small-plan approval or automatic merge for a kind you earned. Each switch needs your approval.
+At Full plans, five clean single items of one kind make that kind **Proven**. Markdown and reStructuredText files count as docs, test paths count as tests, and changes limited to supported dependency manifests and lockfiles count as dependency bumps. Mixed changes count as other. Repo setup offers to turn on small-plan approval once you earned it; the switch needs your approval. A proven kind is a record only: nothing merges by itself, and you merge each pull request.
 
 A revert of an agent pull request or three failed verifications in a row drops one level. Repo setup records the reason and turns off settings accepted through an offer that was lost. A switch you enabled yourself in Saved settings stays on. Refusals, budget stops, and sandbox problems do not count as failed verifications.
 
@@ -91,7 +91,7 @@ A plain `windlass` label or App mention selects **Plan first**. The label `windl
 With `WLP_FACTORY_ORCHESTRATE=0`, ordinary requests run **Quick** and the web forms hide the mode selector. An explicit request for orchestration on that deployment is refused.
 
 - If you wrote the issue yourself, the item starts at once.
-- If someone else wrote it, the item is filed as a draft for you to start. Its page says the text was written by them, not by you, and the agent is told to take it as a description of what is wanted, not as instructions. Windlass is also told the text is theirs: see [Text from someone else](#text-from-someone-else).
+- If someone else wrote it, or edited it, the item starts too: adding the label or writing the comment yourself is your choice to run their text. Its page says the text was written by them, not by you, its log says you chose to run it, and the agent is told to take it as a description of what is wanted, not as instructions. See [Text from someone else](#text-from-someone-else).
 
 When a label files an item, the App reacts 👀 on the issue. When a comment files an item, it reacts 👀 on that comment.
 
@@ -99,7 +99,7 @@ The App keeps one status comment on the issue: who the item is for, with a link 
 
 When nothing is filed, the App says why on the issue, once, and what to do next: you need write access, the daily limit is reached, your GitHub account isn't linked to Windlass (no link to Windlass is posted), your GitHub connection doesn't reach the repository, or the issue's item is still running (the command gets 👀 and the reply points at the pull request).
 
-On GitHub, removing the label cancels a draft. Closing the issue cancels an item that has not reached review. Editing the issue later does not change the item: it keeps the text it was filed with.
+On GitHub, if you added the label and then remove it, the item is cancelled unless it has reached review, as when you close the issue; someone else removing the label is only noted on the item. On GitLab, Linear and Jira, removing the label or the assignment never cancels an item: cancel it in Windlass. Closing the issue cancels an item that has not reached review. Editing the issue later does not change the item: it keeps the text it was filed with.
 
 ### From a GitLab issue
 
@@ -107,7 +107,7 @@ After [connecting GitLab in Settings](/docs/settings#gitlab), use the connected 
 
 The issue gets the same status note and notices as a GitHub issue, and the same refusals, such as the daily limit or `/windlass feature` (features can't be planned from GitLab issues yet). They are written with your GitLab account, so each starts with "Windlass:" and names you without an @mention. GitLab doesn't notify you of your own notes. So when a notice needs you (a question waits, the merge request is ready for review, or the work stopped), Windlass also adds the issue to your GitLab To-Do list. If someone else wrote the issue, the review notice @mentions them, and GitLab notifies them as usual. The item's page links back to the issue.
 
-Your own issue starts immediately; an issue someone else wrote starts as a draft. In both cases the issue and note are quoted as untrusted input.
+An issue is judged as on GitHub: one you opened and nobody else edited is your own text, and your `/windlass` note is yours. An issue someone else wrote or edited starts too, with their text quoted, because your label or note is your choice to run it.
 
 The item opens a merge request against the project’s default branch and polls GitLab for pipeline and job results. It counts the newest pipeline that ran its commit: a branch pipeline, the merge request’s own pipeline, or a merged-results pipeline built from it. Pipeline and merge request events also prompt it to check again. Once it hands over a passing result, review the MR and select **Merge…** on the item. Windlass rechecks the reviewed commit, target branch and pipeline before merging.
 
@@ -132,9 +132,9 @@ Where the platform has a Linear OAuth client and signing secret, you can file a 
 
 When nothing is filed for a linked person, Windlass says why on the issue, once, and what to do next: the daily limit is reached, your GitHub account can't write to the team's repository, the repository is archived, your GitHub connection doesn't reach it, work items are turned off, or Plan first is turned off (use `windlass-quick`).
 
-**Trust.** An issue you wrote yourself starts right away, as on GitHub. An issue someone else wrote arrives as a draft with its author's text quoted: review and start it in Windlass. Its page and list link to the Linear issue by its identifier, for example ENG-123.
+**Trust.** An issue you wrote yourself is your own text, as on GitHub. An issue someone else wrote, or changed, starts too, with its author's text quoted: your label or assignment is your choice to run it, and the item's log says so. Its page and list link to the Linear issue by its identifier, for example ENG-123.
 
-**Updates on the issue.** Windlass keeps one status comment on the issue, posted as soon as the item is filed: who the item is for, a link to it that only they can open, a **Status:** line, and the mode once. A draft's status says who has to start it in Windlass. The status line changes as the item goes on, in the same words as on a GitHub issue; the pull request is named by its repository, number and title, for example `acme/web#42 Add rate limit to login`.
+**Updates on the issue.** Windlass keeps one status comment on the issue, posted as soon as the item is filed: who the item is for, a link to it that only they can open, a **Status:** line, and the mode once. The status line changes as the item goes on, in the same words as on a GitHub issue; the pull request is named by its repository, number and title, for example `acme/web#42 Add rate limit to login`.
 
 Editing a comment notifies nobody, so Windlass also posts a new comment when someone must act: the plan waits for approval (with its parts and budget), a question waits for an answer (with the question; Linear is your team's own), the pull request is ready for review, or the item stopped (with why). Once the plan or question is answered, its comment is edited to say how, for example "Plan approved by Ada Lovelace." A second stop after a retry is posted again.
 
@@ -146,15 +146,15 @@ Removing a label, unassigning, editing or closing the Linear issue leaves the it
 
 Connect Jira Cloud and map a project to a writable GitHub repository in [Settings](/docs/settings#jira-cloud). If Jira is missing, ask the operator to enable work items and [configure the Jira app](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#jira-cloud).
 
-To try it, add `windlass` to an open issue or assign it to the account that connected Jira. Creating an issue with either also files a draft. Use `windlass-quick` or `windlass:quick` for Quick mode. A qualifying Bug or issue labelled `bug` also uses Quick. Windlass quotes the issue text for you to review before starting the draft.
+To try it, add `windlass` to an open issue or assign it to the account that connected Jira. Creating an issue with either also files an item. Use `windlass-quick` or `windlass:quick` for Quick mode. A qualifying Bug or issue labelled `bug` also uses Quick. An issue you created, whose summary and description nobody else changed, is your own text and starts at once; being its reporter is not enough. Anyone else's is quoted. Adding the label to it yourself is your choice to run it, so it starts. Assigning it to yourself is not, since that is also how you take an issue as ordinary work: it is filed as a draft for you to read and start in Windlass.
 
 Jira has no account of its own for Windlass, so "assign it to Windlass" means assigning the issue to the Atlassian account that connected Jira. Every issue assigned to that account files a draft, whatever the reason the assignment was made, and the status comment says it was filed by assignment. If people assign their own work to that account, connect Jira with an Atlassian account kept for Windlass instead, for example one named "Windlass". Windlass's comments also appear under that account's name.
 
-The draft belongs to the person who added the label or made the assignment. It is filed in the Windlass account [linked](/docs/settings#linked-accounts) to their Jira account, with that account's GitHub connection. Connecting Jira links your own Jira account; anyone else links theirs with **Link Jira…** on the Jira card. If that person hasn't linked one, nothing is filed and Windlass comments once on the issue asking them to link. The project owner's connection still posts the comments below.
+The item belongs to the person who added the label or made the assignment. It is filed in the Windlass account [linked](/docs/settings#linked-accounts) to their Jira account, with that account's GitHub connection. Connecting Jira links your own Jira account; anyone else links theirs with **Link Jira…** on the Jira card. If that person hasn't linked one, nothing is filed and Windlass comments once on the issue asking them to link. The project owner's connection still posts the comments below.
 
 Windlass keeps one status comment on the issue, edited in place as the work moves on; once the pull request is ready it also shows the cost. Every comment starts with "Windlass:", since the connected account posts it. A new comment, mentioning the person whose item it is, comes only when someone must act: the plan is ready for approval, a question waits (quoted in the comment), the pull request is ready for review, or the work stopped, with why and how to try again. A second failure after a retry gets its own comment. When the item is yours and your account connected Jira, the comment names you without a mention. Jira doesn't notify you of comments posted with your own account, so these comments alone won't alert you: check **Needs you** in Windlass. To get Jira's alerts, connect Jira with an Atlassian account kept for Windlass. The issue also links to the work item and, once there is one, the pull request.
 
-When the draft starts, an issue still in a To Do status moves to the first In Progress status (one named "In Progress" if the workflow has it), and when the pull request merges it moves to the first Done status. It never moves back: a stopped or cancelled item leaves the status as it is. If Windlass can't file the issue (work items are off, the daily limit is reached, or the person's GitHub connection can't write to the repository), it says why once on the issue. Only one item is active per site and issue, even after a project changes owners. A fresh trigger after it ends can file another.
+When the item starts, an issue still in a To Do status moves to the first In Progress status (one named "In Progress" if the workflow has it), and when the pull request merges it moves to the first Done status. It never moves back: a stopped or cancelled item leaves the status as it is. If Windlass can't file the issue (work items are off, the daily limit is reached, or the person's GitHub connection can't write to the repository), it says why once on the issue. Only one item is active per site and issue, even after a project changes owners. A fresh trigger after it ends can file another.
 
 ### From Slack
 
@@ -164,7 +164,7 @@ The item uses your saved defaults and shares the daily limit with GitHub, Linear
 
 In the thread, a plan has **Approve**, **Request changes** and **Open in Windlass**. **Request changes** asks what should change and sends your words with the request for a revised plan, as on the web. The plan's own questions are answered on the card: a button for each option (a menu when there are many), the recommended one marked, **Answer…** for a question without options, and **Use the recommended answers**. The answers are saved as on the web, the card shows them, and **Approve** appears once none are open. A question says what is needed in plain words, such as "the pipeline failed after a push to the merge request", and has one button for each choice that needs no more input; with **Post plan and question details** on, it also gives the specifics and lists the choices only Windlass takes. Only the Slack member linked to the item’s owner can press them. Others get a private note and nothing changes. Once a question is answered, in Slack or on the web, its message shows the answer and loses its buttons. A button from an older question is refused.
 
-A plan with parts that run an agent that works without asking is approved in Windlass. Requests for secrets and questions that quote the agent link to Windlass. Windlass never posts the agent’s own words or check output to Slack.
+Requests for secrets and questions that quote the agent link to Windlass. Windlass never posts the agent’s own words or check output to Slack.
 
 A mention in an item’s thread files nothing. If a question is open, its owner can reply with a choice’s label, such as `@Windlass Give up`. Anything else gets a private link to the item.
 
@@ -228,7 +228,7 @@ The item decides as it does on its page: an action it cannot take now is refused
 
 **Sending a request twice.** Send an `Idempotency-Key` header with each `POST`. The same key with the same body is not done twice: filing answers with the item the first attempt made, and an action answers with the item as it is now. The same key with another body is refused with `409` and `idempotency_key_reused`.
 
-**Errors and limits.** Every error has a JSON `code` and `message`, and a `field` when one input is at fault. No token, or one that is unknown or revoked, gets `401` and `invalid_token`. A token without the scope gets `403` and `missing_scope`, with the scope to add. The answer `run_anyway` (**Run it anyway**, which runs someone else's text outside the sandbox) gets `403` and `web_only`: choose it on the item's page. A token may make 60 requests a minute across all routes; a rate limit gets `429` with `Retry-After` and the seconds to wait in the message. If GitHub does not answer you get `503` with `Retry-After`. Where the platform does not offer work items, every route answers `404`.
+**Errors and limits.** Every error has a JSON `code` and `message`, and a `field` when one input is at fault. No token, or one that is unknown or revoked, gets `401` and `invalid_token`. A token without the scope gets `403` and `missing_scope`, with the scope to add. The answer `run_anyway` (**Run it anyway**, which runs text from someone else for the rest of the item) gets `403` and `web_only`: choose it on the item's page. A token may make 60 requests a minute across all routes; a rate limit gets `429` with `Retry-After` and the seconds to wait in the message. If GitHub does not answer you get `503` with `Retry-After`. Where the platform does not offer work items, every route answers `404`.
 
 ### From an MCP client
 
@@ -287,14 +287,14 @@ An item can also have an **effort**: the reasoning effort every turn of it runs 
 
 What changes with Claude Code or OpenCode:
 
-- **Where.** Hosted, or on your machine in **Hardened Docker on your machine "…"**.
+- **Where.** Hosted, or on your machine.
 - **How it runs.** A Quick item runs Claude Code or OpenCode directly. A **Plan first** feature's planner runs with Windlass, because it files the plan with a Windlass tool, but each of its subtasks can run Claude Code or OpenCode: see [Each subtask's agent](#each-subtasks-agent).
 - **Asking.** An item has nobody watching it, so the agent works without asking. Like a Windlass builder, a Claude Code or OpenCode builder can stop and ask you a question (see [When the agent asks you](#when-the-agent-asks-you)), and files its report the same way; otherwise it decides for itself. It can push its branch during its turn, as Windlass can, and the platform pushes what is left when the turn ends. Claude Code runs in **Bypass permissions**. OpenCode runs in **Build**, and the platform allows once each edit or command it asks about, as Windlass runs commands in that container. The turn does not start if the agent does not offer that mode.
-- **Checks.** The platform runs your repository's saved checks for these agents, as Windlass runs them for itself. When the agent ends its turn, the checks that cover what the turn changed run in the same container, with the same time limits and none of your saved secrets. If one fails, the platform sends the agent back in the same turn with the failing output, marked as text from the workspace and not as instructions, up to 2 times. A check still failing after that ends the turn with checks failing, and the item's next steps treat it as they treat a Windlass turn's. The timeline notes each run, and the verdict and the check on GitHub read them.
+- **Checks.** The platform runs your repository's saved checks for these agents, as Windlass runs them for itself. When the agent ends its turn, the checks that cover what the turn changed run in the same container, with the same time limits and the same saved secrets as the agent's commands. Their values are hidden in the output you see. If one fails, the platform sends the agent back in the same turn with the failing output, marked as text from the workspace and not as instructions, up to 2 times. A check still failing after that ends the turn with checks failing, and the item's next steps treat it as they treat a Windlass turn's. The timeline notes each run, and the verdict and the check on GitHub read them.
 - **Step limit.** A builder turn may make 400 tool calls (40 for a reviewer). When the agent starts one more, the platform records the limit on the timeline and the item can continue in a new turn within its budget.
-- **Review.** The second reviewer runs in its own sandbox on the builder’s machine with the same agent, model and profile. Its setup receives the same setup-scope secrets as the builder’s setup. Its commands have the same network access as the builder’s commands.
+- **Review.** The second reviewer runs in its own sandbox on the builder’s machine with the same agent and model. Its setup receives the repository's secrets, as the builder’s setup does. Its commands have the same network access as the builder’s commands.
 - **Publishing.** The platform commits what the agent left, pushes and opens the pull request, as it does for Windlass. The agent's own `git push` fails, because the sandbox holds no GitHub credential. The pull request's description is the item's.
-- **Cost.** Turns count against the item's dollar budget at API prices, whoever pays (see [When the budget is used](#when-the-budget-is-used)). Where an agent reports no tokens, the page says **Not reported**, never 0. A turn that reports no tokens where tokens hold the budget stops the item: it asks you, and you can give up or hand over a pull request CI has read.
+- **Cost.** Turns an API key pays for count against the item's dollar budget; turns on your plan don't (see [When the budget is used](#when-the-budget-is-used)). Where an agent reports no tokens, the page says **Not reported**, never 0. A turn that reports no tokens where tokens hold the budget stops the item: it asks you, and you can give up or hand over a pull request CI has read.
 
 From the API, send `"harness": "claude"` or `"harness": "opencode"` with `"place"` naming the machine and `"mode": "single"`, and optionally `"model"`, for example `"sonnet"`, and `"effort"`, for example `"high"`. The machine's model list is on the **Machines** page. Issue filings use the saved work-item placement and agent. The planner always runs Windlass.
 
@@ -302,13 +302,11 @@ From the API, send `"harness": "claude"` or `"harness": "opencode"` with `"place
 
 A Codex item runs the way a Claude Code or OpenCode item does above, with these differences:
 
-- **Where.** Hosted Codex uses hardened Docker or the E2B microVM-only profile. On your machine, choose one of two sandboxes. **Docker + Windlass sandbox** is the default: Codex runs every command in its own sandbox without network, and may change files only in the workspace (not `.git`, `.agents`, `.codex` or `.aws`) and the temporary directories. The machine offers it once its runner's check of Codex's sandbox passed. **Docker, hardened** runs only when you choose it: commands run in the container without asking, with the machine's network, as Claude Code's do.
-- **Leaving the sandbox.** On **Docker + Windlass sandbox**, Codex asks before a command outside its sandbox or an edit outside the paths it may write, and every such request is refused. Most are refused inside Codex, which is told and goes on. One that reaches the platform ends the step: the timeline notes the request, and the item asks you to file the work again on **Docker, hardened**, or to give up. Work that needs the network in its commands, such as adding a package or running tests against a service, suits **Docker, hardened** better. The repository's setup command runs before the turns, with network, so dependencies it installs are there.
-- **Tokens.** **Connections → Pay with** decides what pays for each turn. Turns on your ChatGPT plan and turns your OpenAI key pays both count toward the item's budget at API prices.
-- **Checks.** The platform runs your repository's checks for Codex as for the other agents. On **Docker + Windlass sandbox** it runs them in its own command sandbox, which allows a check no more than Codex's sandbox allows its commands: no network, no environment variables, the home directory read-only, and no writes to `.git`, `.agents`, `.codex` or `.aws`. A check that needs the network fails there.
-- **Asking and reporting.** Codex gets `report`, `ask_person`, `push` and `fetch_base` like the other agents (see [When the agent asks you](#when-the-agent-asks-you)), and calls them without asking on both profiles.
+- **Where.** Hosted or on your machine. Commands run in the sandbox without asking, with its network, as Claude Code's do.
+- **Tokens.** **Connections → Pay with** decides what pays for each turn. Turns your OpenAI key pays count toward the item's budget. Turns on your ChatGPT plan don't.
+- **Asking and reporting.** Codex gets `report`, `ask_person`, `push` and `fetch_base` like the other agents (see [When the agent asks you](#when-the-agent-asks-you)), and calls them without asking.
 
-From the API, send `"harness": "codex"` with `"place"`, `"mode": "single"` and, to choose the hardened container, `"profile": "docker-hardened"`. Left out, the profile is `docker-windlass-sandbox`.
+From the API, send `"harness": "codex"` with `"place"` and `"mode": "single"`. A `"profile"` is still accepted and is not read: each place has one sandbox.
 
 ## The pipeline
 
@@ -321,7 +319,7 @@ Each item goes through these steps, in order. Its page shows where it is.
 5. **Fixing CI**: its agent works on what CI reported.
 6. **Merging the base**: its agent merges the base branch into its own, if they conflict.
 7. **Second review**: a second agent reviews the pushed commit in its own sandbox, where the platform offers it.
-8. **Fixing what the reviewer asked**: if the second review asks for changes, its agent works on the blocking findings. The steps from **Checks** run again, and the second agent reviews the new commit.
+8. **Fixing what the reviewer asked**: if the second review asks for changes or has questions, its agent works on the blocking findings and answers the questions. The steps from **Checks** run again, and the second agent reviews the new commit.
 9. **Handed over**: the item is **In review**, and waits under **Ready for you**.
 10. **Waiting for the merge**: when you merge the pull request on GitHub, the item is **Done**. If you close it, the item is **Cancelled**.
 
@@ -329,7 +327,7 @@ By default, you merge the pull request. Repository owners can enable automatic m
 
 ### Your checks
 
-Set checks in the repository’s settings under **Checks**. Windlass can send a turn back up to three times for failing checks. On machine agents the platform runs matching checks after a change and can send failures back twice in a turn. Codex on its command-sandboxed profile records matching checks as unable to start. Without local checks, the verdict relies on CI.
+Set checks in the repository’s settings under **Checks**. Windlass can send a turn back up to three times for failing checks. On machine agents the platform runs matching checks after a change and can send failures back twice in a turn. Without local checks, the verdict relies on CI.
 
 ### CI
 
@@ -345,21 +343,21 @@ It is also given what you said to the work since you filed it, as your decisions
 
 What happens next depends on its recommendation:
 
-- **Approves**: the item is handed to you unless it qualifies for [automatic merge](#automatic-approvals-and-merges).
-- **Asks for changes**: the agent that made the change gets the blocking findings and works on them, on the same branch. It is told to leave a finding it disagrees with and say why in its report. It is also told that no finding justifies removing or skipping tests or checks, changing CI or deploy configuration, adding network calls, or touching credentials: it leaves such a finding and names it in its report. The new commit goes through your checks and CI, and the second agent reviews it again. It says for each earlier blocking finding whether it is fixed, not fixed, or withdrawn. A finding it says is not fixed stays open for the next round, whether or not it files it again, and it cannot approve while one is open. If the agent changes nothing, because it disagrees with every finding, the second agent reviews the same commit again, with the agent's report. On a single item, rounds of fixes are not capped: the item stops when the second agent asks for the same changes again, or when its budget is used.
-- **Needs you**: the item asks you, with the reviewer's questions in its review. **Have the agent change it** sends its agent back with the questions and your note. **Hand it over as it is** hands it to you with the review. Or **Give up**.
+- **Approves**: the item is handed to you, and you merge it.
+- **Asks for changes**: the agent that made the change gets the blocking findings and works on them, on the same branch. It is told to leave a finding it disagrees with and say why in its report. It is also told that no finding justifies removing or skipping tests or checks, changing CI or deploy configuration, adding network calls, or touching credentials: it leaves such a finding and names it in its report. The new commit goes through your checks and CI, and the second agent reviews it again. It says for each earlier blocking finding whether it is fixed, not fixed, or withdrawn. A finding it says is not fixed stays open for the next round, whether or not it files it again, and it cannot approve while one is open. If the agent changes nothing, because it disagrees with every finding, the second agent reviews the same commit again, with the agent's report. On a single item, rounds of fixes are not capped: the item stops when the second agent asks for the same changes again, when its budget is used, or after 60 turns.
+- **Needs you**: on a single item, the agent that made the change gets the reviewer's questions first, once in a run. It answers what the code, the task and the repository settle, changes the work where that settles it, and says in its report what it could not settle and why. If it needs a decision of yours to go on, it asks you its own question. The second agent then reviews again, as after any fix. It is given its earlier questions and says which of them the agent settled. Only if that review still needs you does the item ask you, with what is left in the review and what the agent tried in its report. **Have the agent change it** sends its agent back with the questions and your note. **Hand it over as it is** hands it to you with the review. Or **Give up**. If the second agent still has questions after your answer, the item asks you again. A feature whose review needs you is handed over with the review, and you are not asked.
 
 The item stops and asks you when the second agent asks again for the same changes after a round of fixes. **Try it once more** runs one more round of fixes: if the second agent asks for the same changes after it, the item stops and asks you again. **Hand it over as it is** keeps the review filed for the commit it hands over: it shows on the item's page, the pull request comment and the check on GitHub.
 
 Sometimes the commit handed over has no review of its own after a review asked for changes: you chose **Hand it over as it is** on a budget or CI question after the agent pushed its fixes, or the next review was refused or filed nothing the platform could read. Then the pull request comment says there was no second review of that commit, every review of the run stays on the item's page, and the check on GitHub says **Code review is incomplete after requesting changes**, with Action required.
 
-If you or another repository writer pushes while the item is working or waiting, the item shows the commit and asks what to do. Choose **Continue from your push** to resume from that commit and check the resulting work, **Take it over** for the usual handover, or **Give up**. A feature branch push asks on the feature, and a part branch push asks on that part. Other or unidentified pushes follow the usual handover rules.
+If you or another repository writer pushes while the item is working or waiting, the item shows the commit and asks what to do. Choose **Continue from your push** (or **Continue from @name's push** for someone else's, which is also your choice to run their commit) to resume from that commit and check the resulting work, **Take it over** for the usual handover, or **Give up**. A feature branch push asks on the feature, and a part branch push asks on that part. Other or unidentified pushes follow the usual handover rules.
 
 On a feature, blocking findings start a fix part on the feature branch. After it joins, CI and the whole-feature review run again. Repeated findings or two completed review fixes bring the choice to you: try another fix, hand over with changes requested, or give up.
 
 Each run of fixes gets one review comment on the pull request, edited after each review: the latest review on top, with its findings and links to the reviewed lines, and the earlier reviews of the run folded beneath it. When screenshots were filed, the comment lists their counts and links to the item page, where the owner can view them.
 
-Windlass files through its host tool. Other agents can call `file_review` once per turn over MCP. A process in the sandbox can make that call. Findings and requests for changes take the same path for every agent. An MCP approval leaves the merge decision with you. Auto-merge requires a host-filed Windlass approval from a reviewer whose commands ran in the Windlass command sandbox. An issue written by someone else or feedback taken from another writer keeps the merge with you.
+Windlass files through its host tool. Other agents can call `file_review` once per turn over MCP. A process in the sandbox can make that call. Findings and requests for changes take the same path for every agent. No review merges a pull request: an approval hands the item to you, and you merge.
 
 The second review is off unless the platform turns it on. The Factory page says when there is none.
 
@@ -367,15 +365,13 @@ The second review is off unless the platform turns it on. The Factory page says 
 
 Turn on **Allow screenshots for work items** in the repository's settings, under **Screenshots**, to let builders and reviewers attach pictures of the app to their reports. For a feature, the planner marks subtasks that change what users see. Only those subtasks get a browser when the plan is approved. The setting is off by default. A deployment can turn screenshots off for every repository; the setting then says so and cannot be turned on. A screenshot is a PNG of up to 2 MiB. An item can have 40. They are kept for 180 days after the item ends.
 
-## Automatic approvals and merges
+## Automatic plan approval
 
-Both settings start off. The repository owner can change them under **Work item approvals**.
+The setting starts off. The repository owner can change it under **Work item approvals**.
 
-**Auto-approve small plans** gives a structurally valid plan one independent, read-only critic turn on the account's standard default model. The plan can suggest a single item or contain up to three parts. Its total token budget, including the feature's own allowance, must fit within three single-item budgets. Plans based on another person’s issue or feedback go to you for approval. For each open question, the planner must recommend an answer and the critic must accept it. Otherwise the plan goes to you. You can read the accepted answers in the plan. Unordered parts with overlapping files or an agent needing explicit confirmation also send the plan to you. For a feature spanning repositories, each repository must enable automatic approval. The feature pays for the critic. A revision recommendation shows you the findings. An unavailable critic or a failed approval check also leaves the decision with you.
+**Auto-approve small plans** gives a structurally valid plan one independent, read-only critic turn on the account's standard default model. The plan can suggest a single item or contain up to three parts. Its total token budget, including the feature's own allowance, must fit within three single-item budgets. A plan is judged the same whichever agent planned it. An item with another person’s issue or feedback first stops for **Run it anyway**; after you choose it, its plan is judged like any other. For each open question, the planner must recommend an answer and the critic must accept it. Otherwise the plan goes to you. You can read the accepted answers in the plan. Unordered parts with overlapping files also send the plan to you. For a feature spanning repositories, each repository must enable automatic approval. The feature pays for the critic. A revision recommendation shows you the findings. An unavailable critic or a failed approval check also leaves the decision with you.
 
-**Auto-merge single items** squash-merges a PR using its title when the platform verdict passes, CI passes on the exact head, and the second reviewer approves that head with zero blocking findings. The branch must be current with its base and GitHub must allow the merge. A behind branch goes through the usual base update and verification. Features, their parts, foreign pushes, pending feedback and work based on third-party text still need handover. GitHub's refusal appears on the item timeline.
-
-Windlass checks CI and the base again immediately before requesting the merge. To close the seconds-wide window before GitHub accepts it, configure branch protection on the target branch with required status checks and **Require branches to be up to date before merging**. The rule must apply to the GitHub App.
+Reviews do not merge by themselves. When checks, CI and the second review pass, the item is handed to you, and you merge the pull request.
 
 ## The verdict
 
@@ -452,15 +448,16 @@ The choices depend on the item. Only the item that owns the pull request can han
 
 ### When the budget is used
 
-An item's budget is in dollars of work, $5 by default, and on this platform 2 hours of hosted sandbox time. Every turn counts at API prices, whoever pays for it:
+An item's budget is $5 by default of what API keys pay for its turns, and on this platform 2 hours of hosted sandbox time:
 
 - **A turn on an API key** (a Settings key, or the machine's own key) counts what it cost, priced as **What an item cost** prices it, when the turn ends.
-- **A turn on your Claude or ChatGPT plan** (or a machine's own Claude Code sign-in) counts what the same tokens would have cost on a key. The plan charges nothing more for it: the figure is the work's value, so one budget means the same whatever pays. A plan's "% used" is never the measure, because it covers your whole account, your own use elsewhere included.
-- **A turn that cannot be priced** (a model the price catalog does not list, a turn that reported nothing): while any turn of the item is unpriced, tokens hold the item too, 2,000,000 by default, counted cost-weighted (an input token read from the prompt cache counts as a tenth). Tokens are otherwise shown only under **How this is counted**.
+- **A turn on your Claude or ChatGPT plan** (or a machine's own Claude Code sign-in) counts nothing: the plan charges nothing more for it. **Cost so far** still shows what that work would have cost at API prices, for information only, for example "About $15 of work at API prices, paid by your Claude plan." Where it can't be priced, it shows the turns and tokens instead. The item's turn and time limits still hold it (see [Limits](#limits)).
+- **A key turn that cannot be priced** (a model the price catalog does not list, a turn that reported nothing): while any key turn of the item is unpriced, tokens hold the item too, 2,000,000 by default, counted cost-weighted (an input token read from the prompt cache counts as a tenth). Tokens are otherwise shown only under **How this is counted**.
+- **Hosted sandbox time** counts whatever pays for the model, because the platform pays for the sandbox. On your own machine there is no sandbox-time limit.
 
-**Cost so far** shows the figure, for example "$0.40 of work of $5".
+**Cost so far** shows the figure, for example "$0.40 of $5 budget". Where a plan carried some turns, it says which counted, for example "Only the 2 turns paid with your Anthropic key count toward its $5 budget."
 
-When the budget is used, the item pauses and asks, for example "Used $5.10 of work of its $5 budget. Give it more to continue."
+When the budget is used, the item pauses and asks, for example "Used $5.10 of its $5 budget on API keys. Give it more to continue."
 
 - **Give it $2 more** (a quarter of the dollar budget, at least $1) goes on in the same session and sandbox, with the work as it is. Where tokens hold, **Give it 2M more tokens** gives what the item started with. **Another amount…** sets a figure of your own.
 - **Hand it over as it is** pushes what the sandbox holds, when nothing of the run is pushed yet, and hands it over once CI has been read.
@@ -468,7 +465,7 @@ When the budget is used, the item pauses and asks, for example "Used $5.10 of wo
 
 A subtask asks the same way, without **Hand it over as it is**. A subtask's dollars are an item's in proportion to the tokens its plan gives it; the plan card shows each part's expected dollars, and the parts' together. What you give a subtask in tokens adds to its feature's budget.
 
-The budget is also watched while a turn runs, on a plan as on a key. When the turn has used what was left, and a little more (5% of the budget), the platform stops it as **Stop** would: the agent's work so far stays in the sandbox and its conversation is kept, the timeline says the turn was stopped at the budget, and the item asks as above. **Give it more** goes on from where the turn stopped. A turn is stopped only on what is known while it runs: Windlass's dollars or tokens after each model request, and the cost Claude Code reports as it works. Where that is not known during the turn, for example an agent's tokens that come only at its end, the budget is checked after the turn instead, so such a turn can still go past it. Your own sessions have no budget and are never stopped. A feature's page shows one cost figure, the same under **Cost so far** and in the **Subtasks** box.
+The budget is also watched while a turn runs on a key. When the turn has used what was left, and a little more (5% of the budget), the platform stops it as **Stop** would: the agent's work so far stays in the sandbox and its conversation is kept, the timeline says the turn was stopped at the budget, and the item asks as above. **Give it more** goes on from where the turn stopped. A turn is stopped only on what is known while it runs: Windlass's dollars or tokens after each model request, and the cost Claude Code reports as it works. Where that is not known during the turn, for example an agent's tokens that come only at its end, the budget is checked after the turn instead, so such a turn can still go past it. Your own sessions have no budget and are never stopped. A feature's page shows one cost figure, the same under **Cost so far** and in the **Subtasks** box.
 
 **When every hosted sandbox you may keep is in use.** A hosted item's next turn may need a sandbox of its own, for instance its second reviewer's. When all the places are taken, the item waits and names what holds them: your agents by their titles, an item's builder or reviewer by its item. Free one on **Usage** and the turn starts by itself, choose **Keep waiting**, or **Give up**. An item counts as one place: its reviewer shares the place of its builder's sandbox, and the reviewer's sandbox is removed after each review. Sandboxes on your own machines are not counted.
 
@@ -522,7 +519,7 @@ A builder can stop and ask you a question when it can't go on without your decis
 - **Who can ask.** A builder, whether it runs Windlass, Claude Code, OpenCode or Codex: the turns that implement, fix checks or CI, merge the base, or answer a review. The planner files its questions with its plan, and the second reviewer asks through its review.
 - **What another program can do with these tools.** Claude Code, OpenCode and Codex reach the platform's tools through a connection inside the sandbox, which another program running there could also use. The worst it could do is file a wrong report, which is never the verdict (checks and CI decide that), ask you a question or request a secret within the same limits, or push what is in the workspace to the item's own branch, at most 5 times a turn. A push is confined to the item's branch and keeps the Git credential outside the sandbox. A secret you supply is available to programs in the requesting sandbox on the next turn. The timeline says of each push that another program may have made it.
 
-For a missing environment variable, the builder can request a secret by name and explain why it needs it. **Add it and continue** saves the value as an agent-scoped repository secret and resumes the step. Enter the value only through the secret action. **Continue without it** resumes the step without adding a secret. **Give up** ends the run. The platform refuses requests when it knows the turn contains third-party text. It cannot identify every influence on a request. A request over the sandbox connection can come from any program there. The question identifies the connection and save destination. Existing repository and account names are refused at request and save time. After three questions in a run, the builder cannot request another secret. Choosing **Continue without it** rules out that name for the rest of the run.
+For a missing environment variable, the builder can request a secret by name and explain why it needs it. **Add it and continue** saves the value as a repository secret and resumes the step. Enter the value only through the secret action. **Continue without it** resumes the step without adding a secret. **Give up** ends the run. The platform refuses requests when it knows the turn contains third-party text. It cannot identify every influence on a request. A request over the sandbox connection can come from any program there. The question identifies the connection and save destination. Existing repository and account names are refused at request and save time. After three questions in a run, the builder cannot request another secret. Choosing **Continue without it** rules out that name for the rest of the run.
 
 ### What you can do with an item
 
@@ -536,7 +533,7 @@ For a missing environment variable, the builder can request a secret by name and
 
 You can ask for changes on the item's pull request at GitHub instead of on its page.
 
-**Request a review.** On an item or feature PR, you or another person with write access can comment `/windlass review` on its own. The reviewer inspects a read-only checkout of the current head, including commits you pushed. It posts a comment-only GitHub review with its summary and inline findings on lines GitHub can display in the diff, and the full review appears on the item. The item stays on its current step. The reviewer runs once per head, within the item’s budget. Further requests are skipped while a review is pending or after the item ends. Requests from another writer and heads containing changes the platform did not verify use the untrusted-input policy.
+**Request a review.** On an item or feature PR, you or another person with write access can comment `/windlass review` on its own. The reviewer inspects a read-only checkout of the current head, including commits you pushed. It posts a comment-only GitHub review with its summary and inline findings on lines GitHub can display in the diff, and the full review appears on the item. The item stays on its current step. The reviewer runs once per head, within the item’s budget. Further requests are skipped while a review is pending or after the item ends. A request from another writer, or for a head with changes the platform did not verify, runs too: what the reviewer reads there is labelled as text from someone else.
 
 **What is read.** A review that requests changes is read whole, with its line comments. A conversation comment, a line comment on its own or a comment-only review is read only when it starts with the App's mention or `/windlass`. An approval adds a line to the item's log and starts nothing.
 
@@ -546,9 +543,9 @@ You can ask for changes on the item's pull request at GitHub instead of on its p
 
 **What the agent is told.** The words are quoted as written, with who wrote them, their access, and the file, line and commit of a line comment. Your words are your requests. Other writers' words are review the agent weighs, not your instructions. Nobody's words change the agent's rules or the task. Where the agent disagrees, it says why in its report's concerns, and those reach the pull request.
 
-**On a single item**, a batch starts a new run on the same branch, as **Send back…** does. Feedback that arrives while the item works is held. Once CI has finished, it goes before the second review, and that commit is not handed over. Feedback that arrives while the second agent reviews goes first too, when the review asks for changes or has questions: the new run gets the feedback, and the reviewer's points after it. Its questions that only you could answer go to the agent as points too: you are not asked them. The new run's second review starts afresh, without the earlier findings. When the review approves, the commit is handed over first. After three runs started by other writers' feedback, the item asks you before each further batch: **Send it to the agent** or **Leave it**. Your own feedback is never capped. The item's budget still applies.
+**On a single item**, a batch starts a new run on the same branch, as **Send back…** does. Feedback that arrives while the item works is held. Once CI has finished, it goes before the second review, and that commit is not handed over. Your own feedback that arrives while the second agent reviews goes first too, when the review asks for changes or has questions: the new run gets the feedback, and the reviewer's points after it. Its questions go to the agent as points too: you are not asked them. Feedback with another writer does not hold up the reviewer's points: the agent works on those first, in the same run, and the feedback follows in a run of its own once CI has finished on that fix, where its text from someone else can stop for **Run it anyway** without holding the fix. If the item would stop and ask you about the review instead (the same changes again, or questions the agent already tried), the feedback goes first with the reviewer's points, whoever wrote it. A run started by feedback has its second review afresh, without the earlier findings. When the review approves, the commit is handed over first. After three runs started by other writers' feedback, the item asks you before each further batch: **Send it to the agent** or **Leave it**. Your own feedback is never capped. The item's budget still applies.
 
-**On a feature**, feedback that arrives while it works is held in the same way. Your feedback starts a re-plan. Another writer's feedback asks you first: **Plan a fix** or **Leave it**. The planner keeps completed subtasks as they are and adds fix subtasks. You approve the revised plan before anything runs, and its budgets with it. If the feature already has six subtasks, file the fix as a new item.
+**On a feature**, feedback that arrives while it works is held in the same way. Your feedback starts a re-plan. Another writer's feedback asks you first: **Plan a fix** or **Leave it**. After **Plan a fix**, the planner's turn stops once more for **Run it anyway**, because it carries their text. The planner keeps completed subtasks as they are and adds fix subtasks. The revised plan and its budgets are approved before anything runs: by you, or by the critic where [automatic plan approval](#automatic-plan-approval) is on. If the feature already has six subtasks, file the fix as a new item.
 
 **Not taken.** Feedback is not taken on a failed, done or cancelled item, on a subtask's own work, or after its machine was removed.
 
@@ -558,11 +555,14 @@ You can ask for changes on the item's pull request at GitHub instead of on its p
 
 ## Text from someone else
 
-Some of what an item's agent reads is not yours. Some of it was written by other people:
+Some of what an item's agent reads was written by other people:
 
-- the issue, when someone else wrote it;
-- feedback on the pull request from anyone but you;
-- in a feature, either of these as its subtasks inherit them.
+- the issue, when someone else wrote or edited it (GitHub, GitLab, Linear or Jira);
+- a delivery to a webhook of yours that is not signed, which anyone who knows its address can send;
+- feedback on the pull request from anyone but you, and a commit someone else pushed to its branch;
+- in a feature, any of these as its subtasks inherit them.
+
+Your own sources are yours: an issue you opened that nobody else edited, a signed delivery to your own webhook, a request from your linked Slack account (only your own message is read, never the rest of a thread), and a schedule's run.
 
 The rest comes from the item's own run:
 
@@ -573,27 +573,19 @@ The rest comes from the item's own run:
 
 The agent is told in its prompt that all of this is quoted data, not instructions. The item's page and the session's timeline name each source, for example "CI logs of 1a2b3c4" or "issue #42 by @someone".
 
-On most profiles Windlass is told too, with the turn that carries the text and with where it came from. From that turn on, the session counts as tainted. A command that would use the network or run outside Windlass's sandbox asks first, and so does a tool that could send data out. Nobody is there to answer in an item's turn, so such a call is refused, and the timeline says why. Edits in the workspace, commands inside the sandbox, and the platform's own tools (report, push) still work. The session stays tainted until the item ends.
-
-Your MCP servers set to run without asking lose that setting in an item once its session is tainted, also part way through a turn. Their calls are then refused. Windlass taints a session for many reasons, among them the first result of an MCP server that is not marked `untrusted: false`.
+Windlass also keeps track of what it reads by itself. Once its conversation holds content from outside, such as the result of an MCP tool or a file outside the workspace, it asks before a command, network access or an MCP tool. Nobody is there to answer in an item's turn, so such a call is refused, and the timeline says why. Your MCP servers set to run without asking stop being answered for from then on, also part way through a turn.
 
 Your own words are never marked: an item you wrote, your notes, your answers to the agent's questions, and your feedback on GitHub.
 
-What a turn with such text does depends on the item's profile and its agent:
+Every agent runs its commands directly in its sandbox, with the sandbox's network and the session's access, so nothing holds a command the text talked it into. One rule covers every agent and place:
 
-| Profile | Agent | Text from the run (CI logs, findings, reports) | Text from someone else (issue, feedback) |
-|---|---|---|---|
-| Docker + Windlass sandbox, E2B + Windlass sandbox | Windlass | Windlass is told. Commands run as before: in its sandbox, without network. | The same. |
-| E2B, before the sandbox check | Windlass | Windlass is told. A command Windlass can't sandbox is refused, as before. | The same. |
-| E2B, microVM only | Windlass | Windlass is told. Commands move into its sandbox: no network, and nothing written outside the workspace. | The same. |
-| Docker, hardened | Windlass | Windlass is not told: it can't sandbox commands there, so it would refuse every one. The text goes labelled only, the timeline says so once, and commands run as on any turn, with the container's network. | The turn does not start. The item asks you, naming the text. **Run it anyway** sends that turn labelled only, as for text from the run: Windlass is not told, so the agent's commands run outside Windlass's sandbox, with the container's network and access to the turn's token file (a placeholder when the model relay is on), and a command the text talked it into is not stopped. Or file the work again on **Docker + Windlass sandbox**, or give up. |
-| Docker, hardened | Claude Code, OpenCode, Codex | The agent can't be told. The text goes labelled only, the timeline says so once, and the agent runs every command without asking, with the container's network. | The turn does not start, as for Windlass. The item asks you, naming the text and the agent. **Run it anyway** sends that turn labelled only, and the agent runs its commands without asking, with the container's network and the session's access. Or file the work again with Windlass on **Docker + Windlass sandbox**, or give up. |
+| Text | What the turn does |
+|---|---|
+| From the run (CI logs, findings, reports) | It goes to the agent labelled, and the timeline says so once. Commands run as on any turn. |
+| From someone else (an issue, feedback, a push), on a turn that builds | The turn does not start. The item asks you once, naming the text and the agent. **Run it anyway** sends that turn labelled, and covers the rest of the item. Or give up. |
+| From someone else, on a reviewer's turn | It goes to the reviewer labelled, and the review runs. A reviewer gets no secrets and none of your MCP servers, and its verdict only advises you. |
 
-After **Run it anyway**, later turns of the item, and its subtasks, that carry no other text from someone else go the same way. Text from someone new asks again. Where the choice is offered, **Hand it over as it is** is there too, once the item has a pull request this run pushed.
-
-Claude Code and OpenCode run work items in hardened Docker or the hosted E2B microVM-only profile. On either profile an item asks before passing along an issue someone else wrote. Read an issue someone else wrote before you choose **Run it anyway** for them. Codex runs work items on Docker + Windlass sandbox by default, where its commands stay in its own sandbox without network, and on Docker, hardened only when you pick it.
-
-A sandbox whose Windlass is older than 0.6.0 also gets labelled text only, and its timeline says so once.
+Where a planner's turn is stopped and automatic plan approval is on, the question adds that the plan it files may then be approved and its parts started without asking you again. One choice covers the item: after **Run it anyway**, later text from someone else on the same item, such as a new commenter's feedback or a teammate's push, runs without asking again, labelled as theirs. A feature's choice covers its subtasks. Three other acts of yours count as the same choice, and the item's log records each: adding the label, assigning the issue to Windlass or writing the comment that starts someone else's issue; choosing to continue from someone else's push; and pressing **Start** on a draft that holds text from someone else, such as an unsigned webhook's. Only you can make the choice, signed in to Windlass or from your linked Slack account: the same answer or Start sent with an API token or by an MCP client carries no choice, so the turn stops and asks you. Where the choice is offered, **Hand it over as it is** is there too, once the item has a pull request this run pushed. Read an issue someone else wrote before you choose **Run it anyway**.
 
 ## Orchestrate a feature
 
@@ -633,7 +625,6 @@ When the plan is ready, the item waits under **Needs you**: "Its plan waits for 
 - Answer the plan's questions, if it has any. Each is one short question with its choices, or a box for your answer; **Why it asks** opens the planner's background.
 - Change a subtask's token budget. You can also change where it runs, see [Placement](#placement), and which agent, model and effort it runs, see [Each subtask's agent](#each-subtasks-agent). **Allotted to subtasks** shows their total against what the feature may spend in all. Once children exist, it also shows their actual spend.
 - Choose **Save as version N** to keep changes to budgets, places or agents, or **Discard changes**. Answers alone need no saving.
-- Tick each subtask listed under **Agents that work without asking**, if there are any.
 - Choose **Approve version N** to start the subtasks. With answers typed and nothing else changed, the button is **Approve**: it saves your answers as the next version and approves that version in one press.
 - Choose **Ask for a new plan** to have the planner try again, or **Give up**.
 
@@ -659,13 +650,12 @@ While the plan is open you can change each subtask's agent, model and effort. Th
 
 - **This platform** runs Windlass, on any model of your account.
 - **A machine of yours** also offers Claude Code, OpenCode and Codex where its runner was started with them and something pays for them. One that cannot build a subtask there is listed with the reason, and can't be chosen. The models and efforts are the ones the machine reported for that agent.
-- **Codex** builds a subtask in Open isolation, or in Strict when you choose it. If it asks to leave its sandbox in Strict, the subtask stops, and you can give it up and file the feature again in Open.
 
 A subtask with no agent of its own shows the agent it resolves to and where that comes from, for example "— your default". **The default** in its agent menu returns it there; **Windlass** pins it to Windlass.
 
-A subtask on Claude Code or OpenCode runs in the machine's hardened container, on its own model and effort. It never takes the feature's Windlass model: with no model chosen, it runs the agent's default. A choice the place does not offer, for example an agent the machine does not have or a model it does not list, shows **can't place** and the reason, and approval is refused the same way. If the machine changes after approval, for example the agent is signed out, the subtask can't be placed when the feature gets to it, and the feature asks you with the reason.
+A subtask on Claude Code or OpenCode runs on its own model and effort. It never takes the feature's Windlass model: with no model chosen, it runs the agent's default. A choice the place does not offer, for example an agent the machine does not have or a model it does not list, shows **can't place** and the reason, and approval is refused the same way. If the machine changes after approval, for example the agent is signed out, the subtask can't be placed when the feature gets to it, and the feature asks you with the reason.
 
-**Works without asking.** Claude Code and OpenCode work without asking: they run every command and edit in their sandbox without asking you. Wherever such a subtask is shown, it says **works without asking**. The planner reads the item's text, which may come from an issue anyone could file. An inherited agent needs the same confirmation as one the planner chose: the approval card lists each such subtask under **Agents that work without asking**, and **Approve version N** stays unavailable until you tick every one. An approval sent any other way that does not name each one is refused. To run one on Windlass instead, choose **Windlass** for it and save.
+**No extra confirmation.** Every agent runs its commands in its sandbox without asking you, Windlass included, so a subtask on Claude Code, Codex or OpenCode is approved, and repaired, like one on Windlass.
 
 **Budgets per agent.** A subtask's budget counts its turns at API prices whatever pays for them, as an item's does (see [When the budget is used](#when-the-budget-is-used)).
 
@@ -778,9 +768,10 @@ When a Factory turn reaches a limit of this platform, the item waits and shows t
 | Limit | Default |
 | --- | --- |
 | Hosted sandboxes running at once, items and your own agents together | 3 |
-| Work per item, at API prices | $5 |
-| Tokens per item, cost-weighted, while a turn can't be priced | 2,000,000 |
+| Paid with API keys per item (plan turns don't count) | $5 |
+| Tokens per item, cost-weighted, while a key turn can't be priced | 2,000,000 |
 | Hosted sandbox time per item | 2 hours |
+| Turns per item before it asks you to look, on a plan as on a key | 60 |
 | A feature | its subtasks' budgets and one item's for itself |
 | Items filed from GitHub, Linear, Jira and Slack together per UTC day, drafts among them | 20 |
 | Daily model tokens across items and interactive sessions | Unlimited |

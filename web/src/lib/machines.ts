@@ -17,19 +17,12 @@ import {
 	type MachineSummary,
 	type RepositoryNetworkSetting,
 	type SandboxProfile,
-	type SandboxProfileId,
 	isMachineIdName,
-	isolationName,
 	NETWORK_SETTING_NAMES,
 	narrowsNetwork,
 	repositoryEgress,
 	repositoryReach,
 } from "@contract";
-
-/** "Strict" or "Open": a profile by its id alone, where no profile object is at hand (a saved default). */
-export function machineProfileName(id: SandboxProfileId): string {
-	return isolationName(id);
-}
 
 /** The host name the runner reported, where the label does not show it whole: shown beside the label, for finding the container. */
 export function machineHostNote(machine: Described): string | null {
@@ -120,17 +113,14 @@ export function hostedSessionNetwork(
 					? "The model API only, by the deployment"
 					: "Any host";
 	if (!narrowsNetwork(deployment ?? "open", setting) || reach === null) return { egress, profile, network };
-	// A profile whose commands have no network of their own (Windlass's sandbox) says so still.
-	if (!profile.commandNetwork && !profile.commandNetworkText) return { egress, profile, network };
 	// Under the setting `none` commands still reach GitHub (the platform's clone and push need it): allowed hosts, not "only the model".
 	return { egress, profile: { ...profile, commandNetwork: true, commandNetworkText: reach }, network };
 }
 
-export function hardenedItemNote(machine: MachineSummary): string {
-	if (machine.profiles.find(profile => profile.available)?.id !== "docker-hardened") return "";
-	return (
-		" It runs in Open isolation: commands run freely. " + workspaceNetwork(machine.egress, false, machine.egressDomains)
-	);
+/** What a work item's commands do and reach on this machine; nothing while it cannot make a sandbox. */
+export function machineItemNote(machine: MachineSummary): string {
+	if (!machine.profile?.available) return "";
+	return " Commands run freely. " + workspaceNetwork(machine.egress, false, machine.egressDomains);
 }
 
 /** Free disk in a sentence: "61 GB", "3.2 GB", "820 MB". */

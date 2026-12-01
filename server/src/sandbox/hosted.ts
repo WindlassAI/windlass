@@ -1,12 +1,5 @@
 import { SandboxWindlass, type TurnOptions } from "./turn.js";
-import type {
-	EgressMode,
-	HarnessId,
-	HostedSizeOption,
-	RepositoryNetworkSetting,
-	SandboxProfile,
-	SandboxProfileId,
-} from "../contract.js";
+import type { EgressMode, HarnessId, HostedSizeOption, RepositoryNetworkSetting, SandboxProfile } from "../contract.js";
 import {
 	SandboxUserError,
 	type SandboxLayer,
@@ -35,8 +28,7 @@ export interface HostedSandboxProvider {
 	readonly artifacts?: SnapshotOperations;
 	sizes(): HostedSizeOption[];
 	price(): SandboxPrice;
-	profiles(): SandboxProfile[];
-	readonly openProfileId: SandboxProfileId;
+	profile(): SandboxProfile;
 	provision(input: CreateSandboxInput): Promise<string>;
 	acquire(id: string, options?: ConnectOptions): Promise<TurnSandbox | undefined>;
 	inspect(id: string): Promise<SandboxObservation>;
@@ -49,8 +41,6 @@ export interface HostedSandboxProvider {
 		options: { unheld?: boolean; latest: NonNullable<ConnectOptions["latestNetwork"]> },
 	): Promise<boolean>;
 }
-
-const ALLOW_LIST_UNAVAILABLE = "This provider cannot enforce a network allow-list.";
 
 export class HostedSandboxes implements Sandboxes {
 	readonly sessionsLiveInSandbox = true;
@@ -104,26 +94,12 @@ export class HostedSandboxes implements Sandboxes {
 		return this.provider.owners();
 	}
 
-	profiles(): SandboxProfile[] {
-		if (this.provider.supportsAllowList) return this.provider.profiles();
-		return this.provider
-			.profiles()
-			.map(profile =>
-				profile.available && profile.id !== this.provider.openProfileId
-					? { ...profile, available: false, unavailableReason: ALLOW_LIST_UNAVAILABLE }
-					: profile,
-			);
-	}
-
-	profile(id: SandboxProfileId) {
-		const profile = this.profiles().find(item => item.id === id);
-		if (!profile) throw new Error(`unknown sandbox profile: ${String(id)}`);
-		return profile;
+	/** The deployment's one profile. */
+	profile(): SandboxProfile {
+		return this.provider.profile();
 	}
 
 	async create(input: CreateSandboxInput) {
-		if (!this.provider.supportsAllowList && input.profile !== this.provider.openProfileId)
-			throw new SandboxUserError(ALLOW_LIST_UNAVAILABLE);
 		// An agent whose screenshots template or snapshot the deployment does not list gets its base one (hosted-settings.ts).
 		return this.provider.provision({
 			...input,

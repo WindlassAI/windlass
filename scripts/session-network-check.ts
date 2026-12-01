@@ -85,7 +85,7 @@ async function session(start: Answer = { setting: "listed", hosts: ["registry.ex
 	meta.sandboxId = await sandboxes.create({
 		uid: "u1",
 		sessionId: "s1",
-		profile: "e2b",
+		profile: "e2b-open",
 		...connectOptions(meta, c),
 	});
 	const allowed = () => fake.sandboxes.get(meta.sandboxId!)?.network?.allowOut ?? [];

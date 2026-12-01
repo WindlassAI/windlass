@@ -1,7 +1,7 @@
 /**
  * The E2B template sessions' sandboxes are made from: the Docker image's own Dockerfile
  * (sandbox/Dockerfile), handed to E2B's template builder, so a microVM has what a container has: the
- * user `agent`, /workspace, Windlass's data directory, `wlp-run`, git, bubblewrap, the Windlass binary,
+ * user `agent`, /workspace, Windlass's data directory, `wlp-run`, git, the Windlass binary,
  * and, in the shots variant, `wlp-shot` with Playwright and Chrome headless shell. E2B's builder reads FROM, RUN, COPY
  * (with --chmod), WORKDIR, USER, ENV, ARG and CMD, and passes over LABEL (https://docs.e2b.dev/template/base-image.md, "Parsing existing Dockerfiles"; the
  * SDK's `fromDockerfile`). The last USER and WORKDIR become the sandbox's defaults: `agent`, /workspace.

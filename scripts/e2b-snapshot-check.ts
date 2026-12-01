@@ -118,7 +118,7 @@ function world(settings: Partial<E2bSettings> = {}) {
 		);
 	const sandboxes = make();
 	const create = (uid: string, fromSnapshot?: SnapshotSelection, sessionId = "s-" + randomId(3)) =>
-		sandboxes.create({ uid, sessionId, profile: "e2b", fromSnapshot });
+		sandboxes.create({ uid, sessionId, profile: "e2b-open", fromSnapshot });
 	const store = new E2bSnapshots(
 		fake,
 		{ ...SETTINGS, ...settings, snapshots: { ...DEFAULT_SNAPSHOT_LIMITS, ...settings.snapshots } },
@@ -236,7 +236,7 @@ async function fakeChecks() {
 		const tight = await w.sandboxes.create({
 			uid: "u1",
 			sessionId: "s-tight",
-			profile: "e2b",
+			profile: "e2b-open",
 			fromSnapshot: request({ writer: false }),
 			networkSetting: "none",
 		});
@@ -287,7 +287,7 @@ async function fakeChecks() {
 		const abandoned = await w.sandboxes.create({
 			uid: "u1",
 			sessionId: "abandoned",
-			profile: "e2b",
+			profile: "e2b-open",
 			environmentBuild: true,
 		});
 		const reader = await w.create("u1", request({ writer: false }));
@@ -336,7 +336,7 @@ async function fakeChecks() {
 		const shots = await w.sandboxes.create({
 			uid: "u1",
 			sessionId: "s",
-			profile: "e2b",
+			profile: "e2b-open",
 			screenshots: true,
 			fromSnapshot: request(),
 		});
@@ -421,7 +421,7 @@ async function fakeChecks() {
 				created: w.clock.now,
 			})),
 		);
-		const plain = await w.sandboxes.create({ uid: "u1", sessionId: "s", profile: "e2b" });
+		const plain = await w.sandboxes.create({ uid: "u1", sessionId: "s", profile: "e2b-open" });
 		expect(
 			"a sandbox made without a lookup is not saved",
 			!(await w.sandboxes.saveSnapshot!(plain, { ...writer, inputs: INPUTS, commit: COMMIT, created: w.clock.now })),
@@ -545,21 +545,19 @@ function placementChecks() {
 		warnings: [],
 		whenToUse: "",
 		sandboxes: { running: busy, kept: busy, maxRunning: undefined, maxSandboxes: undefined },
-		availableProfiles: ["docker-hardened"],
-		allowedProfiles: ["docker-hardened"],
+		available: true,
 		freeDiskBytes: 50 * 2 ** 30,
 		slots: { max: 4, busy, queued: 0, unit: { cpus: 2, memoryBytes: 2 ** 31, pids: 1024 } },
 		personalRunning: 0,
 		repositorySecrets: false,
 		screenshots: false,
-		commandSandbox: null,
 		turns: undefined,
 		host: undefined,
 		harnesses: undefined,
 	});
 	const inventory = (snapshotPlaces?: string[], machines = [machine("m1"), machine("m2")]) => ({
 		machines,
-		hostedProfiles: ["e2b" as const],
+		hosted: { id: "e2b-open" as const, available: true },
 		...(snapshotPlaces && { snapshotPlaces }),
 	});
 	const route = (preferred: string, ...alternatives: string[]) => ({
@@ -758,7 +756,7 @@ async function liveCheck() {
 		const id = await sandboxes.create({
 			uid: "snapcheck",
 			sessionId: "snapcheck-1",
-			profile: "e2b",
+			profile: "e2b-open",
 			fromSnapshot: ask,
 		});
 		const handle = (await sandboxes.connect(id)) as E2bSandboxHandle;
@@ -800,7 +798,7 @@ async function liveCheck() {
 		const second = await sandboxes.create({
 			uid: "snapcheck",
 			sessionId: "snapcheck-2",
-			profile: "e2b",
+			profile: "e2b-open",
 			fromSnapshot: reader,
 		});
 		const startMs = Date.now() - began;

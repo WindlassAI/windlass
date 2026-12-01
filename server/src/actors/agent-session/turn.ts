@@ -49,9 +49,17 @@ import type {
 	TurnCheckpoint,
 } from "../../sandbox/api.js";
 import { MachineUnreachable, type machineActor } from "../../sandbox/runner-layer.js";
-import { accountSecretsFor, accountSecretsNote, turnEnvironment } from "../../account-secrets.js";
+import { accountSecretsFor, turnSecrets } from "../../account-secrets.js";
 import { unaskedNote } from "../../personal-servers.js";
-import { type Redactor, MAX_SECRET_REQUESTS, secretRequestLimit, commandSandbox } from "../../repo-secrets.js";
+import {
+	type Redactor,
+	MAX_SECRET_REQUESTS,
+	secretRequestLimit,
+	ownSignInNote,
+	reservedNote,
+	secretEnvironment,
+	windlassEnvironment,
+} from "../../repo-secrets.js";
 import { projectOf } from "../../server-approvals.js";
 import {
 	type ServerQuestionContext,
@@ -71,7 +79,7 @@ import { attachmentStore, uploadShots } from "../../sandbox/attach.js";
 import { REPORT_TAKEN, askPerson, requestSecret, secretRequestNotice } from "../../agent-publish.js";
 import { RULES } from "../../factory/blueprint.js";
 import { DATA_DIR } from "../../sandbox/provider.js";
-import { planReviewOf } from "../../factory/autonomy.js";
+import { takePlanReview } from "../../factory/autonomy.js";
 import { WLP_SHOT_USAGE, reviewerTask } from "../../factory/reviewer-task.js";
 import { accountKey, accountLocation, type AccountLocation } from "../provider-accounts.js";
 import { resetTime, type LimitEvent, type UsageObservation } from "../../provider-usage.js";
@@ -83,26 +91,24 @@ import {
 	stepRefusal,
 	turnRefusal,
 } from "../../provider-refusal.js";
-import { sources, untrustedTurn, unmarkedNote } from "../../factory/untrusted.js";
+import { sessionWords, sources, untrustedTurn } from "../../factory/untrusted.js";
 import { earlierContext, fileReport, fileReview, NO_REPO_SHOTS, ReviewCommands } from "../../factory/review.js";
 import { DeploymentFull, ENVIRONMENT_SLOT_WAIT, PLATFORM_RESTART, sandboxConnectionLost } from "../../sandbox/api.js";
 import { StartClock, keepStartTimes, startTimesLog } from "../../start-times.js";
-import { SANDBOX_ESCAPE_REFUSED } from "../../sandbox/codex-modes.js";
 import {
 	harnessName,
 	itemModeOf,
-	itemSignInChanged,
-	itemSignInMessage,
+	itemTurnSignIn,
 	machineHarness,
 	machineHarnesses,
 	machineScreenshots,
-	profileScreenshotsProblem,
+	screenshotsProblem,
 	takesServersInSessionNew,
 	turnTakesOwnServers,
 	withSettingsKeys,
 } from "../../sandbox/harnesses.js";
 import { stepLimitNote } from "../../sandbox/platform-steps.js";
-import { commandSecrets, leftNote } from "../../sandbox/acp-servers.js";
+import { leftNote } from "../../sandbox/acp-servers.js";
 import { capabilitiesOf, harnessOf } from "../../sandbox/harness.js";
 import { privateSessionData } from "../../sandbox/session-data.js";
 import { sessionRepository } from "../../github/publish.js";
@@ -156,6 +162,10 @@ export type MachineFacts = import("../machine.js").MachineFacts;
 export type OfferedHarness = NonNullable<NonNullable<MachineFacts["report"]>["harnesses"]>[number];
 type Item = NonNullable<ActiveTurn["item"]>;
 type Handling = ReturnType<typeof untrustedTurn>;
+
+/** Whether the person chose to run this turn's text from someone else: on the item for its turns, in the session for a person's own. */
+const letRun = (meta: SessionMeta, active: ActiveTurn) =>
+	active.item ? active.item.row.unsandboxed : meta.runsOthersText !== undefined;
 
 export type ItemTurnEnd = {
 	outcome: TurnOutcome;
@@ -217,7 +227,6 @@ export interface TurnScope {
 	text: string;
 	// Apply the same untrusted-source policy to an original prompt and its resume fallback.
 	untrusted: string[];
-	outsideText: boolean;
 	handling: Handling;
 	readonly signal: AbortSignal;
 	/** The turn's own record (WLP_TURN_RESUME): its segments, its limit across pauses, and what pausing it needs. */
@@ -305,11 +314,8 @@ export interface TurnLaunch extends OpenedTurn {
 	onPush: RunTurnInput["onPush"];
 	onFetchBase: RunTurnInput["onFetchBase"];
 	onReview: RunTurnInput["onReview"];
-	/**
-	 * A planning turn's `file_plan`. `via` "mcp": the agent takes it over MCP, which any process in its container
-	 * can reach, so the plan is marked and goes to the owner (blueprint.ts, `considerCritic`).
-	 */
-	filePlan: (via?: "mcp") => RunTurnInput["onPlan"];
+	/** A planning turn's `file_plan`. */
+	filePlan: RunTurnInput["onPlan"];
 }
 
 export function newTurnScope(
@@ -323,19 +329,18 @@ export function newTurnScope(
 	const startedAt = Date.now();
 	const turn = active.number;
 	const effort = active.effort;
-	// A work item keeps its profile's approval (Windlass), or its agent's mode for the profile that never asks (harnesses.ts, `itemModes`).
-	const mode = meta.origin ? itemModeOf(meta.harness, meta.profile) : meta.mode;
+	// A work item runs Windlass without asking, or its agent's mode that never asks (harnesses.ts, `itemMode`).
+	const mode = meta.origin ? itemModeOf(meta.harness) : meta.mode;
 	const reviewer = meta.origin?.role === "reviewer";
 	const checkout = active.item?.row.checkout;
 	const requested = checkout?.requested;
 	const critic = reviewer && active.item?.row.agent === "critic";
 	const untrusted = active.item?.row.untrusted ?? active.untrusted ?? meta.run?.untrusted ?? [];
-	const outsideText = untrusted.length > 0 || !!active.item?.row.fresh?.untrusted.length;
 	const handling = untrustedTurn({
 		agent: meta.harness ?? "windlass",
-		profile: meta.profile,
+		reviewer: meta.origin?.role === "reviewer",
 		untrusted,
-		unsandboxed: active.item?.row.unsandboxed,
+		unsandboxed: letRun(meta, active),
 	});
 	const signal = active.controller.signal;
 	const run = meta.run?.turn === turn ? meta.run : null;
@@ -369,7 +374,6 @@ export function newTurnScope(
 		critic,
 		text,
 		untrusted,
-		outsideText,
 		handling,
 		signal,
 		run,
@@ -405,7 +409,11 @@ export function newTurnScope(
 	};
 }
 
-/** Refuses the turn on "Docker, hardened" for someone else's text in `retryText`; the item asks, and can run it anyway. */
+/**
+ * Refuses a builder's turn for someone else's text in `retryText`; the item asks, and can run it anyway. A session
+ * of the person's own asks before such a prompt starts (agent-session.ts `askOthersText`), so one that reaches here
+ * unasked is not run.
+ */
 function refuseUntrusted(
 	c: Ctx,
 	t: TurnScope,
@@ -414,7 +422,7 @@ function refuseUntrusted(
 	retryText: string,
 ): never {
 	if (!item) {
-		const reason = `The GitHub feedback prompt was not run because commands run directly in the sandbox and the prompt contains ${stop.sources.join(", ")}. You can review the feedback and send your own instructions.`;
+		const reason = sessionWords.notRun(stop.sources);
 		note(c, t.turn, "warn", reason);
 		throw new TurnProblem(reason);
 	}
@@ -477,11 +485,8 @@ function itemSignInRefusal(
 	// A plan or a key pays: the machine's own sign-in is not asked for.
 	if (!machine || !facts.report || credential.key) return null;
 	if (!offered) return `This machine does not offer ${machine.name}.`;
-	const effective = withSettingsKeys(offered, []);
-	return (
-		itemSignInMessage(machine, facts.name, effective.signIn) ??
-		itemSignInChanged(machine, facts.name, credential.itemSignIn ?? meta.origin?.signIn, effective.method)
-	);
+	const filed = credential.itemSignIn ?? meta.origin?.signIn;
+	return itemTurnSignIn(machine, facts.name, filed, withSettingsKeys(offered, [])).refusal;
 }
 
 function usageOf(value: unknown): TurnUsage | null {
@@ -620,8 +625,7 @@ function secretRequestHandler(
 			}
 			return message;
 		};
-		const validate = () =>
-			requestSecret(request.arguments, !!item?.asked || !!meta.secretRequest, sessionHoldsOutsideText(meta), redactor);
+		const validate = () => requestSecret(request.arguments, !!item?.asked || !!meta.secretRequest, redactor);
 		if (!isOpen() || withdrawn.aborted) return "The call ended. Nothing was recorded.";
 		const taken = validate();
 		const name = taken.request?.name ?? "";
@@ -766,6 +770,15 @@ export async function takeCredential(
 			return refuseItemPolicy(active.item, error.message);
 		}));
 	const { key } = credential;
+	// Filed while the runner could not check the sign-in: the method it reports at a turn is the item's from then on.
+	const machine = machineHarness(meta.harness);
+	if (active.item && meta.origin && !meta.origin.signIn && !credential.itemSignIn && !key && machine && offered) {
+		const { method } = itemTurnSignIn(machine, facts?.name ?? "", undefined, withSettingsKeys(offered, []));
+		if (method) {
+			meta.origin.signIn = method;
+			await writeMeta(c, meta);
+		}
+	}
 	t.itemSignIn = credential.itemSignIn ?? meta.origin?.signIn;
 	t.credential = credential;
 	// The blueprint's budget for this turn: its spend is watched from here, to stop it there (#100a).
@@ -793,6 +806,20 @@ export async function takeCredential(
 	return { layer, credential, takeRequest };
 }
 
+/** Of saved secrets that are not handed over, those the timeline has not named in this session; they count as said. */
+function notYetSaid(meta: SessionMeta, names: readonly string[]): string[] {
+	const fresh = names.filter(name => !meta.secretsNoted?.includes(name));
+	if (fresh.length) meta.secretsNoted = [...(meta.secretsNoted ?? []), ...fresh].slice(-200);
+	return fresh;
+}
+
+/** Says once a session, for any agent, which saved secrets it was not handed because it would sign in with them. */
+const ownSignInSaid = (c: Ctx, t: TurnScope) => (names: string[]) => {
+	if (!t.open) return;
+	for (const name of notYetSaid(t.meta, names))
+		note(c, t.turn, "warn", ownSignInNote(name, harnessName(t.meta.harness)));
+};
+
 /** Opens the turn's secrets and its sandbox. An environment build's turn ends here (it throws). */
 export async function openTurnSandbox(c: Ctx, t: TurnScope, layer: SandboxLayer): Promise<SandboxHandle> {
 	const { meta, active, turn, signal, run, requested } = t;
@@ -800,6 +827,8 @@ export async function openTurnSandbox(c: Ctx, t: TurnScope, layer: SandboxLayer)
 	if (meta.readiness) setupProgress(c, meta, "install");
 	active.secrets ??= await readSecrets(c, meta, turn);
 	for (const text of active.secrets.unopened.splice(0)) note(c, turn, "warn", text);
+	const reserved = notYetSaid(meta, active.secrets.reserved);
+	if (reserved.length) note(c, turn, "warn", reservedNote(reserved));
 	t.opening = true;
 	const sandbox = await openSandbox(c, meta, turn, signal, layer, active.secrets, !requested && !meta.readiness);
 	t.opening = false;
@@ -869,7 +898,7 @@ export async function checkHarness(
 			}));
 	const harness = harnessOf(layer, meta.harness ?? "windlass");
 	const caps = await harness.capabilities(sandbox);
-	const profile = layer.sandboxes.profile(meta.profile);
+	const profile = layer.sandboxes.profile();
 	const platformTool = (tool: (typeof caps.platformTools)[number]) => caps.platformTools.includes(tool);
 	// The plan critic needs the restricted Windlass profile. Every reviewer needs its filing tool.
 	if (
@@ -904,17 +933,15 @@ function handOver(c: Ctx, t: TurnScope, handoff: Handoff): void {
 	const text = `${handoff.text}\n\nThe person's message for this session:\n\n${t.text}`;
 	const handling = untrustedTurn({
 		agent: meta.harness ?? "windlass",
-		profile: meta.profile,
+		reviewer: meta.origin?.role === "reviewer",
 		untrusted,
 		currentSources: own,
-		unsandboxed: undefined,
+		unsandboxed: letRun(meta, t.active),
 	});
 	// What the earlier conversation had seen counts as seen in this one: its copied memory holds it when it resumes, and
 	// the account given to a new conversation, should it not, holds it too.
-	t.outsideText ||= handoff.untrusted.length > 0 || !!meta.secretRequestBlocked;
 	if (t.resumed) {
-		if (handling.kind !== "stop")
-			t.fresh = { prompt: text, ...(handling.kind === "marked" && { untrusted: handling.sources }) };
+		if (handling.kind !== "stop") t.fresh = { prompt: text };
 		return;
 	}
 	t.text = text;
@@ -945,24 +972,22 @@ export async function choosePrompt(c: Ctx, t: TurnScope): Promise<boolean> {
 	// Reuse the task when its saved conversation did not survive replacement.
 	if (active.resume && run?.prompted) {
 		const whole = await wholeTask(c, meta, active, turn);
-		t.outsideText ||= whole.untrusted.length > 0;
 		const wholeHandling = untrustedTurn({
 			agent: meta.harness ?? "windlass",
-			profile: meta.profile,
+			reviewer: meta.origin?.role === "reviewer",
 			untrusted: whole.untrusted,
 			currentSources: active.item ? whole.untrusted : t.untrusted,
-			unsandboxed: whole.unsandboxed,
+			unsandboxed: active.item ? whole.unsandboxed : letRun(meta, active),
 		});
 		if (t.resumed) {
 			t.untrusted = [];
 			t.handling = untrustedTurn({
 				agent: meta.harness ?? "windlass",
-				profile: meta.profile,
+				reviewer: meta.origin?.role === "reviewer",
 				untrusted: t.untrusted,
-				unsandboxed: active.item?.row.unsandboxed,
+				unsandboxed: letRun(meta, active),
 			});
-			if (wholeHandling.kind !== "stop")
-				t.fresh = { prompt: whole.text, ...(wholeHandling.kind === "marked" && { untrusted: wholeHandling.sources }) };
+			if (wholeHandling.kind !== "stop") t.fresh = { prompt: whole.text };
 		} else {
 			t.text = whole.text;
 			t.untrusted = whole.untrusted;
@@ -984,7 +1009,7 @@ export async function choosePrompt(c: Ctx, t: TurnScope): Promise<boolean> {
 			t.untrusted = chosen.untrusted;
 			t.handling = untrustedTurn({
 				agent: meta.harness ?? "windlass",
-				profile: meta.profile,
+				reviewer: meta.origin?.role === "reviewer",
 				untrusted: t.untrusted,
 				unsandboxed: chosen.unsandboxed,
 			});
@@ -1174,8 +1199,6 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 						return tracked(t, filings.chain);
 					}
 				: undefined;
-	meta.secretRequestBlocked =
-		t.outsideText || !!t.fresh?.untrusted?.length || ((!!t.resumed || !!active.resume) && !!meta.secretRequestBlocked);
 	const onRequestSecret: RunTurnInput["onRequestSecret"] =
 		!planner && !reviewer && (!item || typeof item.row.asksLeft === "number") && platformTool("request_secret")
 			? secretRequestHandler(c, meta, turn, item, held.redactor, caps.events === "acp", () => t.open)
@@ -1235,7 +1258,7 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 		onPush,
 		onFetchBase,
 		onReview: undefined,
-		filePlan: via =>
+		filePlan:
 			planning && item
 				? request =>
 						tracked(
@@ -1243,7 +1266,6 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 							itemActor(c, meta.uid, item.row.itemId).internalFilePlan({
 								key: item.row.key,
 								plan: held.redactor.deep(request.arguments),
-								...(via && { via }),
 							}),
 						)
 				: undefined,
@@ -1488,7 +1510,6 @@ export function reviewHandler(c: Ctx, t: TurnScope, l: TurnLaunch): RunTurnInput
 		browser,
 		unavailable,
 		caps,
-		profile,
 		filings,
 	} = l;
 	let calls = 0;
@@ -1554,7 +1575,6 @@ export function reviewHandler(c: Ctx, t: TurnScope, l: TurnLaunch): RunTurnInput
 								sessionId: meta.sessionId,
 								model: meta.model,
 								via: request.via ?? (caps.events === "windlass" ? "host" : "mcp"),
-								commandSandbox: commandSandbox(profile),
 							},
 							at: Date.now(),
 							state: "filed",
@@ -1592,51 +1612,29 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 		...(l.planning &&
 			l.platformTool("file_plan") && {
 				crossRepoPlan: active.item?.crossRepoPlan === true,
-				onPlan: l.filePlan("mcp"),
+				onPlan: l.filePlan,
 			}),
 	};
-}
-
-/**
- * Whether this session's conversation holds text from someone else that the platform put into a prompt (an issue,
- * a review, CI logs, a check's report, an earlier session's account), as the turn's tools are set up: Windlass's taint,
- * or the flag the turn sets from its own text and keeps while the conversation continues (`secretRequestBlocked`).
- * `request_secret` and a person's servers for an agent that cannot be held to asking go by it. Text the agent reads
- * itself (a web page, a file) is not counted: the platform does not see it.
- */
-export function sessionHoldsOutsideText(meta: Pick<SessionMeta, "secretRequestBlocked" | "tainted">): boolean {
-	return !!meta.secretRequestBlocked || !!meta.tainted;
 }
 
 /** Runs an ACP agent's prompt (or the repo setup phases over it), then publishes accepted setup guides. */
 export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, active, turn, reviewer } = t;
-	const { sandbox, item, repoTools, platformTool, held, notes, profile, layer, planner } = l;
+	const { sandbox, item, repoTools, platformTool, held, notes, layer, planner } = l;
 	// The person's own MCP servers, where the agent's record takes them in session/new (acp-servers.ts): to the turns
-	// Windlass would give them (`turnTakesOwnServers`: no planning, critic, summary, setup or review turn), never where
-	// Windlass's sandbox would keep a secret for MCP servers from commands (`commandSandbox` "windlass": such an agent
-	// has no such sandbox to keep it from its own), and none once text from someone else is in the session.
+	// Windlass would give them (`turnTakesOwnServers`: no planning, critic, summary, setup or review turn), and none
+	// once text from someone else is in the session.
 	const ownServers =
-		takesServersInSessionNew(capabilitiesOf(meta.harness)) &&
-		turnTakesOwnServers({ planner, reviewer }) &&
-		commandSandbox(profile) !== "windlass";
+		takesServersInSessionNew(capabilitiesOf(meta.harness)) && turnTakesOwnServers({ planner, reviewer });
 	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
-	// What the agent's commands get: the secrets for commands that this session was granted (`request_secret`), the
-	// repository's in a repository's session. A person's server reads its `${NAME}` from these and nothing more, so it
-	// holds no value the commands were not given (acp-servers.ts leaves out one that reads another).
-	const forCommands = commandSecrets(
-		reviewer || meta.readiness ? [] : meta.repo ? held.opened : held.account,
-		held.requestedNames,
-	);
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(c, t, l, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
+		onOwnSignIn: ownSignInSaid(c, t),
 		...(ownServers && {
 			servers: held.servers,
-			serverValues: forCommands,
-			serverOutsideText: sessionHoldsOutsideText(meta),
 			// A reason that is the same every turn (a server set to be asked about) is said once a session.
 			onServerLeft: left => {
 				if (!t.open) return;
@@ -1654,22 +1652,20 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 				},
 			}),
 		}),
-		// Over MCP a publish is always put to the person, never "for this session": any process in the container may have asked.
+		// Not in an item's turn: nobody is there to answer, and the item's own step publishes.
 		onPublish:
 			repoTools && !item && platformTool("publish")
-				? (request, withdrawn) => tracked(t, agentPublish(c, meta, active, sandbox, "none", request, withdrawn))
+				? (request, withdrawn) => tracked(t, agentPublish(c, meta, active, sandbox, request, withdrawn))
 				: undefined,
 		secrets: {
-			env: forCommands,
-			withholdEnv: [],
+			// As Windlass is handed them (`turnSecrets`): for the agent's commands, a person's servers and the platform's checks.
+			env: secretEnvironment(turnSecrets({ planner, reviewer }, held.opened, held.account)),
 			passEnv: [],
 			redactor: held.redactor,
 		},
 		// ACP checks are run by the platform after the agent's prompt ends.
 		forceChecks: item?.row.agent === "run_checks",
 		onChecks: (event, said) => {
-			if (event.type === "synthetic.appended" && event.data?.origin === "check_report")
-				meta.secretRequestBlocked = true;
 			active.checks.note(event);
 			if (t.open && said) note(c, turn, said.level, said.text);
 		},
@@ -1788,11 +1784,9 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 				? repositoryEgress(layer.sandboxes.egress?.() ?? "open", meta.networkSetting)
 				: undefined,
 		// Null for a session that is not on a repository of the GitHub connection: it can have none.
-		secrets: setupProjectOf(meta) ? held.opened.map(({ name, scope }) => ({ name, scope })) : null,
+		secrets: setupProjectOf(meta) ? held.opened.map(({ name }) => ({ name })) : null,
 		accountSecrets: accountSecretsFor(held.account, held.opened).map(secret => secret.name),
 	};
-	// What the panel says of the account's secrets goes by this sandbox, as the list of the repository's does.
-	meta.accountSecrets = accountSecretsNote(profile);
 	// Told of no source (above): the timeline says once that the text went labelled only.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(c, t, l, windlassInputOf(c, t, l, servers, clearPlanner));
@@ -1817,7 +1811,6 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 				redactor: held.redactor,
 				signal,
 				force: true,
-				isolated: profile.approval !== "full" || !!meta.tainted || t.handling.kind === "marked",
 			},
 		);
 		await gate.finishNativeTurn(evidence);
@@ -1837,39 +1830,20 @@ function windlassInputOf(
 	clearPlanner: boolean,
 ): RunTurnInput {
 	const { meta, active, turn, signal, run, reviewer, critic } = t;
-	const {
-		sandbox,
-		layer,
-		profile,
-		item,
-		planner,
-		planning,
-		held,
-		setup,
-		browser,
-		repoTools,
-		platformTool,
-		credential,
-	} = l;
+	const { sandbox, layer, item, planner, planning, held, setup, browser, repoTools, platformTool, credential, caps } =
+		l;
 	// Receipted against the Settings key it names; the ChatGPT plan's tokens count against the daily allowance, as before.
 	const key = usesPlatformModel(meta.harness, credential.model) ? undefined : credential.key;
 	return {
 		...launchInput(t, l),
-		// Windlass gets the secrets that keep to their scope in this sandbox, the repository's and the account's, with the names its commands are and are not to have; every saved value is taken out of what it says.
+		// Windlass gets the repository's secrets and the account's, with the names its commands are and are not to have in their environment; every saved value is taken out of what it says.
 		secrets: {
-			...turnEnvironment(
-				turnTakesOwnServers({ planner, reviewer }) ? held.opened : [],
-				turnTakesOwnServers({ planner, reviewer }) ? held.account : [],
-				profile,
-			),
+			...windlassEnvironment(turnSecrets({ planner, reviewer }, held.opened, held.account)),
 			redactor: held.redactor,
 		},
-		// Disable unasked personal-server calls once outside text taints the session.
-		servers: !turnTakesOwnServers({ planner, reviewer })
-			? []
-			: t.untrusted.length || meta.tainted
-				? held.servers.map(server => ({ ...server, unasked: false }))
-				: held.servers,
+		// The person's own servers, as they set them: a turn that carries someone else's text does not start until the
+		// person chose to run it (factory/untrusted.ts), and that choice is the one gate for it.
+		servers: turnTakesOwnServers({ planner, reviewer }) ? held.servers : [],
 		// Windlass's question about a tool of one whose tools run without asking: the layer answers it, and the timeline says for whom and why.
 		onUnasked: call => {
 			if (t.open)
@@ -1880,25 +1854,15 @@ function windlassInputOf(
 		},
 		// A command's timeout is held to what is left of the turn (windlass-config.ts `TURN_TIME_HOOK`).
 		endsAt: t.turnEndsAt,
-		...(t.handling.kind === "marked" &&
-			(sources => ({
-				untrusted: sources,
-				onUntrustedUnmarked: () => {
-					if (t.open) unmarked(c, t, unmarkedNote(sources));
-				},
-			}))(t.handling.sources)),
-		// Once Windlass says the session is tainted, also part way through this turn, nobody is there to answer for the user's servers.
-		...(item && { unaskedUntilTainted: true }),
-		...(setup?.draft?.noteIds.length && { untrusted: ["notes imported from the Repo setup page"] }),
 		reportScreenshots: browser,
 		onPlanReview:
 			critic && item
 				? async (request, withdrawn) => {
 						if (withdrawn.aborted || item.planReview) return "This critic filing is closed.";
-						const review = planReviewOf(held.redactor.deep(request.arguments));
-						if (!review)
-							return "File approve or revise and up to twelve concise findings. Revision needs a concrete finding.";
-						item.planReview = review;
+						// Stamped from the harness, as a review filing is: taken only from the restricted reviewer's host tool.
+						const taken = takePlanReview(held.redactor.deep(request.arguments), request.via, caps.restrictedReview);
+						if ("refused" in taken) return taken.refused;
+						item.planReview = taken.review;
 						return "Plan review filed. End your turn.";
 					}
 				: undefined,
@@ -1906,8 +1870,9 @@ function windlassInputOf(
 		repoSetup: !!meta.readiness,
 		clearPlanner,
 		crossRepoPlan: planning && item?.crossRepoPlan === true,
-		onPlan: l.filePlan(),
+		onPlan: l.filePlan,
 		script: meta.demo ? layer.windlass.demoScript(t.text, turn) : undefined,
+		onOwnSignIn: ownSignInSaid(c, t),
 		onEvent: event => {
 			if (!t.open) return;
 			const used = t.watch && reportedModelUsage(event);
@@ -1936,14 +1901,6 @@ function windlassInputOf(
 				if (event.type === "step.failed" && t.lastStepRefusal?.retryAfterMs !== undefined)
 					t.lastStepRefusal.resetsAt = resetTime(Date.now() + t.lastStepRefusal.retryAfterMs);
 				if (reviewer) l.commands.note(event);
-				// Kept at once: Windlass says it once per session, and a later turn's servers go by it.
-				if (
-					(event.type === "taint.noticed" || event.type === "taint.cleared") &&
-					meta.tainted !== (event.type === "taint.noticed")
-				) {
-					meta.tainted = event.type === "taint.noticed";
-					void persist(c);
-				}
 				active.checks.note(event);
 				onWindlassEvent(c, meta, turn, event, key);
 			} catch (error) {
@@ -1952,8 +1909,7 @@ function windlassInputOf(
 		},
 		onPublish:
 			repoTools && !active.item && platformTool("publish")
-				? (request, withdrawn) =>
-						tracked(t, agentPublish(c, meta, active, sandbox, commandSandbox(profile), request, withdrawn))
+				? (request, withdrawn) => tracked(t, agentPublish(c, meta, active, sandbox, request, withdrawn))
 				: undefined,
 		// The project's own MCP servers, which Windlass leaves stopped until the user says otherwise; nobody can say so in an item's turn.
 		onServerQuestion: meta.readiness
@@ -2194,9 +2150,6 @@ function turnOutcome(
 		if (result?.failure || problem) {
 			outcome = "error";
 			message = result?.failure?.message ?? problem;
-			// Codex asked to leave its sandbox (acp-harness.ts): the step ends, and the item asks with the platform's note.
-			if (result?.failure?.reason === SANDBOX_ESCAPE_REFUSED && active.item)
-				active.item.escaped = result.failure.message;
 		} else if (result?.acp?.stepLimit !== undefined && !result.aborted && !signal.aborted) {
 			// The platform stopped the turn at its step limit (platform-steps.ts), as Windlass stops at its own.
 			outcome = "unresolved";
@@ -2531,7 +2484,7 @@ export async function settleAfterTurn(c: Ctx, t: TurnScope, release: () => void)
 
 /**
  * Why a part that needs screenshots got a sandbox without a working `wlp-shot`, naming what is missing. Its agent
- * may take none in its isolation. A kept sandbox may have been made before the agent's screenshots image was listed,
+ * may take none at all. A kept sandbox may have been made before the agent's screenshots image was listed,
  * the runner updated or screenshots turned on: on a machine its runner says what the sandbox was made from, and its
  * last report what a new one would be.
  */
@@ -2542,8 +2495,8 @@ export function missingScreenshots(
 ): string {
 	const name = harnessName(meta.harness);
 	const agent = !!machineHarness(meta.harness);
-	const profile = profileScreenshotsProblem(meta.harness, meta.profile);
-	if (profile) return `${profile}.`;
+	const cannot = screenshotsProblem(meta.harness);
+	if (cannot) return `${cannot}.`;
 	if (meta.place.kind === "hosted")
 		return hostedAgentScreenshots(meta.harness, config.hostedAgentScreenshots)
 			? `This sandbox has no working screenshot tool. If it was made before screenshots were allowed here${agent ? ` or ${name}’s screenshots image was listed` : ""}, run this part in a new sandbox; otherwise check the deployment’s ${agent ? `${name} ` : ""}screenshots image.`

@@ -107,8 +107,6 @@ export interface Run extends ItemRun {
 	confirmFeatureCi?: true;
 	/** Read CI once before the owner takes the branch. */
 	takingPush?: true;
-	/** All planning deliveries in this run were checked for third-party input. Absent on older runs. */
-	planInputsTrusted?: boolean;
 	/** Ordered policy positions taken and the evidence that prompted each one. */
 	autoHistory?: Record<string, { position: number; fingerprint: string }[]>;
 	/** Delivery and original commit of the automatic local verification attempt. */
@@ -164,8 +162,14 @@ export interface RunReview {
 	open?: EarlierFinding[];
 	/** The fingerprint of the blocking roots a fix was last started for. */
 	lastOpen?: string | null;
+	/** The round before's questions, which this round says are settled or still open. */
+	earlierQuestions?: string[];
+	/** This round's questions, once filed: the next round's `earlierQuestions`. */
+	questions?: string[];
+	/** The builder was given a review's questions to answer in this run: the next `needs_person` asks the person. */
+	questioned?: true;
 	/** This round's filing, once filed: what "Hand it over as it is" keeps. */
-	filed?: { id: string; trustedApproval?: boolean } & CheckReview;
+	filed?: { id: string } & CheckReview;
 	/** The run's last filing before this round, which this round's head has none of until it files. */
 	before?: { id: string } & CheckReview;
 }
@@ -216,7 +220,6 @@ export interface FeatureCi extends BaseFailureDecision {
 export interface FeatureJob {
 	askMachine?: boolean;
 	offerHosted?: boolean;
-	hostedProfile?: ChildPlacement["profile"];
 	reviewFix?: { reviewedHead?: string };
 	ciFix?: { head: string; fingerprint: string };
 	conflictFix?: { target: string; child?: string; retry?: true };
@@ -228,7 +231,6 @@ export interface FeatureJob {
 	startedAt?: number;
 	wait?: string;
 	placementRefusal?: string;
-	repairOffer?: ChildPlacement;
 	placementWaitSince?: number;
 	/** Last serialized integration result, retained so a restarted child can receive it again. */
 	join?: JoinResult;
@@ -356,8 +358,6 @@ export interface FactoryItem {
 	mode?: import("../contract.js").ItemMode;
 	singleBudget?: ItemBudget;
 	filedTurn?: string;
-	/** The plan of `filedTurn` came over MCP, which any process in the planner's container can reach: the owner approves it. */
-	filedVia?: "mcp";
 	replans?: number;
 	/** Why the feature was last planned again, as its revised plan's card says it. */
 	replanWhy?: string;
@@ -377,12 +377,17 @@ export interface FactoryItem {
 	 */
 	untrusted?: string[];
 	/**
-	 * The sources of someone else's text (untrusted.ts, `thirdParty`) the person chose to run anyway on
-	 * "Docker, hardened" ("Run it anyway"), where no agent can contain what such text talks it into: a
-	 * turn whose such sources are all here goes there labelled only. A subtask starts with its feature's.
-	 * Absent: none.
+	 * Sources of someone else's text (untrusted.ts, `thirdParty`) the person let run one by one, before a choice
+	 * covered the whole item: a turn whose such sources are all here runs labelled. Kept as it was stored.
 	 */
 	unsandboxed?: string[];
+	/**
+	 * The person chose to run text from someone else on this item: the sources they were shown when they chose ("Run
+	 * it anyway", continuing from someone's push, starting a draft, or asking for someone else's issue themselves).
+	 * One choice covers the item: every later turn with text from someone else runs, labelled, without asking again. A
+	 * subtask starts with its feature's. Only the signed-in person can make it (`Fact.person`). Absent: not chosen.
+	 */
+	runsOthers?: string[];
 	/** Decided when the builder binds to its place. */
 	reviewer?: { on: true } | { off: "deployment" | "feature" | "machine" | "profile" };
 	place: SandboxPlace;
@@ -432,7 +437,7 @@ export interface Question extends ItemQuestion {
 export type ReviewCheckout = { head: string; base: string; pr: number };
 export type ReviewerInput = Pick<
 	ReviewerTaskInput,
-	"round" | "task" | "pr" | "head" | "previousHead" | "verdictWords" | "records" | "filings" | "decisions"
+	"round" | "task" | "pr" | "head" | "previousHead" | "verdictWords" | "records" | "filings" | "decisions" | "questions"
 > & { verdictId: string; earlier: EarlierFinding[] };
 export type CheckReview = { recommendation: ReviewRecommendation; blocking: number };
 export type HandoffReview =
@@ -472,7 +477,7 @@ export interface ItemProviderRefusal extends ProviderRefusal {
 	retry: Pick<TurnPlan, "text" | "fetchBase" | "untrusted">;
 }
 
-/** A turn the session did not start on "Docker, hardened" for someone else's text, whatever the agent (untrusted.ts, `untrustedTurn`). */
+/** A turn the session did not start for someone else's text, whatever the agent (untrusted.ts, `untrustedTurn`). */
 export interface UntrustedRefusal {
 	sources: string[];
 	retry: Pick<TurnPlan, "text" | "fetchBase" | "untrusted">;
@@ -608,9 +613,8 @@ export type Fact =
 			spent: ItemSpend;
 			budget?: ItemBudget;
 	  }
-	| { kind: "file_plan"; inventory?: PlacementInventory; at: number; key: string; plan: unknown; via?: "mcp" }
+	| { kind: "file_plan"; inventory?: PlacementInventory; at: number; key: string; plan: unknown }
 	| { kind: "edit_plan"; inventory?: PlacementInventory; at: number; by: string; version: number; plan: unknown }
-	/** `agents`: the subtasks whose agent works without asking that the person confirmed (`ItemAction`). */
 	| { kind: "refresh_plan"; version: number; inventory: PlacementInventory; at: number }
 	| {
 			kind: "approve_plan";
@@ -618,12 +622,15 @@ export type Fact =
 			at: number;
 			by: string;
 			version: number;
-			agents?: string[];
 			bases?: Record<string, string>;
 	  }
 	| { kind: "run_single"; at: number; by: string }
 	| { kind: "set_subtask_agent"; inventory?: PlacementInventory; at: number; by: string; key: string; agent: unknown }
-	| { kind: "start"; at: number; by: Cause }
+	/**
+	 * `chose`: the person asked for someone else's issue themselves, and how (sources/bindings.ts `askedBy`): their
+	 * choice to run its text. `person`: as on an answer; Start pressed by them on a draft is the same choice.
+	 */
+	| { kind: "start"; at: number; by: Cause; chose?: string; person?: true }
 	| { kind: "machine_removed"; at: number }
 	| { kind: "cancel"; at: number; by: Cause }
 	| { kind: "retry"; at: number; by: Cause }
@@ -643,7 +650,12 @@ export type Fact =
 			choice: ChoiceId;
 			note?: string;
 			budget?: Partial<ItemBudget>;
-			agents?: string[];
+			/**
+			 * The signed-in person made it, on the item's page or with their verified Slack account. Only such an act can
+			 * choose to run text from someone else for the item: one from an API token or an MCP client, which a model
+			 * reading that text may hold, never does.
+			 */
+			person?: true;
 	  }
 	| { kind: "ci_rerun_result"; repo?: string; at: number; head: string; accepted: string[]; said: string }
 	/** The ledger has counted more hosted sandbox time for the item's session (it settles after a turn ends, and then while nothing else happens). */
@@ -677,7 +689,6 @@ export type StepFact =
 			sentence: string;
 			askMachine?: boolean;
 			offerHosted?: boolean;
-			hostedProfile?: ChildPlacement["profile"];
 			refused?: boolean;
 			dailyCap?: boolean;
 			providerUntil?: number;
@@ -709,10 +720,10 @@ export type StepFact =
 			at: number;
 			key: string;
 			role?: import("./resolve-run.js").RunRole;
-			actual?: Pick<
-				import("./resolve-run.js").ResolvedRun,
-				"place" | "agent" | "model" | "effort" | "profile" | "payer"
-			> & { size?: HostedSize | number | null; payerSource?: "account" | "deployment" };
+			actual?: Pick<import("./resolve-run.js").ResolvedRun, "place" | "agent" | "model" | "effort" | "payer"> & {
+				size?: HostedSize | number | null;
+				payerSource?: "account" | "deployment";
+			};
 	  }
 	/** The session's answer to `check_turn`: that turn still runs. `key` is the check's. */
 	| { kind: "turn_running"; at: number; key: string }
@@ -751,8 +762,6 @@ export type StepFact =
 			/** Retain the refused delivery and its sources for explicit owner approval. */
 			untrustedRefusal?: UntrustedRefusal;
 			providerRefusal?: ItemProviderRefusal;
-			/** Platform-authored explanation of a refused sandbox escape. */
-			escaped?: string;
 			/** Sandbox setup failed before the agent ran. */
 			sandboxFailed?: string;
 			/** Measured hosted memory and limit in MiB, plus the sandbox size. */
@@ -814,7 +823,6 @@ export type StepFact =
 			featureHead?: string;
 			repo?: string;
 			paths?: string[];
-			autoMergeSingles?: boolean;
 			at: number;
 			key: string;
 			head: string;
@@ -828,7 +836,8 @@ export type StepFact =
 			openItems: number;
 			webhooks: boolean;
 	  }
-	| { kind: "auto_merge_result"; behind?: boolean; at: number; key: string; head: string; reason: string | null }
+	/** Answers an `auto_merge` effect a server from before left for the item: it goes to its person (review-flow.ts `autoMergeHandedOver`). */
+	| { kind: "auto_merge_result"; at: number; key: string; head: string; reason: string | null }
 	| {
 			kind: "pr_read";
 			pushCi?: CiReading;
@@ -865,6 +874,7 @@ export type Effect =
 	| ({ kind: "post_requested_review" } & RequestedReview)
 	| { kind: "discard_placement"; key: string }
 	| { kind: "resolve_default_place"; key: string; at: number }
+	/** Read from the effects an item stored, never made: reviews do not merge by themselves. Answered with `auto_merge_result`. */
 	| { kind: "auto_merge"; key: string; head: string; baseTip?: string; pr: number }
 	| VerifiedCheckEffect
 	| { kind: "sandbox_retry"; key: string; at: number; plan: TurnPlan }
@@ -896,7 +906,7 @@ export type Effect =
 			to?: TurnSession;
 			checkout?: ReviewCheckout;
 			reviewerInput?: ReviewerInput /** `TurnPlan.untrusted`; for a reviewer's turn, always some. Absent: none. */;
-			untrusted?: string[] /** Every source of someone else's in `untrusted` is in `FactoryItem.unsandboxed`. */;
+			untrusted?: string[] /** `untrusted` has text from someone else, and the person chose to run it (`FactoryItem.runsOthers`, or each of its sources in `unsandboxed`). */;
 			unsandboxed?: true /** A builder's turn that goes on with its step: the prompt for an agent without the step's conversation (session-inbox.ts `Delivery.fresh`). */;
 			fresh?: { text: string; untrusted: string[]; unsandboxed?: true };
 			/** Where the turn is stopped while it runs (budget.ts `turnBudget`); absent where nothing measurable holds the item. */
@@ -933,8 +943,6 @@ export type Effect =
 			words: string;
 			continuedIn?: number;
 			reviewDone?: true;
-			/** Handed over to merge itself (auto-merge): its comment and check say it is being merged. */
-			merging?: true;
 			/** How often GitHub refused to mark the feature PR ready for review: it is tried again after a wait, then handed to the person. */
 			readyRefusals?: number;
 			/** The run's last review asked for changes (or for the person), and no review was filed for the head handed over. */

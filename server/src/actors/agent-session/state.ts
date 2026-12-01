@@ -25,7 +25,6 @@ import type { OutOfMemory, TurnAnswer, TurnCheckpoint, TurnControl, TurnPersonal
 import type { MachineUnreachable, RunnerLink } from "../../sandbox/runner-layer.js";
 import type { ConversationRecord } from "../../runner/channel.js";
 import type { OutgoingJournal } from "../../runner/journal.js";
-import type { OpenedAccountSecret } from "../../account-secrets.js";
 import type { OpenedSecret, Redactor } from "../../repo-secrets.js";
 import type { KnownServer, ServerApproval } from "../../server-approvals.js";
 import type { UnfinishedSetup } from "../../setup-command.js";
@@ -61,14 +60,17 @@ export interface SessionMeta {
 	};
 	githubFeedback?: { pending?: FeedbackPrompt; seen: { id: string; at: number }[] };
 	secretRequest?: SessionSnapshot["secretRequest"];
+	/** The open question about text from someone else, and when the person chose to run such text in this session. */
+	othersText?: SessionSnapshot["othersText"];
+	runsOthersText?: number;
 	/** Plain sessions have no item run. Count requests and remember skipped names across their turns. */
 	secretAsks?: number;
 	secretRefusalRun?: string;
 	declinedSecrets?: string[];
-	/** The current conversation has seen outside text, including turns on harnesses without a taint marker. */
-	secretRequestBlocked?: boolean;
 	/** The person's servers the timeline said once were left out for this session's agent, with why (acp-servers.ts `repeats`). */
 	ownServersNoted?: string[];
+	/** The saved secrets the timeline said once were not handed over in this session, by name. */
+	secretsNoted?: string[];
 	size?: number;
 	/** A session that only builds the repository's prepared environment (user-environments.ts): one turn, no agent. */
 	environmentBuild?: EnvironmentBuildOrigin;
@@ -110,8 +112,6 @@ export interface SessionMeta {
 	sandbox: "none" | "running" | "paused";
 	// Shared data survives replacement. Only the provider-confirmed sandbox ID owns its data.
 	ownDataSandbox?: string | null;
-	// The panel shows the account secret restrictions observed by the last turn.
-	accountSecrets?: string | null;
 	/** Whether `repoUrl` has been cloned into the current sandbox. */
 	cloned: boolean;
 	/** The agent this session runs. Absent means Windlass. */
@@ -142,7 +142,7 @@ export interface SessionMeta {
 	pull?: PullRequestInfo | null;
 	/** What the session's work rests on since its last turn ended (verified.ts): what a pull request's description is given. */
 	verified?: Verified | null;
-	// Missing permission requires a fresh publish approval.
+	/** The person let the agent publish without asking for the rest of this session (`SessionSummary.publishUnasked`). */
 	publishUnasked?: boolean;
 	// A restore must match the saved session ID, size and hash.
 	backup?: { windlassSessionId: string; size: number; sha256: string; at: number; turn: number } | null;
@@ -154,8 +154,6 @@ export interface SessionMeta {
 	freshWorkspace?: boolean;
 	/** The timeline said once that text from someone else went to this session's agent as labelled text only (factory/untrusted.ts). */
 	untrustedUnmarkedNoted?: boolean;
-	/** Windlass said this session's conversation holds untrusted content (`taint.noticed`), and has not cleared it since. */
-	tainted?: boolean;
 	// Project server definitions from the most recent Windlass report.
 	servers?: KnownServer[];
 	/** When `servers`, or what is remembered of their approvals through this session, last changed. */
@@ -285,6 +283,8 @@ export interface ActiveTurn {
 	published?: boolean;
 	/** The agent's requests to publish or push that are being handled: the turn does not close under a push. */
 	publishes: Set<Promise<string>>;
+	/** The agent's Windlass host calls of `publish` in this turn, counted against `PUBLISH_LIMIT` (over MCP the server counts). */
+	publishCalls?: number;
 	/** True once the turn was stopped because its user's sandbox time for the day is used up: its sandbox is suspended when it has closed. */
 	outOfTime?: boolean;
 	// A push after pushedAtStart counts as work even when the agent left a clean tree.
@@ -306,14 +306,14 @@ export interface ActiveTurn {
 		providerRefusal?: ItemProviderRefusal;
 		/** Stopped at the delivery's budget while it ran (budget-watch.ts): the item asks its budget question. */
 		budgetStopped?: boolean;
-		escaped?: string;
 		sandboxFailed?: string;
 		outOfMemory?: OutOfMemory;
 	};
 }
 
 export interface HeldSecrets {
-	requestedNames?: string[];
+	/** Names saved before they were reserved (`isReservedSecretName`): handed to nothing, their values still taken out of what is shown. */
+	reserved: string[];
 	/** Read before the turn had a number (the prompt's own row is redacted with them): what could not be opened, for the turn to tell once. */
 	unopened: string[];
 	snapshotSetup?: SealedSecrets["snapshotSetup"];
@@ -322,7 +322,7 @@ export interface HeldSecrets {
 	/** The repository's; none for a session that is not on a repository of the GitHub connection. */
 	opened: OpenedSecret[];
 	/** The account's, all of them: one whose name a secret of the repository has is not handed over (account-secrets.ts). */
-	account: OpenedAccountSecret[];
+	account: OpenedSecret[];
 	/** The user's own MCP servers, as Windlass's configuration takes them. */
 	servers: TurnPersonalServer[];
 	/** The checks the user saved for the session's repository (repository-checks.ts); none for a session that is not on one. */

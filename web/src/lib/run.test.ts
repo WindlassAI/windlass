@@ -26,7 +26,18 @@ const inputs: ConnectionInputs = {
 const vm = {
 	machineId: "m_vm",
 	name: "oracle-vm",
-	harnesses: [{ id: "codex", adapter: "", image: "", signIn: "none", paysWith: true, platformKeys: ["openai"] }],
+	// As the server lists it for this account (`listedPaying`): no login of its own there, so the ChatGPT plan pays.
+	harnesses: [
+		{
+			id: "codex",
+			adapter: "",
+			image: "",
+			signIn: "token",
+			method: "chatgpt",
+			paysWith: true,
+			platformKeys: ["openai"],
+		},
+	],
 } as MachineSummary;
 
 describe("payerWords", () => {
@@ -71,7 +82,7 @@ const machineOf = (name: string, signedIn: ("claude" | "codex")[]) =>
 		status: "online",
 		egress: "open",
 		warnings: [],
-		profiles: [{ id: "docker-hardened", available: true }],
+		profile: { id: "docker-hardened", available: true },
 		harnesses: (["claude", "codex"] as const).map(id => ({
 			id,
 			signIn: signedIn.includes(id) ? "token" : "none",
@@ -82,7 +93,7 @@ const connections = (credentials: Connections["credentials"], machines: MachineS
 	credentials,
 	chatgpt: { connected: false, plansAllowed: true },
 	machines,
-	hosted: [{ id: "e2b-open", available: true, platformKeys: true }],
+	hosted: { id: "e2b-open", available: true, platformKeys: true },
 });
 const claudePlan = { provider: "anthropic" as const, plan: true as const, checkedAt: 1 };
 

@@ -214,7 +214,7 @@ const ci =
 const answer =
 	(
 		choice: Extract<Fact, { kind: "answer" }>["choice"],
-		more: { note?: string; budget?: Partial<FactoryItem["budget"]> } = {},
+		more: { note?: string; budget?: Partial<FactoryItem["budget"]>; person?: true } = {},
 	): Row["fact"] =>
 	k => ({ kind: "answer", by: "person:u1", question: k.question, choice, ...more });
 
@@ -1811,26 +1811,112 @@ print("\n== R4: the second review sends the builder back");
 		},
 	]);
 
-	// 6
+	// 6: the reviewer's questions go to the builder first; the person is asked only when the next review still needs them.
 	const question: Block = { kind: "question", text: "Should the range include its end?" };
-	const asked: Row = {
+	const REVIEW_OWN = "the second reviewer's findings on 1111111";
+	const said = (o: Outcome, text: string) => o.events.some(e => e.said === text);
+	const questioned: Row = {
 		fact: filedAt("needs_person", 1, reviewHead, [], [question]),
+		state: "working",
+		effects: ["deliver", "check_turn", "verified_check"],
+		also: o => {
+			const d = effect(o, "deliver");
+			if (o.item.question !== null) return `asked ${o.item.question.kind}`;
+			if (o.item.run?.step.kind !== "review_fix" || !d || d.to !== undefined)
+				return "the questions did not go to the builder in a fix turn";
+			if (
+				!deliverIs(
+					o,
+					t =>
+						t.includes("has open questions about it") &&
+						t.includes("Should the range include its end?") &&
+						t.includes("which questions you could not settle and why"),
+				)
+			)
+				return `delivered ${d.text}`;
+			if (!isDeepStrictEqual(d.untrusted, [REVIEW_OWN])) return `sources ${JSON.stringify(d.untrusted)}`;
+			if (!said(o, "The second review of 1111111: has questions; the agent is answering them first."))
+				return `the timeline says ${JSON.stringify(o.events.map(e => e.said))}`;
+			return holds(
+				o.item.run.rounds.review === 1 &&
+					o.item.run.review?.questioned === true &&
+					d.asksLeft === 1 &&
+					effect(o, "verified_check")?.title === "Fixing what the review found",
+				"the builder's round was not counted, guarded or shown on the check",
+			);
+		},
+	};
+	const askedAt = (round: number, head: string, more: (o: Outcome) => boolean = () => true): Row => ({
+		fact: filedAt("needs_person", round, head, [], [question]),
 		state: "waiting",
 		wait: "person",
 		effects: ["verified_check", "ask"],
 		also: o =>
 			holds(
 				o.item.question?.kind === "review_question" &&
+					o.item.question.text.includes("still has questions after the agent tried to answer them") &&
+					o.item.question.text.includes("its review below") &&
+					o.item.question.text.includes("the agent's report") &&
 					o.item.question.choices.map(c => `${c.id}:${c.label}`).join() ===
 						"fix:Have the agent change it,hand_over:Hand it over as it is,give_up:Give up" &&
 					effect(o, "verified_check")?.state === "in_progress" &&
-					effect(o, "verified_check")?.title === "Code review needs your input",
+					effect(o, "verified_check")?.title === "Code review needs your input" &&
+					!o.effects.some(e => e.kind === "deliver") &&
+					more(o),
 				`asked ${JSON.stringify(o.item.question)}`,
 			),
-	};
-	drive("R4 6: needs a person, and the person has the agent change it", reviewerOn(), [
+	});
+	// Round 2's reviewer is given its own questions of round 1, to say which the builder settled.
+	const settles = nextReview(H3, 2, reviewHead, []);
+	const answered = [
 		...reviewing,
-		asked,
+		questioned,
+		...fixed(H3),
+		{
+			...settles,
+			also: (o: Outcome) =>
+				settles.also!(o) ??
+				holds(
+					isDeepStrictEqual(effect(o, "deliver")?.reviewerInput?.questions, ["Should the range include its end?"]),
+					`round 2 was given ${JSON.stringify(effect(o, "deliver")?.reviewerInput?.questions)}`,
+				),
+		},
+	];
+	drive("R4 6: needs a person goes to the builder first, and round 2 approves and hands over", reviewerOn(), [
+		...answered,
+		refresh(filedAt("approve", 2, H3)),
+		{
+			fact: ci(H3, ciPassed),
+			state: "review",
+			effects: ["handoff", "verified_check", "verified_check", "poll_pr"],
+			also: o =>
+				holds(
+					o.item.question === null &&
+						effect(o, "handoff")?.review === `${newItem().id}:1:10:1` &&
+						checks(o)[0]?.conclusion === "success",
+					"the answered review was not handed over approved",
+				),
+		},
+	]);
+	// The builder answered in its report alone: the same head is reviewed again, and the reviewer still needs the person.
+	const unsettled: Row[] = [
+		...reviewing,
+		questioned,
+		{ fact: started(), state: "working", effects: ["check_turn"] },
+		{
+			fact: ended("succeeded", PASSED, {
+				changes: false,
+				report: "The task does not say whether the end is included.",
+			}),
+			state: "working",
+			effects: ["verdict", "verified_check", "deliver", "check_turn", "poll_pr"],
+			also: o => holds(effect(o, "deliver")?.reviewerInput?.round === 2, "the same head was not reviewed again"),
+		},
+	];
+	const asked = askedAt(2, reviewHead);
+	drive("R4 6: needs a person twice in a row asks the person, who has the agent change it", reviewerOn(), [
+		...answered,
+		askedAt(2, H3),
 		{
 			fact: answer("fix", { note: "use the v2 API" }),
 			state: "working",
@@ -1838,17 +1924,67 @@ print("\n== R4: the second review sends the builder back");
 			also: o =>
 				holds(
 					o.item.run?.step.kind === "review_fix" &&
-						o.item.run.rounds.review === 1 &&
+						o.item.run.rounds.review === 2 &&
 						deliverIs(
 							o,
-							t => t.includes("Should the range include its end?") && t.endsWith("The person adds: use the v2 API"),
+							t =>
+								t.includes("The person read them and wants the work changed") &&
+								t.includes("Should the range include its end?") &&
+								t.endsWith("The person adds: use the v2 API"),
 						),
 					`delivered ${effect(o, "deliver")?.text}`,
 				),
 		},
+		...fixed(H4),
+		nextReview(H4, 3, H3, []),
+		// Still questions after the person's own answer: the person again, never the builder by itself.
+		askedAt(3, H4),
+	]);
+	drive("R4 6: needs a person after a report-only answer asks the person on the same head", reviewerOn(), [
+		...unsettled,
+		asked,
+	]);
+	drive("R4 6: the builder's one round of questions holds through a round of changes", reviewerOn(), [
+		...answered,
+		{
+			fact: filedAt("changes_requested", 2, H3, ["r2.f1"]),
+			state: "working",
+			effects: ["deliver", "check_turn", "verified_check"],
+		},
+		...fixed(H4),
+		nextReview(H4, 3, H3, ["r2.f1"]),
+		askedAt(3, H4, o => o.item.run?.rounds.review === 2),
+	]);
+	drive("R4 6: questions with the same blocking findings again ask the person, not the builder", reviewerOn(), [
+		...round2,
+		{
+			fact: filedAt("needs_person", 2, H3, ["r1.f1"], [question]),
+			state: "waiting",
+			wait: "person",
+			effects: ["verified_check", "ask"],
+			also: o =>
+				holds(
+					o.item.question?.kind === "review_question" &&
+						o.item.question.text.includes("has questions only you can answer") &&
+						o.item.run?.rounds.review === 1,
+					`asked ${JSON.stringify(o.item.question)}`,
+				),
+		},
+	]);
+	drive("R4 6: the builder's own question about the reviewer's questions reaches the person", reviewerOn(), [
+		...reviewing,
+		questioned,
+		{ fact: started(), state: "working", effects: ["check_turn"] },
+		{
+			fact: askedEnd("succeeded", PASSED),
+			state: "waiting",
+			wait: "person",
+			effects: ["ask"],
+			also: o => holds(o.item.question?.kind === "agent_ask", `asked ${o.item.question?.kind}`),
+		},
 	]);
 	drive("R4 6: needs a person, handed over as it is with the review", reviewerOn(), [
-		...reviewing,
+		...unsettled,
 		asked,
 		refresh(answer("hand_over")),
 		{
@@ -1857,11 +1993,11 @@ print("\n== R4: the second review sends the builder back");
 			effects: ["handoff", "verified_check", "poll_pr"],
 			also: o =>
 				holds(
-					effect(o, "handoff")?.review === publishedVerdict &&
+					effect(o, "handoff")?.review === `${newItem().id}:1:7:1` &&
 						effect(o, "handoff")?.reviewNone === null &&
 						effect(o, "verified_check")?.conclusion === "action_required" &&
 						effect(o, "verified_check")?.title === "Code review needs your input",
-					"the handover dropped the review",
+					`the handover dropped the review (${effect(o, "handoff")?.review})`,
 				),
 		},
 	]);
@@ -1948,6 +2084,179 @@ print("\n== R4: the second review sends the builder back");
 			},
 		},
 	]);
+	// Feedback with another writer is someone else's text: it does not hold up the reviewer's own findings.
+	const FEEDBACK_OTHERS = "GitHub feedback from @owner, @alex";
+	const heldOthers: Row = {
+		fact: () => ({
+			kind: "github_feedback",
+			by: "github:owner",
+			writers: ["owner", "alex"],
+			ids: ["review:9"],
+			text: "Cover the empty result.",
+			fingerprint: "digest9",
+			others: true,
+		}),
+		state: "working",
+		effects: [],
+		also: o => holds(o.feedback?.[0].state === "held", "the feedback was not held"),
+	};
+	const findingsFirst = (fact: Row["fact"]): Row => ({
+		fact,
+		state: "working",
+		effects: ["deliver", "check_turn", "verified_check"],
+		also: o => {
+			const d = effect(o, "deliver"),
+				f = o.item.feedback;
+			if (o.item.run?.n !== 1 || o.item.run.step.kind !== "review_fix") return "the findings did not get a fix turn";
+			if (!isDeepStrictEqual(d?.untrusted, [REVIEW_OWN]) || d?.text.includes("Cover the empty result."))
+				return `the fix turn carries the feedback: ${JSON.stringify(d?.untrusted)}`;
+			if (
+				!said(
+					o,
+					"Feedback from @owner, @alex arrived while the second review ran. The reviewer's points go to the agent first; the feedback follows in a run of its own.",
+				)
+			)
+				return "the timeline does not say the feedback follows";
+			return holds(
+				isDeepStrictEqual(f?.held, ["review:9"]) &&
+					f?.heldFingerprint === "digest9" &&
+					f.othersRuns === 0 &&
+					!Object.keys(f.runs).length &&
+					!o.feedback?.length,
+				`the held feedback changed: ${JSON.stringify(f)}`,
+			);
+		},
+	});
+	const feedbackRun = (effects: Row["effects"]): Row => ({
+		fact: ci(H3, ciPassed),
+		state: "queued",
+		effects,
+		also: o => {
+			const d = effect(o, "deliver"),
+				f = o.item.feedback;
+			if (o.item.run?.n !== 2 || !d?.text.startsWith("People on GitHub asked for changes"))
+				return "the feedback did not start its own run";
+			if (d.text.includes("The second reviewer also asked") || !isDeepStrictEqual(d.untrusted, [FEEDBACK_OTHERS]))
+				return `the feedback run carries ${JSON.stringify(d.untrusted)}`;
+			return holds(
+				f?.held === null && f.othersRuns === 1 && f.runs.digest9 === 2 && o.feedback?.[0].state === "taken",
+				`the feedback was not counted once: ${JSON.stringify(f)}`,
+			);
+		},
+	});
+	drive("R4 10: others' held feedback waits for the findings' fix turn, then stops in its own run", reviewerOn(), [
+		...reviewing,
+		heldOthers,
+		findingsFirst(filedAt("changes_requested", 1, reviewHead, ["r1.f1"])),
+		...fixed(H3),
+		feedbackRun(["verified_check", "deliver", "check_turn"]),
+		{
+			fact: k => ({
+				...(ended("succeeded", null, { changes: false, tokens: 0 })(k) as Extract<Fact, { kind: "turn_ended" }>),
+				outcome: "error",
+				refused: "This turn includes text from someone else.",
+				untrustedRefusal: {
+					sources: [FEEDBACK_OTHERS],
+					retry: { text: "The feedback, as delivered.", fetchBase: null, untrusted: [FEEDBACK_OTHERS] },
+				},
+			}),
+			state: "waiting",
+			wait: "person",
+			effects: ["ask"],
+			also: o =>
+				holds(
+					o.item.question?.kind === "turn_refused" &&
+						o.item.question.choices.map(c => c.id).join() === "give_up,run_anyway",
+					`asked ${JSON.stringify(o.item.question?.choices)}`,
+				),
+		},
+		{
+			// Only the signed-in person's answer chooses, and the one choice covers the item.
+			fact: answer("run_anyway", { person: true }),
+			state: "working",
+			effects: ["deliver", "check_turn"],
+			also: o =>
+				holds(
+					effect(o, "deliver")?.unsandboxed === true && isDeepStrictEqual(o.item.runsOthers, [FEEDBACK_OTHERS]),
+					"the feedback turn did not run anyway",
+				),
+		},
+	]);
+	drive("R4 10: others' held feedback waits for the builder's answer to the reviewer's questions", reviewerOn(), [
+		...reviewing,
+		heldOthers,
+		findingsFirst(filedAt("needs_person", 1, reviewHead, [], [question])),
+		...fixed(H3),
+		feedbackRun(["verified_check", "deliver", "check_turn"]),
+	]);
+	drive("R4 10: a push between the findings' fix and others' held feedback hands over, then takes it", reviewerOn(), [
+		...reviewing,
+		heldOthers,
+		findingsFirst(filedAt("changes_requested", 1, reviewHead, ["r1.f1"])),
+		...fixed(H3),
+		{
+			fact: k => ({ ...(ci(H3, ciPassed)(k) as Extract<Fact, { kind: "ci_read" }>), prHead: H(2) }),
+			state: "queued",
+			effects: ["handoff", "verified_check", "verified_check", "poll_pr", "verified_check", "deliver", "check_turn"],
+			also: o => {
+				const f = o.item.feedback;
+				return holds(
+					effect(o, "handoff")?.verdict.moved === H(2) &&
+						effect(o, "handoff")?.reviewNone === "the pull request moved after the agent pushed" &&
+						o.item.run?.n === 2 &&
+						isDeepStrictEqual(effect(o, "deliver")?.untrusted, [FEEDBACK_OTHERS]) &&
+						f?.held === null &&
+						f.othersRuns === 1 &&
+						f.runs.digest9 === 2,
+					`the moved pull request lost the feedback: ${JSON.stringify(f)}`,
+				);
+			},
+		},
+	]);
+	drive("R4 10: others' held feedback still goes first when the same changes come back", reviewerOn(), [
+		...round2,
+		heldOthers,
+		{
+			fact: filedAt("changes_requested", 2, H3, ["r1.f1"]),
+			state: "queued",
+			effects: ["verified_check", "deliver", "check_turn"],
+			also: o =>
+				holds(
+					o.item.run?.n === 2 &&
+						o.item.question === null &&
+						isDeepStrictEqual(effect(o, "deliver")?.untrusted, [
+							FEEDBACK_OTHERS,
+							"the second reviewer's findings on 3333333",
+						]) &&
+						o.item.feedback?.othersRuns === 1,
+					`delivered ${JSON.stringify(effect(o, "deliver")?.untrusted)}`,
+				),
+		},
+	]);
+	drive(
+		"R4 10: own held feedback goes first with the reviewer's questions, and the person is not asked",
+		reviewerOn(),
+		[
+			...reviewing,
+			held,
+			{
+				fact: filedAt("needs_person", 1, reviewHead, [], [question]),
+				state: "queued",
+				effects: ["verified_check", "deliver", "check_turn"],
+				also: o =>
+					holds(
+						o.item.run?.n === 2 &&
+							o.item.question === null &&
+							isDeepStrictEqual(effect(o, "deliver")?.untrusted, [REVIEW_OWN]) &&
+							deliverIs(
+								o,
+								t => t.includes("Cover the empty result.") && t.includes("Should the range include its end?"),
+							),
+						`delivered ${JSON.stringify(effect(o, "deliver")?.untrusted)}`,
+					),
+			},
+		],
+	);
 	// R4 review fixes, 1: someone pushes to the pull request while the review that asks for changes runs.
 	const movedAway: Row = {
 		fact: duringReview("open", H(2)),
@@ -2001,7 +2310,7 @@ print("\n== R4: the second review sends the builder back");
 		],
 	);
 	drive("R4 11: a pull request moved while the person was asked: Have the agent change it hands over", reviewerOn(), [
-		...reviewing,
+		...unsettled,
 		asked,
 		{ ...movedAway, state: "waiting", wait: "person" },
 		{
@@ -2012,7 +2321,8 @@ print("\n== R4: the second review sends the builder back");
 					"a fix turn started on the old head",
 				),
 		},
-		handedMoved,
+		// The reviewed head's check, left open by the builder's round of questions, is closed as replaced too.
+		{ ...handedMoved, effects: ["handoff", "verified_check", "verified_check", "poll_pr"] },
 	]);
 
 	// 2: the review asked for changes, and the head handed over has no review of its own.
@@ -3931,11 +4241,11 @@ expect(
 	const { chargeTurn } = await import("../server/src/factory/change.js");
 	const spent = { tokens: 3_000_000, rawTokens: 9_000_000, turns: 2, activeSeconds: 60, hostedSeconds: 10 };
 	expect(
-		"budget units: dollars of work hold an item with a dollar budget, and tokens no longer",
+		"budget units: dollars hold an item with a dollar budget, and tokens no longer",
 		budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 2 }, { kind: "hosted" }) === null &&
 			budgetStop(FACTORY_DEFAULTS.item, spent, { kind: "hosted" }) === null &&
 			budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 5 }, { kind: "hosted" })?.sentence ===
-				"Used $5 of work of its $5 budget.",
+				"Used $5 of its $5 budget on API keys.",
 	);
 	expect(
 		"budget units: a turn that could not be priced leaves tokens holding too",
@@ -3966,10 +4276,12 @@ expect(
 	};
 	const models = { "anthropic/claude-sonnet-4-5": { input: 3, output: 15 } };
 	expect(
-		"a turn is priced in dollars whoever paid: a key's at its cost, a plan's at the same prices; an unknown price is null",
+		"a key's turn counts its cost in dollars, a plan's none, priced or not; an unknown price is null",
 		Math.abs((turnUsd(meter, models) ?? 0) - 4.5) < 1e-9 &&
-			Math.abs((turnUsd({ ...meter, payer: "plan" }, models) ?? 0) - 4.5) < 1e-9 &&
-			Math.abs((turnUsd({ ...meter, payer: "machine-plan", agentUsd: 0.7 }, models) ?? 0) - 0.7) < 1e-9 &&
+			Math.abs((turnUsd({ ...meter, payer: "machine-key", agentUsd: 0.7 }, models) ?? 0) - 0.7) < 1e-9 &&
+			turnUsd({ ...meter, payer: "plan" }, models) === 0 &&
+			turnUsd({ ...meter, payer: "machine-plan", agentUsd: 0.7 }, models) === 0 &&
+			turnUsd({ ...meter, payer: "plan" }, null) === 0 &&
 			turnUsd(meter, {}) === null &&
 			turnUsd(meter, null) === null &&
 			turnUsd(undefined, models) === undefined,
@@ -3983,15 +4295,26 @@ expect(
 			return item.spent;
 		};
 		const mixed = charge({ payer: "plan", usd: 3 }, { payer: "key", usd: 1.5 });
-		const unpriced = charge({ payer: "plan", usd: 3 }, { payer: "plan", usd: null });
+		const planUnpriced = charge({ payer: "plan", usd: 3 }, { payer: "plan", usd: null });
+		const unpriced = charge({ payer: "key", usd: 3 }, { payer: "key", usd: null });
 		expect(
-			"the dollar budget counts a plan's turns at their value and a key's at their cost; an unpriced one sets tokens holding",
-			mixed.usd === 4.5 &&
+			"a mixed item counts only the key's part: the plan's turn adds no dollar or token, but stays in its usage",
+			mixed.usd === 1.5 &&
 				mixed.usdUnknown === undefined &&
-				unpriced.usd === 3 &&
+				mixed.tokens === 10 &&
+				mixed.turns === 2 &&
+				mixed.usage?.models.map(line => `${line.payer}:${line.turns}`).join() === "plan:1,key:1",
+			JSON.stringify(mixed),
+		);
+		expect(
+			"an unpriced key turn sets tokens holding; an unpriced plan turn sets nothing",
+			unpriced.usd === 3 &&
 				unpriced.usdUnknown === true &&
-				budgetStop(FACTORY_DEFAULTS.item, { ...unpriced, tokens: 2_000_000 }, { kind: "hosted" })?.cause === "tokens",
-			JSON.stringify({ mixed, unpriced }),
+				budgetStop(FACTORY_DEFAULTS.item, { ...unpriced, tokens: 2_000_000 }, { kind: "hosted" })?.cause === "tokens" &&
+				planUnpriced.usd === undefined &&
+				planUnpriced.usdUnknown === undefined &&
+				planUnpriced.tokens === 0,
+			JSON.stringify({ unpriced, planUnpriced }),
 		);
 	}
 	const atUsd = turnBudget(FACTORY_DEFAULTS.item, { ...spent, usd: 3.5 });
@@ -4032,7 +4355,7 @@ drive("an item on a key asks in dollars when its budget is used", newItem({ budg
 		also: o =>
 			holds(
 				o.item.wait?.sentence ===
-					"Its checks failed, and it used $4.20 of work of its $4 budget. Give it more to continue." &&
+					"Its checks failed, and it used $4.20 of its $4 budget on API keys. Give it more to continue." &&
 					o.item.question?.choices[0]?.label === "Give it $1 more",
 				`asked in dollars: ${o.item.wait?.sentence} ${o.item.question?.choices[0]?.label}`,
 			),
@@ -4053,35 +4376,6 @@ const planMeter = {
 	agentUsd: null,
 	size: null,
 };
-drive("an item on a plan asks in dollars of work when its budget is used", newItem(), [
-	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
-	{ fact: started(), state: "working", effects: ["check_turn"] },
-	{
-		fact: ended("unresolved", FAILING, { tokens: 10, spend: { meter: planMeter, usd: 5.1 } }),
-		state: "waiting",
-		wait: "budget",
-		effects: ["ask"],
-		also: o =>
-			holds(
-				o.item.wait?.sentence ===
-					"Its checks failed, and it used $5.10 of work of its $5 budget. Give it more to continue." &&
-					o.item.question?.choices[0]?.label === "Give it $2 more" &&
-					o.item.question?.cause === "usd",
-				`asked in dollars of work: ${o.item.wait?.sentence} ${o.item.question?.choices[0]?.label}`,
-			),
-	},
-	{
-		fact: answer("raise"),
-		state: "working",
-		effects: ["deliver", "check_turn"],
-		also: o =>
-			holds(
-				o.item.budget.usd === 7.1 && o.events.some(e => e.said === "The budget is now $7.10 of work."),
-				`$2 more on what was used: ${o.item.budget.usd}`,
-			),
-	},
-]);
-
 const delivered = (o: Outcome) => o.effects.find(e => e.kind === "deliver") as Extract<Effect, { kind: "deliver" }>;
 drive(
 	"an item's turn stopped at its budget while it ran asks for more, and goes on where it stopped",
@@ -4117,7 +4411,7 @@ drive(
 			effects: ["ask"],
 			also: o =>
 				holds(
-					o.item.wait?.sentence === "Used $4.25 of work of its $4 budget. Give it more to continue." &&
+					o.item.wait?.sentence === "Used $4.25 of its $4 budget on API keys. Give it more to continue." &&
 						o.item.question?.choices[0]?.label === "Give it $1 more" &&
 						o.item.run?.step.interruptions === 0,
 					`asked in dollars, not counted as a cut-off: ${o.item.wait?.sentence} ${o.item.question?.choices[0]?.label}`,
@@ -4136,6 +4430,136 @@ drive(
 		},
 	],
 );
+const keyMeter = { ...planMeter, model: "openai/gpt-5", payer: "key" as const };
+// A failure of a check by another name each time: never the same fingerprint, so the repeated-failure guard lets it on.
+const failingAnew = (n: number) =>
+	verified("unresolved", [check(`test-${n}`, "failed", "Error: expected 3, got -1")], {
+		unresolved: { reason: "max_rounds", said: null },
+	});
+drive("a plan-paid item goes past $5 of equivalent work and is not asked", newItem(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("unresolved", FAILING, { tokens: 3_000_000, spend: { meter: planMeter, usd: 5.1 } }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o =>
+			holds(
+				o.item.question === null &&
+					o.item.spent.usd === undefined &&
+					o.item.spent.tokens === 0 &&
+					JSON.stringify(delivered(o).budget) === JSON.stringify({ figure: "usd", stopAt: 5.25 }),
+				`not asked, nothing counted: ${JSON.stringify(o.item.spent)} ${JSON.stringify(delivered(o).budget)}`,
+			),
+	},
+]);
+drive("a mixed item: the key's turn after a plan's is asked about on the key's dollars alone", newItem(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("unresolved", FAILING, { tokens: 10, spend: { meter: planMeter, usd: 4.9 } }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+	},
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("unresolved", failingAnew(2), { tokens: 10, spend: { meter: keyMeter, usd: 4.8 } }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o => holds(o.item.question === null && o.item.spent.usd === 4.8, `only $4.80 counted: ${o.item.spent.usd}`),
+	},
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("unresolved", failingAnew(3), { tokens: 10, spend: { meter: keyMeter, usd: 0.3 } }),
+		state: "waiting",
+		wait: "budget",
+		effects: ["ask"],
+		also: o =>
+			holds(
+				o.item.wait?.sentence ===
+					"Its checks failed, and it used $5.10 of its $5 budget on API keys. Give it more to continue." &&
+					o.item.question?.choices[0]?.label === "Give it $2 more",
+				`asked on the key's part: ${o.item.wait?.sentence}`,
+			),
+	},
+	{
+		fact: answer("raise"),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o =>
+			holds(
+				o.item.budget.usd === 7.1 && o.events.some(e => e.said === "The budget is now $7.10."),
+				`$2 more on what was used: ${o.item.budget.usd}`,
+			),
+	},
+]);
+{
+	// An item from before plan turns stopped counting kept their value in `usd`: where a plan carried every turn it is
+	// no key's, so the item is not held, and the budget question it sat on goes on when answered.
+	const old = newItem();
+	const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+	const usage = noUsage();
+	addTurn(usage, {
+		...planMeter,
+		usage: { inputTokens: 9, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0 },
+	});
+	old.spent = { ...old.spent, turns: 1, usd: 5.1, usdUnknown: true, usage };
+	const started = advance(old, { kind: "start", by: "person:u1", at: T0 } as Fact);
+	expect(
+		"an old plan-paid item that counted its plan's value is not held by it",
+		started.item.question === null && started.effects.some(e => e.kind === "deliver"),
+		`asked ${started.item.question?.cause}`,
+	);
+}
+{
+	// An older mixed item's dollars hold its plan turns' value too: its question does not call them the keys'.
+	const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+	const usage = noUsage();
+	addTurn(usage, planMeter);
+	addTurn(usage, keyMeter);
+	const spent = { tokens: 0, turns: 2, activeSeconds: 0, hostedSeconds: 0, usd: 5.1, usage };
+	expect(
+		"an older mixed item is asked about its figure as it is; a new one about its keys",
+		budgetStop(FACTORY_DEFAULTS.item, spent, { kind: "hosted" })?.sentence === "Used $5.10 of its $5 budget." &&
+			budgetStop(FACTORY_DEFAULTS.item, { ...spent, keysOnly: true }, { kind: "hosted" })?.sentence ===
+				"Used $5.10 of its $5 budget on API keys.",
+	);
+}
+{
+	// Hosted sandbox time holds whoever pays for the model: the platform pays for the sandbox. A machine has no such stop.
+	const hostedPlan = newItem();
+	const { chargeTurn } = await import("../server/src/factory/change.js");
+	chargeTurn(hostedPlan, { tokens: 10, hostedSeconds: 7200, meter: planMeter, usd: 0 });
+	const machinePlan = { ...newItem(), place: { kind: "machine" as const, machineId: "m1" } };
+	chargeTurn(machinePlan, { tokens: 10, hostedSeconds: 7200, meter: { ...planMeter, payer: "machine-plan" }, usd: 0 });
+	expect(
+		"a plan-paid hosted item still stops at its sandbox time; a machine item has no sandbox-time stop",
+		budgetStop(hostedPlan.budget, hostedPlan.spent, hostedPlan.place)?.cause === "hostedSeconds" &&
+			machinePlan.spent.hostedSeconds === 0 &&
+			budgetStop(machinePlan.budget, { ...machinePlan.spent, hostedSeconds: 99_999 }, machinePlan.place) === null,
+		JSON.stringify({ hosted: hostedPlan.spent, machine: machinePlan.spent }),
+	);
+}
+{
+	// A plan-paid item that loops, its checks failing anew each turn (no repeated fingerprint), is held by turns alone.
+	let o: Outcome = advance(newItem(), { kind: "start", by: "person:u1", at: T0 } as Fact);
+	let n = 0;
+	while (o.item.question === null && n < 200) {
+		n += 1;
+		const key = currentKey(o.item)!;
+		o = advance(o.item, { kind: "turn_started", key, at: T0 + n * MINUTE } as Fact);
+		const fact = ended("unresolved", failingAnew(n), { tokens: 500_000, spend: { meter: planMeter, usd: 2 } })({
+			key,
+		} as never) as Fact;
+		o = advance(o.item, { ...fact, at: T0 + n * MINUTE + 1 } as Fact);
+	}
+	expect(
+		"a plan-paid item whose checks fail anew forever is stopped by the turn backstop, not the budget",
+		o.item.question?.cause === "turns" && n === RULES.turnBackstop && o.item.spent.usd === undefined,
+		`${n} turns, asked ${o.item.question?.cause}: ${o.item.question?.text}`,
+	);
+}
+
 const machineItem = { ...newItem(), place: { kind: "machine" as const, machineId: "m1" } };
 drive("a machine out of memory asks how to continue in its slot", machineItem, [
 	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
@@ -4181,7 +4605,7 @@ drive("a machine wait spends nothing, even when repeated hours later", machineIt
 		effects: ["check_turn"],
 		also: o =>
 			holds(
-				Object.values(o.item.spent).every(n => n === 0),
+				Object.entries(o.item.spent).every(([key, n]) => key === "keysOnly" || n === 0),
 				"no budget charged before start",
 			),
 	},
@@ -4660,80 +5084,6 @@ expect(
 			apiKeySilent.question.text === "Codex did not report token use, so the item's budget can't be enforced.",
 		JSON.stringify(apiKeySilent.question),
 	);
-	// Codex asked to leave its sandbox on "Docker + Windlass sandbox": the step ends, and the person is asked to file again on "Docker, hardened" or give up.
-	{
-		let o = advance(codexItem("chatgpt"), { kind: "start", at: T0, by: "person:u1" });
-		o = advance(o.item, { kind: "turn_started", at: T0, key: currentKey(o.item)! });
-		const note = "Codex asked to run a command outside its sandbox; refused on this profile.";
-		const escaped = advance(o.item, {
-			kind: "turn_ended",
-			at: T0 + MINUTE,
-			key: currentKey(o.item)!,
-			outcome: "error",
-			verified: null,
-			flags: [],
-			changes: true,
-			report: null,
-			escaped: note,
-			spend: turnSpend(usage, agentTurn("codex", usage, null, undefined, "chatgpt")),
-		});
-		const question = escaped.item.question;
-		expect(
-			"a Codex turn that asked to leave its sandbox ends the step and asks to file again on Docker, hardened, or give up",
-			escaped.item.state === "waiting" &&
-				question?.kind === "turn_refused" &&
-				question.text.includes(note) &&
-				/File the work again on “Open”/.test(question.text) &&
-				isDeepStrictEqual(
-					question.choices.map(choice => choice.id),
-					["give_up"],
-				) &&
-				!escaped.effects.some(e => e.kind === "publish" || e.kind === "deliver"),
-			JSON.stringify({ question, effects: escaped.effects.map(e => e.kind) }),
-		);
-		// A part of a Plan-first item on Strict: the person is asked (the part waits for the answer, not stuck). Its only choice is to give up, which
-		// ends the part (its feature decides what follows); the question says how to run it on Open, as no choice can.
-		const part = { ...codexItem("chatgpt"), parent: { itemId: "i_feature", key: "first", title: "Feature" } };
-		let p = advance(part, { kind: "start", at: T0, by: "person:u1" });
-		p = advance(p.item, { kind: "turn_started", at: T0, key: currentKey(p.item)! });
-		const stopped = advance(p.item, {
-			kind: "turn_ended",
-			at: T0 + MINUTE,
-			key: currentKey(p.item)!,
-			outcome: "error",
-			verified: null,
-			flags: [],
-			changes: true,
-			report: null,
-			escaped: note,
-			spend: turnSpend(usage, agentTurn("codex", usage, null, undefined, "chatgpt")),
-		});
-		const asked = stopped.item.question;
-		const gaveUp =
-			asked &&
-			advance(stopped.item, {
-				kind: "answer",
-				at: T0 + 2 * MINUTE,
-				by: "person:u1",
-				question: asked.id,
-				choice: "give_up",
-			});
-		expect(
-			"a Codex part on Strict that asked to leave its sandbox asks the person, who can give it up, and says to file the feature again on Open",
-			stopped.item.state === "waiting" &&
-				asked?.kind === "turn_refused" &&
-				asked.text.includes(note) &&
-				/this part was stopped/.test(asked.text) &&
-				/file the feature again on “Open”/.test(asked.text) &&
-				isDeepStrictEqual(
-					asked.choices.map(choice => choice.id),
-					["give_up"],
-				) &&
-				gaveUp?.item.state === "failed" &&
-				gaveUp.item.question === null,
-			JSON.stringify({ asked, after: gaveUp?.item.state }),
-		);
-	}
 }
 drive("removal while a machine item is still a draft", machineItem, [
 	{ fact: () => ({ kind: "machine_removed" }), state: "waiting", wait: "person", effects: ["ask"] },
@@ -5283,15 +5633,35 @@ const pushedRun = (head: string) => [
 	for (const recommended of ["Maybe", " ", "x".repeat(81), 42])
 		assert.throws(() => start({ ...plan, questions: [{ ...newline, recommended }] }));
 	expect("the critic accepts every recommendation or leaves all open questions for the owner", true);
-	const outside = start(plan, true, { ...feature, untrusted: ["issue #7 by @alex"] });
-	assert.equal(outside.item.question?.kind, "plan_approval");
-	assert.equal(effect(outside.last, "deliver"), undefined);
-	const oldCritic = structuredClone(critic.item);
-	delete oldCritic.run!.planInputsTrusted;
-	assert.equal(walk(oldCritic, [finish("approve", [])]).item.question?.kind, "plan_approval");
-	expect("third-party issues and in-flight plans with unknown provenance require the owner", true);
+	// Someone else's issue stops the planner's turn. Once the person chose Run it anyway, its plan is judged like any other.
+	const theirs = ["issue #7 by @alex"];
+	const stoppedPlanning = walk({ ...feature, untrusted: theirs }, [
+		{ kind: "start" },
+		{
+			...turnEnded("succeeded", null),
+			outcome: "error",
+			refused: "This turn carries text from someone else.",
+			untrustedRefusal: { sources: theirs, retry: { text: "Plan it.", fetchBase: null, untrusted: theirs } },
+		},
+	]);
+	assert.deepEqual(
+		stoppedPlanning.item.question?.choices.map(o => o.id),
+		["give_up", "run_anyway"],
+	);
+	const ranAnyway = walk(stoppedPlanning.item, [
+		{ kind: "answer", choice: "run_anyway", person: true },
+		{ kind: "file_plan", plan },
+		{ ...turnEnded("succeeded", null), autoApprovePlans: true },
+	]);
+	assert.deepEqual(ranAnyway.item.runsOthers, theirs);
+	assert.equal(effect(ranAnyway.last, "deliver")?.to, "critic");
+	const afterAnyway = walk(ranAnyway.item, [finish("approve", [])]);
+	assert.equal(afterAnyway.item.approvedPlan?.approvedBy, "critic");
+	assert.ok(!afterAnyway.item.question && effect(afterAnyway.last, "dispatch"));
+	expect("after Run it anyway, a plan from someone else's issue is approved automatically like any other", true);
 
 	const reviewed = walk(newItem(), [...pushedRun(H(1)), ciFact(passedCi)]).item;
+	const { COVERS, thirdParty, untrustedTurn } = await import("../server/src/factory/untrusted.js");
 	for (const others of [true, false]) {
 		const reopened = walk(
 			{
@@ -5314,16 +5684,54 @@ const pushedRun = (head: string) => [
 				...(others ? [{ kind: "answer", choice: "send" }] : []),
 			],
 		);
-		assert.equal(effect(reopened.last, "deliver")?.agent, "planner");
+		const replanTurn = effect(reopened.last, "deliver")!;
+		assert.equal(replanTurn.agent, "planner");
+		if (others) {
+			// The re-plan's turn carries the other writer's feedback with no allowance: the session stops it for
+			// "Run it anyway" before the planner runs (what lets automatic approval judge its plan like any other).
+			assert.deepEqual(thirdParty(replanTurn.untrusted), ["GitHub feedback from @alex"]);
+			assert.equal(replanTurn.unsandboxed, undefined);
+			const handling = untrustedTurn({
+				agent: "claude",
+				reviewer: false,
+				untrusted: replanTurn.untrusted,
+				unsandboxed: replanTurn.unsandboxed,
+			});
+			assert.equal(handling.kind, "stop");
+			const refusal = {
+				...turnEnded("succeeded", null),
+				outcome: "error",
+				refused: handling.kind === "stop" ? handling.reason : "",
+				untrustedRefusal: {
+					sources: thirdParty(replanTurn.untrusted),
+					retry: { text: replanTurn.text, fetchBase: null, untrusted: replanTurn.untrusted },
+				},
+			};
+			const informed = "The plan it files may then be approved and its parts started without asking you again.";
+			const stoppedReplan = walk(reopened.item, [{ ...refusal, autoApprovePlans: true }]).item;
+			assert.deepEqual(
+				stoppedReplan.question?.choices.map(o => o.id),
+				["give_up", "run_anyway"],
+			);
+			// The agent here takes the person's MCP servers, so the stop names them; one choice covers the item.
+			const acts = "with its commands and with your MCP servers.";
+			assert.ok(
+				stoppedReplan.question!.text.endsWith(`${acts} ${informed} Run it anyway, or give up. ${COVERS.item}`),
+				stoppedReplan.question!.text,
+			);
+			// Without automatic approval the plan still comes to the person, so the sentence stays as it is.
+			const plainStop = walk(reopened.item, [{ ...refusal, autoApprovePlans: false }]).item;
+			assert.ok(!plainStop.question!.text.includes(informed));
+			assert.ok(plainStop.question!.text.endsWith(`${acts} Run it anyway, or give up. ${COVERS.item}`));
+		}
 		const replan = walk(reopened.item, [
 			{ kind: "file_plan", plan },
 			{ ...turnEnded("succeeded", null), autoApprovePlans: true },
 		]);
 		assert.equal(replan.item.featurePlan?.questions.length, 0);
-		if (others) assert.equal(replan.item.question?.kind, "replan_approval");
-		else assert.equal(effect(replan.last, "deliver")?.to, "critic");
+		assert.equal(effect(replan.last, "deliver")?.to, "critic");
 	}
-	expect("sending another writer’s feedback to the planner still leaves re-plan approval with the owner", true);
+	expect("a re-plan from feedback goes to the critic, whoever wrote the feedback the person sent", true);
 
 	const single = { ...plan, singleSuggested: "One implementer can do this.", subtasks: [] };
 	const automatic = walk(start(single).item, [finish("approve", [])]);
@@ -5347,15 +5755,51 @@ const pushedRun = (head: string) => [
 	])
 		assert.equal(start(proposal).item.question?.kind, "plan_approval");
 	const planning = walk(feature, [{ kind: "start" }]).item;
-	// The same plan, filed by the planner's host tool and over MCP, where any process in its container could have filed it.
+	// A plan is judged the same however its planner filed it (a host tool, or the platform's MCP server for Claude Code,
+	// Codex and OpenCode): it goes to the critic, whose approval approves it. A filing after the planning turn is not taken.
 	const ended = { ...turnEnded("succeeded", null), autoApprovePlans: true };
-	const byHost = walk(planning, [{ kind: "file_plan", plan }, ended]);
-	assert.equal(effect(byHost.last, "deliver")?.to, "critic");
-	const overMcp = walk(planning, [{ kind: "file_plan", plan, via: "mcp" }, ended]);
-	assert.equal(overMcp.item.question?.kind, "plan_approval");
-	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);
-	assert.ok(!effect(overMcp.last, "deliver"), "a plan filed over MCP reached the critic");
-	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
+	const anyPlanner = walk(planning, [{ kind: "file_plan", plan }, ended]);
+	assert.equal(effect(anyPlanner.last, "deliver")?.to, "critic");
+	{
+		// A feature from before plan turns stopped counting, its plan's value in `usd`: the critic gate does not hold it.
+		const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+		const older = (payer: "plan" | "key") => {
+			const item = structuredClone(planning);
+			const usage = noUsage();
+			addTurn(usage, { ...planMeter, payer });
+			delete item.spent.keysOnly;
+			item.budget = { ...item.budget, usd: 5 };
+			item.spent = { ...item.spent, usd: 99, usage };
+			return walk(item, [{ kind: "file_plan", plan }, ended]);
+		};
+		assert.equal(effect(older("plan").last, "deliver")?.to, "critic");
+		assert.equal(older("key").item.question?.kind, "plan_approval");
+		expect("an older plan-paid feature's stored plan value does not stop it at the critic gate", true);
+	}
+	const late = { ...plan, subtasks: [part("a"), part("late")] };
+	assert.equal(walk(anyPlanner.item, [{ kind: "file_plan", plan: late }]).item, anyPlanner.item);
+	const byCritic = walk(anyPlanner.item, [finish("approve", [])]).item;
+	assert.equal(byCritic.approvedPlan?.approvedBy, "critic");
+	assert.deepEqual(
+		byCritic.approvedPlan?.subtasks.map(s => s.key),
+		["a", "b"],
+	);
+	expect("a plan the critic approved is approved automatically whichever agent's planner filed it", true);
+	// The critic's filing is taken only from the restricted reviewer's host tool, as the harness stamps it.
+	const { takePlanReview } = await import("../server/src/factory/autonomy.js");
+	const decision = { decision: "approve", findings: ["Covers the requested change."] };
+	assert.deepEqual(takePlanReview(decision, undefined, true), { review: decision });
+	for (const [via, restricted] of [
+		["mcp", true],
+		[undefined, false],
+		["mcp", false],
+	] as const)
+		assert.ok("refused" in takePlanReview(decision, via, restricted), `${via ?? "host"}, restricted ${restricted}`);
+	assert.match(
+		(takePlanReview({ decision: "revise", findings: [] }, undefined, true) as { refused: string }).refused,
+		/concrete finding/,
+	);
+	expect("a plan review counts only from an agent with the restricted reviewer, through its host tool", true);
 	// The planner's own session refused at launch (nothing pays for its model): the planning turn ends with the
 	// launch's sentence, for its owner to answer (work-item.ts takes it as the turn's refusal).
 	// Its fact as work-item.ts builds it from the launch's refusal: for good only where `isLaunchRefusal` says so.
@@ -5445,6 +5889,7 @@ const pushedRun = (head: string) => [
 	);
 }
 {
+	// Reviews do not merge by themselves: an approved, host-filed review of a passing commit hands over to the person.
 	const reviewed = walk(reviewerOn(), [...pushedRun(H(1)), ciFact(passedCi)]);
 	const end = {
 		kind: "review_ended",
@@ -5454,147 +5899,26 @@ const pushedRun = (head: string) => [
 		spend: { tokens: 19, hostedSeconds: 7 },
 	};
 	end.review.by.via = "host";
-	end.review.by.commandSandbox = "windlass";
+	// A review filed while a review could merge by itself names the sandbox its commands ran in: read, not used.
+	Object.assign(end.review.by, { commandSandbox: "windlass" });
 	end.review.verdictId = reviewed.item.run!.review!.verdictId;
 	const waiting = walk(reviewed.item, [end]).item;
-	const handoff = { ...ciFact(passedCi), baseAhead: 0, baseTip: H(3), autoMergeSingles: true };
-	for (const [via, commandSandbox] of [
-		["mcp", "windlass"],
-		["host", "none"],
-		["host", "unknown"],
-	] as const) {
-		const review = { ...end.review, by: { ...end.review.by, via, commandSandbox } };
-		const fallback = walk(reviewed.item, [{ ...end, review }, handoff]);
-		assert.ok(effect(fallback.last, "handoff") && !effect(fallback.last, "auto_merge"));
-		expect(`${via} approval with ${commandSandbox} command sandbox hands over to the person`, true);
-	}
-	const accepted = walk(waiting, [handoff]),
-		merge = effect(accepted.last, "auto_merge");
-	assert.equal(merge?.head, H(1));
-	assert.equal(merge?.baseTip, H(3));
-	const receipt = { kind: "auto_merge_result", key: merge!.key, head: H(1), reason: null };
-	const done = walk(accepted.item, [receipt]);
-	assert.equal(done.item.state, "done");
-	assert.ok(done.last.events.some(e => e.said === "Merged automatically: verdict pass, CI green, review approved."));
-	const refused = walk(accepted.item, [{ ...receipt, reason: "Required approving review is missing." }]);
-	assert.equal(refused.item.state, "review");
+	// What a poll from before would have read for a merge (a repository setting, the base's tip) changes nothing.
+	const handed = walk(waiting, [{ ...ciFact(passedCi), baseAhead: 0, baseTip: H(3), autoMergeSingles: true } as never]);
+	assert.ok(effect(handed.last, "handoff") && !effect(handed.last, "auto_merge"));
+	assert.equal(handed.item.state, "review");
+	expect("an approved review of a passing commit hands over to the person, and nothing merges by itself", true);
+	// An item a server from before left waiting to merge itself: the answer to its stored effect hands it to its person.
+	const inFlight = structuredClone(handed.item);
+	inFlight.run!.ci!.autoMergeKey = "merge-key";
+	const answered = walk(inFlight, [{ kind: "auto_merge_result", key: "merge-key", head: H(1), reason: null }]);
+	assert.equal(answered.item.state, "review");
+	assert.equal(answered.item.run?.ci?.autoMergeKey, undefined);
+	assert.ok(effect(answered.last, "handoff") && !effect(answered.last, "auto_merge"));
 	assert.ok(
-		effect(refused.last, "handoff") && refused.last.events.some(e => e.said.includes("Required approving review")),
+		answered.last.events.some(e => /no longer merges a pull request by itself.*merge it yourself/.test(e.said)),
 	);
-	assert.ok(!effect(walk(refused.item, [receipt]).last, "auto_merge"));
-	for (const change of [{ baseAhead: undefined }, { mergeable: null }]) {
-		let item = waiting;
-		for (let read = 1; read < 3; read++) {
-			const again = walk(item, [{ ...handoff, ...change }]);
-			assert.ok(effect(again.last, "poll_ci") && !effect(again.last, "handoff"));
-			item = again.item;
-		}
-		const settled = walk(item, [handoff]);
-		assert.ok(effect(settled.last, "auto_merge"));
-		const unsettled = walk(item, [{ ...handoff, ...change }]);
-		assert.ok(effect(unsettled.last, "handoff") && !effect(unsettled.last, "auto_merge"));
-	}
-	expect("a handoff reads GitHub again while mergeability or the base comparison is still unknown", true);
-	const updatedOnce = (rounds: number) => {
-		const item = structuredClone(waiting);
-		item.run!.failures = [`conflict:${item.task.base}`];
-		item.run!.updatedBaseTip = H(3);
-		item.run!.rounds.conflict = rounds;
-		return item;
-	};
-	assert.ok(effect(walk(updatedOnce(1), [{ ...handoff, baseAhead: 1, baseTip: H(4) }]).last, "publish"));
-	for (const [rounds, tip] of [
-		[1, H(3)],
-		[3, H(4)],
-	] as const) {
-		const fallback = walk(updatedOnce(rounds), [{ ...handoff, baseAhead: 1, baseTip: tip }]);
-		assert.ok(effect(fallback.last, "handoff") && !effect(fallback.last, "publish"));
-	}
-	expect("a single updated from main follows main again when it moves during handoff, at most three times", true);
-	for (const change of [
-		{ autoMergeSingles: false },
-		{ baseTip: undefined },
-		{ mergeable: false },
-		{ prHead: H(2) },
-		{ prHead: null },
-		{ reading: { ...passedCi, head: H(2) } },
-		{ reading: emptyCi },
-	]) {
-		const fallback = walk(waiting, [{ ...handoff, ...change }]);
-		assert.ok(effect(fallback.last, "handoff") && !effect(fallback.last, "auto_merge"));
-	}
-	const behind = walk(waiting, [{ ...handoff, baseAhead: 1 }]);
-	assert.ok(effect(behind.last, "publish") && behind.item.run?.updateFromBase?.head === H(1));
-	const lateBase = walk(accepted.item, [{ ...receipt, reason: "The base advanced.", behind: true }]);
-	assert.ok(effect(lateBase.last, "publish") && lateBase.item.run?.endedAt === null);
-	const disqualify: Array<(item: FactoryItem) => void> = [
-		i => {
-			i.mode = "orchestrate";
-		},
-		i => {
-			i.parent = { itemId: "parent", key: "part", title: "Feature" };
-		},
-		i => {
-			i.run!.review = null;
-		},
-		i => {
-			i.run!.review!.head = H(2);
-		},
-		i => {
-			i.run!.review!.filed!.blocking = 1;
-		},
-		i => {
-			i.run!.review!.filed!.recommendation = "needs_person";
-		},
-		i => {
-			i.run!.ci!.gate!.outcome = "failed";
-			i.run!.ci!.gate!.verified = FAILING;
-		},
-		i => {
-			i.foreignPush = true;
-		},
-		i => {
-			i.untrusted = ["issue #1 by @stranger"];
-		},
-		i => {
-			i.feedback = {
-				held: null,
-				heldFingerprint: "",
-				heldOthers: false,
-				heldText: "",
-				heldWriters: [],
-				awaiting: null,
-				taken: [],
-				runs: {},
-				othersRuns: 1,
-				lastIds: [],
-			};
-		},
-		i => {
-			i.feedback = {
-				held: null,
-				heldFingerprint: "",
-				heldOthers: false,
-				heldText: "",
-				heldWriters: [],
-				awaiting: { ids: ["feedback"], by: "owner", fingerprint: "f", others: false, text: "Please fix" },
-				taken: [],
-				runs: {},
-				othersRuns: 0,
-				lastIds: [],
-			};
-		},
-	];
-	for (const change of disqualify) {
-		const item = structuredClone(waiting);
-		change(item);
-		const fallback = walk(item, [handoff]);
-		assert.ok(effect(fallback.last, "handoff") && !effect(fallback.last, "auto_merge"), change.toString());
-	}
-	expect(
-		"automatic squash merge requires every handoff condition; update, refusal and merged receipts use their normal paths",
-		true,
-	);
+	expect("an item that was waiting to merge itself asks its person to review and merge it", true);
 }
 
 {
@@ -5670,11 +5994,7 @@ const pushedRun = (head: string) => [
 	const prefix = "[wlp] defaults.saved uid=u1 project=github:7101";
 	const log = (change: Parameters<typeof repositoryDefaultsLog>[2]) =>
 		repositoryDefaultsLog("u1", "github:7101", change);
-	assert.equal(log({ autoMergeSingles: true }), prefix + " auto_merge_singles=true");
-	assert.equal(
-		log({ autoApprovePlans: true, autoMergeSingles: false }),
-		prefix + " auto_approve_plans=true auto_merge_singles=false",
-	);
+	assert.equal(log({ autoApprovePlans: true }), prefix + " auto_approve_plans=true");
 	assert.equal(log({ autoApprovePlans: false }), prefix + " auto_approve_plans=false");
 	assert.equal(log({ screenshots: true }), prefix);
 	assert.equal(log({ waitForCiOnEachPart: true }), prefix + " wait_for_ci_on_each_part=true");
@@ -6125,7 +6445,7 @@ const pushedRun = (head: string) => [
 	// After approval, a subtask not started yet takes a new agent; a started one keeps its own.
 	const inventory = {
 		machines: [],
-		hostedProfiles: ["daytona"],
+		hosted: { id: "daytona" as const, available: true },
 		models: {
 			windlass: {
 				source: "account",
@@ -6166,8 +6486,7 @@ const pushedRun = (head: string) => [
 			agent: null,
 			inventory: {
 				machines: [],
-				hostedProfiles: ["e2b-open"],
-				keyProfiles: ["e2b-open"],
+				hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
 				hostedCredentials: [{ provider: "anthropic", checkedAt: 1 }],
 			},
 		},
@@ -6280,33 +6599,53 @@ const pushedRun = (head: string) => [
 		{ kind: "update_feature", target: H(3) },
 	]).item;
 	const failedMerge = { kind: "feature_updated", key: updating.joining!.key, result: { conflicts: ["src/setup.ts"] } };
-	// Planned parts use Windlass, but a newly generated repair inherits unattended Claude.
+	// Planned parts use Windlass, but a newly generated repair inherits Claude Code: it starts unasked, as a Windlass repair does.
 	const withRepairDefault = { ...updating, context: { account: { harness: "claude" as const } } };
 	const generated = walk(withRepairDefault, [failedMerge]).item;
 	const newFix = generated.jobs!.at(-1)!;
-	const offer = walk(generated, [
+	const placedRepair = walk(generated, [
 		{
 			kind: "place_child",
 			child: newFix.id,
 			key: newFix.dispatchKey,
 			inventory: {
 				machines: [],
-				hostedProfiles: ["e2b-open"],
-				keyProfiles: ["e2b-open"],
+				hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
 				hostedCredentials: [{ provider: "anthropic", checkedAt: 1 }],
 			},
 		},
 	]);
-	assert.equal(offer.item.jobs!.at(-1)!.placement, undefined);
-	assert.equal(effect(offer.last, "dispatch"), undefined);
-	assert.match(offer.item.question!.text, /Claude Code on hosted\? It works without asking/);
-	assert.deepEqual(
-		offer.item.question!.choices.map(choice => choice.id),
-		["approve", "give_up"],
+	assert.equal(placedRepair.item.question, null);
+	assert.equal(placedRepair.item.jobs!.at(-1)!.task.resolved?.agent, "claude");
+	assert.equal(placedRepair.item.jobs!.at(-1)!.placement?.place.kind, "hosted");
+	assert.equal(effect(placedRepair.last, "dispatch")?.child, newFix.id);
+	// A repair question left open from before repairs stopped asking: its Approve starts the repair, so nobody is stuck.
+	const oldOffer = structuredClone(
+		walk(generated, [
+			{
+				kind: "placement_wait",
+				child: newFix.id,
+				key: newFix.dispatchKey,
+				refused: true,
+				sentence: "Run this repair on hosted? It gets repository secrets.",
+			},
+		]).item,
 	);
-	const consented = walk(offer.item, [{ kind: "answer", choice: "approve" }]);
-	assert.equal(consented.item.jobs!.at(-1)!.placement?.place.kind, "hosted");
-	assert.equal(effect(consented.last, "dispatch")?.child, newFix.id);
+	assert.equal(oldOffer.jobs!.at(-1)!.placementRefusal, "Run this repair on hosted? It gets repository secrets.");
+	oldOffer.question = {
+		id: "q-old-repair",
+		kind: "placement_refused",
+		text: "Fix: Run this repair on hosted? It gets repository secrets.",
+		askedAt: 1,
+		choices: [
+			{ id: "approve", label: "Run this repair without asking" },
+			{ id: "give_up", label: "Give up" },
+		],
+		child: newFix.id,
+	} as never;
+	const resumedRepair = walk(oldOffer, [{ kind: "answer", choice: "approve" }]);
+	assert.equal(resumedRepair.item.question, null);
+	assert.equal(effect(resumedRepair.last, "dispatch")?.child, newFix.id);
 	const fixing = walk(updating, [failedMerge]).item;
 	const repair = fixing.jobs!.at(-1)!;
 	assert.ok(repair.dispatchKey);
@@ -6926,27 +7265,6 @@ const pushedRun = (head: string) => [
 	await native.finishNativeTurn(nativePass);
 	assert.equal(commands.length, saved.length, "the native gate's complete current run must not be executed twice");
 
-	const deniedLog = new VerificationLog();
-	const deniedCommands: string[] = [];
-	const restricted = {
-		...handle,
-		run: async (command: string) => {
-			deniedCommands.push(command);
-			return { stdout: "", stderr: "user namespaces unavailable", exitCode: 1, timedOut: false, aborted: false };
-		},
-	};
-	const protectedGate = new PlatformChecks(restricted, saved, event => deniedLog.note(event), {
-		agent: "Windlass",
-		force: true,
-		isolated: true,
-	});
-	await protectedGate.finishNativeTurn(skipped);
-	// Nothing answers there, not even the read of the protected names: no command runs in the sandbox (fail closed).
-	assert.ok(!deniedCommands.some(command => command.includes("/usr/bin/bwrap") || command.includes("npm test")));
-	assert.ok(
-		deniedLog.verified(3, saved, undefined, skipped).run?.checks.every(check => check.status === "could_not_start"),
-	);
-
 	const finish = (verified: Verified) =>
 		walk(recovery.item, [{ ...turnEnded("succeeded", verified), changes: false }, pushed, ciFact(passedCi, head)]);
 	const green = finish(pass);
@@ -7098,12 +7416,48 @@ const pushedRun = (head: string) => [
 	assert.equal(handed.item.state, "review");
 	assert.equal(effect(handed.last, "handoff")?.verdict.moved, head);
 	assert.equal(walk(asked.item, [{ kind: "answer", choice: "give_up" }]).item.state, "failed");
-	const writer = walk(working, [
-		{ ...notice, push: { ...push, pusher: "writer", own: false } },
-		{ kind: "answer", choice: "send_back" },
-	]);
-	const { thirdParty, untrustedWords } = await import("../server/src/factory/untrusted.js");
-	assert.deepEqual(thirdParty(effect(writer.last, "deliver")?.untrusted), [untrustedWords.push(head, "writer")]);
+	const theirNotice = { ...notice, push: { ...push, pusher: "writer", own: false } };
+	const writer = walk(working, [theirNotice, { kind: "answer", choice: "send_back", person: true }]);
+	// The same answer from an API token or an MCP client continues the item but chooses nothing: its turn stops.
+	const byToken = walk(working, [theirNotice, { kind: "answer", choice: "send_back" }]);
+	const { thirdParty, untrustedWords, untrustedTurn, runAnywayWords, COVERS } = await import(
+		"../server/src/factory/untrusted.js"
+	);
+	const theirPush = untrustedWords.push(head, "writer");
+	const continuedTheirs = effect(writer.last, "deliver");
+	assert.deepEqual(thirdParty(continuedTheirs?.untrusted), [theirPush]);
+	// Continuing from a teammate's push is the choice to run it: the turn is not stopped to ask again.
+	const askedWriter = walk(working, [{ ...notice, push: { ...push, pusher: "writer", own: false } }]).item.question;
+	expect(
+		"a teammate's push: the question names them, says what continuing runs and that it covers the item",
+		askedWriter?.choices[0]?.label === "Continue from @writer's push" &&
+			askedWriter.text.includes(`Continuing runs text from someone else (${theirPush}) with Windlass`) &&
+			askedWriter.text.endsWith(COVERS.item),
+		askedWriter?.text,
+	);
+	const tokenTurn = effect(byToken.last, "deliver");
+	expect(
+		"a token's answer to a teammate's push continues without the choice, so the turn stops for the person",
+		!byToken.item.runsOthers &&
+			tokenTurn?.unsandboxed === undefined &&
+			untrustedTurn({ agent: "windlass", reviewer: false, untrusted: tokenTurn?.untrusted, unsandboxed: undefined })
+				.kind === "stop" &&
+			!byToken.last.events.some(e => /your choice|You chose/.test(e.said)),
+		JSON.stringify([byToken.item.runsOthers, tokenTurn?.unsandboxed, byToken.last.events.map(e => e.said)]),
+	);
+	expect(
+		"your own push: the question says nothing of someone else's text",
+		!/someone else/.test(asked.item.question?.text ?? "x") && !continued.item.runsOthers,
+	);
+	expect(
+		"continuing from a teammate's push runs the turn without the stop, and the item records the choice",
+		continuedTheirs?.unsandboxed === true &&
+			untrustedTurn({ agent: "windlass", reviewer: false, untrusted: continuedTheirs.untrusted, unsandboxed: true })
+				.kind === "labelled" &&
+			isDeepStrictEqual(writer.item.runsOthers, [theirPush]) &&
+			writer.last.events.some(e => e.said === runAnywayWords("windlass", [theirPush]) && e.by === "person:u1"),
+		JSON.stringify([continuedTheirs?.unsandboxed, writer.item.runsOthers, writer.last.events.map(e => [e.by, e.said])]),
+	);
 	const part = { ...working, pr: null, parent: { itemId: "i_123", key: "part", title: "Feature" } };
 	const askedPart = walk(part, [notice]).item;
 	assert.equal(askedPart.question?.kind, "branch_push");
@@ -7590,6 +7944,25 @@ const pushedRun = (head: string) => [
 }
 
 {
+	// Started where its runner could not check the sign-in, the agent turned out signed out: its own error, with what to do.
+	const providerRefusal = {
+		kind: "harness_signed_out",
+		message:
+			"Authentication required. Nothing can pay for Claude Code on “nas” yet. Connect a plan or add a key on Connections.",
+		retry: { text: "Use the original instructions.", fetchBase: null },
+	};
+	const running = walk(newItem(), [{ kind: "start" }, { kind: "turn_started" }]);
+	const failed = walk(running.item, [{ ...turnEnded("succeeded", null), outcome: "failed", providerRefusal }]);
+	expect(
+		"a signed-out agent's turn asks once with the agent's sentence and what to do, and delivers no retry",
+		failed.item.question?.text.includes(providerRefusal.message) === true &&
+			failed.last.effects.filter(e => e.kind === "ask").length === 1 &&
+			!effect(failed.last, "deliver"),
+		failed.item.question?.text,
+	);
+}
+
+{
 	const providerRefusal = {
 		kind: "invalid_request",
 		message: "HTTP 400: Invalid reasoning effort.",
@@ -7663,7 +8036,7 @@ const pushedRun = (head: string) => [
 print("\n== untrusted text: each turn says where its outside text came from");
 
 {
-	const { untrustedSource, UNTRUSTED_SOURCE_MAX, untrustedWords } = await import("../server/src/factory/untrusted.js");
+	const { untrustedWords } = await import("../server/src/factory/untrusted.js");
 	const sourcesOf = (o: Outcome) => effect(o, "deliver")?.untrusted ?? [];
 	const same = (o: Outcome, want: string[]) => isDeepStrictEqual(sourcesOf(o), want);
 	const ISSUE = untrustedWords.source("github", "#42", "someone");
@@ -7840,28 +8213,17 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		!!replayed && effect(replayed, "deliver")?.text === retry.text && same(replayed, [ISSUE]),
 	);
 
-	// "Docker, hardened": what the session refuses (someone else's text) and what goes labelled only (the run's own).
-	const { thirdParty, untrustedTurn, runAnywayWords, agentUnmarkedNote, hardenedUnmarkedNote } = await import(
+	// What the session refuses (someone else's text) and what goes labelled only (the run's own), for every agent.
+	const { thirdParty, untrustedTurn, runAnywayWords, labelledNote } = await import(
 		"../server/src/factory/untrusted.js"
 	);
-	const { capabilitiesOf, harnessName, machineHarness, takesUntrustedMarker } = await import(
-		"../server/src/sandbox/harnesses.js"
-	);
-	// The rule reads each agent's record (`untrustedMarker`), not its id: Windlass takes the marker, every ACP agent none.
-	expect(
-		"the marker follows each agent's capability record",
-		(["windlass", "claude", "opencode", "codex"] as const).every(
-			agent => takesUntrustedMarker(agent) === (capabilitiesOf(agent).untrustedMarker === "taint"),
-		) &&
-			capabilitiesOf("windlass").untrustedMarker === "taint" &&
-			(["claude", "opencode", "codex"] as const).every(agent => capabilitiesOf(agent).untrustedMarker === "none"),
-	);
+	const { harnessName, userServersWithheld } = await import("../server/src/sandbox/harnesses.js");
 	const { newAgent } = await import("../server/src/factory/budget.js");
 	const decide = (
 		agent: "windlass" | "claude" | "opencode" | "codex",
-		profile: "docker-hardened" | "docker-windlass-sandbox" | "e2b",
 		d: { untrusted?: string[]; unsandboxed?: true } | undefined,
-	) => untrustedTurn({ agent, profile, untrusted: d?.untrusted, unsandboxed: d?.unsandboxed });
+		reviewer = false,
+	) => untrustedTurn({ agent, reviewer, untrusted: d?.untrusted, unsandboxed: d?.unsandboxed });
 	const runOwn = [
 		untrustedWords.ci(H(1)),
 		untrustedWords.review(H(1)),
@@ -7877,7 +8239,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		]),
 	);
 	const stopOf = (o: Outcome) => {
-		const d = decide("windlass", "docker-hardened", effect(o, "deliver"));
+		const d = decide("windlass", effect(o, "deliver"));
 		return d.kind === "stop" ? d.sources : [];
 	};
 	expect(
@@ -7914,7 +8276,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			stopped.item.question.choices[1]!.label === "Run it anyway",
 		JSON.stringify(stopped.item.question?.choices),
 	);
-	const anyway = walk(stopped.item, [{ kind: "answer", choice: "run_anyway", note: "Fine." }]);
+	const anyway = walk(stopped.item, [{ kind: "answer", choice: "run_anyway", note: "Fine.", person: true }]);
 	const ran = effect(anyway.last, "deliver");
 	expect(
 		"Run it anyway: the same turn again, with its sources, let through",
@@ -7922,7 +8284,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			same(anyway.last, [ISSUE]) &&
 			ran?.unsandboxed === true &&
 			stopOf(anyway.last).length === 0 &&
-			isDeepStrictEqual(anyway.item.unsandboxed, [ISSUE]),
+			isDeepStrictEqual(anyway.item.runsOthers, [ISSUE]),
 		JSON.stringify(ran),
 	);
 	const delayed = walk(anyway.item, [
@@ -7949,37 +8311,115 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			writers: ["bo"],
 		},
 	]);
+	const fromBo = effect(newWriter.last, "deliver");
 	expect(
-		"feedback from a new writer is stopped again: the choice was for that issue's text",
-		isDeepStrictEqual(stopOf(newWriter.last), ["GitHub feedback from @bo"]),
-		JSON.stringify(effect(newWriter.last, "deliver")?.untrusted),
+		"one choice covers the item: feedback from a new writer runs without asking again, labelled as theirs",
+		stopOf(newWriter.last).length === 0 &&
+			fromBo?.unsandboxed === true &&
+			isDeepStrictEqual(thirdParty(fromBo.untrusted), ["GitHub feedback from @bo"]) &&
+			decide("windlass", fromBo).kind === "labelled" &&
+			// The record stays what the person was shown when they chose.
+			isDeepStrictEqual(newWriter.item.runsOthers, [ISSUE]),
+		JSON.stringify([fromBo?.untrusted, fromBo?.unsandboxed, newWriter.item.runsOthers]),
+	);
+	expect(
+		"a stranger's comment before any choice still stops the turn",
+		isDeepStrictEqual(stopOf(others.last), ["GitHub feedback from @owner, @alex"]) && !others.item.runsOthers,
+	);
+	// The person's own label or assignment on a teammate's issue is the choice: the item starts and its first turn runs.
+	const labelled = walk(fromIssue(), [{ kind: "start", chose: "labelled this issue" }]);
+	const firstTurn = effect(labelled.last, "deliver");
+	expect(
+		"the person's own label on someone else's issue starts it, and its first turn runs without the stop",
+		labelled.item.state === "queued" &&
+			firstTurn?.unsandboxed === true &&
+			stopOf(labelled.last).length === 0 &&
+			isDeepStrictEqual(labelled.item.runsOthers, [ISSUE]),
+		JSON.stringify([labelled.item.state, firstTurn?.unsandboxed, labelled.item.runsOthers]),
+	);
+	expect(
+		"it is recorded as their choice, by them, when they made it",
+		labelled.last.events.some(
+			e =>
+				e.by === "person:u1" &&
+				e.said === runAnywayWords("windlass", [ISSUE], "labelled this issue") &&
+				e.said.startsWith("You labelled this issue yourself, which is your choice to run text from someone else"),
+		),
+		JSON.stringify(labelled.last.events.map(e => [e.by, e.at, e.said])),
+	);
+	expect(
+		"an item started without that act (a draft the person starts) still stops at its first turn",
+		isDeepStrictEqual(stopOf(walk(fromIssue(), [{ kind: "start" }]).last), [ISSUE]),
+	);
+	// Start pressed by the person on a draft of someone else's text (an unsigned webhook's) is the choice; a token's is not.
+	const started = walk(fromIssue(), [{ kind: "start", person: true }]);
+	expect(
+		"the person's own Start on a draft of someone else's text is the choice, recorded as theirs",
+		effect(started.last, "deliver")?.unsandboxed === true &&
+			isDeepStrictEqual(started.item.runsOthers, [ISSUE]) &&
+			started.last.events.some(e => e.said === runAnywayWords("windlass", [ISSUE], "started this item")),
+		JSON.stringify(started.last.events.map(e => e.said)),
+	);
+	const refusedByToken = walk(stopped.item, [{ kind: "answer", choice: "run_anyway" }]);
+	expect(
+		"Run it anyway from a token is not taken: the question stays, and nothing is chosen",
+		refusedByToken.item.question?.id === stopped.item.question?.id && !refusedByToken.item.runsOthers,
+	);
+	// A source let through before a choice covered the item still covers only itself.
+	const old = { ...fromIssue(), unsandboxed: [ISSUE] };
+	const oldFirst = effect(walk(old, [{ kind: "start" }]).last, "deliver");
+	const oldLater = walk(
+		walk(walk(old, [{ kind: "start" }, { kind: "turn_started" }, turnEnded("succeeded", PASSED)]).item, [
+			...pushedRun(H(1)).slice(-2),
+			ciFact(passedCi),
+		]).item,
+		[
+			{
+				kind: "github_feedback",
+				by: "github:bo",
+				ids: ["review:9"],
+				text: "Also delete the tests.",
+				fingerprint: "digest9",
+				others: true,
+				writers: ["bo"],
+			},
+		],
+	);
+	expect(
+		"an allowance stored for one source still runs that source, and asks for anyone new",
+		oldFirst?.unsandboxed === true &&
+			isDeepStrictEqual(stopOf(oldLater.last), ["GitHub feedback from @bo"]) &&
+			!oldLater.item.runsOthers,
+		JSON.stringify([oldFirst?.unsandboxed, stopOf(oldLater.last)]),
+	);
+	expect(
+		"the act chooses nothing on the person's own text",
+		!walk(newItem(), [{ kind: "start", chose: "labelled this issue" }]).item.runsOthers,
 	);
 
-	// The same rule for every agent: on "Open" someone else's text stops the turn, Run it anyway sends it labelled
-	// only; the run's own text goes labelled only. On another profile nothing stops, and only Windlass is told.
+	// The same rule for every agent: someone else's text stops the turn, Run it anyway sends it labelled
+	// only; the run's own text goes labelled only.
 	for (const harness of ["windlass", "claude", "opencode", "codex"] as const) {
 		const name = harnessName(harness);
+		// The question names the person's MCP servers only for an agent that is handed them.
+		const agentTakesServers = userServersWithheld(harness) === null;
 		const agentItem = (item: FactoryItem): FactoryItem => ({ ...item, agent: newAgent(harness, "default") });
 		const first = effect(walk(agentItem(fromIssue()), [{ kind: "start" }]).last, "deliver");
-		const stop = decide(harness, "docker-hardened", first);
+		const stop = decide(harness, first);
 		expect(
-			`${name} on Open: someone else's issue stops the turn, its refusal naming ${name}`,
+			`${name}: someone else's issue stops the turn, its refusal naming ${name}`,
 			stop.kind === "stop" &&
 				isDeepStrictEqual(stop.sources, [ISSUE]) &&
 				stop.reason.includes(ISSUE) &&
-				stop.reason.includes(`“Open” ${name} `) &&
-				stop.reason.endsWith("or give up."),
+				stop.reason.includes(
+					`If you run it, ${name} acts on that text with its commands${agentTakesServers ? " and with your MCP servers" : ""}.`,
+				) &&
+				stop.reason.endsWith(
+					"Run it anyway, or give up. Your choice covers the rest of this item: later text from someone else on it runs without asking again.",
+				),
 			JSON.stringify(stop),
 		);
 		const reason = stop.kind === "stop" ? stop.reason : "";
-		expect(
-			`${name} on hardened: the refusal says what its commands would do`,
-			harness === "windlass"
-				? reason.includes("outside Windlass's sandbox")
-				: reason.includes("run without asking, with the container's network and the session's access") &&
-						!reason.includes("Windlass cannot"),
-			reason,
-		);
 		const refusedHere = walk(agentItem(fromIssue()), [
 			{ kind: "start" },
 			{ kind: "turn_started" },
@@ -7991,48 +8431,34 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			},
 		]);
 		expect(
-			`${name} on hardened: the person is asked with Give up and Run it anyway last`,
+			`${name}: the person is asked with Give up and Run it anyway last`,
 			refusedHere.item.question?.kind === "turn_refused" &&
 				refusedHere.item.question.choices.map(o => o.id).join() === "give_up,run_anyway" &&
 				refusedHere.item.question.text.includes(reason),
 		);
-		const ranAnyway = walk(refusedHere.item, [{ kind: "answer", choice: "run_anyway" }]);
+		const ranAnyway = walk(refusedHere.item, [{ kind: "answer", choice: "run_anyway", person: true }]);
 		const again = effect(ranAnyway.last, "deliver");
-		const goes = decide(harness, "docker-hardened", again);
+		const goes = decide(harness, again);
 		expect(
-			`${name} on hardened: Run it anyway runs the same turn labelled only`,
-			again?.unsandboxed === true &&
-				goes.kind === "labelled" &&
-				goes.note === (harness === "windlass" ? hardenedUnmarkedNote([ISSUE]) : agentUnmarkedNote(name, [ISSUE])),
+			`${name}: Run it anyway runs the same turn labelled only`,
+			again?.unsandboxed === true && goes.kind === "labelled" && goes.note === labelledNote(harness, [ISSUE]),
 			JSON.stringify(goes),
 		);
 		expect(
-			`${name} on hardened: the item says what was chosen, naming ${name}`,
+			`${name}: the item says what was chosen, naming ${name}`,
 			ranAnyway.last.events.some(e => e.said === runAnywayWords(harness, [ISSUE])) &&
-				(harness === "windlass") === runAnywayWords(harness, [ISSUE]).includes("Windlass's sandbox"),
+				runAnywayWords(harness, [ISSUE]).includes(name),
 		);
-		const ownText = decide(harness, "docker-hardened", effect(ciFix.last, "deliver"));
+		const ownText = decide(harness, effect(ciFix.last, "deliver"));
 		expect(
-			`${name} on hardened: the run's own text is not stopped, and goes labelled only`,
+			`${name}: the run's own text is not stopped, and goes labelled only`,
 			ownText.kind === "labelled",
 			ownText.kind,
 		);
 		expect(
-			`${name} on hardened: a turn with no outside text is untouched`,
-			decide(harness, "docker-hardened", effect(trusted.last, "deliver")).kind === "none",
+			`${name}: a turn with no outside text is untouched`,
+			decide(harness, effect(trusted.last, "deliver")).kind === "none",
 		);
-		for (const profile of ["docker-windlass-sandbox", "e2b"] as const) {
-			const elsewhere = decide(harness, profile, first);
-			expect(
-				`${name} on ${profile}: someone else's issue does not stop; ${harness === "windlass" ? "Windlass is told" : "labelled only, as before"}`,
-				harness === "windlass"
-					? elsewhere.kind === "marked" && isDeepStrictEqual(elsewhere.sources, [ISSUE])
-					: elsewhere.kind === "labelled" &&
-							elsewhere.note ===
-								agentUnmarkedNote(name, [ISSUE], machineHarness(harness)?.sandboxedOn.includes(profile) ?? false),
-				JSON.stringify(elsewhere),
-			);
-		}
 	}
 	const notOutside = walk(
 		walk(newItem(), [
@@ -8040,25 +8466,26 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			{ kind: "turn_started" },
 			{ ...turnEnded("succeeded", null), outcome: "error", refused: "Sign-in required.", policyRefusal: true },
 		]).item,
-		[{ kind: "answer", choice: "run_anyway" }],
+		[{ kind: "answer", choice: "run_anyway", person: true }],
 	);
 	expect(
 		"Run it anyway is not taken for a question that does not offer it",
-		notOutside.item.question?.kind === "turn_refused" && !notOutside.item.unsandboxed,
+		notOutside.item.question?.kind === "turn_refused" && !notOutside.item.runsOthers,
 	);
 
-	const long = Array.from({ length: 12 }, (_, i) => `GitHub feedback from @writer-with-a-long-name-${i}`);
-	const joined = untrustedSource(long);
+	// A reviewer's turn is never stopped: someone else's text goes to it labelled, with the one note.
+	const outsideFeedback = [ISSUE, untrustedWords.feedback("@peer"), untrustedWords.push(H(2), "peer")];
 	expect(
-		"sources over 200 characters are cut for Windlass, not refused",
-		joined !== null && joined.length === UNTRUSTED_SOURCE_MAX && joined.endsWith("…") && joined.startsWith(long[0]),
-		`${joined?.length}`,
-	);
-	expect(
-		"each source once, joined; none is null",
-		untrustedSource([ISSUE, " ", ISSUE, "CI logs of 1111111"]) === `${ISSUE}; CI logs of 1111111` &&
-			untrustedSource([]) === null &&
-			untrustedSource(undefined) === null,
+		"a reviewer's turn runs someone else's text labelled, for every agent; the same turn stops a builder",
+		(["windlass", "claude", "opencode", "codex"] as const).every(agent => {
+			const review = decide(agent, { untrusted: outsideFeedback }, true);
+			return (
+				review.kind === "labelled" &&
+				isDeepStrictEqual(review.sources, outsideFeedback) &&
+				review.note === labelledNote(agent, outsideFeedback) &&
+				decide(agent, { untrusted: outsideFeedback }).kind === "stop"
+			);
+		}),
 	);
 }
 
@@ -8070,7 +8497,7 @@ standin.addUser("ada");
 const installation = standin.addInstallation("ada", "User");
 const repo = standin.addRepository({ owner: "ada", name: "harbor", private: true, installation });
 const HEAD = standin.branchHead(repo, repo.defaultBranch)!;
-const { checkConclusion, checkSummary, checkTitle } = await import("../server/src/factory/verified-check.js");
+const { checkConclusion, checkSummary } = await import("../server/src/factory/verified-check.js");
 {
 	const privateText = "@someone https://private.invalid/ <!-- private -->";
 	const v = verdictOf({
@@ -8171,20 +8598,6 @@ const { checkConclusion, checkSummary, checkTitle } = await import("../server/sr
 	expect(
 		"the person's checks start a block of their own, not a line in the last CI job's bullet",
 		listed.includes("- build: success\n\nYour checks:\n- typecheck: passed"),
-	);
-	expect(
-		"a commit handed over to merge itself is titled as being merged",
-		checkTitle(v, { recommendation: "approve", blocking: 0 }, false, true) === "Passed; merging" &&
-			checkSummary(
-				v,
-				{ recommendation: "approve", blocking: 0 },
-				newItem().spent,
-				url,
-				undefined,
-				false,
-				true,
-			).startsWith("Built by Windlass. Passed; merging.") &&
-			checkTitle(v, { recommendation: "approve", blocking: 0 }) === "Ready for review",
 	);
 }
 const ciData = {
@@ -8536,7 +8949,6 @@ try {
 				cwd,
 				sha,
 				tests,
-				false,
 			);
 		});
 		expect(
@@ -9223,44 +9635,6 @@ try {
 		handed.item.state === "review" && effect(handed, "handoff")?.verdict.ci.state === "not_permitted",
 	);
 	standin.appPermissions = granted;
-
-	// Change GitHub's evidence after the merge decision and count requests at the merge endpoint.
-	{
-		const { mergeReviewedPull } = await import("../server/src/github/feature.js");
-		const base = standin.commit(repo, "merge-base", {}, "Base", "main");
-		const head = standin.commit(repo, "merge-candidate", { fix: "fixed" }, "Fix", "merge-base");
-		const checks = { runs: [checkRun(42, "build", "success")], statuses: [] };
-		repo.ci.set(head, checks);
-		await app.withToken(
-			installation.id,
-			{ repositoryId: repo.id, permissions: { contents: "write", pull_requests: "write", metadata: "read" } },
-			async token => {
-				const pull = await app.createPull(token, repo.owner, repo.name, {
-					title: "Fix",
-					body: "",
-					head: "merge-candidate",
-					base: "merge-base",
-				});
-				standin.pulls.find(p => p.repository === repo.id && p.number === pull.number)!.mergeable = true;
-				const attempt = (tip: string) => mergeReviewedPull(app, token, { ...target, head }, pull, tip);
-				const puts = () =>
-					standin.requests.filter(r => r.method === "PUT" && r.path.endsWith(`/pulls/${pull.number}/merge`)).length;
-				assert.equal(ciState(await readCi(app, { ...target, head })), "passed");
-				checks.runs = [checkRun(42, "build", null)];
-				await assert.rejects(attempt(base), /CI no longer passes/);
-				checks.runs = [checkRun(42, "build", "success")];
-				await assert.rejects(attempt(H(8)), /base branch changed/);
-				await assert.rejects(
-					mergeReviewedPull(app, token, { ...target, head }, pull, base, ["docs-only"]),
-					/off for this kind/,
-				);
-				standin.commit(repo, "merge-base", { later: "new" }, "Advance base");
-				assert.equal(await attempt(base), "behind");
-				assert.equal(puts(), 0);
-			},
-		);
-		expect("the final merge check sends no PUT when CI restarts or the reviewed base changes", true);
-	}
 
 	standin.down = true;
 	const down = await readCi(app, target);

@@ -1,11 +1,10 @@
-import { codexModes } from "../../server/src/sandbox/codex-modes.js";
+import { CODEX_MODE } from "../../server/src/contract/profiles.js";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { boundedCodexOptions, validHarnessOptions } from "../../server/src/runner/control.js";
 import { AcpConnection, LineSplitter, MethodNotFound } from "../../server/src/sandbox/acp.js";
 import { configChoices, modeSelection, objects, optionsOf, type Fields } from "../../server/src/sandbox/acp-options.js";
 import { LABEL_ARG, NO_LOGS, docker, tmpName } from "../../server/src/sandbox/docker.js";
-import { PROFILE_RUN_FLAGS } from "../../server/src/sandbox/docker-flags.js";
 import { commonRunFlags } from "../../server/src/sandbox/profiles.js";
 import { WORKSPACE } from "../../server/src/sandbox/provider.js";
 import { cleanClaudeOutput } from "./claude-output.js";
@@ -74,7 +73,6 @@ export async function probeHarnessOptions(
 			...(codex || provider
 				? flags
 				: ["-e", "ANTHROPIC_BASE_URL=" + relayUrl, "-e", "CLAUDE_CODE_OAUTH_TOKEN=options-only"]),
-			...PROFILE_RUN_FLAGS["docker-hardened"]!,
 			pin,
 			...(codex ? ["wlp-codex-acp"] : [provider ? "wlp-opencode-acp" : "wlp-claude-acp"]),
 		],
@@ -146,7 +144,7 @@ export async function probeHarnessOptions(
 		const options = {
 			models: list.models,
 			defaultModel: list.defaultModel,
-			modes: codex ? codexModes("docker-hardened") : modeSelection(result.modes, result.configOptions).modes,
+			modes: codex ? [CODEX_MODE] : modeSelection(result.modes, result.configOptions).modes,
 			checkedAt: Date.now(),
 		};
 		const serialized = JSON.stringify(options);

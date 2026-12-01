@@ -37,7 +37,7 @@ test("agent containers get low CPU shares and the machine's CPU cap", async () =
 				nonce: "0".repeat(32),
 			});
 			for (const harness of [undefined, "claude"] as const) {
-				await owner.create("s_fixture", "docker-hardened", false, harness);
+				await owner.create("s_fixture", false, harness);
 				const flags = readFileSync(join(dir, "docker.args"), "utf8").trim().split("\n");
 				const value = (flag: string) => (flags.includes(flag) ? flags[flags.indexOf(flag) + 1] : undefined);
 				assert.equal(value("--cpu-shares"), "256");
@@ -52,7 +52,7 @@ test("agent containers get low CPU shares and the machine's CPU cap", async () =
 		owner.disk = async () => 10_000_000_000;
 		owner.existing = async () => undefined;
 		owner.ownedVolume = async () => true;
-		await owner.create("s_large", "docker-hardened", false, undefined, 2);
+		await owner.create("s_large", false, undefined, 2);
 		const args = readFileSync(join(dir, "docker.args"), "utf8").trim().split("\n");
 		for (const [flag, value] of [
 			["--cpus", "4"],

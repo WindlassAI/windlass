@@ -20,6 +20,25 @@ import { PROVIDERS_CHANGED, readKeysAndPlans, useChatgpt, watchModelChanges } fr
 /** Reads the keys and plans again, wherever they are shown. */
 const rereadProviders = () => window.dispatchEvent(new Event(PROVIDERS_CHANGED));
 
+/**
+ * The connections as every page reads them (`useConnectionInputs`), from the keys and plans read, the ChatGPT sign-in's
+ * status and the deployment's info: null until both are read (the demo user has no ChatGPT sign-in to wait for).
+ */
+export function connectionInputsOf(
+	read: Pick<ConnectionInputs, "keys" | "plans"> | null,
+	chatgpt: { status: { connected: boolean } | null; error: string | null },
+	demo: boolean,
+	machinesOffered: boolean,
+): ConnectionInputs | null {
+	if (!read || !(demo || chatgpt.status || chatgpt.error)) return null;
+	return {
+		...read,
+		chatgpt: chatgptPlanUsable(Boolean(chatgpt.status?.connected), read.plans),
+		canConnectChatgpt: !demo,
+		machinesOffered,
+	};
+}
+
 export function useConnectionInputs(): {
 	inputs: ConnectionInputs | null;
 	error: string | null;
@@ -34,15 +53,18 @@ export function useConnectionInputs(): {
 	const { client, explain, platform } = useApp();
 	const auth = useAuth();
 	const chatgpt = useChatgpt();
-	const [read, setRead] = useState<Pick<ConnectionInputs, "keys" | "plans"> | null>(null);
+	const [read, setRead] = useState<Pick<ConnectionInputs, "keys" | "plans" | "payWith"> | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	useEffect(
 		() =>
 			watchModelChanges(isCurrent => {
-				readKeysAndPlans(client.user(auth)).then(
-					([keys, plans]) => {
+				const user = client.user(auth);
+				// The Pay with choices decide what pays as the keys and plans do (`payerUnder`); where they cannot be read,
+				// the defaults are shown and the server judges the choice when the work is sent.
+				Promise.all([readKeysAndPlans(user), user.payWith().catch(() => undefined)]).then(
+					([[keys, plans], payWith]) => {
 						if (!isCurrent()) return;
-						setRead({ keys, plans });
+						setRead({ keys, plans, ...(payWith && { payWith }) });
 						setError(null);
 					},
 					(failure: unknown) => isCurrent() && setError(explain(failure)),
@@ -51,16 +73,7 @@ export function useConnectionInputs(): {
 		[client, auth, explain],
 	);
 	const demo = auth.profile.demo;
-	// The demo user has no ChatGPT sign-in to wait for.
-	const inputs =
-		read && (demo || chatgpt.status || chatgpt.error)
-			? {
-					...read,
-					chatgpt: chatgptPlanUsable(Boolean(chatgpt.status?.connected), read.plans),
-					canConnectChatgpt: !demo,
-					machinesOffered: platform.info?.machines != null,
-				}
-			: null;
+	const inputs = connectionInputsOf(read, chatgpt, demo, platform.info?.machines != null);
 	return {
 		inputs,
 		error,
@@ -81,9 +94,9 @@ export function useConnections(
 	read: ReturnType<typeof useConnectionInputs>,
 ): Connections | undefined {
 	const auth = useAuth();
-	const hosted = useApp().platform.info?.profiles;
+	const hosted = useApp().platform.info?.profile;
 	if (auth.profile.demo || !read.inputs || read.chatgptUnknown || !machines || !hosted) return undefined;
-	return connectionsOf(read.inputs, machines, hosted);
+	return connectionsOf(read.inputs, machines, hosted.available ? hosted : null);
 }
 
 /** Whether what the account connected runs anything, as the home screen and the account menu say it. */
@@ -127,8 +140,8 @@ export function useWhatRuns(
 		if (read.chatgptError) return { state: "error", error: read.chatgptError };
 		if (!read.inputs || read.chatgptUnknown || !info) return { state: "reading" };
 		const judge = (list: readonly MachineSummary[]): WhatRuns => {
-			// A deployment that lists no hosted profiles runs nothing on Hosted.
-			const connections = connectionsOf(read.inputs!, list, info.profiles ?? []);
+			// A deployment whose hosted profile cannot be used runs nothing on Hosted.
+			const connections = connectionsOf(read.inputs!, list, info.profile.available ? info.profile : null);
 			const why = defaultRefusal(connections, info.machines != null);
 			if (why === null) return { state: "runs" };
 			const connected = anyAgentConnected(read.inputs!, list) || read.inputs!.plans.plans.some(plan => plan.ok);
@@ -279,6 +292,8 @@ export function usePayWith() {
 			setChoices(now => now?.map(one => (one.harness === patch.harness ? { ...one, ...patch } : one)) ?? now);
 			try {
 				setChoices(await client.user(auth).savePayWith(patch));
+				// What every other reader shows as paid follows the choice (`useConnectionInputs`).
+				rereadProviders();
 			} catch (failure) {
 				setError(explain(failure));
 				client

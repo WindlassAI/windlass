@@ -58,11 +58,10 @@ export type ItemUpdate =
 	| { kind: "pr"; pr: { number: number; url: string } | null; first: boolean }
 	| { kind: "handed_over" }
 	/**
-	 * Where the item stands moved with nothing for anyone to do, so only its status says it: `merging` when it was handed
-	 * over to merge itself (auto-merge), `reworking` when it went back to work after it was handed over for review
-	 * (changes asked for, its base moved).
+	 * Where the item stands moved with nothing for anyone to do, so only its status says it: it went back to work
+	 * after it was handed over for review (changes asked for, its base moved).
 	 */
-	| { kind: "merging" | "reworking" }
+	| { kind: "reworking" }
 	| { kind: "done"; from: FactoryItem["state"] | null }
 	/** `stop`: what the run was stopped on (`Run.stopReason`: a round cap, a budget, or the question given up). */
 	| ({ kind: "failed"; from: FactoryItem["state"] | null; stop: string | null } & EndCause)
@@ -109,7 +108,7 @@ export function resolution(
 
 /**
  * What changed from `before` to `next`, in order. `before` null: the item was just made. `fact` is what changed it,
- * `handoff` whether the change handed the item over (for review, or to merge itself when auto-merge is set), `by` the
+ * `handoff` whether the change handed the item over for review, `by` the
  * person who acted in a source, `why` what a source said made it end ("the issue was closed").
  */
 export function itemUpdates(
@@ -139,12 +138,8 @@ export function itemUpdates(
 		});
 	}
 	if (before?.pr?.number !== next.pr?.number) updates.push({ kind: "pr", pr: next.pr, first: !before?.pr });
-	if (
-		(handoff && !next.run?.ci?.autoMergeKey) ||
-		(crossRepo(next) && next.run?.step.kind === "merged" && before?.run?.step.kind !== "merged")
-	)
+	if (handoff || (crossRepo(next) && next.run?.step.kind === "merged" && before?.run?.step.kind !== "merged"))
 		updates.push({ kind: "handed_over" });
-	else if (handoff) updates.push({ kind: "merging" });
 	if (before?.state === "review" && next.state !== "review" && !isEndedState(next.state))
 		updates.push({ kind: "reworking" });
 	if (before?.state !== next.state && isEndedState(next.state)) {

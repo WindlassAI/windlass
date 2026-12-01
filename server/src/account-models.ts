@@ -78,16 +78,22 @@ export function standInModels(source: Exclude<ModelList["source"], "account" | "
 
 /**
  * Windlass's models at a place where the ChatGPT sign-in cannot pay (`chatgptPays`: on Hosted only where plans are
- * allowed): the keys' only, one of them the default, as for an account signed out. Null where it can pay: the
- * account's list stands. The server's lists (`modelsOf`) and the web's pickers ask this, so they show one default.
+ * allowed, and not once the plan stopped working): the keys' only, one of them the default, as for an account signed
+ * out. Null where it can pay: the account's list stands. The server's lists (`modelsOf`) and the web's pickers ask
+ * this, so they show one default.
  */
 export function unpaidPlanModels(
 	plansAllowed: boolean,
 	onMachine: boolean,
 	keys: readonly CheckedProvider[],
+	stopped = false,
+	/** Whether a ChatGPT plan is connected at all: the list says why the plan's models are missing. */
+	signedIn = true,
 ): ModelList | null {
-	if (chatgptPays({ connected: true, plansAllowed }, onMachine)) return null;
-	return windlassModels(standInModels("plans-off"), keys);
+	if (chatgptPays({ connected: true, plansAllowed, stopped }, onMachine)) return null;
+	// Why the plan's models are not listed: none is connected, the one connected stopped working, or plans are off here.
+	const why = !signedIn ? "signed-out" : stopped && plansAllowed ? "plan-stopped" : "plans-off";
+	return windlassModels(standInModels(why), keys);
 }
 
 /** How long a plan's list is served before Windlass is asked again. */

@@ -1,7 +1,7 @@
 // Names are a proposal. Only the owner's inventory may turn them into durable destinations.
 import { MAX_PROVIDER_WAIT, providerWait } from "../provider-usage.js";
 import { nextUtcDay, usesPlatformModel } from "../usage.js";
-import { HOSTED_SIZE_NAMES, HOSTED_SIZE_SPECS, hostedSizeFor, isolationName, sandboxSlots } from "../contract.js";
+import { HOSTED_SIZE_NAMES, HOSTED_SIZE_SPECS, hostedSizeFor, sandboxSlots } from "../contract.js";
 import type {
 	ChildPlacement,
 	EgressMode,
@@ -12,7 +12,6 @@ import type {
 	ModelList,
 	PlanSubtask,
 	SandboxPlace,
-	SandboxProfileId,
 } from "../contract.js";
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
@@ -29,20 +28,18 @@ import {
 	type RunRole,
 } from "./resolve-run.js";
 import type { Connections } from "../sandbox/connected-default.js";
+import { modelsAt, placeListOf } from "./agent-models.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
 	type HostedCredential,
 	capabilitiesOf,
 	machineScreenshots,
-	profileScreenshotsProblem,
-	screenshotsProfile,
+	screenshotsProblem,
 	usesAccountModels,
 	windlassProvider,
-	hostedCatalog,
 	hostedProvider,
 	hostedProviders,
-	initialHarnessModels,
 	selectedKey,
 	harnessName,
 	machineHarness,
@@ -50,18 +47,15 @@ import {
 } from "../sandbox/harnesses.js";
 import {
 	type Availability,
+	type ListedProfile,
 	type MachineFacts,
 	availability,
-	availableProfiles,
 	credentialsOf,
 	refusalText,
 	windlassCredentials,
 	windlassRefusal,
 } from "../sandbox/availability.js";
 import { checkItemEffort, chosenModel, ModelProblem } from "../account-models.js";
-
-/** The profiles a machine serves; the rest are a hosted deployment's. */
-const MACHINE_PROFILES: readonly SandboxProfileId[] = ["docker-hardened", "docker-windlass-sandbox"];
 
 /**
  * The models each agent offers, as a session would be checked against them (user.ts, `makeSession`):
@@ -91,14 +85,8 @@ export function keptWindlassLists(kept: WindlassLists | undefined, models: Agent
 		const list = models[key];
 		// A stand-in in place of a list that could not be read never replaces a known one, as null does not.
 		if (list?.standIn && next[key]) continue;
-		if (list) {
-			const { defaultModel, standIn } = list;
-			next[key] = {
-				defaultModel,
-				...(standIn && { standIn }),
-				models: list.models.map(({ id, efforts }) => ({ id, efforts })),
-			};
-		} else if (list === null && next[key] === undefined) next[key] = null;
+		if (list) next[key] = placeListOf(list);
+		else if (list === null && next[key] === undefined) next[key] = null;
 	}
 	return JSON.stringify(next) === JSON.stringify(kept ?? {}) ? kept : next;
 }
@@ -148,8 +136,8 @@ export interface PlacementInventory {
 	repositoryScreenshots?: Record<string, boolean>;
 	dailyTokenWait?: string | null;
 	machines: Machine[];
-	hostedProfiles: SandboxProfileId[];
-	keyProfiles?: SandboxProfileId[];
+	/** Hosted's one profile as the deployment lists it; null where it runs no hosted sandboxes. */
+	hosted: ListedProfile | null;
 	/** What hosted turns can pay with: checked Settings keys and connected plans. */
 	hostedCredentials?: readonly HostedCredential[];
 	/**
@@ -164,7 +152,6 @@ export interface PlacementInventory {
 	hostedRates?: Partial<Record<HostedSize, number | null>>;
 	/** What hosted sandboxes may reach (`Sandboxes.egress`); `none` takes no repository work. */
 	hostedEgress?: EgressMode;
-	defaultProfile?: SandboxProfileId;
 	/** Account state from provider routing, when available. */
 	limited?: { machineId: string; harness: string; limitedUntil?: number; accountKey?: string }[];
 	models?: AgentModels;
@@ -321,19 +308,18 @@ export function agentModelProblem(
 type Unfit = { text: string; whole?: true };
 
 /**
- * The machine as `availability` judges an agent on it, from its last report. Both machine profiles count as
- * listed: whether one can be used now is judged with the machine's room, and may change. Its runner and its
+ * The machine as `availability` judges an agent on it, from its last report. Its profile counts as
+ * listed: whether it can be used now is judged with the machine's room, and may change. Its runner and its
  * network are judged before this.
  */
 const machineFacts = (m: Machine): MachineFacts => ({
 	name: m.name,
 	os: m.os,
 	arch: m.arch,
-	allowedProfiles: m.allowedProfiles,
 	egress: m.egress,
 	screenshots: m.screenshots,
 	warnings: [],
-	profiles: MACHINE_PROFILES.map(id => ({ id, available: true })),
+	profile: { id: "docker-hardened", available: true },
 	harnesses: m.harnesses,
 });
 
@@ -357,21 +343,20 @@ function windlassPartProblem(task: PlanSubtask, inventory: PlacementInventory, o
 	);
 }
 
-/** Whether the machine can run the subtask's agent as a part, in the profile it needs or the agent's own (availability.ts). */
-function agentOnMachine(m: Machine, task: PlanSubtask): Availability {
-	const needs = task.needs?.profile;
-	const ask = {
+/** Whether the machine can run the subtask's agent as a part (availability.ts). */
+function agentOnMachine(m: Machine, task: PlanSubtask, inventory: PlacementInventory): Availability {
+	return availability({
 		agent: subtaskHarness(task),
 		role: "part" as const,
 		place: { kind: "machine" as const, machine: machineFacts(m) },
-		credentials: { keys: [] },
+		// The listing says what pays there; Pay with and a plan that stopped working name the cause, as at launch.
+		credentials: credentialsOf(
+			(inventory.hostedCredentials ?? []).filter(one => one.plan && one.stopped),
+			inventory.connections?.payWith,
+		),
 		model: task.agent?.model,
 		repo: false,
-	};
-	if (needs) return availability({ ...ask, ...(MACHINE_PROFILES.some(id => id === needs) && { profile: needs }) });
-	// No profile chosen: a part that needs screenshots takes the first allowed one where its agent files them.
-	const shots = task.needs?.screenshots ? screenshotsProfile(ask.agent, availableProfiles(ask)) : undefined;
-	return availability(shots ? { ...ask, profile: shots } : ask);
+	});
 }
 
 /**
@@ -408,7 +393,6 @@ function capabilityFit(
 	const runner = runnerProblem(machine.warnings);
 	if (runner) return { text: runner };
 	const harness = subtaskHarness(task);
-	// Whether its profile lets the agent take them is judged with the profile (`profileScreenshotsProblem`).
 	const screenshots = capabilitiesOf(harness).reportScreenshots && machineScreenshots(machine, harness);
 	const tags = new Set([
 		...machine.tags,
@@ -432,11 +416,7 @@ function capabilityFit(
 		return { text: "the egress policy does not support this repository task" };
 	const agent = agentFit(machine, task, inventory, verdict);
 	if (agent) return agent;
-	if (needs.profile && !MACHINE_PROFILES.some(id => id === needs.profile))
-		return { text: "this profile runs only on hosted sandboxes" };
-	if (needs.profile && machine.allowedProfiles && !machine.allowedProfiles.some(p => p === needs.profile))
-		return { text: `the owner does not allow the ${isolationName(needs.profile)} profile` };
-	const noShots = needs.screenshots && needs.profile && profileScreenshotsProblem(harness, needs.profile);
+	const noShots = needs.screenshots && screenshotsProblem(harness);
 	if (noShots) return { text: noShots };
 	return null;
 }
@@ -522,23 +502,16 @@ function candidate(
 	const notForSubtasks = subtaskHarnessProblem(harness);
 	if (notForSubtasks) return { refused: notForSubtasks, permanent: true };
 	if (place.kind === "hosted") {
-		const profiles = harness === "windlass" ? inventory.hostedProfiles : (inventory.keyProfiles ?? []);
 		if (machineHarness(harness)) {
-			const keyProfiles = inventory.keyProfiles ?? [];
 			const verdict = availability({
 				agent: harness,
 				role: "part",
 				place: {
 					kind: "hosted",
-					profiles: inventory.hostedProfiles.map(id => ({
-						id,
-						available: true,
-						...(keyProfiles.includes(id) && { platformKeys: true as const }),
-					})),
+					profile: inventory.hosted,
 					agentScreenshots: inventory.hostedAgentScreenshots,
 				},
-				...(needs.profile && { profile: needs.profile }),
-				credentials: credentialsOf(inventory.hostedCredentials ?? []),
+				credentials: credentialsOf(inventory.hostedCredentials ?? [], inventory.connections?.payWith),
 				model,
 				repo: false,
 			});
@@ -551,12 +524,11 @@ function candidate(
 			task.agent,
 			windlass
 				? windlassListAt(inventory.models, false)
-				: initialHarnessModels(hostedCatalog(harness, inventory.hostedCredentials ?? [])),
+				: modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted")[harness],
 			windlass ? windlassModelAt(task, inventory, false) : undefined,
 		);
 		if (modelProblem) return { refused: `hosted: ${modelProblem}.`, permanent: true };
-		if (!profiles.length || (needs.profile && !profiles.includes(needs.profile)))
-			return { refused: "hosted has no available matching profile", permanent: true };
+		if (!inventory.hosted) return { refused: "hosted has no sandbox this agent can run in", permanent: true };
 		if (inventory.hostedEgress === "none")
 			return { refused: "hosted sandboxes have no network for repositories", permanent: true };
 		if (needs.egress && needs.egress !== inventory.hostedEgress) {
@@ -600,22 +572,18 @@ function candidate(
 			};
 		if (limited) return waiting(limited, "hosted");
 		if (tokenWait) return { wait: tokenWait, dailyCap: true };
-		const preferred = [...profiles.filter(p => p === inventory.defaultProfile), ...profiles];
-		const profile =
-			needs.profile ?? (needs.screenshots ? screenshotsProfile(harness, preferred) : undefined) ?? preferred[0];
 		if (needs.screenshots && machineHarness(harness) && !inventory.hostedAgentScreenshots?.includes(harness))
 			return {
 				refused: `Hosted sandboxes on this deployment have no ${harnessName(harness)} screenshots image. Run this part on a machine that has one, or choose Windlass.`,
 				permanent: true,
 			};
-		const noShots = needs.screenshots && profile && profileScreenshotsProblem(harness, profile);
+		const noShots = needs.screenshots && screenshotsProblem(harness);
 		if (noShots) return { refused: `${noShots}.`, permanent: true };
 		return {
 			decision: {
 				...destination,
 				units: 1,
 				reason,
-				profile,
 				...(size && inventory.hostedSizes && { hostedSize: size }),
 			},
 			score: bonus,
@@ -631,7 +599,7 @@ function candidate(
 	if (m.orchestrator === "never" || (m.orchestrator === "named" && !task.place))
 		return never("owner placement policy is " + m.orchestrator);
 	// Another agent than Windlass has rules of its own about where it runs.
-	const verdict = machineHarness(harness) ? agentOnMachine(m, task) : null;
+	const verdict = machineHarness(harness) ? agentOnMachine(m, task, inventory) : null;
 	const slots = machineSlots(m);
 	const needed = Math.max(
 		1,
@@ -659,19 +627,7 @@ function candidate(
 		return { wait: `Waiting for the current ${harnessName(harness)} model list on ‘${m.name}’.` };
 	if (needs.cpus && slots.unit.cpus <= 0) return notNow("per-slot CPU capacity is unknown");
 	if ((m.freeDiskBytes ?? 0) < 5 * GiB) return notNow("at least 5 GiB of reported free disk is required");
-	const allowed = m.availableProfiles.filter(p => !m.allowedProfiles || m.allowedProfiles.some(id => id === p));
-	// An agent with rules of its own takes the profile they give it; before its machine has reported, Open.
-	const wanted: SandboxProfileId | undefined =
-		needs.profile ?? (verdict ? (verdict.ok ? verdict.profile : "docker-hardened") : undefined);
-	const profile = wanted
-		? allowed.find(p => p === wanted)
-		: (allowed.find(p => p === inventory.defaultProfile) ?? allowed[0]);
-	if (!profile)
-		return wanted
-			? never(`the selected profile ${wanted} is unavailable. Choose an available profile`)
-			: notNow("no available owner-allowed profile matches");
-	const noShots = needs.screenshots && profileScreenshotsProblem(harness, profile);
-	if (noShots) return never(noShots);
+	if (!m.available) return notNow("its runner cannot make a sandbox now");
 	const free = freeMachineSlots(slots);
 	if (m.sandboxes.running >= (m.sandboxes.maxRunning ?? Infinity))
 		return { wait: `‘${m.name}’ is at its running sandbox limit.` };
@@ -679,7 +635,7 @@ function candidate(
 		return { wait: `‘${m.name}’ is at its kept sandbox limit.` };
 	if (free < units) return { wait: slotWait(m.name, units, free) };
 	return {
-		decision: { ...destination, reason, units, profile },
+		decision: { ...destination, reason, units },
 		score: bonus + Math.min(free, 3) - slots.queued - m.personalRunning,
 	};
 }
@@ -715,13 +671,8 @@ export function choosePlacement(
 			...(!list && placed.sources.effort !== "item" && { effort: undefined }),
 		};
 		const own = judged ? { ...task, agent: judged } : task;
-		let profile = task.resolved?.profile;
-		if (task.resolved && (task.resolved.place === "hosted") !== (place.kind === "hosted")) {
-			profile = partRun(inventory.defaults ?? {}, { ...task, place: { prefer, reason: "" } }).profile;
-		}
-		const needs = { ...task.needs, profile: task.needs?.profile ?? profile ?? undefined };
 		return candidate(
-			{ ...own, needs },
+			own,
 			place,
 			inventory,
 			i === 0,
@@ -751,8 +702,7 @@ export function choosePlacement(
 	const reason =
 		"wait" in first ? first.wait : "refused" in first ? first.refused : "The selected payer is unavailable.";
 	if (ready?.decision.place.kind === "hosted" && route.preferred.kind === "machine") {
-		if (!route.waitForMachine)
-			return { wait: reason, askMachine: true, offerHosted: true, hostedProfile: ready.decision.profile };
+		if (!route.waitForMachine) return { wait: reason, askMachine: true, offerHosted: true };
 	} else if (ready) return { decision: ready.decision } as const;
 	const waits = candidates.filter(c => "wait" in c);
 	const deadline = (wait: (typeof waits)[number]) => placementRetryAt(at, wait.providerUntil, wait.dailyCap);

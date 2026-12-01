@@ -16,55 +16,52 @@ import {
 	type ModelList,
 	type ModelProvider,
 	type PayWithChoice,
+	PLAN_NAMES,
 	type PlanProvider,
 	type SandboxProfile,
 	type SandboxProfileId,
 } from "../contract.js";
 import { isPlanProvider } from "../contract/connect.js";
-import { isolationName } from "../contract/isolation.js";
 import { ModelProblem, checkItemEffort, chosenModel } from "../account-models.js";
 import { isRefusal } from "../actor-errors.js";
-import { payWithFor } from "../pay-with.js";
 import {
-	PAY_WITH_HINT,
+	narrowingChoice,
+	payerUnder,
+	payWithCause,
+	payWithChange,
+	payWithFor,
+	planStopped,
+	reconnect,
+} from "../pay-with.js";
+import {
+	ON_CONNECTIONS,
+	type OnPage,
+	payWithHint,
 	DEFAULT_AGENT,
 	type AcpProfile,
 	type ChatgptSignIn,
 	type HostedCredential,
 	anyOf,
 	capabilitiesOf,
+	planProviders,
 	chatgptPays,
 	harnessName,
-	hostedHarness,
+	hostedKeyMessage,
 	hostedPayer,
-	itemModeOf,
-	itemProfiles,
 	itemSignInMethodProblem,
 	keyProviders,
 	machineHarness,
 	machineHarnesses,
 	machinePayerProblem,
 	machineScreenshots,
-	reportsScreenshots,
 	signInWords,
 	userServersUnaskedOnly,
 	userServersWithheld,
 	windlassProvider,
-	worksWithoutAsking,
 	windlassKeyModels,
 } from "./harnesses.js";
 
-export const ROLES = [
-	"session",
-	"quick",
-	"planner",
-	"part",
-	"reviewer",
-	"critic",
-	"summary",
-	"repair",
-	"setup",
-] as const;
+export const ROLES = ["session", "quick", "planner", "part", "reviewer", "critic", "repair", "setup"] as const;
 /** The work a turn does: a person's session, a Quick item's build, or a step of a Plan-first item or of Repo setup. */
 export type Role = (typeof ROLES)[number];
 
@@ -103,18 +100,16 @@ export type ReportedAgent = Pick<
 	NonNullable<MachineSummary["harnesses"]>[number],
 	"id" | "signIn" | "method" | "modes" | "platformKeys" | "machineProviders" | "keyRelay" | "paysWith" | "screenshots"
 >;
-export type MachineFacts = Pick<
-	MachineSummary,
-	"name" | "os" | "arch" | "allowedProfiles" | "egress" | "warnings" | "screenshots"
-> & {
-	profiles: readonly ListedProfile[];
+export type MachineFacts = Pick<MachineSummary, "name" | "os" | "arch" | "egress" | "warnings" | "screenshots"> & {
+	/** The machine's one profile; null until its runner first reported. */
+	profile: ListedProfile | null;
 	harnesses?: readonly ReportedAgent[];
 };
 export type HostedProfile = ListedProfile;
 export type Place =
 	| {
 			kind: "hosted";
-			profiles: readonly HostedProfile[];
+			profile: HostedProfile | null;
 			egress?: EgressMode;
 			/** The agents other than Windlass whose screenshots image the deployment has (`WLP_HOSTED_AGENT_SCREENSHOTS`). Absent: none. */
 			agentScreenshots?: readonly HarnessId[];
@@ -144,50 +139,47 @@ export interface Credentials {
 	keyAgents?: readonly string[];
 	/** Connections → Pay with. Absent: the defaults. */
 	payWith?: readonly PayWithChoice[];
+	/** Connected plans that stopped working (health "invalid"): they pay for nothing, and a refusal says why. */
+	stopped?: readonly PlanProvider[];
+	/** The ChatGPT plan is connected and may pay here, but stopped working: a hosted turn refuses it. */
+	chatgptStopped?: boolean;
 }
 
 export interface Ask {
 	agent: HarnessId;
 	role: Role;
 	place: Place;
-	/** Absent: any profile of the place it can run in. */
-	profile?: SandboxProfileId;
 	credentials: Credentials;
 	model?: string;
 	/** Whether the work clones a repository. Absent: a session has none, every other role has one. */
 	repo?: boolean;
+	/** The sentence is shown on the Connections page itself: it does not send the person there. */
+	onConnections?: boolean;
 }
 
 export type Code =
 	| "role_is_windlass_only"
 	| "agent_quick_only"
 	| "agent_sessions_only"
-	| "agent_needs_isolation"
 	| "profile_unknown"
 	| "profile_unavailable"
-	| "profile_not_allowed"
 	| "no_relay"
 	| "nothing_pays"
 	| "windlass_not_connected"
 	| "chatgpt_plan_off"
+	| "plan_stopped"
 	| "runner_outdated"
 	| "runner_signing_disabled"
 	| "machine_not_connected"
 	| "machine_lacks_agent"
-	| "sandbox_check_missing"
 	| "not_signed_in"
-	| "sign_in_unknown"
 	| "sign_in_method"
 	| "model_not_payable"
 	| "no_network_for_repo";
 
 /** What is allowed but differs from Windlass, and would otherwise go unsaid. */
 export type NoteCode =
-	| "works_without_asking"
-	| "leaving_sandbox_ends_step"
-	| "checks_sandboxed"
 	| "no_screenshots"
-	| "publish_asks_every_time"
 	| "own_mcp_servers_not_passed"
 	| "own_mcp_servers_unasked_only"
 	| "first_prompt_refused";
@@ -195,8 +187,6 @@ export type NoteCode =
 export interface Note {
 	code: NoteCode;
 	message: string;
-	/** The person confirms it before the work starts (a part or repair the planner placed). */
-	confirm?: true;
 }
 export interface Fix {
 	text: string;
@@ -213,15 +203,22 @@ interface Words {
 	/** "on Hosted", "on “mac”". */
 	place: string;
 	hosted: boolean;
-	isolation: string;
-	profile: SandboxProfileId;
 	role: Role;
 	detail?: string;
-	/** A second value some sentences name: the isolations or sign-ins that would do. */
+	/** A second value some sentences name: the sign-ins that would do. */
 	allowed?: string;
 	/** What could pay for Windlass, for `windlass_not_connected`'s fix. */
 	unpaid?: Unpaid;
+	/** Why nothing pays where the account did connect something (`Cause`). */
+	cause?: Cause;
+	on: OnPage;
 }
+
+/**
+ * Why nothing pays for a plan agent though something is connected: its saved Pay with choice ("key" only, "plan" only)
+ * leaves nothing, or its plan stopped working (`stopped`, naming the plan).
+ */
+type Cause = { payWith: "plan" | "key" } | { stopped: string };
 
 /**
  * What could pay for Windlass that does not now: whether a ChatGPT plan may pay here, whether there are keys, whether
@@ -242,12 +239,19 @@ const STEPS: Partial<Record<Role, string>> = {
 	planner: "planning",
 	reviewer: "review",
 	critic: "plan review",
-	summary: "summary",
 	setup: "repository setup",
 };
 
 const here = (text: string): Fix => ({ text, where: "here" });
-const connect: Fix = { text: PAY_WITH_HINT, where: "connections" };
+const connect = (on: OnPage): Fix => ({ text: payWithHint(on), where: "connections" });
+
+/** The cause in words, the same the turn says (pay-with.ts `payWithCause`, `payWithChange`, `decidePayer`). */
+const causeSays = (w: Words, cause: Cause) =>
+	"payWith" in cause ? payWithCause(w.id, cause.payWith) : planStopped(cause.stopped);
+const causeFix = (w: Words, cause: Cause): Fix => ({
+	text: "payWith" in cause ? payWithChange(cause.payWith, w.on) : reconnect(w.on),
+	where: "connections",
+});
 
 /** One sentence and one fix per rule. */
 const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix }> = {
@@ -262,39 +266,31 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 		says: w => `${w.agent} runs sessions only for now, not work items.`,
 		fix: w => here(`Start a ${w.agent} session instead.`),
 	},
-	agent_needs_isolation: {
-		says: w => `${w.agent} runs only in ${w.allowed} isolation ${w.place}.`,
-		fix: w => here(`Choose ${w.allowed} isolation.`),
-	},
 	profile_unknown: {
-		says: w => `${w.isolation} isolation is not offered ${w.place}.`,
-		fix: () => here("Choose an isolation from the list."),
+		says: w => `No sandbox is offered ${w.place}.`,
 	},
 	profile_unavailable: {
-		says: w => `${w.isolation} isolation can't be used ${w.place} now.${w.detail ? " " + w.detail : ""}`,
-	},
-	profile_not_allowed: {
-		says: w => `The owner of the machine has not allowed ${w.isolation} isolation ${w.place}.`,
-		fix: w => ({
-			text: `Restart the runner with --allow-profile ${w.profile}, or choose another isolation.`,
-			where: "machine-shell",
-		}),
+		says: w => `A sandbox can't be made ${w.place} now.${w.detail ? " " + w.detail : ""}`,
 	},
 	no_relay: {
-		says: w => `${w.isolation} isolation ${w.place} can't use your plans or keys, which ${w.agent} needs.`,
+		says: w => `Sandboxes ${w.place} can't use your plans or keys, which ${w.agent} needs.`,
 		fix: () => ({ text: "Ask whoever runs this deployment, or run it on one of your machines.", where: "deployment" }),
 	},
 	nothing_pays: {
-		says: w => `Nothing connected can pay for ${w.agent} ${w.place}.`,
-		fix: () => connect,
+		says: w => (w.cause ? causeSays(w, w.cause) : `Nothing connected can pay for ${w.agent} ${w.place}.`),
+		fix: w => (w.cause ? causeFix(w, w.cause) : connect(w.on)),
 	},
 	windlass_not_connected: {
-		says: w => windlassUnpaid(w.agent, w.detail, w.unpaid ?? UNPAID).says,
-		fix: w => windlassUnpaid(w.agent, w.detail, w.unpaid ?? UNPAID).fix,
+		says: w => windlassUnpaid(w.agent, w.detail, w.unpaid ?? UNPAID, w.on).says,
+		fix: w => windlassUnpaid(w.agent, w.detail, w.unpaid ?? UNPAID, w.on).fix,
 	},
 	chatgpt_plan_off: {
 		says: () => PLAN_OFF,
-		fix: w => planOffFix(w.agent, w.unpaid ?? UNPAID),
+		fix: w => planOffFix(w.agent, w.unpaid ?? UNPAID, w.on),
+	},
+	plan_stopped: {
+		says: () => planStopped(PLAN_NAMES.openai),
+		fix: w => planStoppedFix(w.unpaid ?? UNPAID, w.on),
 	},
 	runner_outdated: {
 		says: w => `The runner ${w.place} is too old for this platform.`,
@@ -312,11 +308,6 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 		says: w => `The runner ${w.place} was not started with ${w.agent}.`,
 		fix: w => ({ text: `Restart it with --harness ${w.id} added.`, where: "machine-shell" }),
 	},
-	sandbox_check_missing: {
-		says: w =>
-			`${w.agent} can't use ${w.isolation} isolation ${w.place}: the runner's check of ${w.agent}'s own sandbox has not passed there.`,
-		fix: () => ({ text: "Restart the runner to check again, or choose Open.", where: "machine-shell" }),
-	},
 	not_signed_in: {
 		says: w => `${w.agent} is not signed in ${w.place}.`,
 		fix: w => ({
@@ -324,18 +315,13 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 			where: "machine-shell",
 		}),
 	},
-	sign_in_unknown: {
-		says: w =>
-			`The runner ${w.place} couldn't check whether ${w.agent} is signed in, and work nobody watches runs only where it is.`,
-		fix: () => ({ text: "Check that Docker is running on the machine.", where: "machine-shell" }),
-	},
 	sign_in_method: {
 		says: w => `${w.agent} ${w.place} pays with ${w.detail}, and its work items run only on ${w.allowed} for now.`,
-		fix: () => connect,
+		fix: w => connect(w.on),
 	},
 	model_not_payable: {
 		says: w => `Nothing connected ${w.place} can pay for ${w.detail} with ${w.agent}.`,
-		fix: () => ({ text: "Add a key for its provider on Connections, or choose another model.", where: "connections" }),
+		fix: w => ({ text: `Add a key for its provider${w.on}, or choose another model.`, where: "connections" }),
 	},
 	no_network_for_repo: {
 		says: w => `Sandboxes ${w.place} have no network, so they can't clone a repository.`,
@@ -351,27 +337,59 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 
 const placeWords = (place: Place) => (place.kind === "hosted" ? "on Hosted" : `on “${machineLabel(place.machine)}”`);
 
-const isolationsOf = (profiles: readonly SandboxProfileId[]) => anyOf([...new Set(profiles.map(isolationName))]);
-
-/** What can pay on Hosted, as a turn counts it (`hostedPayer`), less what Pay with rules out. */
-function hostedCredentials(agent: AcpProfile["id"], credentials: Credentials): HostedCredential[] {
-	const keys = credentials.keys.map(provider => ({ provider, checkedAt: 0 }));
-	const plans = (credentials.plans ?? []).map(provider => ({ provider, checkedAt: 0, plan: true as const }));
-	const hasKey = keys.some(key => keyProviders(agent).includes(key.provider));
-	const rule = payWithFor(credentials.payWith ?? [], agent, "item", hasKey).payWith;
-	return [...(rule === "plan" ? [] : keys), ...(rule === "key" ? [] : plans)];
+/**
+ * What pays for a hosted turn of a plan or key agent with `model`, as its turn's start decides it (pay-with.ts
+ * `turnPayerDecision`): whether a working plan and a key the agent can use are there (`hostedPayer` over each), then
+ * Pay with (`payerUnder`). "plan" pays though the plan may make the turn wait. Null: nothing does.
+ */
+export function hostedPays(
+	agent: AcpProfile["id"],
+	model: string | undefined,
+	credentials: Credentials,
+): "plan" | "key" | null {
+	const key = !!hostedPayer(
+		agent,
+		model,
+		credentials.keys.map(provider => ({ provider, checkedAt: 0 })),
+	);
+	const plan = !!hostedPayer(
+		agent,
+		model,
+		(credentials.plans ?? []).map(provider => ({ provider, checkedAt: 0, plan: true as const })),
+	);
+	return payerUnder(payWithFor(credentials.payWith ?? [], agent, "item", key), plan, key);
 }
 
 /**
- * The machine profiles an agent does unattended work in, the one taken first when none is chosen first: the
- * agent's own default (`itemProfiles`) for a Quick item. A part of a Plan-first item, or a repair, takes first one
- * where the agent's commands are not in its own sandbox (Codex: Open), where its work and checks have the network;
- * Strict is its explicit choice.
+ * Why nothing pays for a hosted turn of this agent and model, in the turn's own words (pay-with.ts
+ * `turnPayerDecision`): a saved "Key only" or "Plan only" that leaves nothing, a plan that stopped working, else what
+ * to connect (`hostedKeyMessage`). Null where something pays. The pickers say this of an agent they hold back.
  */
-function unattendedProfiles(acp: AcpProfile, role: Role): SandboxProfileId[] {
-	const profiles = itemProfiles(acp.id).filter(p => acp.profiles.includes(p));
-	if (role !== "part" && role !== "repair") return profiles;
-	return [...profiles.filter(p => !acp.sandboxedOn.includes(p)), ...profiles.filter(p => acp.sandboxedOn.includes(p))];
+export function hostedPayProblem(
+	agent: AcpProfile["id"],
+	credentials: Credentials,
+	plansAllowed: boolean,
+	model?: string,
+	{ onConnections = false }: { onConnections?: boolean } = {},
+): string | null {
+	if (hostedPays(agent, model, credentials)) return null;
+	const on = onConnections ? "" : ON_CONNECTIONS;
+	const cause = causeOf(agent, credentials);
+	if (!cause) return hostedKeyMessage(agent, model, plansAllowed, on);
+	const w = { id: agent, on } as Words;
+	return `${causeSays(w, cause)} ${causeFix(w, cause).text}`;
+}
+
+/**
+ * Why nothing pays for a plan agent though the account connected something (`Cause`): a saved "Key only" or "Plan
+ * only" that leaves nothing, else a plan of its that stopped working. Undefined where neither is the cause.
+ */
+function causeOf(agent: HarnessId, credentials: Credentials): Cause | undefined {
+	const narrowed = narrowingChoice(credentials.payWith, agent);
+	if (narrowed === "key") return { payWith: narrowed };
+	const stopped = planProviders(agent).find(provider => credentials.stopped?.includes(provider as PlanProvider));
+	if (stopped) return { stopped: PLAN_NAMES[stopped as PlanProvider] };
+	return narrowed ? { payWith: narrowed } : undefined;
 }
 
 /**
@@ -389,9 +407,10 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 		planMay: credentials.chatgptMay ?? true,
 		keys: keys.length === 0 ? "none" : keyModels ? "models" : "others",
 		keyAgents: credentials.keyAgents ?? [],
-		signedIn: chatgpt || !!chatgptOff,
+		signedIn: chatgpt || !!chatgptOff || !!credentials.chatgptStopped,
 		machines: credentials.machines ?? true,
 	};
+	if (!provider && credentials.chatgptStopped) return { code: "plan_stopped", unpaid };
 	if (!provider && chatgptOff) return { code: "chatgpt_plan_off", unpaid };
 	if (!chatgpt && !chatgptOff && keys.length === 0) return { code: "windlass_not_connected", unpaid };
 	return { code: "windlass_not_connected", detail: model, unpaid };
@@ -399,10 +418,6 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 
 /** `WLP_PLAN_USERS` leaves this user out: the ChatGPT plan pays for no hosted turn of theirs. */
 export const PLAN_OFF = "Your ChatGPT plan isn't enabled for hosted runs on this account.";
-
-/** Where the person connects plans and keys, as a fix names it: " on Connections", or nothing on that page itself. */
-type OnPage = " on Connections" | "";
-const ON_CONNECTIONS: OnPage = " on Connections";
 
 /**
  * What the account's keys can do instead, as a fix says it: a model of one of them where they give Windlass one;
@@ -416,6 +431,12 @@ function keyChoice({ keys, keyAgents }: Unpaid, on: OnPage): string | null {
 }
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The ChatGPT plan stopped working: connect it again, or what the keys can do instead. */
+const planStoppedFix = (unpaid: Unpaid, on: OnPage): Fix => {
+	const choice = keyChoice(unpaid, on);
+	return { text: choice ? `Reconnect it${on}, or ${choice}.` : reconnect(on), where: "connections" };
+};
 
 const planOffFix = (agent: string, unpaid: Unpaid, on: OnPage = ON_CONNECTIONS): Fix => {
 	const choice = keyChoice(unpaid, on) ?? `add a key${on}`;
@@ -478,7 +499,9 @@ export function windlassRefusal(
 	const { says, fix } =
 		found.code === "chatgpt_plan_off"
 			? { says: PLAN_OFF, fix: planOffFix(agent, unpaid, on) }
-			: windlassUnpaid(agent, found.detail, unpaid, on);
+			: found.code === "plan_stopped"
+				? { says: planStopped(PLAN_NAMES.openai), fix: planStoppedFix(unpaid, on) }
+				: windlassUnpaid(agent, found.detail, unpaid, on);
 	return `${says} ${fix.text}`;
 }
 
@@ -545,39 +568,21 @@ export function isLaunchRefusal(error: unknown): boolean {
 }
 
 /**
- * Whether the agent files screenshots with its report here: its record allows it on this profile and, for an agent
- * other than Windlass, the place has its screenshots image (the deployment's list, the runner's report).
+ * Whether the agent files screenshots with its report here: its record allows it and, for an agent other than
+ * Windlass, the place has its screenshots image (the deployment's list, the runner's report).
  */
-function screenshotsHere({ agent, place }: Ask, profile: SandboxProfileId): boolean {
-	if (!reportsScreenshots(agent, profile)) return false;
+function screenshotsHere({ agent, place }: Ask): boolean {
+	if (!capabilitiesOf(agent).reportScreenshots) return false;
 	if (!machineHarness(agent)) return true;
 	return place.kind === "hosted" ? !!place.agentScreenshots?.includes(agent) : machineScreenshots(place.machine, agent);
 }
 
-function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
+function notesFor(ask: Ask): Note[] {
 	const { agent, role, place } = ask;
-	const acp = machineHarness(agent);
-	const caps = capabilitiesOf(agent);
 	const name = harnessName(agent);
 	const notes: Note[] = [];
-	const sandboxed = place.kind === "machine" && !!acp?.sandboxedOn.includes(profile);
-	if (unattended(role) && worksWithoutAsking(agent, profile))
-		notes.push({
-			code: "works_without_asking",
-			message: `${name} runs every command and edit without asking you.`,
-			...((role === "part" || role === "repair") && { confirm: true as const }),
-		});
-	if (unattended(role) && sandboxed)
-		notes.push({ code: "leaving_sandbox_ends_step", message: `If ${name} asks to leave its sandbox, the step ends.` });
-	if (sandboxed && caps.checks === "platform")
-		notes.push({
-			code: "checks_sandboxed",
-			message: `The platform runs your repository's saved checks in a sandbox like ${name}'s: without network or environment variables, and with the home's caches read-only.`,
-		});
-	if (unattended(role) && !screenshotsHere(ask, profile))
+	if (unattended(role) && !screenshotsHere(ask))
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
-	if (acp && caps.platformTools.includes("publish"))
-		notes.push({ code: "publish_asks_every_time", message: `${name} asks you every time it wants to publish.` });
 	const withheld = userServersWithheld(agent);
 	if (withheld !== null)
 		notes.push({
@@ -591,18 +596,32 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 			message: `${name} gets only your MCP servers set to run without asking: ${unaskedOnly}.`,
 		});
 	const entry = place.kind === "machine" ? place.machine.harnesses?.find(h => h.id === agent) : undefined;
-	if (entry?.signIn === "none")
+	if (entry?.signIn === "none") {
+		// A saved "Key only" or "Plan only" that leaves nothing is named as the cause, as the turn will name it.
+		const narrowed = machineHarness(agent)?.planProviders.length
+			? narrowingChoice(ask.credentials.payWith, agent)
+			: null;
 		notes.push({
 			code: "first_prompt_refused",
-			message: `Nothing can pay for ${name} ${placeWords(place)} yet, so its first prompt will be refused.`,
+			message: narrowed
+				? `${payWithCause(agent, narrowed)} Its first prompt will be refused. ${payWithChange(narrowed, ask.onConnections ? "" : ON_CONNECTIONS)}`
+				: `Nothing can pay for ${name} ${placeWords(place)} yet, so its first prompt will be refused.`,
 		});
+	}
 	return notes;
 }
 
 /** The plans and keys that can pay on Hosted (`hostedCredentials`), as `Credentials`. */
-export const credentialsOf = (hosted: readonly HostedCredential[]): Credentials => ({
+export const credentialsOf = (
+	hosted: readonly HostedCredential[],
+	payWith?: readonly PayWithChoice[],
+): Credentials => ({
 	keys: hosted.filter(c => !c.plan).map(c => c.provider),
-	plans: hosted.flatMap(c => (c.plan && isPlanProvider(c.provider) ? [c.provider] : [])),
+	plans: hosted.flatMap(c => (c.plan && !c.stopped && isPlanProvider(c.provider) ? [c.provider] : [])),
+	...(hosted.some(c => c.plan && c.stopped) && {
+		stopped: hosted.flatMap(c => (c.plan && c.stopped && isPlanProvider(c.provider) ? [c.provider] : [])),
+	}),
+	...(payWith && { payWith }),
 });
 
 /**
@@ -610,7 +629,7 @@ export const credentialsOf = (hosted: readonly HostedCredential[]): Credentials 
  * (`chatgptPays`: on Hosted only where plans are allowed). The launch check, the plan check and the web judge this.
  */
 export function windlassCredentials(
-	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn },
+	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn; payWith?: readonly PayWithChoice[] },
 	onMachine: boolean,
 	machinesOffered: boolean,
 ): Credentials {
@@ -625,7 +644,9 @@ export function windlassCredentials(
 		keyModels: windlassKeyModels(given.credentials).length > 0,
 		keyAgents,
 		chatgpt,
-		chatgptOff: given.chatgpt.connected && !chatgpt,
+		// A stopped plan says so; one `WLP_PLAN_USERS` leaves out says that.
+		chatgptOff: given.chatgpt.connected && !chatgpt && !(given.chatgpt.plansAllowed && given.chatgpt.stopped),
+		chatgptStopped: given.chatgpt.connected && !chatgpt && given.chatgpt.plansAllowed && !!given.chatgpt.stopped,
 		chatgptMay: chatgptPays({ connected: true, plansAllowed: given.chatgpt.plansAllowed }, onMachine),
 		machines: machinesOffered,
 	};
@@ -635,13 +656,17 @@ export function windlassCredentials(
 export const refusalText = (refused: Extract<Availability, { ok: false }>) =>
 	refused.fix ? `${refused.message} ${refused.fix.text}` : refused.message;
 
-type Refusal = { code: Code; detail?: string; allowed?: string; unpaid?: Unpaid };
+type Refusal = { code: Code; detail?: string; allowed?: string; unpaid?: Unpaid; cause?: Cause };
 
-/** The first rule that refuses this agent, role, place and profile; null when none does. */
-function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
+/** The place's one profile, as it lists it; undefined where it lists none (a machine whose runner never reported). */
+const profileOf = (place: Place) => (place.kind === "hosted" ? place.profile : place.machine.profile);
+
+/** The first rule that refuses this agent, role and place; null when none does. */
+function refusal(ask: Ask): Refusal | null {
 	const { agent, role, place, credentials, model } = ask;
 	const acp = machineHarness(agent);
 	const repo = ask.repo ?? unattended(role);
+	const offered = profileOf(place);
 
 	if (!AGENT_ROLES[agent].includes(role)) {
 		if (role === "quick") return { code: "agent_sessions_only" };
@@ -649,15 +674,12 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 	}
 
 	if (place.kind === "hosted") {
-		const hosted = acp && hostedHarness(acp.id);
-		if (hosted && !hosted.profiles.includes(profile))
-			return { code: "agent_needs_isolation", allowed: isolationsOf(hosted.profiles) };
-		const offered = place.profiles.find(p => p.id === profile);
 		if (!offered) return { code: "profile_unknown" };
 		if (!offered.available) return { code: "profile_unavailable", detail: offered.unavailableReason };
 		// A hosted ACP agent is paid for through the deployment's model relay only (`hostedHarness`).
 		if (acp && !offered.platformKeys) return { code: "no_relay" };
-		if (acp && !hostedPayer(acp.id, model, hostedCredentials(acp.id, credentials))) return { code: "nothing_pays" };
+		if (acp && !hostedPays(acp.id, model, credentials))
+			return { code: "nothing_pays", cause: causeOf(acp.id, credentials) };
 		const payer = acp ? null : windlassPayer(credentials, model);
 		if (payer) return payer;
 		return repo && place.egress === "none" ? { code: "no_network_for_repo" } : null;
@@ -666,27 +688,18 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 	const machine = place.machine;
 	if (machine.warnings.some(w => w.kind === "signing-disabled")) return { code: "runner_signing_disabled" };
 	if (machine.warnings.some(w => w.kind === "outdated")) return { code: "runner_outdated" };
-	if (machine.profiles.length === 0) return { code: "machine_not_connected" };
+	if (!offered) return { code: "machine_not_connected" };
 	const entry = acp ? machine.harnesses?.find(h => h.id === acp.id) : undefined;
 	if (acp && !entry) return { code: "machine_lacks_agent" };
-	if (acp) {
-		const profiles = unattended(role) ? unattendedProfiles(acp, role) : acp.profiles;
-		if (!profiles.includes(profile)) return { code: "agent_needs_isolation", allowed: isolationsOf(profiles) };
-	}
-	if (machine.allowedProfiles && !machine.allowedProfiles.some(id => id === profile))
-		return { code: "profile_not_allowed" };
-	const offered = machine.profiles.find(p => p.id === profile);
-	if (!offered) return { code: "profile_unknown" };
 	if (!offered.available) return { code: "profile_unavailable", detail: offered.unavailableReason };
 	if (acp && entry) {
-		// Where its commands run in its own sandbox, the runner must have checked the mode it starts in.
-		const mode = itemModeOf(agent, profile);
-		if (acp.sandboxedOn.includes(profile) && !(mode && entry.modes?.includes(mode)))
-			return { code: "sandbox_check_missing" };
-		if (unattended(role)) {
+		// A runner that could not check the sign-in holds nothing back: a signed-out agent says so when its turn starts.
+		if (unattended(role) && entry.signIn !== "unknown") {
 			// An agent a plan pays for is connected on Connections; the others sign in on the machine.
-			if (entry.signIn === "none") return { code: acp.planProviders.length ? "nothing_pays" : "not_signed_in" };
-			if (entry.signIn === "unknown") return { code: "sign_in_unknown" };
+			if (entry.signIn === "none")
+				return acp.planProviders.length
+					? { code: "nothing_pays", cause: causeOf(acp.id, credentials) }
+					: { code: "not_signed_in" };
 			if (itemSignInMethodProblem(acp, machine.name, entry.method))
 				return {
 					code: "sign_in_method",
@@ -703,63 +716,24 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 	return repo && machine.egress === "none" ? { code: "no_network_for_repo" } : null;
 }
 
-function judge(ask: Ask, profile: SandboxProfileId): Availability {
-	const found = refusal(ask, profile);
-	if (!found) return { ok: true, profile, notes: notesFor(ask, profile) };
+/** Whether the agent can do this work at this place: in the place's profile (the result names it), else why not. */
+export function availability(ask: Ask): Availability {
+	const found = refusal(ask);
+	const profile = profileOf(ask.place)?.id ?? (ask.place.kind === "hosted" ? "e2b-open" : "docker-hardened");
+	if (!found) return { ok: true, profile, notes: notesFor(ask) };
 	const words: Words = {
 		agent: harnessName(ask.agent),
 		id: ask.agent,
 		place: placeWords(ask.place),
 		hosted: ask.place.kind === "hosted",
-		isolation: isolationName(profile),
-		profile,
 		role: ask.role,
 		detail: found.detail,
 		allowed: found.allowed,
 		unpaid: found.unpaid,
+		cause: found.cause,
+		on: ask.onConnections ? "" : ON_CONNECTIONS,
 	};
 	const rule = RULES[found.code];
 	const fix = rule.fix?.(words);
 	return { ok: false, code: found.code, message: rule.says(words), ...(fix && { fix }) };
-}
-
-/** The profiles the place lists, the one for unattended work first (`unattendedProfiles`: Codex's is Strict for a Quick item, Open for a part). */
-function candidates(ask: Omit<Ask, "profile">): SandboxProfileId[] {
-	const listed = (ask.place.kind === "hosted" ? ask.place.profiles : ask.place.machine.profiles).map(p => p.id);
-	const acp = machineHarness(ask.agent);
-	const first = acp && unattended(ask.role) && ask.place.kind === "machine" ? unattendedProfiles(acp, ask.role) : [];
-	return [...first.filter(id => listed.includes(id)), ...listed.filter(id => !first.includes(id))];
-}
-
-/** The rules about one isolation; another isolation of the place may pass them. */
-const ABOUT_THE_PROFILE: readonly Code[] = [
-	"agent_needs_isolation",
-	"sandbox_check_missing",
-	"profile_not_allowed",
-	"profile_unavailable",
-	"profile_unknown",
-	"no_relay",
-];
-
-/** Every profile of the place this agent can do this work in, its default first. */
-export function availableProfiles(ask: Omit<Ask, "profile">): SandboxProfileId[] {
-	return candidates(ask).filter(profile => judge(ask, profile).ok);
-}
-
-/**
- * Whether the agent can do this work at this place. With a profile: in that one. Without: in the first it can
- * (the result names it), else why not.
- */
-export function availability(ask: Ask): Availability {
-	if (ask.profile) return judge(ask, ask.profile);
-	const tried = candidates(ask).map(profile => judge(ask, profile));
-	return (
-		tried.find(result => result.ok) ??
-		// A reason that holds whatever the isolation says more than one about an isolation that was not asked for.
-		tried.find(result => !result.ok && !ABOUT_THE_PROFILE.includes(result.code)) ??
-		// "It needs Open" says nothing when Open is what failed: prefer the reason of a profile the agent could use.
-		tried.find(result => !result.ok && result.code !== "agent_needs_isolation") ??
-		tried[0] ??
-		judge(ask, ask.place.kind === "hosted" ? "e2b-open" : "docker-hardened")
-	);
 }

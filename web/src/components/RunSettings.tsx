@@ -3,26 +3,23 @@
  * Models: the agent), a repository's overrides, and the line that says what an item will run with.
  * Every value shown comes from the server's resolver (lib/run.ts); a save patches only what changed.
  */
-import type {
-	AccountDefaultsPatch,
-	HarnessId,
-	MachineSummary,
-	ModelList,
-	RepositoryDefaults,
-	SandboxProfileId,
-} from "@contract";
+import type { AccountDefaultsPatch, HarnessId, MachineSummary, ModelList, RepositoryDefaults } from "@contract";
 import { useId, useState, type ReactNode } from "react";
-import { profilesForItems } from "../../../server/src/factory/default-place";
-import { hostedAgentProblem, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
-import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
-import { machineLabel, machineProfileName } from "../lib/machines";
+import {
+	hostedAgentPayProblem,
+	hostedItemAgentProblem,
+	itemAgentProblem,
+	agentModelsAt,
+	windlassProblem,
+} from "../lib/availability";
+import { machineLabel } from "../lib/machines";
 import { effortsOf, harnessOptions } from "../lib/models";
 import {
 	SOURCE_WORDS,
 	payerWords,
-	planningLine,
 	placeName,
 	runModelName,
 	runOf,
@@ -88,39 +85,37 @@ function useRunInputs() {
 	const catalogs = useCatalogs(machines.list);
 	const list = machines.list ?? (info?.machines ? null : []);
 	const connections = useConnections(list ?? (machines.error === null ? null : []), connectionRead);
-	const keyProfile = !!info?.profiles.some(p => p.available && p.platformKeys);
+	const keyProfile = info?.profile.available === true && info.profile.platformKeys === true;
 	const sizes = info?.hostedSizes ?? [];
 	const modelsOf = (run: Pick<ResolvedRun, "agent" | "place">): ModelList | null => {
-		// Windlass's as the server lists them at the run's place: a ChatGPT model only where the sign-in pays there.
-		if (usesAccountModels(run.agent))
-			return windlassModelsAt(models.list, connectionRead.inputs, run.place !== "hosted");
 		const place = run.place;
 		const at = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
 		const host =
 			run.place === "hosted"
 				? null
 				: (at ?? list?.find(m => harnessOptions(m, run.agent, catalogs[m.machineId]?.[run.agent]).models) ?? null);
-		return harnessOptions(host, run.agent, host ? catalogs[host.machineId]?.[run.agent] : undefined, keys).models;
+		// Windlass's as the server lists them at the run's place: a ChatGPT model only where the sign-in pays there.
+		return agentModelsAt({ list: models.list, inputs: connectionRead.inputs, credentials: keys }, run.agent, {
+			onMachine: run.place !== "hosted",
+			machine: host,
+			catalog: host ? catalogs[host.machineId]?.[run.agent] : undefined,
+		});
 	};
-	const agentProblem = (
-		agent: HarnessId,
-		place: ResolvedRun["place"],
-		profile: ResolvedRun["profile"],
-		model: ResolvedRun["model"],
-	): string | null => {
+	const agentProblem = (agent: HarnessId, place: ResolvedRun["place"], model: ResolvedRun["model"]): string | null => {
 		// What pays for Windlass at the run's place, as the launch check judges it.
 		if (usesAccountModels(agent)) return windlassProblem(connectionRead.inputs, model, place !== "hosted");
 		const acp = machineHarness(agent);
 		// The rule the server applies when an item is filed with these defaults, and what to do about it.
 		if (place === "hosted") {
 			if (!keys || !acp) return null;
+			const payWith = connectionRead.inputs?.payWith;
 			return (
-				hostedAgentProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false) ??
-				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id, profile ?? undefined) : null)
+				hostedAgentPayProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false, payWith) ??
+				(info ? hostedItemAgentProblem(info.profile, keys, acp.id, payWith) : null)
 			);
 		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
-		return machine ? itemAgentProblem(machine, agent, profile ?? undefined) : null;
+		return machine ? itemAgentProblem(machine, agent, connectionRead.inputs?.payWith) : null;
 	};
 	return { info, machines, list, models, sizes, connections, modelsOf, agentProblem };
 }
@@ -132,11 +127,14 @@ function PlaceFields({
 	run,
 	inputs,
 	disabled,
+	inherited = false,
 	onChange,
 }: {
 	run: ResolvedRun;
 	inputs: RunInputs;
 	disabled: boolean;
+	/** The place shown comes from another layer (your default, on a repository's page). */
+	inherited?: boolean;
 	onChange(patch: AccountDefaultsPatch): void;
 }) {
 	const id = useId();
@@ -145,16 +143,12 @@ function PlaceFields({
 		typeof run.place === "object"
 			? (machines.find(m => m.machineId === (run.place as { machine: string }).machine) ?? null)
 			: null;
-	const profiles = machine ? profilesForItems(machine, run.agent) : [];
-	const value = run.place === "hosted" ? "hosted" : typeof run.place === "object" ? run.place.machine : "any-machine";
-	const choose = (next: string) => {
-		if (next === "hosted") return onChange({ place: "hosted", machineProfile: null, placeFallback: null });
-		const target = machines.find(m => m.machineId === next);
-		onChange({
-			place: { machine: next },
-			machineProfile: target ? (profilesForItems(target, run.agent)[0]?.id ?? null) : null,
-		});
-	};
+	const shown = run.place === "hosted" ? "hosted" : typeof run.place === "object" ? run.place.machine : "any-machine";
+	// A place that comes from another layer is not this one's choice yet: the control shows it dimmed with nothing
+	// chosen, so that choosing that same place saves it here (a control ignores its current value chosen again).
+	const value = inherited ? "" : shown;
+	const choose = (next: string) =>
+		onChange(next === "hosted" ? { place: "hosted", placeFallback: null } : { place: { machine: next } });
 	return (
 		<div className="run-fields">
 			<div className="field">
@@ -165,13 +159,15 @@ function PlaceFields({
 					id={id}
 					menuLabel="Runs on"
 					value={value}
+					inherited={inherited}
+					placeholder={placeName(run.place, inputs.list)}
 					disabled={disabled || inputs.list === null}
 					onChange={choose}
 					options={[
 						{ value: "hosted", label: "Hosted" },
 						...machines.map(m => ({ value: m.machineId, label: machineLabel(m) })),
 						...(value === "any-machine" ? [{ value, label: "Any of your machines", disabled: true }] : []),
-						...(typeof run.place === "object" && !machine
+						...(!inherited && typeof run.place === "object" && !machine
 							? [{ value, label: placeName(run.place, inputs.list), disabled: true }]
 							: []),
 					]}
@@ -179,25 +175,6 @@ function PlaceFields({
 			</div>
 			{machine ? (
 				<>
-					<div className="field">
-						<label className="label" htmlFor={id + "-profile"}>
-							Isolation
-						</label>
-						<Select<string>
-							id={id + "-profile"}
-							menuLabel="Isolation"
-							value={run.profile ?? profiles[0]?.id ?? ""}
-							disabled={disabled}
-							onChange={next => onChange({ machineProfile: next as SandboxProfileId })}
-							options={[
-								...profiles.map(p => ({ value: p.id, label: machineProfileName(p.id) })),
-								...(run.profile && !profiles.some(p => p.id === run.profile)
-									? [{ value: run.profile, label: `${machineProfileName(run.profile)} (unavailable)`, disabled: true }]
-									: []),
-								...(!profiles.length && !run.profile ? [{ value: "", label: "None available" }] : []),
-							]}
-						/>
-					</div>
 					<div className="field">
 						<span className="label" id={id + "-offline"}>
 							When it's offline
@@ -232,40 +209,21 @@ function HostedFields({
 	onChange(patch: AccountDefaultsPatch): void;
 }) {
 	const id = useId();
-	const profiles = inputs.info?.profiles.filter(p => p.available) ?? [];
-	const profile = hosted.profile ?? profiles[0]?.id ?? "";
 	return (
 		<div className="run-fields">
-			{inputs.sizes.length > 1 ? (
-				<div className="field">
-					<label className="label" htmlFor={id}>
-						Hosted size
-					</label>
-					<Select<string>
-						id={id}
-						menuLabel="Hosted size"
-						value={hosted.size}
-						disabled={disabled}
-						onChange={next => onChange({ hostedSize: next as ResolvedRun["size"] })}
-						options={inputs.sizes.map(size => ({ value: size.id, label: sizeLabel(size) }))}
-					/>
-				</div>
-			) : null}
-			{profiles.length > 1 ? (
-				<div className="field">
-					<label className="label" htmlFor={id + "-profile"}>
-						Hosted isolation
-					</label>
-					<Select<string>
-						id={id + "-profile"}
-						menuLabel="Hosted isolation"
-						value={profile}
-						disabled={disabled}
-						onChange={next => onChange({ profile: next as SandboxProfileId })}
-						options={profiles.map(p => ({ value: p.id, label: p.name }))}
-					/>
-				</div>
-			) : null}
+			<div className="field">
+				<label className="label" htmlFor={id}>
+					Hosted size
+				</label>
+				<Select<string>
+					id={id}
+					menuLabel="Hosted size"
+					value={hosted.size}
+					disabled={disabled}
+					onChange={next => onChange({ hostedSize: next as ResolvedRun["size"] })}
+					options={inputs.sizes.map(size => ({ value: size.id, label: sizeLabel(size) }))}
+				/>
+			</div>
 		</div>
 	);
 }
@@ -277,6 +235,7 @@ function AgentFields({
 	onChange,
 	review,
 	inherited,
+	shown,
 }: {
 	run: ResolvedRun;
 	inputs: RunInputs;
@@ -288,13 +247,15 @@ function AgentFields({
 	 * layers below (`defaultAgentOf`), its agent null while what that is worked out from is still read.
 	 */
 	inherited?: { layer: "account" | "repository"; automatic: DefaultAgent };
+	/** A warning the builder's fields above already show: not said a second time under the planning model. */
+	shown?: string | null;
 }) {
 	const id = useId();
 	const list = inputs.modelsOf(run);
 	const windlass = run.agent === "windlass";
 	const model = run.model ?? "";
 	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
-	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
+	const problem = inputs.agentProblem(run.agent, run.place, review?.reviewModel ?? run.model);
 	// An agent named on this page. Otherwise it is the one inherited: your default's on a repository, else the one
 	// the connections pay for.
 	const chosenAgent = !!inherited && run.sources.agent === inherited.layer;
@@ -377,7 +338,9 @@ function AgentFields({
 					</div>
 				) : null}
 			</div>
-			{problem ? <p className="field-note tone-warn">{problem} Items on it stop and ask.</p> : null}
+			{problem && problem !== shown ? (
+				<p className="field-note tone-warn">{problem} Items on it stop and ask.</p>
+			) : null}
 		</>
 	);
 }
@@ -442,17 +405,11 @@ function PreviousStartPlace({
 	const start = defaults.previousStartPlace;
 	if (!start) return null;
 	const place = start.kind === "hosted" ? "hosted" : { machine: start.machineId };
-	const label =
-		start.kind === "machine" ? `${placeName(place, inputs.list)} (${machineProfileName(start.profile)})` : "Hosted";
+	const label = start.kind === "machine" ? placeName(place, inputs.list) : "Hosted";
 	return (
 		<p className="field-note">
 			Your previous default for new agents was {label}.{" "}
-			<button
-				type="button"
-				className="link"
-				disabled={disabled}
-				onClick={() => onChange({ place, machineProfile: start.kind === "machine" ? start.profile : null })}
-			>
+			<button type="button" className="link" disabled={disabled} onClick={() => onChange({ place })}>
 				Use it for all runs
 			</button>
 			{" · "}
@@ -506,7 +463,9 @@ export function DefaultPlace({ account }: { account: AccountState }) {
 		<div className="run-default">
 			<PreviousStartPlace defaults={defaults} inputs={inputs} disabled={saving} onChange={change} />
 			<PlaceFields run={run} inputs={inputs} disabled={saving} onChange={change} />
-			{usesHosted ? <HostedFields hosted={hosted} inputs={inputs} disabled={saving} onChange={change} /> : null}
+			{usesHosted && inputs.sizes.length > 1 ? (
+				<HostedFields hosted={hosted} inputs={inputs} disabled={saving} onChange={change} />
+			) : null}
 			<p className="field-note run-note">
 				{run.place === "hosted"
 					? "Work items and new agents run on Hosted unless a repository or the item says otherwise."
@@ -550,8 +509,8 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 			</Loading>
 		);
 	const run = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections });
-	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans and writes summaries for
-	// every agent. Another agent plans and reviews what it builds itself, on the model it builds with.
+	// Windlass's planning model: it plans, reviews and checks the plans of what Windlass builds. Another agent plans,
+	// reviews and summarizes what it builds itself, on the model it builds with, and its plans go to the owner.
 	const planning = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections }, "critic");
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
@@ -574,17 +533,29 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 					),
 				}}
 			/>
-			<h3 className="usage-title">{planningTitle(run.agent)}</h3>
-			{run.agent !== "windlass" && <p className="field-note">{planningLine(run.agent, "")}</p>}
-			<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+			{usesAccountModels(run.agent) ? (
+				<>
+					<h3 className="usage-title">Plans &amp; reviews with</h3>
+					<AgentFields
+						run={planning}
+						inputs={inputs}
+						disabled={saving}
+						review={defaults}
+						onChange={change}
+						shown={inputs.agentProblem(run.agent, run.place, run.model)}
+					/>
+				</>
+			) : (
+				<p className="field-note">{ownWorkLine(run.agent)}</p>
+			)}
 			{status}
 		</div>
 	);
 }
 
-/** The heading over Windlass's planning model: what it does there, given the agent that builds. */
-function planningTitle(builder: HarnessId): string {
-	return builder === "windlass" ? "Plans & reviews with" : "Checks plans & writes summaries with";
+/** What an agent other than Windlass does besides building: Windlass's planning model is not used for its work. */
+function ownWorkLine(builder: HarnessId): string {
+	return `${HARNESS_NAMES[builder]} plans, reviews and summarizes its own work. You approve its plans.`;
 }
 
 // ---- a repository's overrides ---------------------------------------------------------------------
@@ -672,33 +643,32 @@ export function RepositoryOverrides({
 		void change(patch);
 	};
 	const list = inputs.modelsOf(run);
-	const machineProfile = run.place === "hosted" ? defaults.machineProfile : run.profile;
 	const placeValue = [
 		placeName(run.place, inputs.list),
 		run.place !== "hosted" && (run.fallback === "wait" ? "waits when offline" : "offers Hosted when offline"),
-		machineProfile && `Machine isolation: ${machineProfileName(machineProfile)}`,
 	]
 		.filter(Boolean)
 		.join(" · ");
-	const hostedValue = [
-		inputs.sizes.length > 1 ? sizeName(hosted.size) : null,
-		inputs.info.profiles.find(p => p.id === hosted.profile)?.name ?? inputs.info.profiles.find(p => p.available)?.name,
-	]
-		.filter(Boolean)
-		.join(" · ");
+	const hostedValue = inputs.sizes.length > 1 ? sizeName(hosted.size) : "";
 	return (
 		<div className="run-overrides">
 			<PreviousStartPlace defaults={defaults} inputs={inputs} disabled={saving} onChange={change} />
 			<OverrideRow
 				title="Place"
 				value={placeValue}
-				source={defaults.machineProfile != null ? "repository" : sourceOf(run, ["place", "fallback"])}
+				source={sourceOf(run, ["place", "fallback"])}
 				open={open === "place"}
 				disabled={saving}
 				onOpen={() => setOpen("place")}
-				onReset={() => reset({ place: null, machineProfile: null, placeFallback: null })}
+				onReset={() => reset({ place: null, placeFallback: null })}
 			>
-				<PlaceFields run={run} inputs={inputs} disabled={saving} onChange={change} />
+				<PlaceFields
+					run={run}
+					inputs={inputs}
+					disabled={saving}
+					inherited={sourceOf(run, ["place"]) !== "repository"}
+					onChange={change}
+				/>
 			</OverrideRow>
 			<OverrideRow
 				title="Agent"
@@ -724,32 +694,36 @@ export function RepositoryOverrides({
 					}}
 				/>
 			</OverrideRow>
-			<OverrideRow
-				title={planningTitle(run.agent).replace(/ with$/, "")}
-				value={[
-					run.agent === "windlass" ? null : `${HARNESS_NAMES[run.agent]} plans and reviews; Windlass:`,
-					runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false }),
-				]
-					.filter(Boolean)
-					.join(" ")}
-				source={sourceOf(planning, ["model", "effort"]) === "repository" ? "repository" : "account"}
-				overridden={defaults.reviewModel != null || defaults.reviewEffort != null}
-				open={open === "review"}
-				disabled={saving}
-				onOpen={() => setOpen("review")}
-				onReset={() => reset({ reviewModel: null, reviewEffort: null })}
-			>
-				<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
-			</OverrideRow>
+			{usesAccountModels(run.agent) && (
+				<OverrideRow
+					title="Plans & reviews"
+					value={runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false })}
+					source={sourceOf(planning, ["model", "effort"]) === "repository" ? "repository" : "account"}
+					overridden={defaults.reviewModel != null || defaults.reviewEffort != null}
+					open={open === "review"}
+					disabled={saving}
+					onOpen={() => setOpen("review")}
+					onReset={() => reset({ reviewModel: null, reviewEffort: null })}
+				>
+					<AgentFields
+						run={planning}
+						inputs={inputs}
+						disabled={saving}
+						review={defaults}
+						onChange={change}
+						shown={inputs.agentProblem(run.agent, run.place, run.model)}
+					/>
+				</OverrideRow>
+			)}
 			{hostedValue ? (
 				<OverrideRow
-					title="Hosted sandbox"
+					title="Hosted size"
 					value={hostedValue}
-					source={sourceOf(hosted, ["size", "profile"])}
+					source={sourceOf(hosted, ["size"])}
 					open={open === "hosted"}
 					disabled={saving}
 					onOpen={() => setOpen("hosted")}
-					onReset={() => reset({ hostedSize: null, profile: null })}
+					onReset={() => reset({ hostedSize: null })}
 				>
 					<HostedFields hosted={hosted} inputs={inputs} disabled={saving} onChange={change} />
 				</OverrideRow>

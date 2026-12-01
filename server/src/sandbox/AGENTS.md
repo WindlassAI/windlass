@@ -35,8 +35,7 @@ Turns and harnesses
 - `./acp-harness.ts` runs a Claude Code, OpenCode or Codex turn over ACP and refuses inputs its record lacks (`unsupported`). Each agent's protocol quirks are in its `QUIRKS` table.
 - `./acp.ts` is one end of a JSON-RPC 2.0 ACP connection, independent of Docker and sessions.
 - `./acp-options.ts` reads model, effort and mode choices out of ACP config options.
-- `./codex-modes.ts` lists Codex session modes per profile and refuses sandbox escapes on `docker-windlass-sandbox`.
-- `./platform-checks.ts` runs a repository's saved checks between prompts for harnesses whose `checks` is `"platform"`, in its own command sandbox where the agent's commands are in one (`isolatedCommand`); `./platform-checks.test.ts` holds the sandbox's binds and the snapshot. `scripts/codex-check-sandbox-check.mjs` drives it against the Codex image.
+- `./platform-checks.ts` runs a repository's saved checks between prompts for harnesses whose `checks` is `"platform"`, as the agent's own commands run; `./platform-checks.test.ts` holds the snapshot's case.
 - `./platform-steps.ts` counts tool calls as steps for harnesses whose `steps` is `"platform"`.
 - `./hosted-keys.ts` maps a Settings-key or plan placeholder into each harness's environment variables (`windlassPlanEnv` for Windlass on the ChatGPT plan).
 - `./demo.ts` holds scripted demo scenarios (`WINDLASS_ACP_SCRIPT`); no model is called.
@@ -46,8 +45,7 @@ Docker provider
 
 - `./sandboxes.ts` holds `DockerSandboxes` and `DockerSandboxHandle`; one container per session, swept by run tag.
 - `./docker.ts` wraps the `docker` CLI; no other sandbox file spawns processes.
-- `./docker-flags.ts` holds per-profile `docker run` security flags (the bwrap seccomp file) and the in-container bwrap probe.
-- `./profiles.ts` defines `PROFILES`, run flags and what each profile promises, including the E2B profiles and `withModelRelay`.
+- `./profiles.ts` defines the one profile of each place, run flags and what a profile promises, including `withModelRelay`. `../contract/profiles.ts` holds the profile ids and reads records saved under former ids.
 - `./volumes.ts` manages per-user Docker volumes for Windlass session data.
 - `./windlass.ts` locates the image's Windlass and builds a turn's `docker exec`.
 - `./tokens.ts` reads the installed Windlass version once per image ID.
@@ -81,7 +79,7 @@ Credentials, network and data
 - Decide by `HarnessCapabilities` flags (`capabilitiesOf(id)`), `keyProviders(id)` and `usesAccountModels(id)`, never by comparing a harness id to a literal. A new agent should be one more `AcpProfile`.
 - ACP agents start from `ACP_BASE` and override with `acpCapabilities`; `WINDLASS_CAPABILITIES` is Windlass's record.
 - `MCP_PLATFORM_TOOLS` must stay equal to the tools `server/src/platform-tools.ts` lets the sandbox serve; `scripts/harness-check.ts` holds them equal.
-- Web imports `./harnesses.ts`, `./codex-modes.ts`, `./profiles.ts` and `./connected-default.ts` at runtime, so keep them and `./availability.ts` browser-safe: import only contract modules, each other, `./hosted-network.ts` and `../pay-with.ts`, never Node built-ins. `./connected-default.ts` imports `./availability.ts` and `./harnesses.ts`; neither imports it.
+- Web imports `./harnesses.ts`, `./profiles.ts` and `./connected-default.ts` at runtime, so keep them and `./availability.ts` browser-safe: import only contract modules, each other, `./hosted-network.ts` and `../pay-with.ts`, never Node built-ins. `./connected-default.ts` imports `./availability.ts` and `./harnesses.ts`; neither imports it.
 
 ## Non-obvious patterns
 

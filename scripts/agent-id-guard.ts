@@ -23,7 +23,7 @@ const SKIPPED = /(\.test\.tsx?|\.spec\.tsx?|\.d\.ts)$|(^|\/)__tests__\/|^web\/sr
  * label, a model's provider. Comparing those is not choosing by agent.
  */
 const OTHER_FIELDS = new Set(
-	"events resume kind sandbox commands commandSandbox signer payer label labels title provider source".split(" "),
+	"events resume kind sandbox commands signer payer label labels title provider source".split(" "),
 );
 /** Whether a compared operand is one of those: by its last property, or by a call's own name and arguments. */
 function otherField(operand: string | undefined): boolean {

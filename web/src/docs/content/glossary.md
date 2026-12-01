@@ -8,7 +8,7 @@ The short-lived ChatGPT token that authorizes a Windlass turn’s model requests
 A coding agent working on one task, with its own conversation and sandbox. Each has its own page, at `/agents/<id>`. Also called a session.
 
 ### Budget
-What a work item may spend before it asks you for more: one figure of cost-weighted tokens, where an input token read from the prompt cache counts as a tenth, and on this platform its hosted sandbox time. Used up, the item pauses and keeps its work. See [When the budget is used](/docs/factory#when-the-budget-is-used).
+What a work item may spend before it asks you for more: dollars of turns an API key pays for, and on this platform its hosted sandbox time. Turns on your Claude or ChatGPT plan don't count; the item's turn and time limits hold them. Used up, the item pauses and keeps its work. See [When the budget is used](/docs/factory#when-the-budget-is-used).
 
 ### Checks
 Commands you set for a repository. Windlass runs them before it calls a turn done, and sends the agent back with what fails.
@@ -19,11 +19,8 @@ Anthropic's coding agent. It runs on your machine with its sign-in or a configur
 ### Credential relay
 The container on your machine that holds an agent's login and forwards the agent's model requests with it, so the login is never inside the agent's container.
 
-### Docker + Windlass sandbox
-A Docker profile in which Windlass sandboxes every command again: the agent's commands have no network and cannot read the access token. Setup ends before handoff. Approved local MCP servers can read the token file, which holds a placeholder when the relay is used. Its ID is `docker-windlass-sandbox`.
-
 ### Docker, hardened
-A Docker profile in which commands run directly in the container, with network, under Docker's default seccomp and AppArmor profiles. Its ID is `docker-hardened`.
+The Docker profile, in which commands run directly in the container, with network, under Docker's default seccomp and AppArmor profiles. Its ID is `docker-hardened`.
 
 ### Effort
 How hard the model reasons. The levels come from the model.
@@ -47,7 +44,7 @@ A computer of yours with Docker, paired with your account, where agents can run.
 A program that gives an agent more tools. You can add your own in **Settings**. A repository can name its own, and the agent asks before it starts one.
 
 ### Mode
-What the agent may do without asking you: for Windlass, **Ask**, **Auto** or **Full**; for Claude Code, OpenCode and Codex, their own modes.
+What the agent may do without asking you: for Windlass, **Ask** or **Full**; for Claude Code, OpenCode and Codex, their own modes.
 
 ### OpenCode
 An open-source coding agent. It runs on your machine with its configured providers, or on Hosted with a supported provider key from Settings.

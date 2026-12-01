@@ -7,12 +7,14 @@ import { UserError } from "rivetkit";
 import type { RawAccess } from "rivetkit/db";
 import { clientError, requireService, requireServiceFor, requireUser, serviceParams } from "../../auth.js";
 import type { ChatgptStatus, LinkedLogin, LoginProvider, ModelList, UserProfile } from "../../contract.js";
-import { windlassModels } from "../../sandbox/harnesses.js";
-import { ModelProblem, standInModels, unpaidPlanModels } from "../../account-models.js";
+import { DEFAULT_AGENT, windlassModels } from "../../sandbox/harnesses.js";
+import { ModelProblem, standInModels } from "../../account-models.js";
+import { modelsAt } from "../../factory/agent-models.js";
 import { providerStatuses } from "../../credentials/keys.js";
 import {
 	chatgptPlanModels,
 	loadChatgptSignIn,
+	planStatuses,
 	plansAllowed,
 	saveChatgptCheck,
 	writeChatgptSignIn,
@@ -79,13 +81,18 @@ export interface ModelsCtx extends SignInCtx {
 
 /**
  * The account's Windlass models. With `place`, as they can be paid for there: a ChatGPT sign-in that does not pay at
- * that place (`unpaidPlanModels`: on Hosted, `WLP_PLAN_USERS`) counts as signed out, so the default is a key's model.
+ * that place (`modelsAt`: on Hosted, `WLP_PLAN_USERS`) counts as signed out, so the default is a key's model.
  * Keeps the actor awake until any sign-in refreshed while listing models is saved.
  */
 export async function modelsOf(c: ModelsCtx, demo: boolean, place?: { onMachine: boolean }): Promise<ModelList> {
 	if (demo) return standInModels("demo");
 	const keys = await providerStatuses(c.db);
-	const keysOnly = place && unpaidPlanModels(plansAllowed(c.key[0]!), place.onMachine, keys);
+	// A ChatGPT plan that stopped working pays for no hosted turn (`chatgptPays`): its list gives way to the keys'.
+	const chatgpt = place ? (await planStatuses(c.db)).find(plan => plan.provider === "openai" && plan.ok) : undefined;
+	// With no account list given, `modelsAt` answers only where the plan does not pay: the plan is not listed for that.
+	const plan = { plansAllowed: plansAllowed(c.key[0]!), signedIn: !!chatgpt, stopped: chatgpt?.health === "invalid" };
+	const at = place?.onMachine ? "any-machine" : "hosted";
+	const keysOnly = place && modelsAt({ account: null, chatgpt: plan, keys }, at)[DEFAULT_AGENT];
 	if (keysOnly) return keysOnly;
 	const account = await c.vars.models.current({
 		db: c.db,

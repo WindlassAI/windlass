@@ -19,6 +19,7 @@ import { config } from "../config.js";
 import { isPlanProvider, validPlanToken, type ModelPlanStatus, type PlanProvider } from "../contract.js";
 import type { DefaultsDb } from "../repository-defaults.js";
 import { serverSealer } from "../signin/seal.js";
+import { planAllowedAt } from "../sandbox/harnesses.js";
 import { safeModelId } from "./keys.js";
 import { HEALTHY, healthAt, nextHealth, type PlanHealthState, type PlanReading } from "./plan-health.js";
 
@@ -88,7 +89,7 @@ export function plansAllowed(uid: string): boolean {
  * own machine (`onMachine`), whose requests leave from that machine, as Windlass's there always have.
  */
 export function planAllowed(uid: string, provider: PlanProvider, onMachine = false): boolean {
-	return plansAllowed(uid) || (onMachine && provider === "openai");
+	return planAllowedAt(provider, plansAllowed(uid), onMachine);
 }
 
 export function planProviderOf(raw: unknown): PlanProvider {

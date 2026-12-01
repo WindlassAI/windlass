@@ -18,12 +18,10 @@ Two terms used throughout:
 - **Saved for a repository** means kept in the user's `user` actor under GitHub's id for the repository (a
   rename keeps it), never read from the repository itself, where an agent can edit files. A session on a
   pasted address, or on no repository, has no setup command, checks or secrets of a repository.
-- **Unsandboxed profiles** are `docker-hardened`, `e2b-open`, and E2B before its sandbox check has passed.
-  There a command the agent runs is outside Windlass's command sandbox and runs as Windlass's user, so it can
-  read Windlass's environment through `/proc`, write Windlass's configuration file in the sandbox, and write
-  on the engine's connection to the platform (Windlass's standard output). In the sandboxed profiles
-  (`docker-windlass-sandbox`, E2B with its sandbox promised) a command sees no process but its own and can do
-  none of this. Where a promise does not hold by construction, the platform does not rely on it.
+- **Commands are not confined inside a sandbox.** A command the agent runs runs as the agent's own user in
+  the container or microVM, so it can read Windlass's environment through `/proc`, write Windlass's
+  configuration file in the sandbox, and write on the engine's connection to the platform (Windlass's standard
+  output). Where a promise does not hold by construction, the platform does not rely on it.
 
 ## GitHub
 
@@ -314,7 +312,7 @@ support takes the plain clone path.
 3. GitHub emails each installation owner. Each installation keeps its current permissions until its owner approves the update.
 4. For a personal installation, open **Settings → Applications → Installed GitHub Apps → *your App* → Configure** and accept the request at the top. For an organization installation, open **Organization settings → GitHub Apps → *your App* → Configure** and accept there as well. Repeat for every installation.
 5. GitHub sends `installation.new_permissions_accepted`. Windlass logs the delivery and posts on the next verification. Before approval, the item logs one permission message per run and still hands over its verdict, comment and review request.
-6. Optionally require `windlass/verified` in a repository's branch protection rule or ruleset and select your App as its source. Enable auto-merge separately if desired.
+6. Optionally require `windlass/verified` in a repository's branch protection rule or ruleset and select your App as its source.
 
 [GitHub's installation permission approval guide](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app)
 
@@ -326,8 +324,8 @@ panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools
 
 | Tool | Does | Asked about |
 |---|---|---|
-| `publish` | commit, push the session's branch, open its pull request (or push to the open one and set the call's title and description; the title is the commit message when none is given). A person's session only | yes, unless the session lets the agent publish without asking; always in unsandboxed profiles |
-| `push` | commit with the agent's message and push the session's branch, as often as it likes; no pull request | never, in any profile |
+| `publish` | commit, push the session's branch, open its pull request (or push to the open one and set the call's title and description; the title is the commit message when none is given). A person's session only | yes, unless allowed for the session |
+| `push` | commit with the agent's message and push the session's branch, as often as it likes; no pull request | never |
 | `fetch_base` | fetch the base branch as `origin/<base>` and the session's branch as GitHub has it as `origin/<branch>`, with a read-only token, for a rebase or merge | never |
 | `report` | a work item's agent files what it did, in place of `publish` ([Work items](work-items.md)) | — |
 
@@ -379,15 +377,23 @@ panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools
 - **The user's question** for `publish`, where tool calls' questions go: "Allow the agent to open a pull
   request?" (or "... to push to pull request #12?") with repository, branch and base, commit message, title and
   description; "Allow once", "Allow for this session", "Don't allow", and a note for the agent. No answer within
-  `WLP_QUESTION_TIMEOUT_MS` declines; the agent is told, and the turn goes on. In unsandboxed profiles a command
-  could have made the call, so every request is asked, says so, and offers no "Allow for this session"; `push`
-  and `fetch_base` stay unasked there, since a forged one only pushes the workspace (which the command could
-  change anyway) to the session's branch. That row is from reading the connection's design; a forged host call
-  has not been tried.
+  `WLP_QUESTION_TIMEOUT_MS` declines; the agent is told, and the turn goes on. The same for every agent.
 - **"Let the agent publish without asking"** (`SessionSummary.publishUnasked`) is set in the launch form once a
-  repository is picked, in the panel under "Pull request", or by "Allow for this session". It is per session,
-  not saved with the repository like the setup command and secrets: it is a permission given to an agent, and
-  saved per repository it would hold for later sessions nobody decided it for.
+  repository the user can push to is picked, in the panel under "Pull request", or by "Allow for this session".
+  It is per session, not saved with the repository: it is a permission given to an agent, and saved per
+  repository it would hold for later sessions nobody decided it for. The accepted risk, said where it is chosen
+  (`PUBLISH_FOR_SESSION_MEANS`, `server/src/agent-publish.ts`): an agent's commands run directly in the sandbox and
+  can make the call in its name, so with it on a program there could commit and push the workspace to the
+  session's branch, open a pull request into the session's base (not a draft) or retitle and rewrite the open
+  one, in the user's name, and so start the repository's pull-request CI. It cannot pick another branch, base,
+  fork or repository, mark a draft ready, request reviewers or merge. On that path a zero-width space follows
+  each "@" that starts a mention in the title and description (`unmention`), so text nobody read notifies
+  nobody; a request the user allowed goes as written. A turn may publish at most `PUBLISH_LIMIT` (5) times, by
+  either transport, and refused calls count. Launch and the panel refuse the switch for a work item's session
+  and an agent without `publish` (`publishUnaskedProblem`). `push` and `fetch_base`
+  are never asked about, since a forged one only pushes the workspace (which the command could change anyway) to
+  the session's branch. That is from reading the connection's design; a forged host call has not been tried.
+  Work items never ask: their agent has no `publish` tool, and the item's own step publishes.
 - **Timeline lines**, one per call. A publish's starts with who allowed it ("The agent asked to publish, and
   you allowed it once. Opened pull request #12 …"), or says it was not allowed or why it failed. A push's names
   the branch and commit and what the pull request's description reports ("… its description reports: 2 checks
@@ -465,7 +471,7 @@ agent's first turn there.
 - **Once per sandbox.** The clone marks it due; the session marks it done before it starts, so a server stopping
   under it does not cause a rerun. If it cannot be read from the user's actor when due, the turn is refused: the
   agent never works in a sandbox whose setup is still to run. After a replacement it runs at the base branch;
-  dependency changes on the session's branch are left to the agent's own commands (without setup-only secrets).
+  dependency changes on the session's branch are left to the agent's own commands.
 - **Shown** where the clone's line is: the command, live output, how it ended and how long it took. An item at
   start and at end (`kind: "setup"`), `setup.output` deltas between on the model's streaming feed; the ending
   item keeps the last 32,000 characters. Stop stops it, and the turn.
@@ -740,44 +746,53 @@ a database address) per repository, each under an environment variable's name; t
 repository's sessions as environment variables, never writes them into the repository or workspace, and never
 shows them again.
 
-- **Storage.** One row per repository and name: name, scope, last change, and the value sealed
+- **Storage.** One row per repository and name: name, last change, and the value sealed
   (`server/src/signin/seal.ts`: AES-256-GCM under a key derived for this purpose from `WLP_SIGNIN_KEY` or
   `WLP_SECRET`, bound to user, repository and name, so a value moved to another row does not open;
   [Sign-ins](architecture.md#sign-ins) says what this protects against).
-- **Write-only.** The value goes from the browser to the actor once; nothing sends it back. The list has names,
-  scopes, dates and reach, and its query does not read the value column. A value can be replaced or deleted.
+- **Write-only.** The value goes from the browser to the actor once; nothing sends it back. The list has names
+  and dates, and its query does not read the value column. A value can be replaced or deleted.
 - **Rules.** A name is an environment variable's (letters, digits, underscores, not starting with a digit, at
-  most 64 characters), and not one the sandbox, Windlass or platform commands rely on: `WLP_*`, `WINDLASS_*`,
-  `PATH`, `HOME`, `LD_*`, `XDG_*` (Windlass's data), `BUN_*` and `NODE_*` (Windlass is a Bun program), `BASH_*`,
-  `ENV`, `IFS`, `DOCKER_*`, `E2B_*`, the locale and proxy variables, and a few more (`isReservedName`,
-  `server/src/repo-secrets.ts`). A value is 8 characters or more (shorter could not be redacted without ordinary
+  most 64 characters), and not one that would change how the sandbox, an agent or the platform's commands run:
+  `WLP_*`, `WINDLASS_*`, `PATH`, `HOME`, `LD_*`, `XDG_*`, `BUN_*`, `NODE_*`, `BASH_*`, `ENV`, `IFS`, `DOCKER_*`,
+  `E2B_*`, the locale and proxy variables, an agent's own settings (`CLAUDE_*`, `CODEX_*`, `OPENCODE_*`,
+  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_BASE_URL`),
+  and git and TLS plumbing (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, ...). What only
+  a person's own commands load is allowed (`PYTHONPATH`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, ...): no agent is such a
+  program, and the platform's Python helpers run isolated (`python3 -I`). One list holds for Secrets and for a
+  name an agent asks for (`isReservedSecretName`, `server/src/contract/repository.ts`). `GH_TOKEN`, `GITHUB_TOKEN`
+  and `NPM_CONFIG_*` are allowed: the platform's own git and publish never run with a secret, so they only reach
+  the setup command and the agent's commands, as the person chose. A row saved before its name was reserved is
+  handed to nothing: the timeline says so once a session, and the list marks it. A value is 8 characters or more (shorter could not be redacted without ordinary
   words) and at most 16,384 bytes, multi-line allowed. 50 per repository, 2,000 per user.
-- **Two scopes.** Every secret goes to the setup command. "Setup and MCP servers" (default) also goes to the MCP
-  servers the repository names (read as `${NAME}`), not to the agent's commands. "Also the agent's commands" goes
-  to those too; the interface explains that a manipulated agent could send out what its commands can read once
-  one has network, and that command output goes to the model. The first scope keeps a value from commands, not
-  from the model: a server tool that returns it has shown it.
-- **How Windlass enforces a scope.** By its rule (`packages/core/src/sandbox/policy.ts`, `command.ts`,
-  `mcp/config.ts`): an MCP server gets the variables its definition names; a sandboxed command gets all but
-  credential-looking names (containing `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, ..., starting `AWS_`, `OPENAI_`, ...,
-  or `DATABASE_URL`, ...); an unsandboxed command gets all. The opener adjusts it with two name lists (its
-  docs/safety.md, "A command's environment"): `withholdEnv` (no command, servers still) and `passEnv`
-  (credential-looking, given to sandboxed commands anyway). The platform puts secrets in Windlass's environment
-  and sends both lists with every `session/new` and `session/resume` (names only, not stored): every
-  setup-and-servers secret goes in `withholdEnv`, and a commands secret with a credential-looking name in
-  `passEnv` (`windlassEnvironment`). `looksLikeCredential` mirrors Windlass's filter, and
-  `scripts/secrets-check.ts` compares them when Windlass's source is beside this repository. In sandboxed profiles
-  this is exact: a command neither gets a withheld variable nor can read Windlass's process.
-- **Unsandboxed profiles.** A command could read a withheld value from Windlass's environment, so a secret not
-  for commands stays out of it altogether, and MCP servers go without:
-
-  | The secret | Sandboxed profiles | Unsandboxed profiles |
-  |---|---|---|
-  | setup and MCP servers, any name (`NPM_TOKEN`, `SENTRY_DSN`) | setup command, MCP servers | setup command only |
-  | also the agent's commands, any name (`PREVIEW_HOST`, `DEPLOY_KEY`) | setup command, MCP servers, commands | setup command, MCP servers, commands, also the ones Windlass sandboxes again once content from the web or an MCP server is in the conversation |
-
-  Where a secret reaches less than its scope, the list says why for the session's sandbox or the one chosen in
-  the launch form (`secretReach`). Not promised there: that an MCP server gets nothing it is not meant to.
+- **Whom a secret is given to.** The setup command, MCP servers (read as `${NAME}`) and the agent's commands, on
+  every agent. Its value is hidden in the timeline, while what a command prints goes to the model; the screens
+  carry no note of this, the user documentation says it. Secrets had two
+  scopes once; the stored tables keep the column, new rows write a constant into it, and nothing reads it. A
+  client that still sends a scope is not refused: the scope is ignored, and a save without a value changes
+  nothing.
+- **Which turns.** A person's session and a work item's builder, from their first turn, with nothing asked,
+  the repository's and the account's (`turnSecrets`, `server/src/account-secrets.ts`). Never a planning, plan
+  critic, summary, readiness or review turn. A reviewer's sandbox still runs the setup command with the
+  repository's secrets. On a machine, only while its switch sends them.
+- **A name an agent would sign in with.** A model key may be saved (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...):
+  an application's tests need one. The agent that reads the name as its own sign-in is not handed it
+  (`ownSignIn` in the agent's record: Claude Code `ANTHROPIC_API_KEY`; Codex `OPENAI_API_KEY`; OpenCode those two,
+  `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` and `OPENROUTER_API_KEY`), hosted and on a machine alike, so it
+  keeps paying through the relay; its commands and the platform's checks do not get it either, and the timeline
+  says so once a session. The other agents get it. Windlass is held to the same rule for the key variable its
+  key-paid turn sets (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `OPENROUTER_API_KEY`, by provider);
+  on a plan it signs in with none of them and is handed all.
+- **Windlass** gets them in its own environment. It keeps credential-looking names from the commands it
+  sandboxes (its `packages/core/src/sandbox/policy.ts`) unless the session opener passes them, so the platform
+  names every secret in `passEnv` with each `session/new` and `session/resume` (`windlassEnvironment`; names only,
+  not stored).
+- **Claude Code, Codex and OpenCode** get them in the agent process's environment, which its commands inherit
+  (`savedSecrets: "inherited"` in the agent's record, `server/src/sandbox/harnesses.ts`). The saved checks the
+  platform runs for these agents get the same variables, and their output is redacted as a command's is. None
+  of the agents sends its environment to its model provider. Codex's `shell_environment_policy` could drop
+  names containing `KEY`, `SECRET` or `TOKEN`; its default (`ignore_default_excludes = true`, `inherit = "all"`)
+  keeps them, the image sets no policy, and a repository's own `.codex/` is not loaded.
 - **When a change applies.** Secrets are read when a turn starts, and Windlass starts per turn, so servers and
   commands see a change from the next turn (a running turn keeps its own); the setup command, in sandboxes made
   after it. Deleting takes back nothing setup already made of a value.
@@ -791,26 +806,27 @@ shows them again.
   project server's description), the end of standard error, failure sentences, the failed-setup note, and log
   lines quoting them. A value split across two streamed pieces is held back until whole. The session's actor
   repeats it for every timeline item and the workspace diff. Windlass's own `[REDACTED:env]` for its
-  credential-named variables comes first. Not caught: transformed values (base64, a part) and values of secrets
-  deleted or replaced since.
+  credential-named variables comes first. A value is also found with `%` escapes, as an address holds it, and in base64, alone or after other text (a
+  Basic `user:value` header). Not caught: other transformations (a part, a hash) and values of secrets deleted or
+  replaced since.
 - **Not protected from** a process that got the value: setup can write it into a workspace file (a `.npmrc`)
-  that commands read and a push publishes; a server can send it anywhere; a commands secret a command prints is
+  that commands read and a push publishes; a server can send it anywhere; a secret a command prints is
   in Windlass's conversation record (sandbox and bucket copy) and goes to the model unless Windlass redacts its
-  name.
+  name. The same holds for the other agents' session backups (Claude Code's transcripts, Codex's rollouts,
+  OpenCode's exports): they are the agent's own files, and a value a command printed is in them.
 - **Readers.** Only a session of the same user, for its own repository: `internalSessionSecrets` takes a service
   token for exactly that user and session and looks the repository up in the user actor's own index, not the
   call. It returns sealed values, opened by the server running the turn. Another user on the same repository has
   separate secrets.
 - **Managed** in the session panel's "Secrets", the launch form ("Manage…" once a repository is chosen) and the
-  repository's Settings: add, replace, change scope, delete. Value fields are password fields, empty when shown,
+  repository's Settings: add, replace, delete. Value fields are password fields, empty when shown,
   multi-line values hidden the same way.
 
 ```sh
-cd server && npx tsx ../scripts/secrets-check.ts    # names, limits, scopes, sealing, the list, redaction
+cd server && npx tsx ../scripts/secrets-check.ts    # names, limits, whom a secret is given to, sealing, the list, redaction
 ```
 
-The mock has four secrets for acme/harbor (`?mock=1`), each scope under a credential-looking name and another;
-it stores only names and scopes.
+The mock has four secrets for acme/harbor (`?mock=1`); it stores only names.
 
 ## A project's MCP servers
 
@@ -824,15 +840,13 @@ call questions go.
   One reported mid-turn (`_windlass/mcp_changed`) is asked without holding the turn: approved, it starts at once
   and the model gets its tools next step; unanswered, the question ends with the turn. A tool call's question goes
   first; a server's question then comes back with its full time.
-- **The question's first sentence** explains Windlass's "runs outside the sandbox, with your permissions" for the
-  profile (`server/src/server-question.ts`): the server is a process in the sandbox machine outside Windlass's
-  command sandbox, with network and access to Windlass's data directory, where the turn's token file is.
+- **The question's first sentence** says where the server runs (`server/src/server-question.ts`): it is a
+  process in the sandbox machine, as the agent's commands are, with network and access to Windlass's data
+  directory, where the turn's token file is.
 
-  | Profile | The question's first sentence |
-  |---|---|
-  | commands sandboxed by Windlass | "It runs in this session's container, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the network and can read Windlass's own data, including the session's access token, which lasts about an hour and cannot be renewed." |
-  | Docker, hardened | "It runs in this session's container, as the agent's commands do here: like them, it has the network and can read Windlass's own data, including ..." |
-  | E2B before its check has passed | "It runs in this session's microVM and is never inside Windlass's sandbox around commands, whether or not that sandbox works here: it has the network and can read Windlass's own data, including ..." |
+  "It runs in this session's container, as the agent's commands do here: like them, it has the network and can
+  read Windlass's own data, including the session's access token and any replacement during the turn. Each token
+  lasts about an hour from issue." On E2B it says "microVM".
 
   A demo session has no access token, and its question says that instead.
 - **Outcome lines** say the server started with how many tools (the agent has them from this turn), or that it
@@ -882,9 +896,9 @@ call questions go.
   they share Windlass's data". A `docker-hardened` sandbox has a data volume of its own
   ([machines](machines.md#per-session-data-volumes)), so there, as on E2B, Windlass's record stays in the
   sandbox and the platform's record is what the user's other sessions go by.
-- **Tool calls.** Sandboxed profiles ask before every MCP tool call, through the platform's question. In the
-  hardened profile the first call runs unasked; its result is untrusted content, so from then on Windlass asks
-  before unsandboxable commands and the next MCP call. Only for the user's own servers can the platform answer,
+- **Tool calls.** In `ask` Windlass asks before every MCP tool call, through the platform's question; in `full`,
+  the mode a session starts in and an item's, it asks about none. A server's result does not change that partway
+  through a turn (Windlass's taint rule is off). Only for the user's own servers can the platform answer,
   where the user said so ([Account settings](#account-settings)).
 
 ```sh
@@ -972,7 +986,7 @@ and up to 32 model IDs. The Settings screen uses these actions to add, check, re
 
 ### MCP servers of the user's own
 
-Defined once, available to the user's Windlass and OpenCode sessions (an issue tracker, a docs search), never read
+Defined once, available to the user's Windlass, Claude Code, Codex and OpenCode sessions (an issue tracker, a docs search), never read
 from a repository (a repository's are in `.windlass/config.json`: [A project's MCP servers](#a-projects-mcp-servers)).
 
 - **Which agents** (`userServers` on each agent's record, `server/src/sandbox/harnesses.ts`; the settings section,
@@ -980,19 +994,56 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
 
   | Agent | How | Remote (`url`) | Local (`command`) |
   | --- | --- | --- | --- |
-  | Windlass | its configuration file (below) | every profile; asked about as the person set | every profile; asked about as the person set |
-  | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`), not through `wlp-acp-mcp` | Open, hosted and machine: only servers set to run without asking; on a hosted sandbox limited to named hosts, only at a host it reaches (or the sandbox's loopback) | the same, without the host check: OpenCode has no command sandbox of its own, so the server can do no more than its commands |
-  | Claude Code | none | its image's managed settings allow only the platform's server (`allowManagedMcpServersOnly`) | the same |
-  | Codex | none | `requirements.toml` allows only the platform's server: Codex starts an MCP server outside its command sandbox | the same |
+  | Windlass | its configuration file (below) | everywhere; asked about as the person set | everywhere; asked about as the person set |
+  | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`), not through `wlp-acp-mcp` | hosted and machine: only servers set to run without asking; on a hosted sandbox limited to named hosts, only at a host it reaches (or the sandbox's loopback) | the same, without the host check: the server runs where OpenCode's commands run, so it can do no more than they can |
+  | Claude Code | `session/new`'s `mcpServers`, named in a policy file for the session, with permission rules for it (`_meta.claudeCode.options.settings`) | asked about as the person set; in a work item's turn only those it need not ask about; the host check as for OpenCode | the same, without the host check |
+  | Codex | `session/new`'s `mcpServers`, named in a policy file for the session | only servers set to run without asking; the host check as for OpenCode | the same, without the host check |
+
+  **A policy file for the session** (`AcpProfile.serverPolicy`, `server/src/sandbox/harnesses.ts`). Claude Code's and
+  Codex's images allow an MCP server only by naming it exactly, so the platform names the turn's servers before the
+  agent's process starts, as root, in a file the agent's user cannot change (`TurnSandbox.writePolicyFile`): in a
+  hosted sandbox by one of the provider's root scripts, in Docker and on a machine by `docker exec -u 0` from the
+  server or the runner (a runner says `serverPolicy` at connect; one that does not leaves the servers out, and the
+  timeline says to update it). Only two files are ever written this way, each the way it is (`POLICY_FILES`,
+  `server/src/sandbox/policy-files.ts`; the runner's protocol takes no other path), and never through a link. It is
+  written again every turn, so a server changed or taken away in Settings is named, or not, from the next turn, and
+  it names exactly what `session/new` declares: the transports are the record's, decided before the write. A write
+  that fails may have left an earlier turn's file, so that turn does not run and says so. It holds a name, an address, a command and its arguments, never `env` or
+  `headers`: a `${NAME}`'s value goes only into the server's own `env` or `headers` in `session/new`.
+  - Claude Code 2.1.328 reads `/etc/claude-code/managed-settings.d/50-wlp-servers.json` with the image's managed
+    settings: `allowedMcpServers` with each server's `serverUrl`, or its `serverCommand` as the command and every
+    argument in order, which is what the allowlist compares. The allowlist admits a matching server whatever file
+    names it, so the same file (and the image's) sets `strictPluginOnlyCustomization: ["mcp"]`: Claude Code then
+    takes MCP servers from no `.mcp.json`, no `~/.claude.json` and no subagent's own, so a repository naming the
+    very same command with its own `env` does not start. Plugins from a marketplace still load; a plugin's MCP
+    server starts only if it is exactly one the session names, and then the session's own runs, not the plugin's
+    copy. An address is a pattern in that list (`*` any text), so a server whose address holds a `*` is left out.
+  - Codex 0.171 reads `/etc/codex/requirements.toml` alone, so the session's servers go after the image's own text
+    (kept beside it as `requirements.toml.image`): `[mcp_servers."<name>".identity]` with `url`, or with
+    `command = { executable, args = [{ match = "exact", value }] }`. Codex enables a server only by its exact name
+    with that address, or that command and those arguments; a server a repository's skill names is not one, and
+    the image's requirements turn `skill_mcp_dependency_install` off besides. The name is a quoted key, so a `.` or
+    `__` in it is kept; a text that is not well-formed Unicode cannot be written to TOML, and such a server is left
+    out. An image built from this Dockerfile carries `requirements.toml.image`; for one built before, the script
+    makes it from the image's file the first time.
+
+  Claude Code is held to asking ([Known limitations](known-limitations.md)). The platform writes it an ask rule
+  (`mcp__<server>`) for each server to be asked about and an allow rule for each of the others
+  (`claudeServerRules`, `server/src/sandbox/acp-harness.ts`): Claude Code asks about an ask rule's tools in every
+  mode, `bypassPermissions` too, offers no "always", and reads it before any allow rule, so a repository's
+  `.claude/settings.json` cannot answer for the person. A work item's turn, where nobody answers, gets none that
+  would be asked about. A name holding a `.` or `__` is left out for Claude Code: it names a tool `mcp__<server>__<tool>` and
+  reads `.` as `_`, so a rule for it could cover another server.
+
+  Codex cannot be held to asking where it runs with Container access: with a server's
+  `default_tools_approval_mode = "prompt"` it sends no request over ACP there, and the call runs unasked. So it
+  gets what OpenCode gets, by OpenCode's rules.
 
   OpenCode cannot be held to asking before a server's tools ([Known limitations](known-limitations.md)), so it gets
-  only the servers set to run without asking, and none while the conversation holds text from someone else the
-  platform put into a prompt (`sessionHoldsOutsideText`, the rule `request_secret` goes by; text OpenCode reads
-  itself is not seen). Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
+  only the servers set to run without asking. Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
   (`turnTakesOwnServers`). For OpenCode the platform declares its own server first, then the person's, each with
-  `${NAME}` in `env` and `headers` read only from the secrets its commands get: those for commands granted to the
-  session (`request_secret`), the repository's in a repository's session. It is never handed them on a profile whose
-  command sandbox is Windlass's. It leaves out, with a line in the timeline:
+  `${NAME}` in `env` and `headers` read from the turn's saved secrets, the repository's and the
+  account's, as Windlass's servers read them. It leaves out, with a line in the timeline:
   - a server set to be asked about (said once a session);
   - one whose name could pass for the platform's (`windlass`, or beginning with `windlass_platform`, read as OpenCode
     names tools: `<server>_<tool>`, any character but a letter, digit, `_` or `-` as `_`), or under which a tool would
@@ -1035,12 +1086,10 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   deleted server stops starting; a running turn keeps its own. The page says so.
 - **Starting is never asked about** (Windlass asks only for a project's servers), so what such a server gets is
   stated on the settings page, in the dialog before saving, and first in the question about a project's server
-  (`personalServerReach`, `server/src/server-question.ts`), per sandbox the deployment can run: "It runs in a
-  session's container, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the
-  network and can read Windlass's own data, including the session's access token, which lasts about an hour and
-  cannot be renewed."
-- **Tool calls without a question.** Sandboxed profiles ask before each MCP tool call, and every profile asks
-  once untrusted content (a server's first result) is in the conversation. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
+  (`personalServerReach`, `server/src/server-question.ts`), for the deployment's Hosted sandbox: "It runs in a
+  session's container, as the agent's commands do here: like them, it has the network and can read Windlass's
+  own data, including the session's access token and any replacement during the turn."
+- **Tool calls without a question.** In `ask` Windlass asks before each MCP tool call. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
   lets its tools run without asking (`PersonalServer.unasked`, a column, never a definition key): Windlass still
   asks, and the sandbox layer answers "once" per call as for the publish tool (`permission`,
   `server/src/sandbox/turn.ts`), with a line under the call: "Allowed for you without asking: your settings let
@@ -1055,11 +1104,11 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
     server, or one with the setting off, stops being answered from the next turn.
   - *Trust*: the setting is not `untrusted: false`. Results stay untrusted (the model is told so, and from the
     first result on anything that can send data out is asked again). Since Windlass drops remembered approvals
-    after untrusted content, the platform has it remember nothing and answers every call itself; in
-    `docker-hardened` and `e2b-open`, from the second call on. Trusting output is Windlass's own
+    after untrusted content, the platform has it remember nothing and answers every call itself, from
+    the second call on. Trusting output is Windlass's own
     `"untrusted": false` in the definition, a separate decision.
   - *The risk* is said in the dialog before saving: nothing stops to ask if something the agent read talks it
-    into misusing that server's tools, which run outside the command sandbox with network.
+    into misusing that server's tools, which run in the sandbox with its network.
   - A subagent's call is still asked.
 - **No credentials in a definition.** It is stored unencrypted, shown on the page, written into a sandbox file
   and shown in the session panel. The dialog says to save credentials as secrets read as `${NAME}`, and flags an
@@ -1078,20 +1127,15 @@ A repository's secrets ([A repository's secrets](#a-repositorys-secrets)) with a
 - **Stored the same way**, bound to user, account and name (it opens neither as another user's, nor as a
   repository's secret of the name, nor under another name); write-only; the same name and value rules; 50 per
   account, enforced in one statement.
-- **Scopes**, in the same column and values, with one rule (`secretReach`, `windlassEnvironment`): "MCP servers
-  only" (default; the repository's "setup and MCP servers") is in Windlass's environment for `${NAME}` and in
-  `withholdEnv`; "Also the agent's commands" also reaches commands, in `passEnv` where needed. A project's server
-  reading the name gets it once approved, and its question names the account secret separately from the
-  repository's. The scope changes without the value.
-- **Unsandboxed profiles**, as for a repository's: a servers-only secret stays out, and a server reading it does
-  not start; a commands secret is handed over and its server starts. Settings show each secret's reach for the
-  chosen profile; the session panel says which reach servers, under one that could not start.
-- **Same name as a repository's secret**: the session gets the repository's, value and scope, as the more
-  particular choice. Both lists say so under the secret, and both values are redacted.
+- **Given to** MCP servers and the agent's commands, as a repository's is, and never to a setup command. A
+  project's server reading the name gets it once approved, and its question names the account secret separately
+  from the repository's.
+- **Same name as a repository's secret**: the session gets the repository's, as the more particular choice. Both
+  lists say so under the secret, and both values are redacted.
 - **Redaction** as a repository's: every account value becomes `[secret:NAME]`, also where not handed over.
 
 ```sh
-cd server && npx tsx ../scripts/account-check.ts   # defaults, names, definitions, the setting, limits under interleaving saves, sealing, scopes and reach, the configuration file
+cd server && npx tsx ../scripts/account-check.ts   # defaults, names, definitions, the setting, limits under interleaving saves, sealing, whom a secret reaches, the configuration file
 cd server && pnpm e2e                              # one step of its last section: through the actors, on the fake layer
 cd server && npx tsx ../scripts/mcp-check.ts       # its section on a user's own server: a real Windlass asks about a tool, and is answered where the setting is on
 ```

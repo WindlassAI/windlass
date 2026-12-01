@@ -10,15 +10,16 @@ import {
 	type ModelList,
 	type RepositoryAutonomy,
 	type RepositoryDefaults,
-	type SandboxProfile,
-	type SandboxProfileId,
 	HOSTED_SIZE_NAMES,
+	readStored,
 	isHostedSize,
 } from "./contract.js";
 import { startPlaceProblem } from "./start-place.js";
 
 const ACCOUNT = "account";
-const AUTONOMY_FIELDS = ["autoApprovePlans", "autoMergeSingles", "waitForCiOnEachPart"] as const;
+/** What a saved start place on a machine keeps as its profile: the one a machine has. It marks the place as one chosen for personal launches too (`personalPlace`). */
+/** The `autoMergeSingles` column stays in rows saved while a review could merge by itself: it is not read. */
+const AUTONOMY_FIELDS = ["autoApprovePlans", "waitForCiOnEachPart"] as const;
 
 /** This module is bundled by the web app too, so it throws a plain error that the server's clientError turns into a `limit` refusal. */
 export class RepositoryLimit extends Error {
@@ -61,14 +62,12 @@ export interface DefaultsChange extends RepositoryAutonomy {
 	item_place?: ItemPlaceDefaults | null;
 	previousStartPlace?: null;
 	screenshots?: boolean;
-	profile?: SandboxProfileId | null;
 	model?: string | null;
 	hostedSize?: HostedSize | null;
 }
 
 export function repositoryDefaultsLog(uid: string, project: string, change: DefaultsChange): string {
 	const fields = [`[wlp] defaults.saved uid=${uid} project=${project}`];
-	if (change.profile !== undefined) fields.push(`profile=${change.profile ?? "none"}`);
 	if (change.model !== undefined) fields.push(`model=${change.model ?? "none"}`);
 	if (change.hostedSize !== undefined) fields.push(`hosted_size=${change.hostedSize ?? "none"}`);
 	for (const field of AUTONOMY_FIELDS) {
@@ -79,13 +78,12 @@ export function repositoryDefaultsLog(uid: string, project: string, change: Defa
 }
 
 /**
- * What a client sent, as a change: `screenshots` is an optional boolean; `profile` and `model` may be omitted,
- * null, or a sandbox this deployment can run and one of the user's models (account-models.ts). Throws
- * DefaultsProblem otherwise.
+ * What a client sent, as a change: `screenshots` is an optional boolean; `model` may be omitted,
+ * null, or one of the user's models (account-models.ts). Throws DefaultsProblem otherwise. A `profile` a
+ * client still sends is not read: a place has one profile, so there is none to save.
  */
 export function cleanDefaults(
 	raw: unknown,
-	profiles: readonly SandboxProfile[],
 	models: ModelList,
 	sizes: readonly HostedSize[] = [],
 	machines: readonly MachineSummary[] = [],
@@ -99,10 +97,7 @@ export function cleanDefaults(
 		const place = input.startPlace;
 		const problem = place === null ? null : startPlaceProblem(place, machines);
 		if (problem) throw new DefaultsProblem("bad_input", problem);
-		change.item_place =
-			place?.kind === "machine"
-				? { place: { machine: place.machineId }, machineProfile: place.profile }
-				: { place: place ? "hosted" : null, machineProfile: null };
+		change.item_place = { place: place?.kind === "machine" ? { machine: place.machineId } : place ? "hosted" : null };
 	}
 	for (const field of AUTONOMY_FIELDS) {
 		const value = input[field];
@@ -115,19 +110,6 @@ export function cleanDefaults(
 		if (typeof input.screenshots !== "boolean")
 			throw new DefaultsProblem("bad_input", "Screenshots must be true or false.");
 		change.screenshots = input.screenshots;
-	}
-	if (input.profile !== undefined) {
-		if (input.profile === null) change.profile = null;
-		else {
-			const chosen = profiles.find(profile => profile.id === input.profile);
-			if (!chosen) throw new DefaultsProblem("bad_input", "Choose one of the listed sandboxes.");
-			if (!chosen.available)
-				throw new DefaultsProblem(
-					"bad_input",
-					`${chosen.name} cannot be chosen yet. ${chosen.unavailableReason ?? ""}`.trim(),
-				);
-			change.profile = chosen.id;
-		}
 	}
 	for (const key of ["effort", "reviewEffort"] as const) {
 		const effort = input[key];
@@ -221,46 +203,34 @@ export async function migrateDefaults(db: DefaultsDb): Promise<void> {
 }
 
 function migratedSettings(row: Record<string, unknown>, hadSettings: boolean, adoptStart = true): string {
-	const item = JSON.parse(String(row.item_place ?? "{}")) as ItemPlaceDefaults;
+	const item = readStored<ItemPlaceDefaults>(String(row.item_place ?? "{}"));
 	const settings: Partial<RepositoryDefaults> = hadSettings
-		? JSON.parse(String(row.settings))
+		? readStored(String(row.settings))
 		: Object.fromEntries(
 				Object.entries({
 					...item,
-					profile: row.profile,
 					model: row.model,
 					hostedSize: row.hosted_size,
 				}).filter(([, value]) => value != null),
 			);
-	const start: StartPlace | null = JSON.parse(String(row.start_place ?? "null"));
+	const start = readStored<StartPlace | null>(String(row.start_place ?? "null"));
 	if (start) {
 		const place = start.kind === "hosted" ? "hosted" : { machine: start.machineId };
-		const profile = start.kind === "machine" ? start.profile : null;
 		const samePlace = (a: ItemPlaceDefaults["place"], b: ItemPlaceDefaults["place"]) =>
 			a && b && typeof a === "object" && typeof b === "object" ? a.machine === b.machine : (a ?? null) === (b ?? null);
-		const unchanged =
-			!hadSettings ||
-			(samePlace(settings.place, item.place) && (settings.machineProfile ?? null) === (item.machineProfile ?? null));
-		if (samePlace(settings.place, place) && (!profile || settings.machineProfile === profile))
-			return JSON.stringify(settings);
-		if (
-			adoptStart &&
-			unchanged &&
-			(!settings.place || samePlace(settings.place, place)) &&
-			(!profile || !settings.machineProfile || settings.machineProfile === profile)
-		) {
-			settings.place = place;
-			if (profile) settings.machineProfile = profile;
-		} else settings.previousStartPlace = start;
+		if (samePlace(settings.place, place)) return JSON.stringify(settings);
+		const unchanged = !hadSettings || samePlace(settings.place, item.place);
+		if (adoptStart && unchanged && !settings.place) settings.place = place;
+		else settings.previousStartPlace = start;
 	}
 	return JSON.stringify(settings);
 }
 
+/** The saved place as the launch controls take it: there is one default place, for items and for agents a person starts. */
 function personalPlace(settings: ItemPlaceDefaults): StartPlace | undefined {
 	const place = settings.place;
 	if (place === "hosted") return { kind: "hosted" };
-	if (place && typeof place === "object" && settings.machineProfile)
-		return { kind: "machine", machineId: place.machine, profile: settings.machineProfile };
+	if (place && typeof place === "object") return { kind: "machine", machineId: place.machine };
 }
 
 export async function readDefaults(db: DefaultsDb, project: string): Promise<RepositoryDefaults> {
@@ -270,14 +240,17 @@ export async function readDefaults(db: DefaultsDb, project: string): Promise<Rep
 		`SELECT settings, screenshots, updated_at, ${AUTONOMY_FIELDS.join(", ")} FROM repository_defaults WHERE project=?`,
 		project,
 	);
-	const settings = JSON.parse(row?.settings ?? "{}") as Partial<RepositoryDefaults>;
+	// `profile` and `machineProfile` are in rows saved while a profile was a choice: read and left out.
+	const {
+		profile: _profile,
+		machineProfile: _machineProfile,
+		...settings
+	} = readStored<Partial<RepositoryDefaults> & { profile?: unknown; machineProfile?: unknown }>(row?.settings ?? "{}");
 	return {
 		place: null,
 		harness: null,
-		machineProfile: null,
 		placeFallback: null,
 		screenshots: row?.screenshots === 1,
-		profile: null,
 		model: null,
 		hostedSize: null,
 		...settings,
@@ -294,9 +267,8 @@ export async function saveDefaults(
 	change: DefaultsChange,
 	now: number,
 ): Promise<RepositoryDefaults> {
-	const { profile, model, effort, reviewModel, reviewEffort, hostedSize } = change;
-	const patch = JSON.stringify({
-		profile,
+	const { model, effort, reviewModel, reviewEffort, hostedSize } = change;
+	const changed = JSON.stringify({
 		model,
 		effort,
 		reviewModel,
@@ -305,6 +277,9 @@ export async function saveDefaults(
 		previousStartPlace: change.previousStartPlace,
 		...change.item_place,
 	});
+	// A save also takes out the keys a row kept from when a profile was a choice, so that a row left with nothing goes.
+	const patch =
+		changed === "{}" ? changed : JSON.stringify({ ...JSON.parse(changed), profile: null, machineProfile: null });
 	const columns = (["screenshots", ...AUTONOMY_FIELDS] as const).filter(key => change[key] !== undefined);
 	if (patch !== "{}" || columns.length) {
 		if (project !== ACCOUNT)
@@ -332,7 +307,6 @@ export async function saveDefaults(
 function accountFields<T extends RepositoryAutonomy & { screenshots?: boolean }>({
 	screenshots,
 	autoApprovePlans,
-	autoMergeSingles,
 	waitForCiOnEachPart,
 	...settings
 }: T) {

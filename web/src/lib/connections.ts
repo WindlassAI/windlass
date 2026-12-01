@@ -22,10 +22,17 @@ import {
 	machineHarness,
 	usesAccountModels,
 	WINDLASS_KEY_PROVIDERS,
+	windlassKeyModels,
 } from "../../../server/src/sandbox/harnesses.js";
-import { payWithFor } from "../../../server/src/pay-with.js";
+import { narrowingChoice, payWithFor } from "../../../server/src/pay-with.js";
+import {
+	credentialsOf,
+	hostedPayProblem,
+	hostedPays,
+	windlassCredentials,
+	windlassRefusal,
+} from "../../../server/src/sandbox/availability.js";
 import { type Connections, connectedDefault } from "../../../server/src/sandbox/connected-default.js";
-import { windlassCredentials, windlassRefusal } from "../../../server/src/sandbox/availability.js";
 import type { ReportedHarness } from "./acp";
 import { clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
@@ -65,6 +72,11 @@ export interface ConnectionCell {
 	action: CellAction | null;
 	/** What the relays last saw of the plan that pays here, where it is not simply usable (`planBadge`). */
 	badge?: CellBadge;
+	/**
+	 * Where nothing pays though something is connected: why, in the few words a run line says (`paidByWords`), and the
+	 * sentence launch and the turn refuse with, as this page says it (`why`).
+	 */
+	unpaid?: { words: string; why: string };
 	/**
 	 * A machine's agent that can keep a login of its own there (`ownMachineLogin`): "offered" while the account's plan
 	 * or key pays, "kept" while that login does. The cell offers the other way, on the machine `machineId`.
@@ -109,7 +121,14 @@ export function planCredentials(plans: ModelPlans): HostedCredential[] {
 	if (!plans.allowed) return [];
 	return plans.plans
 		.filter(plan => plan.ok)
-		.map(plan => ({ provider: plan.provider, plan: true as const, checkedAt: plan.checkedAt, models: plan.models }));
+		.map(plan => ({
+			provider: plan.provider,
+			plan: true as const,
+			checkedAt: plan.checkedAt,
+			models: plan.models,
+			// A plan that stopped working pays for nothing (the server's `hostedCredentials` lists it so).
+			...(plan.health === "invalid" && { stopped: true as const }),
+		}));
 }
 
 /** What hosted turns can pay with, as the server's `hostedCredentials` counts them: checked keys, and plans where allowed. */
@@ -133,11 +152,13 @@ export function connectionsOf(
 	machines: readonly MachineSummary[],
 	hosted: Connections["hosted"],
 ): Connections {
+	const stopped = inputs.plans.plans.some(plan => plan.provider === "openai" && plan.ok && plan.health === "invalid");
 	return {
 		credentials: hostedCredentialsFrom(inputs),
-		chatgpt: { connected: inputs.chatgpt, plansAllowed: inputs.plans.allowed },
+		chatgpt: { connected: inputs.chatgpt, plansAllowed: inputs.plans.allowed, ...(stopped && { stopped: true }) },
 		machines,
 		hosted,
+		...(inputs.payWith && { payWith: inputs.payWith }),
 	};
 }
 
@@ -154,15 +175,26 @@ export function connectAction(harness: HarnessId, inputs: ConnectionInputs): Cel
 
 const keyNames = (providers: readonly ModelProvider[]) => providers.map(provider => SOURCE_NAMES[provider]).join(", ");
 
-/** An agent on Hosted: the plan or key `hostedPayer` would pick for its default model, or what to connect. */
-export function hostedCell(harness: HarnessId, inputs: ConnectionInputs, now = Date.now()): ConnectionCell {
+/**
+ * An agent on Hosted: what pays for its default model there, as launch and the turn decide it (availability.ts
+ * `windlassRefusal` for Windlass; `hostedPays`, Pay with applied, for the others), or why nothing does, or what to
+ * connect.
+ */
+export function hostedCell(
+	harness: HarnessId,
+	inputs: ConnectionInputs,
+	now = Date.now(),
+	/** Windlass on a machine: the ChatGPT sign-in pays there whatever Hosted allows (`chatgptPays`). */
+	onMachine = false,
+): ConnectionCell {
 	const id = cellId(harness, "hosted");
 	const ownKeys = (harness === "windlass" ? WINDLASS_KEY_PROVIDERS : keyProviders(harness)).filter(provider =>
 		inputs.keys.some(key => key.provider === provider),
 	);
 	const okKeys = inputs.keys.filter(key => key.ok && ownKeys.includes(key.provider));
 	if (harness === "windlass") {
-		if (inputs.chatgpt)
+		const paying = windlassCredentials(connectionsOf(inputs, [], null), onMachine, inputs.machinesOffered ?? true);
+		if (paying.chatgpt)
 			return withHealth(
 				{
 					id,
@@ -174,23 +206,61 @@ export function hostedCell(harness: HarnessId, inputs: ConnectionInputs, now = D
 				inputs.plans.plans.find(one => one.provider === "openai"),
 				now,
 			);
+		// Only a key that gives Windlass a model pays for it (`windlassKeyModels`).
+		const modelKeys = okKeys.filter(key => windlassKeyModels([key]).length > 0);
+		if (windlassRefusal(paying) === null && modelKeys.length)
+			return {
+				id,
+				state: "key",
+				label: "Your keys",
+				detail: keyNames(modelKeys.map(key => key.provider)),
+				action: null,
+			};
+		const why = windlassRefusal(paying, undefined, { onConnections: true }) ?? "";
+		if (paying.chatgptStopped)
+			return withHealth(
+				{
+					id,
+					state: "bad",
+					label: PLAN_NAMES.openai,
+					detail: null,
+					action: null,
+					unpaid: { words: "its plan stopped working", why },
+				},
+				inputs.plans.plans.find(one => one.provider === "openai"),
+				now,
+			);
+		if (paying.chatgptOff)
+			return {
+				id,
+				state: "none",
+				label: "Plan not enabled here",
+				detail: null,
+				action: { kind: "key", provider: "openai" },
+				unpaid: { words: "your ChatGPT plan is not enabled here", why },
+			};
 		if (okKeys.length)
-			return { id, state: "key", label: "Your keys", detail: keyNames(okKeys.map(key => key.provider)), action: null };
+			return {
+				id,
+				state: "none",
+				label: "No model on your keys",
+				detail: keyNames(okKeys.map(key => key.provider)),
+				action: { kind: "key", provider: "openai" },
+				unpaid: { words: "your keys give it no model", why },
+			};
 	} else {
-		// What the saved Pay with choice lets pay an item's turn: "Key only" never uses the plan, "Plan only" never the key.
+		const credentials = credentialsOf(hostedCredentialsFrom(inputs), inputs.payWith);
+		const pays = hostedPays(harness, undefined, credentials);
 		const rule = payWithFor(inputs.payWith ?? [], harness, "item", okKeys.length > 0);
-		const usable = hostedCredentialsFrom(inputs).filter(one =>
-			rule.payWith === "key" ? !one.plan : rule.payWith === "plan" ? one.plan : true,
-		);
-		const payer = hostedPayer(harness, undefined, usable);
-		if (payer?.plan) {
-			const plan = inputs.plans.plans.find(one => one.provider === payer.provider);
+		const provider = planProvidersOf(harness).find(one => credentials.plans?.includes(one));
+		if (pays === "plan" && provider) {
+			const plan = inputs.plans.plans.find(one => one.provider === provider);
 			const backup = rule.payWith === "plan-then-key" ? okKeys[0] : undefined;
 			return withHealth(
 				{
 					id,
 					state: "plan",
-					label: PLAN_NAMES[payer.provider as PlanProvider],
+					label: PLAN_NAMES[provider],
 					detail: backup ? `Key …${backup.last4} as backup` : (plan?.account ?? null),
 					action: null,
 				},
@@ -198,16 +268,58 @@ export function hostedCell(harness: HarnessId, inputs: ConnectionInputs, now = D
 				now,
 			);
 		}
-		if (payer) {
-			const key = okKeys.find(one => one.provider === payer.provider);
+		// The key `hostedPayer` would pick for the default model, as the turn's `keyFor` does.
+		const keyPayer = hostedPayer(
+			harness,
+			undefined,
+			hostedCredentialsFrom(inputs).filter(one => !one.plan),
+		);
+		if (pays === "key" && keyPayer) {
+			const key = okKeys.find(one => one.provider === keyPayer.provider);
 			return {
 				id,
 				state: "key",
-				label: `${SOURCE_NAMES[payer.provider]} key`,
+				label: `${SOURCE_NAMES[keyPayer.provider]} key`,
 				detail: key ? `…${key.last4}` : null,
 				action: null,
 			};
 		}
+		// Nothing pays though something is connected: the sentence launch and the turn refuse with.
+		const why = hostedPayProblem(harness, credentials, inputs.plans.allowed, undefined, { onConnections: true });
+		const stopped = planProvidersOf(harness).find(one => credentials.stopped?.includes(one));
+		// The saved choice, not the rule: an agent no plan pays for always pays with a key, and chose nothing.
+		const narrowed = narrowingChoice(inputs.payWith, harness);
+		if (why && narrowed === "key")
+			return {
+				id,
+				state: "none",
+				label: "Set to key only",
+				detail: null,
+				action: { kind: "key", provider: keyProviders(harness)[0] ?? "openai" },
+				unpaid: { words: "it is set to pay with a key only, and none is saved", why },
+			};
+		if (why && stopped)
+			return withHealth(
+				{
+					id,
+					state: "bad",
+					label: PLAN_NAMES[stopped],
+					detail: null,
+					action: null,
+					unpaid: { words: "its plan stopped working", why },
+				},
+				inputs.plans.plans.find(one => one.provider === stopped),
+				now,
+			);
+		if (why && narrowed === "plan" && okKeys.length)
+			return {
+				id,
+				state: "none",
+				label: "Set to plan only",
+				detail: null,
+				action: connectAction(harness, inputs),
+				unpaid: { words: "it is set to pay with its plan only, and none can pay", why },
+			};
 	}
 	const failed = inputs.keys.find(key => !key.ok && ownKeys.includes(key.provider));
 	if (failed)
@@ -230,24 +342,43 @@ function machineMethodWords(entry: ReportedHarness): string | null {
 }
 
 /** An agent on a machine, from its runner's report: its own sign-in, the owner's key, or what to do there. */
-export function machineCell(harness: HarnessId, machine: MachineSummary, hosted: ConnectionCell): ConnectionCell {
+export function machineCell(
+	harness: HarnessId,
+	machine: MachineSummary,
+	hosted: ConnectionCell,
+	inputs?: ConnectionInputs,
+	now = Date.now(),
+): ConnectionCell {
 	const id = cellId(harness, machine.machineId);
-	// Windlass on a machine runs on the same models as hosted: the ChatGPT sign-in or the account's keys.
-	// A cell that follows Hosted leaves its connect to the Hosted cell beside it: one action per agent.
-	if (harness === "windlass") return { ...hosted, id, detail: "Same as Hosted", action: null };
+	// Windlass on a machine runs on the same models as hosted: the ChatGPT sign-in or the account's keys, though the
+	// sign-in pays there where Hosted does not let it (`chatgptPays`). A cell that follows Hosted leaves its connect to
+	// the Hosted cell beside it: one action per agent.
+	if (harness === "windlass") {
+		const here = inputs ? hostedCell(harness, inputs, now, true) : hosted;
+		return here.state === hosted.state && here.label === hosted.label
+			? { ...hosted, id, detail: "Same as Hosted", action: null }
+			: { ...here, id };
+	}
 	const entry = machine.harnesses?.find(one => one.id === harness);
 	if (!entry) return { id, state: "absent", label: "Not on this machine", detail: null, action: { kind: "machines" } };
 	const ownLogin = machineHarness(harness)?.ownMachineLogin === true;
 	// No login of its own there: Pay with decides as hosted (agent-session.ts `machinePaysWith`). A login kept on the
 	// machine wins for that machine.
+	// The listing says what pays there, Pay with applied (`listedPaying`), and the launch judges it: where it differs
+	// from Hosted (the ChatGPT plan pays on a machine where Hosted plans are off), it says so rather than follow Hosted.
+	const offered = ownLogin && { ownLogin: { state: "offered" as const, machineId: machine.machineId } };
+	const hostedPays = hosted.state === "plan" || hosted.state === "key";
+	if (entry.paysWith && entry.signIn === "token" && !hostedPays) {
+		const plan = entry.method === "chatgpt" ? "openai" : entry.method === "subscription" ? "anthropic" : null;
+		return plan
+			? { id, state: "plan", label: PLAN_NAMES[plan], detail: null, action: null, ...offered }
+			: { id, state: "key", label: "Your key", detail: keyNames(entry.platformKeys ?? []), action: null, ...offered };
+	}
+	// The listing says nothing pays there though Hosted does (a runner that relays no keys): the launch refuses it there.
+	if (entry.paysWith && entry.signIn !== "token" && hostedPays)
+		return { id, state: "none", label: "Not connected", detail: null, action: null, ...offered };
 	if (entry.paysWith)
-		return {
-			...hosted,
-			id,
-			detail: hosted.state === "none" ? null : "Same as Hosted",
-			action: null,
-			...(ownLogin && { ownLogin: { state: "offered" as const, machineId: machine.machineId } }),
-		};
+		return { ...hosted, id, detail: hosted.state === "none" ? null : "Same as Hosted", action: null, ...offered };
 	if (ownLogin && entry.signIn === "token")
 		return {
 			id,
@@ -285,7 +416,7 @@ export function paidByWords(
 	now = Date.now(),
 ): { words: string; paying: boolean } | null {
 	const hosted = hostedCell(harness, inputs, now);
-	const cell = place === "hosted" ? hosted : machineCell(harness, place, hosted);
+	const cell = place === "hosted" ? hosted : machineCell(harness, place, hosted, inputs, now);
 	// A machine's cell that pays as Hosted says "Same as Hosted" where Hosted names its backup key.
 	const detail = cell.detail === "Same as Hosted" ? hosted.detail : cell.detail;
 	switch (cell.state) {
@@ -302,9 +433,9 @@ export function paidByWords(
 				paying: true,
 			};
 		case "bad":
-			return { words: "its key failed its check", paying: false };
+			return { words: cell.unpaid?.words ?? "its key failed its check", paying: false };
 		case "none":
-			return { words: "nothing connected pays for it", paying: false };
+			return { words: cell.unpaid?.words ?? "nothing connected pays for it", paying: false };
 		case "unknown":
 			return { words: "its sign-in there is not checked", paying: false };
 		default:
@@ -340,13 +471,21 @@ export function anyAgentConnected(inputs: ConnectionInputs, machines: readonly M
 }
 
 /**
- * Why the agent the server runs by default cannot launch anywhere (`connectedDefault`), in the launch check's sentence
- * (`windlassRefusal`); null where it launches. The default falls back to Windlass on Hosted only where nothing connected
- * runs anything at any place, so only that case is judged here.
+ * Why the agent the server runs by default cannot launch anywhere (`connectedDefault`), in the launch check's sentence;
+ * null where it launches. The default falls back to an agent on Hosted only where nothing connected runs anything at any
+ * place: Windlass (`windlassRefusal`), or an agent that only its saved Pay with choice keeps from running, whose
+ * refusal names that choice (`hostedPayProblem`).
  */
 export function defaultRefusal(connections: Connections, machinesOffered: boolean): string | null {
 	const chosen = connectedDefault(connections);
-	// Only an agent on the account's own models (Windlass) is the fallback; any other was picked because it runs.
-	if (!usesAccountModels(chosen.harness) || chosen.place) return null;
-	return windlassRefusal(windlassCredentials(connections, false, machinesOffered));
+	if (chosen.place) return null;
+	if (usesAccountModels(chosen.harness))
+		return windlassRefusal(windlassCredentials(connections, false, machinesOffered));
+	// Any other agent was picked because it runs, or because Pay with alone keeps it from running.
+	const credentials = credentialsOf(connections.credentials, connections.payWith);
+	return hostedPayProblem(
+		chosen.harness as Exclude<typeof chosen.harness, "windlass">,
+		credentials,
+		connections.chatgpt.plansAllowed,
+	);
 }

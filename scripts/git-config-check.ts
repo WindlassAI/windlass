@@ -7,6 +7,10 @@
  * home and a workspace that name a program in every place git would start one, and that program never
  * runs. The scripts run as this user, not in a container: what they hold to is their own text.
  *
+ * Not among them: the snapshot the platform takes around a turn's checks (platform-checks.ts `snapshotScript`). It
+ * reads the workspace's repository as the agent's own commands do, in the same container, with no token in hand,
+ * so it is held to nothing here. Its screened form went with the command sandbox it stood outside of.
+ *
  *   cd server && npx tsx ../scripts/git-config-check.ts
  *
  * Needs bash, git and python3 on the host. No Docker, no network.
@@ -38,7 +42,6 @@ import {
 	workScript,
 } from "../server/src/github/git.js";
 import { DIFF_COMMAND } from "../server/src/actors/agent-session.js";
-import { snapshotScript } from "../server/src/sandbox/platform-checks.js";
 
 let failed = 0;
 function expect(what: string, ok: boolean, detail = ""): void {
@@ -202,8 +205,6 @@ try {
 		["the workspace's HEAD", WORKSPACE_HEAD_COMMAND],
 		["the session's status", WORKSPACE_STATUS_COMMAND],
 		["the session's diff", DIFF_COMMAND],
-		["the snapshot before a turn's checks", snapshotScript()],
-		["the snapshot after a turn, against its start", snapshotScript(base)],
 		["whether the workspace has the base", workspaceHasCommit(".", base)],
 		["the files a critic is shown", trackedFilesCommand(".")],
 		["the probe before a push", probeScript(base, null)],
@@ -546,7 +547,6 @@ try {
 	] as const) {
 		writeFileSync(join(workspace, ".git", "config"), workspaceConfig + text);
 		const status = await bash(WORKSPACE_STATUS_COMMAND, workspace);
-		const snapshot = await bash(snapshotScript(), workspace);
 		const commit = await bash(
 			commitScript({ sessionId: "s2", branch: "work", baseSha: base, pushed: null, author }),
 			workspace,
@@ -554,13 +554,8 @@ try {
 		);
 		expect(
 			`a workspace whose .git/config sets ${key} is refused, and nothing runs`,
-			status.code === 3 &&
-				status.stdout.includes(`wlp:unsafe ${key}`) &&
-				snapshot.code === 3 &&
-				snapshot.stdout.includes(`wlp:unsafe ${key}`) &&
-				commit.code === 3 &&
-				ran() === "",
-			`${status.code} ${status.stdout} ${snapshot.code} ${commit.code} ${ran()}`,
+			status.code === 3 && status.stdout.includes(`wlp:unsafe ${key}`) && commit.code === 3 && ran() === "",
+			`${status.code} ${status.stdout} ${commit.code} ${ran()}`,
 		);
 		clearMarks();
 	}

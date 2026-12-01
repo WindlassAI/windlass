@@ -334,7 +334,7 @@ describe("the playback schedule", () => {
 	});
 
 	it("makes a recording made at full speed watchable", () => {
-		const offsets = schedule(fixture("real-scripted-bwrap"));
+		const offsets = schedule(fixture("old-timeline-sandboxed-command"));
 		expect(offsets.at(-1)).toBeGreaterThan(1500);
 	});
 });

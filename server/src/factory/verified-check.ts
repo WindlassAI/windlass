@@ -25,12 +25,10 @@ export function checkConclusion(v: Verdict, review: CheckReview | null = null, u
 	return review && review.recommendation !== "approve" ? "action_required" : "success";
 }
 
-/** `merging`: the commit was handed over to merge itself (auto-merge), so nobody is asked to review it. */
-export function checkTitle(v: Verdict, review: CheckReview | null = null, unfinished = false, merging = false): string {
+export function checkTitle(v: Verdict, review: CheckReview | null = null, unfinished = false): string {
 	if (v.moved) return "Newer changes were not checked";
 	const title = verdictHeadline(v, review?.recommendation, unfinished).replace(/\.$/, "");
 	if (title === "Ready for review" && review?.recommendation === "needs_person") return "Code review needs your input";
-	if (title === "Ready for review" && merging) return "Passed; merging";
 	if (title === "Needs a look") return "Needs a look: see Details";
 	return title;
 }
@@ -49,11 +47,10 @@ export function checkSummary(
 	itemUrl: string,
 	agent?: ItemAgent,
 	unfinished = false,
-	merging = false,
 ): string {
 	const sha = commentText(v.head.slice(0, 7), 7);
 	// Name the agent that built the commit ("Built by Claude Code"), not the platform's own name.
-	const head = `Built by ${harnessName(agent?.harness ?? "windlass")}. ${checkTitle(v, review, unfinished, merging)}.`;
+	const head = `Built by ${harnessName(agent?.harness ?? "windlass")}. ${checkTitle(v, review, unfinished)}.`;
 	// ci.said can include raw API or job output. Render the CI sentence without that diagnostic.
 	const ci =
 		v.ci.state === "unread" && v.ci.said

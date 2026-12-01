@@ -49,7 +49,7 @@ function Page({ id, machine }: { id: string; machine?: MachineSummary }) {
 async function open(
 	id:
 		| string
-		| { harness: "claude" | "opencode" | "codex" }
+		| { harness: "claude" | "opencode" | "codex"; repository?: { id: number } }
 		| ((sessions: SessionSummary[]) => SessionSummary | undefined),
 	machine?: MachineSummary,
 ): Promise<void> {
@@ -65,7 +65,7 @@ async function open(
 		const pending = client.user(auth).createSession({
 			place: { kind: "machine", machineId: "m_workshop" },
 			harness: id.harness,
-			profile: "docker-hardened",
+			...(id.repository && { repository: id.repository }),
 		});
 		await vi.advanceTimersByTimeAsync(1000);
 		id = (await pending).id;
@@ -216,8 +216,18 @@ describe("a Claude Code agent's page", () => {
 		expect(usage?.querySelector("details .tokens")?.textContent).toContain("24,300");
 		expect(usage?.textContent).not.toContain("calls");
 		expect(host.querySelector(".cache-calls")).toBeNull();
-		// Its saved secrets are not handed to it (`envLists`), so the panel does not list them.
+		// It has no repository of the GitHub connection, so there are no repository secrets to list.
 		expect(host.querySelector("#panel-secrets")).toBeNull();
+	});
+
+	it("lists a repository's secrets in the panel for every agent, since each one's commands get them", async () => {
+		for (const harness of ["claude", "opencode", "codex"] as const) {
+			await open({ harness, repository: { id: 7101 } });
+			expect(host.querySelector("#panel-secrets")?.textContent, harness).toContain("Secrets");
+			act(() => root.unmount());
+			client.dispose();
+			root = createRoot(host);
+		}
 	});
 
 	it("has no effort picker, since Claude Code offered no thought_level, and the model picker its models", async () => {
@@ -340,22 +350,16 @@ describe("an agent's mode on its page", () => {
 		expect(host.textContent).not.toContain("Plan mode");
 	});
 
-	it("gives a Windlass agent the picker of its sandbox's two modes, and its sandbox's facts as before", async () => {
-		await open(sessions =>
-			sessions.find(
-				session =>
-					session.item === undefined && session.harness !== "claude" && session.profile === "docker-windlass-sandbox",
-			),
-		);
-		expect(picker()?.textContent).toBe("Auto");
+	it("gives a Windlass agent the picker of its two modes, and its sandbox's facts", async () => {
+		await open(sessions => sessions.find(session => session.item === undefined && session.harness !== "claude"));
+		expect(picker()?.textContent).toBe("Full");
 		await act(async () => picker()?.click());
 		expect(
 			[...document.querySelectorAll('.ui-pop [role="menuitemradio"] .ui-item-label')].map(name => name.textContent),
-		).toEqual(["Ask", "Auto"]);
-		expect(panelMode()).toBe("Auto");
+		).toEqual(["Ask", "Full"]);
+		expect(panelMode()).toBe("Full");
 		const facts = host.querySelector("#panel-sandbox")?.closest("section")?.textContent;
 		expect(facts).toContain("your ChatGPT sign-in is never in the sandbox");
-		expect(facts).toContain("The agent's commands cannot read the session's access token.");
 		expect(facts).toContain("Approved local MCP servers can read each token.");
 	});
 
@@ -364,7 +368,7 @@ describe("an agent's mode on its page", () => {
 		expect(host.querySelector(".item-note")).not.toBeNull();
 		expect(host.querySelector(".mode-picker")).toBeNull();
 		expect(document.querySelector(".ui-pop")).toBeNull();
-		expect(panelMode()).toBe("Auto");
+		expect(panelMode()).toBe("Full");
 	});
 });
 

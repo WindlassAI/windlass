@@ -147,7 +147,7 @@ async function main(): Promise<number> {
 		let id = "";
 		let handle: E2bSandboxHandle | undefined;
 		await step("create", async () => {
-			id = await sandboxes.create({ uid: "e2b-check", sessionId: `check-${deployment}`, profile: "e2b" });
+			id = await sandboxes.create({ uid: "e2b-check", sessionId: `check-${deployment}`, profile: "e2b-open" });
 			handle = (await sandboxes.connect(id)) as E2bSandboxHandle;
 			await hardened(handle, "after create");
 		});

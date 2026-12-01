@@ -1325,6 +1325,18 @@ button.output-more:hover {
 .secret-dock .input {
 	background: var(--bg);
 }
+/* The session's question about text from someone else: the platform's own sentence, at reading width. */
+.others-text-ask {
+	display: grid;
+	gap: 10px;
+	min-width: 0;
+}
+.others-text-ask-text {
+	max-width: 74ch;
+	color: var(--ink-dim);
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
 /* Under a line about a blocked host: the way to allow it, and to the repository's list. */
 .system-actions {
 	display: flex;
@@ -3565,7 +3577,7 @@ dd.kv-clip > svg {
 	font-weight: var(--weight-regular);
 }
 
-/* Where it runs: the place, its isolation as a chip, its size and price. */
+/* Where it runs: the place, its size and price. */
 .panel-where {
 	display: flex;
 	align-items: center;
@@ -3582,17 +3594,6 @@ dd.kv-clip > svg {
 	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.panel-where-profile {
-	padding: 1px 8px;
-	border-radius: var(--radius-pill);
-	background: var(--accent-wash);
-	box-shadow: inset 0 0 0 1px var(--accent-wash-strong);
-	font-size: var(--text-11);
-	font-weight: var(--weight-medium);
-	color: var(--accent-text);
-	line-height: 18px;
 	white-space: nowrap;
 }
 /* What a hosted sandbox reaches, on a line of its own: a repository's setting may narrow it. */

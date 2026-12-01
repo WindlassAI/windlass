@@ -18,7 +18,6 @@ import {
 	type MachineSummary,
 	type ModelList,
 	type RepositoryDefaults,
-	type SandboxProfile,
 } from "../server/src/contract.js";
 import { readAccountDefaults, saveAccountDefaults } from "../server/src/repository-defaults.js";
 import { resolveStartPlace } from "../server/src/start-place.js";
@@ -40,18 +39,6 @@ const plain = (value: unknown) => JSON.stringify(value);
 
 // ---- what may be saved ---------------------------------------------------------------------------
 
-const profile = (id: string, available = true): SandboxProfile => ({
-	id: id as SandboxProfile["id"],
-	name: id === "e2b" ? "E2B" : "Docker + Windlass sandbox",
-	summary: "",
-	layers: [],
-	approval: "auto",
-	commandNetwork: false,
-	commandsCanReadAccessToken: false,
-	available,
-	...(available ? {} : { unavailableReason: "It needs an E2B key." }),
-});
-const PROFILES = [profile("docker-windlass-sandbox"), profile("docker-hardened"), profile("e2b", false)];
 const MODELS: ModelList = {
 	source: "account",
 	models: ["gpt-6.1-sol", "gpt-6-luna"].map(id => ({ id, name: null, efforts: [] })),
@@ -61,7 +48,7 @@ const MODELS: ModelList = {
 
 function refused(raw: unknown): { code: string; message: string } | null {
 	try {
-		cleanDefaults(raw, PROFILES, MODELS);
+		cleanDefaults(raw, MODELS);
 		return null;
 	} catch (error) {
 		return error instanceof DefaultsProblem
@@ -71,23 +58,23 @@ function refused(raw: unknown): { code: string; message: string } | null {
 }
 
 expect(
-	"a sandbox this deployment can run and one of the user's models are taken",
-	plain(cleanDefaults({ profile: "docker-hardened", model: "gpt-6-luna" }, PROFILES, MODELS)) ===
-		plain({ profile: "docker-hardened", model: "gpt-6-luna" }),
+	"one of the user's models is taken, and a sandbox profile a client still sends is not read",
+	plain(cleanDefaults({ profile: "docker-windlass-sandbox", model: "gpt-6-luna" }, MODELS)) ===
+		plain({ model: "gpt-6-luna" }) && plain(cleanDefaults({ profile: 7 }, MODELS)) === "{}",
 );
 expect(
 	"a review model must be offered by the account or a checked key",
 	refused({ reviewModel: "anthropic/missing" })?.code === "bad_model" &&
-		cleanDefaults({ reviewModel: "gpt-6-luna" }, PROFILES, MODELS).reviewModel === "gpt-6-luna",
+		cleanDefaults({ reviewModel: "gpt-6-luna" }, MODELS).reviewModel === "gpt-6-luna",
 );
 expect(
 	"a field that is left out is not part of the change",
-	plain(cleanDefaults({ model: "gpt-6-luna" }, PROFILES, MODELS)) === plain({ model: "gpt-6-luna" }) &&
-		plain(cleanDefaults({}, PROFILES, MODELS)) === "{}",
+	plain(cleanDefaults({ model: "gpt-6-luna" }, MODELS)) === plain({ model: "gpt-6-luna" }) &&
+		plain(cleanDefaults({}, MODELS)) === "{}",
 );
 expect(
 	"null saves none for a field",
-	plain(cleanDefaults({ profile: null, model: null }, PROFILES, MODELS)) === plain({ profile: null, model: null }),
+	plain(cleanDefaults({ effort: null, model: null }, MODELS)) === plain({ effort: null, model: null }),
 );
 expect(
 	"screenshots must be a boolean",
@@ -95,31 +82,19 @@ expect(
 );
 expect(
 	"autonomy settings require booleans",
-	["autoApprovePlans", "autoMergeSingles", "waitForCiOnEachPart"].every(key =>
+	["autoApprovePlans", "waitForCiOnEachPart"].every(key =>
 		[null, 1, "false"].every(value => refused({ [key]: value })?.code === "bad_input"),
 	),
 );
 expect(
+	"auto-merge, which a client may still send, is not read: nothing merges by itself",
+	plain(cleanDefaults({ autoMergeSingles: true, mergeKinds: ["docs-only"] }, MODELS)) === plain({}),
+);
+expect(
 	"nothing else a client sends is kept",
 	plain(
-		cleanDefaults(
-			{ repositoryId: 7, model: "gpt-6-luna", publishUnasked: true, setupCommand: "rm -rf /" },
-			PROFILES,
-			MODELS,
-		),
+		cleanDefaults({ repositoryId: 7, model: "gpt-6-luna", publishUnasked: true, setupCommand: "rm -rf /" }, MODELS),
 	) === plain({ model: "gpt-6-luna" }),
-);
-expect(
-	"a sandbox this deployment does not have is refused",
-	refused({ profile: "firecracker" })?.code === "bad_input" &&
-		refused({ profile: 7 })?.code === "bad_input" &&
-		refused({ profile: "" })?.code === "bad_input",
-);
-expect(
-	"a sandbox it cannot run is refused, and the sentence says why",
-	refused({ profile: "e2b" })?.code === "bad_input" &&
-		(refused({ profile: "e2b" })?.message ?? "").includes("It needs an E2B key."),
-	refused({ profile: "e2b" })?.message,
 );
 expect(
 	"a model that is not among the user's is refused, and the sentence names the ones that are",
@@ -130,7 +105,7 @@ expect(
 );
 expect(
 	"what is not an object changes nothing",
-	[undefined, null, "docker-hardened", 7].every(raw => plain(cleanDefaults(raw, PROFILES, MODELS)) === "{}"),
+	[undefined, null, "docker-hardened", 7].every(raw => plain(cleanDefaults(raw, MODELS)) === "{}"),
 );
 
 // ---- how it is saved -----------------------------------------------------------------------------
@@ -157,7 +132,7 @@ function database(): { db: DefaultsDb; rows(): Array<Record<string, unknown>> } 
 
 const HARBOR = "github:7101";
 const QUAY = "github:7105";
-const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaults.model]);
+const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, defaults.model]);
 
 {
 	const { db, rows } = database();
@@ -167,10 +142,8 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 			plain({
 				place: null,
 				harness: null,
-				machineProfile: null,
 				placeFallback: null,
 				screenshots: false,
-				profile: null,
 				model: null,
 				hostedSize: null,
 				updatedAt: null,
@@ -182,7 +155,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 	);
 	expect(
 		"screenshot opt-in is stored without other defaults",
-		(await saveDefaults(db, HARBOR, "", cleanDefaults({ screenshots: true }, PROFILES, MODELS), 2)).screenshots &&
+		(await saveDefaults(db, HARBOR, "", cleanDefaults({ screenshots: true }, MODELS), 2)).screenshots &&
 			(await readDefaults(db, HARBOR)).screenshots,
 	);
 	expect(
@@ -196,16 +169,16 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 		(await readDefaults(db, HARBOR)).reviewEffort === "high",
 	);
 	await saveDefaults(db, HARBOR, "", { reviewEffort: null }, 6);
-	const first = await saveDefaults(db, HARBOR, "acme/harbor", { profile: "docker-hardened" }, 10);
+	const first = await saveDefaults(db, HARBOR, "acme/harbor", { hostedSize: "standard" }, 10);
 	expect(
 		"a sandbox saved alone leaves the model as none, and says when",
-		!first.screenshots && values(first) === plain(["docker-hardened", null]) && first.updatedAt === 10,
+		!first.screenshots && values(first) === plain(["standard", null]) && first.updatedAt === 10,
 		plain(first),
 	);
 	const second = await saveDefaults(db, HARBOR, "", { model: "gpt-6-luna" }, 20);
 	expect(
 		"a model saved after it leaves the sandbox as it is",
-		values(second) === plain(["docker-hardened", "gpt-6-luna"]) && second.updatedAt === 20,
+		values(second) === plain(["standard", "gpt-6-luna"]) && second.updatedAt === 20,
 		plain(second),
 	);
 	expect(
@@ -219,9 +192,9 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 	expect(
 		"another repository has its own",
 		values(await readDefaults(db, QUAY)) === plain([null, "gpt-6-luna"]) &&
-			values(await readDefaults(db, HARBOR)) === plain(["docker-hardened", "gpt-6.1-sol"]),
+			values(await readDefaults(db, HARBOR)) === plain(["standard", "gpt-6.1-sol"]),
 	);
-	const cleared = await saveDefaults(db, HARBOR, "", { profile: null }, 50);
+	const cleared = await saveDefaults(db, HARBOR, "", { hostedSize: null }, 50);
 	expect("clearing one field keeps the other", values(cleared) === plain([null, "gpt-6.1-sol"]) && rows().length === 2);
 	const gone = await saveDefaults(db, HARBOR, "", { model: null }, 60);
 	expect(
@@ -230,10 +203,8 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 			plain({
 				place: null,
 				harness: null,
-				machineProfile: null,
 				placeFallback: null,
 				screenshots: false,
-				profile: null,
 				model: null,
 				hostedSize: null,
 				updatedAt: null,
@@ -258,23 +229,17 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 		since: 0,
 		agents: 0,
 		sandboxes: [],
-		commandSandbox: null,
 		freeDiskBytes: null,
-		profiles: PROFILES.slice(0, 2),
+		profile: { id: "docker-hardened", summary: "", layers: [], commandNetwork: true, available: true },
 		sendSecrets: false,
 		warnings: [],
 	};
 	const laptop = { ...nas, machineId: "laptop", name: "laptop" };
 	const machines = [nas, laptop];
-	const machine = { kind: "machine", machineId: nas.machineId, profile: "docker-hardened" } as const;
+	const machine = { kind: "machine", machineId: nas.machineId } as const;
 	const hosted = { kind: "hosted" } as const;
-	const clean = (startPlace: unknown) => cleanDefaults({ startPlace }, PROFILES, MODELS, [], machines);
-	for (const bad of [
-		{ ...machine, machineId: "foreign" },
-		{ ...machine, profile: "e2b" },
-		{ kind: "machine", machineId: "nas" },
-		"any-machine",
-	]) {
+	const clean = (startPlace: unknown) => cleanDefaults({ startPlace }, MODELS, [], machines);
+	for (const bad of [{ ...machine, machineId: "foreign" }, "any-machine"]) {
 		let rejected = false;
 		try {
 			clean(bad);
@@ -283,13 +248,18 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 		}
 		expect("rejects an invalid start place " + plain(bad), rejected);
 	}
+	expect(
+		"a start place on a machine needs no profile, and one saved while it was a choice is read as the machine's",
+		plain(clean({ kind: "machine", machineId: "nas" })) ===
+			plain(clean({ ...machine, profile: "docker-windlass-sandbox" })),
+	);
 	await saveAccountDefaults(db, clean(machine), 1);
-	await saveAccountDefaults(db, { profile: "docker-windlass-sandbox" }, 2);
+	await saveAccountDefaults(db, { hostedSize: "standard" }, 2);
 	await saveDefaults(db, HARBOR, "", clean({ ...machine, machineId: "laptop" }), 3);
 	const account = (await readAccountDefaults(db)).startPlace;
 	const repo = await readDefaults(db, HARBOR);
 	expect(
-		"each scope retains its machine and profile independently of hosted sandbox and work items",
+		"each scope retains its machine independently of hosted size and work items",
 		plain(account) === plain(machine) &&
 			plain(repo.startPlace) === plain({ ...machine, machineId: "laptop" }) &&
 			typeof repo.place === "object" &&
@@ -298,10 +268,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 	const saved = { machines, account, repository: repo.startPlace };
 	expect("a launch choice precedes saved places", resolveStartPlace({ ...saved, launch: hosted }).source === "launch");
 	const chosen = resolveStartPlace(saved);
-	expect(
-		"a repository machine and its own profile win",
-		chosen.machine === laptop && chosen.profile === machine.profile,
-	);
+	expect("a repository machine wins", chosen.machine === laptop);
 	const unpaired = resolveStartPlace({ ...saved, machines: [nas] });
 	expect(
 		"an unpaired repository machine falls through to the account with an explanation",
@@ -309,9 +276,12 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 	);
 	const disallowed = resolveStartPlace({
 		...saved,
-		machines: [nas, { ...laptop, allowedProfiles: ["docker-windlass-sandbox"] }],
+		machines: [nas, { ...laptop, profile: null }],
 	});
-	expect("a withdrawn profile falls through too", disallowed.machine === nas && disallowed.notes.length === 1);
+	expect(
+		"a machine that cannot make a sandbox falls through too",
+		disallowed.machine === nas && disallowed.notes.length === 1,
+	);
 	expect(
 		"with no usable machine the deployment wins",
 		resolveStartPlace({ ...saved, machines: [] }).source === "deployment default",
@@ -329,11 +299,11 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 	await saveDefaults(db, HARBOR, "", clean(null), 5);
 	await saveAccountDefaults(db, clean(null), 6);
 	expect(
-		"clearing the start place leaves work-item placement and the hosted profile intact",
+		"clearing the start place leaves work-item placement and the hosted size intact",
 		!(await readDefaults(db, HARBOR)).startPlace &&
 			(await readDefaults(db, HARBOR)).place === null &&
 			!(await readAccountDefaults(db)).startPlace &&
-			(await readAccountDefaults(db)).profile === "docker-windlass-sandbox",
+			(await readAccountDefaults(db)).hostedSize === "standard",
 	);
 }
 
@@ -344,14 +314,14 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 	const sizes = ["small", "standard", "large"] as const;
 	expect(
 		"a hosted size is taken only where the deployment offers it",
-		cleanDefaults({ hostedSize: "large" }, PROFILES, MODELS, sizes).hostedSize === "large" &&
-			cleanDefaults({ hostedSize: null }, PROFILES, MODELS, sizes).hostedSize === null,
+		cleanDefaults({ hostedSize: "large" }, MODELS, sizes).hostedSize === "large" &&
+			cleanDefaults({ hostedSize: null }, MODELS, sizes).hostedSize === null,
 	);
 	expect(
 		"one it does not offer, or that is no size, is refused",
 		["huge", 4].every(raw => {
 			try {
-				cleanDefaults({ hostedSize: raw }, PROFILES, MODELS, sizes);
+				cleanDefaults({ hostedSize: raw }, MODELS, sizes);
 				return false;
 			} catch (error) {
 				return error instanceof DefaultsProblem && error.code === "bad_input";
@@ -359,7 +329,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 		}) &&
 			(() => {
 				try {
-					cleanDefaults({ hostedSize: "standard" }, PROFILES, MODELS, ["small"]);
+					cleanDefaults({ hostedSize: "standard" }, MODELS, ["small"]);
 					return false;
 				} catch {
 					return true;
@@ -369,7 +339,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.profile, defaul
 	const saved = await saveDefaults(db, HARBOR, "acme/harbor", { hostedSize: "standard" }, 10);
 	expect(
 		"a size saved alone is a row of its own",
-		saved.hostedSize === "standard" && saved.profile === null && rows().length === 1,
+		saved.hostedSize === "standard" && !("profile" in saved) && rows().length === 1,
 		plain(saved),
 	);
 	const model = await saveDefaults(db, HARBOR, "", { model: "gpt-6-luna" }, 20);
@@ -413,7 +383,7 @@ async function together(
 async function wholeRowSave(db: DefaultsDb, change: DefaultsChange, now: number): Promise<void> {
 	const row = await readDefaults(db, HARBOR);
 	const next = {
-		profile: change.profile === undefined ? row.profile : change.profile,
+		hostedSize: change.hostedSize === undefined ? row.hostedSize : change.hostedSize,
 		model: change.model === undefined ? row.model : change.model,
 	};
 	await db.execute(
@@ -425,14 +395,14 @@ async function wholeRowSave(db: DefaultsDb, change: DefaultsChange, now: number)
 }
 
 {
-	const start: DefaultsChange = { profile: "docker-windlass-sandbox", model: "gpt-6.1-sol" };
+	const start: DefaultsChange = { hostedSize: "standard", model: "gpt-6.1-sol" };
 	const both = await together(
 		start,
 		(db, round) => [
-			saveDefaults(db, HARBOR, "", { profile: "docker-hardened" }, 100 + round),
+			saveDefaults(db, HARBOR, "", { hostedSize: "standard" }, 100 + round),
 			saveDefaults(db, HARBOR, "", { model: "gpt-6-luna" }, 100 + round),
 		],
-		["docker-hardened", "gpt-6-luna"],
+		["standard", "gpt-6-luna"],
 	);
 	expect(
 		`a save of the sandbox and a save of the model that run together both stay (${ROUNDS} rounds)`,
@@ -443,10 +413,10 @@ async function wholeRowSave(db: DefaultsDb, change: DefaultsChange, now: number)
 	const naive = await together(
 		start,
 		(db, round) => [
-			wholeRowSave(db, { profile: "docker-hardened" }, 100 + round),
+			wholeRowSave(db, { hostedSize: "standard" }, 100 + round),
 			wholeRowSave(db, { model: "gpt-6-luna" }, 100 + round),
 		],
-		["docker-hardened", "gpt-6-luna"],
+		["standard", "gpt-6-luna"],
 	);
 	expect(
 		"the same two saves made by reading the row and writing it back whole lose one: these rounds do interleave",
@@ -455,9 +425,9 @@ async function wholeRowSave(db: DefaultsDb, change: DefaultsChange, now: number)
 	);
 
 	const clearing = await together(
-		{ profile: "docker-windlass-sandbox" },
+		{ hostedSize: "standard" },
 		(db, round) => [
-			saveDefaults(db, HARBOR, "", { profile: null }, 100 + round),
+			saveDefaults(db, HARBOR, "", { hostedSize: null }, 100 + round),
 			saveDefaults(db, HARBOR, "", { model: "gpt-6-luna" }, 100 + round),
 		],
 		[null, "gpt-6-luna"],
@@ -471,11 +441,11 @@ async function wholeRowSave(db: DefaultsDb, change: DefaultsChange, now: number)
 	const other = await together(
 		start,
 		(db, round) => [
-			saveDefaults(db, HARBOR, "", { profile: "docker-hardened" }, 100 + round),
-			saveDefaults(db, QUAY, "acme/quay", { profile: "docker-windlass-sandbox", model: "gpt-6-luna" }, 100 + round),
-			saveDefaults(db, QUAY, "", { profile: null, model: null }, 200 + round),
+			saveDefaults(db, HARBOR, "", { hostedSize: "standard" }, 100 + round),
+			saveDefaults(db, QUAY, "acme/quay", { hostedSize: "standard", model: "gpt-6-luna" }, 100 + round),
+			saveDefaults(db, QUAY, "", { hostedSize: null, model: null }, 200 + round),
 		],
-		["docker-hardened", "gpt-6.1-sol"],
+		["standard", "gpt-6.1-sol"],
 	);
 	expect(
 		"saves for another repository, and its clearing, leave this one's alone",

@@ -17,19 +17,19 @@ import {
 } from "../contract.js";
 import type { Registry } from "../registry.js";
 import { machineDetails } from "../machines/details.js";
-import { machineProfiles } from "../machines/profiles.js";
+import { machineProfile } from "../machines/profiles.js";
 import { BUILT_IN_STORE_LIMITS } from "../sandbox/store-limits.js";
 import { codeDigest } from "../runner-keys.js";
 import { compactReport, type CatalogId } from "../runner/catalog.js";
 import { MACHINE_ID, MIN_RUNNER_VERSION, PAIRING_TTL_MS, versionAtLeast } from "../runner/control.js";
-import { MACHINE_PROFILES } from "../runner/protocol.js";
 import { createGrant, isActorGone } from "./internal.js";
 import type { MachineUpdate } from "./machine.js";
 import { asPairingError, pairingGone } from "./machine-pairing.js";
 
 import { savedModelKeys } from "../credentials/keys.js";
-import { planGeneration } from "../credentials/plans.js";
-import { availableCatalog, initialHarnessModels, listedHarness } from "../sandbox/harnesses.js";
+import { usablePlan } from "../credentials/plans.js";
+import { listedPaying, readPayWith } from "../pay-with.js";
+import { modelsAt } from "../factory/agent-models.js";
 import { PROVIDER_TABLE, accountsAt, providerAccounts } from "./provider-accounts.js";
 
 interface Ctx {
@@ -123,10 +123,16 @@ export function itemMachines(machines: ReadonlyMap<string, MachineSummary>) {
 	return config.machines ? [...machines.values()] : [];
 }
 
-/** The account's plans a machine's agents can pay with now (`planAllowed` with `onMachine`). */
+/**
+ * The account's plans a machine's agents can pay with now (`planAllowed` with `onMachine`), as their turn reads them
+ * (`usablePlan`): not one that stopped working, which the turn refuses (pay-with.ts `decidePayer`).
+ */
 async function machinePlans(db: RawAccess, uid: string): Promise<PlanProvider[]> {
 	const usable = await Promise.all(
-		PLAN_PROVIDERS.map(async p => ((await planGeneration(db, uid, p, true)) ? p : null)),
+		PLAN_PROVIDERS.map(async p => {
+			const plan = await usablePlan(db, uid, p, true);
+			return plan && plan.health !== "invalid" ? p : null;
+		}),
 	);
 	return usable.filter(p => p !== null);
 }
@@ -151,9 +157,10 @@ export async function listMachines(c: {
 	const accounts = await providerAccounts(c.db, Date.now());
 	const keys = (await savedModelKeys(c.db)).map(k => k.provider);
 	const plans = await machinePlans(c.db, c.key[0]!);
+	const choices = await readPayWith(c.db);
 	return rows.map(row => {
 		const { report, ...facts }: MachineUpdate = JSON.parse(row.facts);
-		const harnesses = report?.harnesses?.map(h => listedHarness(h, keys, plans));
+		const harnesses = report?.harnesses?.map(h => listedPaying(h, keys, plans, choices));
 		const sessions = [...c.vars.sessions.values()].filter(
 			s => s.place.kind === "machine" && s.place.machineId === row.id,
 		);
@@ -176,7 +183,7 @@ export async function listMachines(c: {
 			arch: row.arch,
 			...facts,
 			machineId: row.id,
-			profiles: report ? machineProfiles(machineLabel(row), report) : [],
+			profile: report ? machineProfile(machineLabel(row), report) : null,
 			sendSecrets: !!row.send,
 			agents: sessions.length,
 			sandboxes: (report?.sandboxes ?? [])
@@ -189,11 +196,7 @@ export async function listMachines(c: {
 				}))
 				.sort((a, b) => b.usedAt - a.usedAt),
 			freeDiskBytes: report?.freeDiskBytes ?? null,
-			commandSandbox: report?.commandSandbox ?? null,
-			...(report && {
-				egress: report.egress ?? "open",
-				allowedProfiles: report.allowedProfiles ?? [...MACHINE_PROFILES],
-			}),
+			...(report && { egress: report.egress ?? "open" }),
 			...(report?.egressDomains && { egressDomains: report.egressDomains }),
 			...(report?.claudeRelay && { claudeRelay: true as const }),
 			...(harnesses && { harnesses }),
@@ -248,6 +251,7 @@ export async function launchMachineProfiles(db: RawAccess, uid: string, id: stri
 		);
 	const keys = (await savedModelKeys(db)).map(k => k.provider);
 	const plans = await machinePlans(db, uid);
+	const choices = await readPayWith(db);
 	return {
 		name,
 		os: row.os,
@@ -257,8 +261,8 @@ export async function launchMachineProfiles(db: RawAccess, uid: string, id: stri
 		slots: report.slots,
 		egress: report.egress,
 		allowedProfiles: report.allowedProfiles,
-		harnesses: report.harnesses?.map(h => listedHarness(h, keys, plans)),
-		profiles: machineProfiles(name, report),
+		harnesses: report.harnesses?.map(h => listedPaying(h, keys, plans, choices)),
+		profile: machineProfile(name, report),
 	};
 }
 
@@ -283,8 +287,10 @@ export async function machineModelLists(
 			(m.harnesses ?? [])
 				.filter(h => include(h.id))
 				.map(async h => {
-					const options = h.optionsDigest ? await machineCatalog(c, m.machineId, h.id).catch(() => null) : h.options;
-					if (options !== null) (lists[m.machineId] ??= {})[h.id] = initialHarnessModels(availableCatalog(options, h));
+					const catalog = h.optionsDigest ? await machineCatalog(c, m.machineId, h.id).catch(() => null) : undefined;
+					const at = { machine: m.machineId };
+					const list = modelsAt({ machines: { [m.machineId]: [{ ...h, catalog }] } }, at)[h.id];
+					if (list) (lists[m.machineId] ??= {})[h.id] = list;
 				}),
 		),
 	);

@@ -7,10 +7,10 @@ import {
 	PUBLISH_SESSION,
 	callLine,
 	publishRequest,
-	type PublishAllowed,
 	PUBLISH_WITHDRAWN,
 	publishUnanswered,
 	publishDeclined,
+	type PublishAllowed,
 	publishAllowedWords,
 	publishedForAgent,
 	publishFailed,
@@ -19,7 +19,11 @@ import {
 	agentPushedLine,
 	pushedForAgent,
 	fetchedForAgent,
+	PUBLISH_LIMIT,
+	PUBLISH_TOOL,
+	unmention,
 } from "../../agent-publish.js";
+import { overLimit } from "../../platform-tools.js";
 import { describeError } from "../../auth.js";
 import { config } from "../../config.js";
 import {
@@ -57,10 +61,9 @@ import {
 } from "../../github/publish.js";
 import { GithubProblem } from "../../github/repos.js";
 import type { SandboxHandle, TurnPublishRequest } from "../../sandbox/api.js";
-import { type CommandSandbox, NO_REDACTION } from "../../repo-secrets.js";
+import { NO_REDACTION } from "../../repo-secrets.js";
 import { hostedLimitsApply } from "../../usage.js";
 import { type NamedTests, type BaseTestResult, runBaseTests } from "../../factory/base-tests.js";
-import { machineHarness } from "../../sandbox/harnesses.js";
 import { serial, writeItems, persist, note } from "./timeline.js";
 import { str, takeQuestion, duration } from "./questions.js";
 import type { Ctx, SessionMeta, ActiveTurn, PublishAnswer, Asked } from "./state.js";
@@ -277,11 +280,7 @@ export async function testSessionBase(
 		if ((await sandbox.run(workspaceHasCommit(cwd, input.base), { cwd, timeoutMs: 10_000 })).exitCode !== 0) {
 			await fetchSessionBase(c, meta, { ...repo }, sandbox);
 		}
-		const isolated =
-			sandboxes.profile(meta.profile).approval !== "full" ||
-			!!meta.tainted ||
-			!!machineHarness(meta.harness)?.sandboxedOn.includes(meta.profile);
-		return await runBaseTests(sandbox, cwd, input.base, input.tests, isolated);
+		return await runBaseTests(sandbox, cwd, input.base, input.tests);
 	} finally {
 		release();
 		markUsed(c, meta);
@@ -615,20 +614,26 @@ function askPublish(
 	});
 }
 
-// Only publish the session's repository and branch. Approval scope depends on the caller's isolation.
+// Only publish the session's repository and branch. Each request is put to the person unless they allowed the rest of the session.
 export async function agentPublish(
 	c: Ctx,
 	meta: SessionMeta,
 	active: ActiveTurn,
 	sandbox: SandboxHandle,
-	profileCommands: CommandSandbox,
 	request: TurnPublishRequest,
 	withdrawn: AbortSignal,
 ): Promise<string> {
 	const turn = active.number;
-	// A call over MCP may be any process's in the container: it is asked about as where commands are not sandboxed, whatever the profile.
-	const commands: CommandSandbox = request.via === "mcp" ? "none" : profileCommands;
 	const said = (line: string) => callLine(request.via, line);
+	// Over MCP the server counted the call already (platform-tools.ts, `MCP_LIMITS`); a Windlass host call is counted here.
+	if (request.via !== "mcp") {
+		active.publishCalls = (active.publishCalls ?? 0) + 1;
+		if (active.publishCalls > PUBLISH_LIMIT) {
+			const refused = overLimit(PUBLISH_TOOL, PUBLISH_LIMIT, true);
+			note(c, turn, "warn", refused.said);
+			return refused.told;
+		}
+	}
 	const repo = meta.repo;
 	const app = githubApp();
 	if (repo?.provider === "gitlab") return "Use push for this repository. The work item opens its GitLab merge request.";
@@ -659,7 +664,13 @@ export async function agentPublish(
 	c.vars.publishing = true;
 	try {
 		let allowed: PublishAllowed = "unasked";
-		if (meta.publishUnasked !== true || commands !== "windlass") {
+		let message = checked.message;
+		if (meta.publishUnasked === true) {
+			// Pressed Stop: nothing goes out after it, as a question would have been withdrawn.
+			if (active.stopping || active.closed || withdrawn.aborted) return PUBLISH_WITHDRAWN;
+			// Nobody read this text: it mentions nobody.
+			message = { ...message, title: unmention(message.title), body: unmention(message.body) };
+		} else {
 			const open = meta.pull && (meta.pull.state === "open" || meta.pull.state === "draft") ? meta.pull : null;
 			const words = publishQuestionWords({
 				repository: `${repo.owner}/${repo.name}`,
@@ -667,8 +678,6 @@ export async function agentPublish(
 				base: repo.branch,
 				message: checked.message,
 				open,
-				sandbox: commands,
-				...(request.via && { via: request.via }),
 			});
 			const answer = await askPublish(c, meta, active, request, words, withdrawn);
 			if (answer.kind === "withdrawn") return PUBLISH_WITHDRAWN;
@@ -683,7 +692,7 @@ export async function agentPublish(
 				return declined.told;
 			}
 			allowed = answer.how;
-			if (answer.how === "session" && commands === "windlass") {
+			if (answer.how === "session") {
 				meta.publishUnasked = true;
 				publish(c);
 				void persist(c);
@@ -700,7 +709,7 @@ export async function agentPublish(
 				branch,
 				pull: meta.pull ?? null,
 				pushed: meta.pushedHead ?? null,
-				message: checked.message,
+				message,
 				retitle: true,
 				evidence: await evidenceOf(c, meta, turn),
 			});

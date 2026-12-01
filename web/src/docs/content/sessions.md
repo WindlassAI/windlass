@@ -103,7 +103,7 @@ The agent asks one question at a time.
 
 A `request_secret` entry gives the variable name, the supplied reason, the connection that made the request, and where the value would be saved. In a Claude Code, OpenCode or Codex session, any program inside the sandbox can make the request. The platform cannot tell whether third-party text prompted it. Review the reason before entering a value through the secret action.
 
-The value is saved with agent scope for the connected repository, or for your account when there is no connected repository. Account scope applies across your agents, subject to each sandbox’s secret delivery settings. An existing name in either applicable store must be managed under **Secrets**. In a plain session, starting another turn without supplying the value skips that name for the rest of the session. A plain session can request at most three secrets, one per turn. Keep values out of prompts and notes.
+The value is saved for the connected repository, or for your account when there is no connected repository. An account secret goes to all your agents; on a machine, only while it sends saved secrets. An existing name in either applicable store must be managed under **Secrets**. In a plain session, starting another turn without supplying the value skips that name for the rest of the session. A plain session can request at most three secrets, one per turn. Keep values out of prompts and notes.
 
 A card above the field asks for the value. It quotes the agent’s reason as its own words and shows the platform’s notice apart from it. **Add it and continue** saves the value, and the next turn receives it in its environment. **Continue without it** tells the agent to go on without it.
 
@@ -117,7 +117,7 @@ With Windlass, you can also stop a single tool call: choose **Stop this call** o
 
 ### Session and sandbox
 
-**Session** lists the title, id, state, agent, model, mode, number of turns, repository and when it was created. **Sandbox** names the sandbox and gives three facts: what the agent may run without asking, what its commands can reach on the network, and whether they can read the session's access token. On one of your machines, the network fact follows the machine's [network mode](/docs/machines#network-access). **How it is held** lists the layers that isolate it.
+**Session** lists the title, id, state, agent, model, mode, number of turns, repository and when it was created. **Sandbox** names the sandbox and gives its facts: what its commands can reach on the network, and whether they can read the session's access token. On one of your machines, the network fact follows the machine's [network mode](/docs/machines#network-access). **How it is held** lists the layers that isolate it.
 
 **Last start** says how long the last turn took to reach the agent's first output, and each part of that start: making or resuming the sandbox (on your machine, with the image check, and "pulled" when the runner downloaded an image), the repository's setup, the platform's own preparation, the agent's start, opening its session, and the wait for its first output. The four turns before it get one line each. A turn that ended before any output shows what it measured.
 
@@ -145,7 +145,7 @@ The platform commits the changes, pushes a branch named `windlass/<title>-<id>` 
 
 After that, the button is **Push changes**. Use it to push new work to the same pull request, with a **Commit message**.
 
-On that pull request, anyone with write access can start a comment with `/windlass` or the GitHub App’s @mention, or submit a **Request changes** review. Windlass reacts with 👀 and sends the feedback to this session. If the agent is working, the feedback waits for its next turn. The prompt quotes each author’s words. Feedback from another writer is marked as untrusted where the agent supports it. On **Docker, hardened**, the session stops before running that text.
+On that pull request, anyone with write access can start a comment with `/windlass` or the GitHub App’s @mention, or submit a **Request changes** review. Windlass reacts with 👀 and sends the feedback to this session. If the agent is working, the feedback waits for its next turn. The prompt quotes each author’s words. Feedback from another writer is text from someone else: before running it the session asks you to **Run it anyway** or **Leave it**. Running it covers the rest of the session, so later feedback from others runs without asking again; leaving it drops that feedback, which you can still read on GitHub.
 
 If the pull request has no linked session or work item, Windlass replies once to explain.
 
@@ -153,9 +153,11 @@ To push from the panel, wait for the turn to end. The agent can push its own bra
 
 ### When the agent opens it
 
-The agent can also ask to publish. It then asks **Allow the agent to open a pull request?**, or **Allow the agent to push to pull request #N?** Answer **Allow once**, **Don't allow**, or, in the Windlass sandbox profile, **Allow for this session**.
+The agent can also ask to publish. It then asks **Allow the agent to open a pull request?**, or **Allow the agent to push to pull request #N?** Answer **Allow once**, **Allow for this session** or **Don't allow**. If nobody answers in time, the request is declined.
 
-In the Windlass sandbox profile, the panel offers **Let the agent publish without asking**. In other profiles you are asked each time. Claude Code, OpenCode and Codex always ask you, in every profile, and never offer **Allow for this session**: they reach the publish tool from inside the sandbox, where another program could call it in the agent's name, and the question says so.
+**Allow for this session** turns on **Let the agent publish without asking**, under **Pull request** in the session panel, where you can turn it off again. You can also turn it on when you start the agent, under **Before the agent starts**. It holds for this session only: a new session asks again.
+
+> **Note** With it on, a program in the sandbox could open or update a pull request from this session's branch in your name, with its own title and description, which starts the repository's CI. It cannot merge it or touch another branch. An @mention in a pull request you were not asked about notifies nobody. The agent can publish at most 5 times a turn.
 
 > **Note** Before it pushes, the platform looks for the values of your saved secrets in the changes. If it finds one, nothing is pushed, and it names the files.
 
@@ -219,7 +221,7 @@ Your approval is remembered for 30 days, for that repository and exactly that de
 
 The side panel's **MCP servers** section lists each server with its command, its state in the last turn and, where an approval is remembered, until when, with **Forget**. A server that waits because you said **Not now** has **Approve…** there; it starts with the next turn.
 
-> **Note** Forgetting holds for new sessions and new sandboxes. A sandbox where the server already started goes on starting it, and a running server is not stopped. On a Docker platform, Windlass's own approval holds in all your sessions with the Windlass sandbox, since they share its data. A hardened Docker sandbox has Windlass data of its own, so there the platform's approval is what your other sessions go by.
+> **Note** Forgetting holds for new sessions and new sandboxes. A sandbox where the server already started goes on starting it, and a running server is not stopped. Each sandbox has Windlass data of its own, so the platform's approval is what your other sessions go by.
 
 A repository's hooks do not run, and its language servers do not start.
 

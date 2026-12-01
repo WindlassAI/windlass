@@ -505,7 +505,7 @@ export function IsoWindlass() {
 					<tspan className="iso-label-n">07</tspan> verified
 				</text>
 				<text className="iso-label-sub" x={f(wx + 18)} y={f(wy + 13.5)}>
-					08 · you merge, or auto-merge
+					08 · you merge
 				</text>
 			</g>
 			{PULLS.map((label, index) => (

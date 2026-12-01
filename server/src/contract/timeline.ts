@@ -2,7 +2,7 @@
 
 import type { HarnessId, TurnOutcome } from "../contract.js";
 import type { ModelProvider } from "./account.js";
-import type { BlockedNetwork, SecretRequest } from "./items.js";
+import type { BlockedNetwork, OthersTextChoice, OthersTextQuestion, SecretRequest } from "./items.js";
 import { MAX_TITLE_CHARS } from "./limits.js";
 import type { RepositoryNetworkSetting, Verified } from "./repository.js";
 
@@ -156,7 +156,7 @@ export type TimelineItem =
 			/** A message sent while the turn was paused: held, and given to the agent when the turn resumes. */
 			held?: boolean;
 	  }
-	/** Something the platform did around a turn: "Starting a hosted sandbox (Strict)", "Cloning repository". */
+	/** Something the platform did around a turn: "Starting a hosted sandbox", "Cloning repository". */
 	| {
 			seq: number;
 			at: number;
@@ -165,6 +165,8 @@ export type TimelineItem =
 			modelKey?: ModelKeySpend;
 			/** The agent’s request, with its reason as quoted plain text. */
 			secretRequest?: SecretRequest & { id: string };
+			/** The session's question about text from someone else, on the line that asks it; with `answer` on the line that says what the person chose. */
+			othersText?: OthersTextQuestion & { answer?: OthersTextChoice };
 			level: "info" | "warn" | "error";
 			text: string;
 			/**

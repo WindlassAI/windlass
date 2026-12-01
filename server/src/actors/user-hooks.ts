@@ -392,6 +392,7 @@ async function fileDelivery(c: ItemsCtx, delivery: PendingDelivery, file: FileHo
 			hookName: hook.name,
 			alert: delivery.alert,
 			generation: delivery.generation,
+			signed: delivery.start,
 			...(bound.project && { project: { ...bound.project, branch } }),
 		});
 	} catch (error) {

@@ -23,6 +23,7 @@ import {
 	type Schedule,
 	type ScheduleInput,
 	type ScheduleRun,
+	readStored,
 } from "../contract.js";
 import { githubApp } from "../github/app.js";
 import { isBranchName } from "../github/git.js";
@@ -73,7 +74,7 @@ const bad = (message: string) => new UserError(message, { code: "bad_input" });
 function view(row: Row): Schedule {
 	return {
 		id: row.id,
-		...(JSON.parse(row.spec) as Spec),
+		...readStored<Spec>(row.spec),
 		enabled: row.enabled === 1,
 		createdAt: row.created_at,
 		nextRunAt: row.next_at,
@@ -235,7 +236,7 @@ async function beginDue(c: ItemsCtx, now: number): Promise<Run[]> {
 	if (due.length)
 		await c.db.transaction(async tx => {
 			for (const row of due) {
-				const { cron, timeZone } = JSON.parse(row.spec) as Spec;
+				const { cron, timeZone } = readStored<Spec>(row.spec);
 				const n = row.runs + Number(file);
 				await tx.execute(
 					"UPDATE item_schedule SET next_at = ?, runs = ? WHERE id = ?",
@@ -267,7 +268,7 @@ async function decide(
 	const failed = (reason: string): ScheduleRun => ({ kind: "failed", at, reason: reason.slice(0, MAX_NOTE_CHARS) });
 	const { profile } = c.vars;
 	if (!profile || !mayUse(profile, config.access)) return failed("This account cannot file work items here.");
-	const spec = JSON.parse(row.spec) as Spec;
+	const spec = readStored<Spec>(row.spec);
 	const key = `schedule:${row.id}:${run.n}`;
 	// A run cut off after its item was made is that item.
 	const begun = c.vars.items.created.get(intakeScope(key));
@@ -394,7 +395,7 @@ function change(c: ItemsCtx, id: string, write: (row: Row) => Promise<void>): Pr
 const setEnabled = (c: ItemsCtx, id: string, enabled: boolean) =>
 	change(c, id, async row => {
 		if ((row.enabled === 1) === enabled) return;
-		const { cron, timeZone } = JSON.parse(row.spec) as Spec;
+		const { cron, timeZone } = readStored<Spec>(row.spec);
 		await c.db.execute(
 			"UPDATE item_schedule SET enabled = ?, next_at = ? WHERE id = ?",
 			Number(enabled),
@@ -442,7 +443,7 @@ export const scheduleActions = {
 
 	updateSchedule: async (c: ItemsCtx, id: string, given: Partial<ScheduleInput>): Promise<Schedule> => {
 		const changed = await change(c, id, async row => {
-			const before = JSON.parse(row.spec) as Spec;
+			const before = readStored<Spec>(row.spec);
 			const spec = await cleanSpec(c, given, before);
 			// The same times keep the next run where it is; other times count from now.
 			const retimed = spec.cron !== before.cron || spec.timeZone !== before.timeZone;

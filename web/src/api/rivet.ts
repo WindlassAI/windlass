@@ -509,11 +509,9 @@ export function createRivetClient(
 				act("saveRepositoryNetworkSetting", { repositoryId, setting }),
 			dismissNetworkRequest: (repositoryId, host) => act("dismissNetworkRequest", { repositoryId, host }),
 			scanRepositoryNetwork: repositoryId => act("scanRepositoryNetwork", repositoryId),
-			repositorySecrets: (repositoryId, profile) => act("repositorySecrets", { repositoryId, profile }),
-			saveRepositorySecret: (repositoryId, profile, secret) =>
-				act("saveRepositorySecret", { repositoryId, profile, ...secret }),
-			deleteRepositorySecret: (repositoryId, profile, name) =>
-				act("deleteRepositorySecret", { repositoryId, profile, name }),
+			repositorySecrets: repositoryId => act("repositorySecrets", { repositoryId }),
+			saveRepositorySecret: (repositoryId, secret) => act("saveRepositorySecret", { repositoryId, ...secret }),
+			deleteRepositorySecret: (repositoryId, name) => act("deleteRepositorySecret", { repositoryId, name }),
 			repository: repositoryId => act("repository", repositoryId),
 			setGuideCheck: (id, enabled) => act("setGuideCheck", id, enabled),
 			setSetupWeekly: (id, enabled) => act("setSetupWeekly", id, enabled),
@@ -542,9 +540,9 @@ export function createRivetClient(
 			savePayWith: input => act("savePayWith", input),
 			useKeyNow: itemId => act("useKeyNow", itemId),
 			githubStarterIssues: repositoryId => act("githubStarterIssues", repositoryId),
-			accountSecrets: profile => act("accountSecrets", { profile }),
-			saveAccountSecret: (profile, secret) => act("saveAccountSecret", { profile, ...secret }),
-			deleteAccountSecret: (profile, name) => act("deleteAccountSecret", { profile, name }),
+			accountSecrets: () => act("accountSecrets"),
+			saveAccountSecret: secret => act("saveAccountSecret", secret),
+			deleteAccountSecret: name => act("deleteAccountSecret", { name }),
 			allowance: () => act("allowance"),
 			usage: () => act("usage"),
 			freeSandbox: sessionId => act("freeSandbox", sessionId),
@@ -664,6 +662,7 @@ export function createRivetClient(
 			forgetServer: name => act("forgetServer", { name }),
 			allowHost: host => act("allowHost", { host }),
 			setRequestedSecret: input => act("setRequestedSecret", input),
+			answerOthersText: input => act("answerOthersText", input),
 			timelineBefore: before => act("timelineBefore", { before }),
 			resync() {
 				for (const reload of reloads) reload();

@@ -1,6 +1,6 @@
 /** Paired machines. */
 
-import type { EgressMode, HarnessId, HarnessOptions, SandboxProfile, SandboxProfileId } from "../contract.js";
+import type { EgressMode, HarnessId, HarnessOptions, SandboxProfile } from "../contract.js";
 import type { ModelProvider } from "./account.js";
 import type { ProviderAccount } from "./timeline.js";
 
@@ -93,8 +93,6 @@ export interface MachineSummary extends Partial<MachineDetails> {
 	/** With `egress` restricted: how many public hosts the owner's list allows. Absent: any public host. */
 	egressDomains?: number;
 	claudeRelay?: true;
-	/** Owner policy, independent of Docker health. Absent until the first report. */
-	allowedProfiles?: Extract<SandboxProfileId, `docker-${string}`>[];
 	/**
 	 * `signInReason`: with `signIn` "unknown", why the runner could not check the sign-in (runner 0.3.4 and later).
 	 * `machineSignIns`: the providers the machine's own sign-in serves. `platformKeys`: the Settings keys its turns
@@ -137,8 +135,6 @@ export interface MachineSummary extends Partial<MachineDetails> {
 	agents: number;
 	/** The sandboxes on it, the most recently used first; empty until its runner first reported. */
 	sandboxes: MachineSandbox[];
-	/** Whether Windlass can sandbox each command the agent runs there (the runner's probe of bubblewrap); null until its runner first reported. */
-	commandSandbox: MachineProbe | null;
 	/** Free space where Docker keeps the sandboxes, as last reported; null when not known. */
 	freeDiskBytes: number | null;
 	/** Runner-reported limits. Absent before the first report or when no cap is configured. */
@@ -147,8 +143,8 @@ export interface MachineSummary extends Partial<MachineDetails> {
 	maxSandboxes?: number;
 	/** Snapshot and mirror limits in bytes. capped reflects deployment overrides; builtIn identifies limits inferred for older runners. */
 	storeLimits?: { machine: number; user: number; free: number; capped?: true; builtIn?: true };
-	/** The sandbox profiles this machine offers, for the launch form: every one, available or not; empty until its runner first reported. */
-	profiles: SandboxProfile[];
+	/** The machine's one sandbox profile, available or not; null until its runner first reported. */
+	profile: SandboxProfile | null;
 	/** Whether the repository's and the account's saved secrets are sent to this machine's agents (on for a new machine). */
 	sendSecrets: boolean;
 	warnings: MachineWarning[];

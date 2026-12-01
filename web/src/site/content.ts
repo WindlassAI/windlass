@@ -56,7 +56,7 @@ export const FACTORY_STEPS: Step[] = [
 	{ label: "CI", text: "Your CI runs on the pushed commit. Failing logs go back to the agent." },
 	{ label: "Review", text: "A second agent reviews the exact commit, in its own sandbox." },
 	{ label: "Verified", text: "windlass/verified passes only on what was observed, never on what the agent says." },
-	{ label: "Merge", text: "You merge, or turn on auto-merge for a repository once you trust it." },
+	{ label: "Merge", text: "You merge. Nothing merges by itself." },
 ];
 
 export interface SafetyCard {
@@ -160,8 +160,7 @@ export const FAQ: Faq[] = [
 	},
 	{
 		question: "Can it merge on its own?",
-		answer:
-			"Only if you turn auto-merge on for a GitHub repository, and only for a single item whose checks and CI passed on the exact commit and whose review approved it. Otherwise you merge.",
+		answer: "No. When checks, CI and the review pass, the pull request is handed to you, and you merge it.",
 	},
 	{
 		question: "Which agents and models can I use?",

@@ -225,12 +225,12 @@ it("chooses the default agent in Settings → Models, and says what plans and re
 	}
 });
 
-it("chooses the default place on Machines, its isolation and what happens when it is offline", async () => {
+it("chooses the default place on Machines and what happens when it is offline, with no isolation to choose", async () => {
 	const s = await screen("place", () => createElement(Machines, { adding: false }));
 	try {
 		expect(s.field("Runs on")?.dataset.value).toBe("hosted");
 		await s.select("Runs on", "m_nas");
-		expect(s.field("Isolation")).toBeDefined();
+		expect(s.field("Isolation")).toBeUndefined();
 		await act(async () => [...s.host.querySelectorAll<HTMLInputElement>(".run-fields .segmented input")][1]!.click());
 		await s.settle();
 		const defaults = (await s.user.account()).defaults;

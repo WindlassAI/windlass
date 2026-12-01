@@ -4,7 +4,8 @@
 import { errorText } from "../util.js";
 import { digest } from "../sandbox/snapshot-key.js";
 import { actor, event, UserError } from "rivetkit";
-import { PUBLISH_SESSION, publishUnaskedProblem, publishAsksEveryTime } from "../agent-publish.js";
+import { PUBLISH_SESSION, publishUnaskedNote, publishUnaskedProblem } from "../agent-publish.js";
+import { CODEX_MODE, readStored } from "../contract/profiles.js";
 import { db } from "rivetkit/db";
 import {
 	assertOrigin,
@@ -33,6 +34,7 @@ import {
 	type HostAllowed,
 	type SessionServers,
 	type SessionSnapshot,
+	type OthersTextChoice,
 	type SetRequestedSecretInput,
 	type SessionSummary,
 	type EarlierUsage,
@@ -47,7 +49,6 @@ import {
 	SESSION_HOSTED_SIZE,
 	PLAN_ASK,
 	PLAN_LIMITED,
-	type HarnessId,
 	repositoryEgress,
 	isNetworkSetting,
 	publishRefusal,
@@ -76,7 +77,6 @@ import {
 	validRequestedSecretName,
 	cleanSecretValue,
 	sealSecret,
-	commandSandbox,
 } from "../repo-secrets.js";
 import { SERVER_START, serverForgottenNote, serverPanelApprovedNote } from "../server-question.js";
 import { setupProjectOf } from "../setup-command.js";
@@ -101,15 +101,13 @@ import { attachmentStore } from "../sandbox/attach.js";
 import type { FeedbackNotice } from "./github-inbox.js";
 import { batchText, feedbackWords, fits, oversizedFeedback } from "../factory/feedback.js";
 import { recentSubject } from "../factory/intake.js";
-import { untrustedWords } from "../factory/untrusted.js";
+import { runAnywayWords, sessionWords, stopReason, untrustedWords } from "../factory/untrusted.js";
 import type { Fact } from "../factory/types.js";
 import { remoteLease, type RemoteLease } from "../sandbox/relay-leases.js";
 import { plansAllowed } from "../credentials/plans.js";
 import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
-import { codexModes, innerModesReason } from "../sandbox/codex-modes.js";
 import {
-	chatgptPays,
 	windlassProvider,
 	hostedKeyMessage,
 	selectedKey,
@@ -198,8 +196,9 @@ import {
 	sessionVoice,
 	stopNetwork,
 } from "./agent-session/network.js";
-import { PAY_WITH_HARNESSES } from "../pay-with.js";
+import { machinePaysWith } from "../pay-with.js";
 import type { PayerAnswer } from "./user-payer.js";
+import { hostedChatgptStep, machineChatgptPays, payWithChoseKey } from "../paying.js";
 import { readSecrets, sessionRedactor } from "./agent-session/secrets.js";
 import { childSetupSeed } from "./agent-session/setup.js";
 import {
@@ -394,19 +393,21 @@ async function chatgptPlanCredential(
 ): Promise<TurnCredential> {
 	if (meta.demo || meta.environmentBuild) return { model };
 	const answer = await userActor(c, meta.uid).internalTurnPayer({ sessionId: meta.sessionId, model, keyOnce });
-	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could.
-	if (answer && "pay" in answer.decision && answer.ref && !answer.ref.plan) return payerCredential(meta, answer, model);
+	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could (paying.ts
+	// `payWithChoseKey`, the first step of `hostedChatgptStep`, which the Connections page reads too).
+	if (answer && payWithChoseKey(answer)) return payerCredential(meta, answer, model);
 	const ref = { provider: "openai", plan: true } as const;
 	// The sign-in, whether or not it may pay on Hosted; `chatgptPays` decides, as for the default and at launch.
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (!generation || !chatgptPays({ connected: true, plansAllowed: plansAllowed(meta.uid) }, false)) {
+	const step = hostedChatgptStep(answer, generation, plansAllowed(meta.uid));
+	if (step === "unpaid") {
 		// The person hears what the launch check says; the operator, the setting that decides it.
 		if (generation)
 			console.log(`[wlp] plan.off uid=${meta.uid} session=${meta.sessionId}: WLP_PLAN_USERS does not name this user`);
 		throw await windlassUnpaid(c, meta, model);
 	}
 	if (answer) return payerCredential(meta, answer, model);
-	return { model, key: { ...ref, generation } };
+	return { model, key: { ...ref, generation: generation! } };
 }
 
 /**
@@ -435,17 +436,12 @@ async function machineChatgptPlan(c: Ctx, meta: SessionMeta, model: string): Pro
 	if (meta.demo || meta.environmentBuild) return { model };
 	const ref = { provider: "openai", plan: true } as const;
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (!generation) throw await windlassUnpaid(c, meta, model);
+	if (!machineChatgptPays(generation)) throw await windlassUnpaid(c, meta, model);
 	return { model, key: { ...ref, generation } };
 }
 
-/**
- * Whether Pay with decides a plan agent's turn on a machine, as it does hosted: a plan's token goes to the plan relay
- * there. Only a login of the agent's own kept on the machine wins (Claude Code's `windlass-runner login claude`).
- */
-export function machinePaysWith(harness: HarnessId, offered: Pick<OfferedHarness, "signIn"> | undefined): boolean {
-	return PAY_WITH_HARNESSES.includes(harness) && offered?.signIn !== "token";
-}
+/** Whether Pay with decides a plan agent's turn on a machine (pay-with.ts, where launch's machine listing asks it too). */
+export { machinePaysWith };
 
 /**
  * What pays for a turn. Hosted, Pay with decides for every agent (user-payer.ts), and Windlass's ChatGPT models pay
@@ -508,10 +504,15 @@ export async function turnCredential(
 			keyOnce,
 			machine: true,
 		});
-		if (answer) return payerCredential(meta, answer, model);
-		throw new UserError(machineLoginMessage(machineHarnesses[harness as keyof typeof machineHarnesses], machineName), {
-			code: "harness_signed_out",
-		});
+		// The runner could not check for a login of the agent's own there: where nothing connected pays, an item's turn
+		// starts on that login, and the agent says so if it has none.
+		const unchecked = offered?.signIn === "unknown" && meta.origin?.kind === "item";
+		if (answer && !(unchecked && "refuse" in answer.decision)) return payerCredential(meta, answer, model);
+		if (!unchecked)
+			throw new UserError(
+				machineLoginMessage(machineHarnesses[harness as keyof typeof machineHarnesses], machineName),
+				{ code: "harness_signed_out" },
+			);
 	}
 	// Its own login on the machine pays; OpenCode's Settings keys pay for the providers it has no login for there.
 	const keys = offered?.keyRelay ? await modelKeyActor(c, meta.uid).internalModelKeys() : [];
@@ -1239,11 +1240,44 @@ async function takePrompt(
 	return startPrompt(c, meta, input, text, submission);
 }
 
+/** The prompt a session's pending GitHub feedback becomes. */
+const feedbackText = (meta: SessionMeta, pr: number, entries: FeedbackPrompt["entries"]) =>
+	"Address the feedback that fits this change on the same branch. Explain any points you leave open.\n\n" +
+	batchText(entries, { pr, head: meta.pushedHead, session: true });
+
+/** Where a feedback prompt's text from someone else came from: every writer but the session's person. */
+const feedbackSources = (prompt: FeedbackPrompt) =>
+	[...new Set(prompt.entries.filter(e => e.access !== "owner").map(e => e.author))].map(who =>
+		untrustedWords.feedback("@" + who),
+	);
+
+/**
+ * Asks the person whether to run text from someone else in their own session, as an item asks (untrusted.ts): once
+ * for the sources it names, again only when the waiting text has a writer the open question does not name.
+ */
+function askOthersText(c: Ctx, meta: SessionMeta, list: string[]) {
+	if (meta.othersText && list.every(source => meta.othersText!.sources.includes(source))) return;
+	const text = stopReason(meta.harness ?? "windlass", list, "session");
+	const question = { id: `${meta.turns}:${c.vars.nextSeq}`, sources: list, text };
+	meta.othersText = question;
+	append(c, {
+		turn: meta.turns,
+		kind: "platform",
+		level: "warn",
+		text: sessionWords.asked(list),
+		othersText: question,
+	});
+	void persist(c);
+}
+
 /** GitHub feedback needs its own turn so the harness receives the prompt and its trust marker together. */
 function startNextFeedback(c: Ctx, meta: SessionMeta) {
 	const prompt = meta.githubFeedback?.pending;
 	if (!prompt || meta.status !== "idle" || c.vars.turn || c.vars.accepting || c.vars.nextPrompt) return;
 	if (c.vars.publishing || c.vars.savingSecret || c.vars.stopping || c.vars.destroying) return;
+	// Text from someone else waits for the person's choice, which then covers the session.
+	const theirs = feedbackSources(prompt);
+	if (theirs.length && !meta.runsOthersText) return askOthersText(c, meta, theirs);
 	void c.keepAwake(
 		startPrompt(c, meta, prompt, prompt, null).catch(error => {
 			note(c, meta.turns, "warn", `Could not start the GitHub feedback prompt: ${describeError(error)}`);
@@ -1333,8 +1367,8 @@ async function startPrompt(
 			const offered = facts.report?.harnesses?.find(entry => entry.id === meta.harness);
 			if (!offered)
 				throw new UserError(`This machine does not offer ${harnessName(meta.harness)}.`, { code: "bad_input" });
-			if (offered.id === "codex" && !codexModes(meta.profile, offered.modes ?? []).some(m => m.id === meta.mode))
-				throw new UserError(offered.modeReason ?? innerModesReason, { code: "bad_input" });
+			if (offered.id === "codex" && meta.mode !== CODEX_MODE.id)
+				throw new UserError(`${harnessName("codex")} runs in “${CODEX_MODE.name}” only.`, { code: "bad_input" });
 			// Pay with decides here as hosted: what pays, or the prompt waits or asks.
 			if (machinePaysWith(offered.id, offered))
 				credential = await turnCredential(c, meta, offered, model, undefined, undefined, input.payWith === "key");
@@ -1412,8 +1446,7 @@ async function startPrompt(
 		if (meta.run && credential) meta.run.credential = credential;
 		let untrusted: string[] | undefined;
 		if (typeof message !== "string") {
-			const reviewers = message.entries.filter(e => e.access !== "owner").map(e => e.author);
-			untrusted = [...new Set(reviewers)].map(who => untrustedWords.feedback("@" + who));
+			untrusted = feedbackSources(message);
 			delete meta.githubFeedback!.pending;
 		}
 		if (meta.run && untrusted?.length) meta.run.untrusted = untrusted;
@@ -1777,8 +1810,9 @@ async function itemTurnStarted(
 		}
 	}
 	await planningInputs(c, meta, item, sandbox, turn);
+	// The final summary is a turn of the item's own session: it is recorded as that session's run, the builder's.
 	const role =
-		item.row.agent === "summary" || item.row.agent === "critic" || item.row.agent === "planner"
+		item.row.agent === "critic" || item.row.agent === "planner"
 			? item.row.agent
 			: meta.origin?.role === "reviewer"
 				? "reviewer"
@@ -1793,7 +1827,6 @@ async function itemTurnStarted(
 			agent: meta.harness ?? "windlass",
 			model: credential.model,
 			effort,
-			profile: meta.profile,
 			size: meta.place.kind === "machine" ? (meta.origin?.size ?? 1) : (meta.hostedSize ?? null),
 			// Windlass's ChatGPT models are the platform's, whether a machine's sign-in or the hosted plan pays.
 			payer:
@@ -1887,7 +1920,6 @@ async function itemTurnEnded(
 			...(row.agent === "summary" && item.said && { reportProblem: item.said }),
 			...(item.refused ? { refused: item.refused, policyRefusal: item.policyRefusal } : {}),
 			...(item.refused && item.untrustedRefusal && { untrustedRefusal: item.untrustedRefusal }),
-			...(item.escaped && { escaped: item.escaped }),
 		};
 	}
 	// What the turn used, for its cost (factory/cost.ts). One that could not run ("error") and reported nothing cost nothing.
@@ -1902,7 +1934,7 @@ async function itemTurnEnded(
 			cost: "cost" in ended ? ended.cost : ended.acp?.usage?.cost,
 			size: meta.place.kind === "hosted" ? (meta.hostedSize ?? SESSION_HOSTED_SIZE) : null,
 		});
-	// The item's budget (factory/budget.ts): the turn's dollars of work at today's prices, whoever paid.
+	// The item's budget (factory/budget.ts): what a key paid for the turn at today's prices; a plan's turn counts none.
 	if (fact.spend.meter) {
 		const models = await modelPrices()
 			.then(rates => rates.models)
@@ -1941,7 +1973,7 @@ async function finishItemTurn(c: Ctx, meta: SessionMeta, row: InboxRow, fallback
 		const previous = await endedFact(c.db, row.key);
 		if (previous) return previous;
 		const [pending] = await c.db.execute<{ data: string }>("SELECT data FROM attachment_filing WHERE key=?", row.key);
-		const fact = pending ? (JSON.parse(pending.data) as EndedFact) : fallback;
+		const fact = pending ? readStored<EndedFact>(pending.data) : fallback;
 		if (pending || (fact.kind === "review_ended" && attachmentStore())) {
 			const ledger = userActor(c, meta.uid);
 			const filing =
@@ -2079,12 +2111,7 @@ export const agentSession = actor({
 				...(input.place.kind === "hosted" && isHostedSize(input.hostedSize) && { hostedSize: input.hostedSize }),
 				harness: input.harness,
 				profile: input.profile,
-				...initialSessionModes(
-					input.profile,
-					input.harness,
-					!!input.origin,
-					input.codexModes ?? input.harnessOptions?.modes,
-				),
+				...initialSessionModes(input.harness, !!input.origin, input.harnessOptions?.modes),
 				...(input.harnessOptions && { harnessModels: initialHarnessModels(input.harnessOptions) }),
 				...(input.mode !== undefined && { mode: input.mode }),
 				model: String(input.model),
@@ -2132,7 +2159,7 @@ export const agentSession = actor({
 	createVars: async (c): Promise<SessionVars> => {
 		const [row] = await c.db.execute<{ data: string }>("SELECT data FROM meta WHERE id = 1");
 		const [last] = await c.db.execute<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM timeline");
-		const meta = row ? (JSON.parse(row.data) as SessionMeta) : null;
+		const meta = row ? readStored<SessionMeta>(row.data) : null;
 		if (meta?.origin && meta.place.kind === "machine" && machineHarness(meta.harness) && !meta.origin.payer) {
 			const origin = meta.origin as typeof meta.origin & { filedWithKey?: true };
 			if (origin.filedWithKey) origin.payer = "key";
@@ -2481,7 +2508,7 @@ export const agentSession = actor({
 			try {
 				const { sandboxes } = await layerOf(c, meta);
 				await within(snapshotFacts(c), PROFILE_WAIT_MS);
-				const profile = sandboxes.profile(meta.profile);
+				const profile = sandboxes.profile();
 				return await serial(c, async () => {
 					await writeItems(c).catch(error =>
 						c.log.error({ msg: "could not write the timeline", error: describeError(error) }),
@@ -2504,6 +2531,7 @@ export const agentSession = actor({
 						pending: [...c.vars.pending],
 						question: c.vars.turn?.question?.pending ?? null,
 						...(!meta.origin && meta.secretRequest && { secretRequest: meta.secretRequest }),
+						...(!meta.origin && meta.othersText && { othersText: meta.othersText }),
 						...(meta.place.kind === "machine" ? { machine: c.vars.runner?.reach() ?? null } : {}),
 					};
 				});
@@ -2536,14 +2564,10 @@ export const agentSession = actor({
 			await requireSessionUser(c);
 			const meta = liveMeta(c);
 			if (meta.origin)
-				throw new UserError("A work item and its reviewer use the profile’s approval mode.", { code: "bad_input" });
+				throw new UserError("A work item and its reviewer run in their agent’s own mode.", { code: "bad_input" });
 			const mode = input?.mode;
-			if (meta.harness === "codex" && meta.place.kind === "machine") {
-				const facts = await runnerLink(c, meta.place.machineId).facts();
-				const offered = facts.report?.harnesses?.find(h => h.id === "codex");
-				if (!codexModes(meta.profile, offered?.modes ?? []).some(m => m.id === mode))
-					throw new UserError(offered?.modeReason ?? innerModesReason, { code: "bad_input" });
-			}
+			if (meta.harness === "codex" && mode !== CODEX_MODE.id)
+				throw new UserError(`${harnessName("codex")} runs in “${CODEX_MODE.name}” only.`, { code: "bad_input" });
 			const beforeHarnessOpen = capabilitiesOf(meta.harness).events === "acp" && !meta.availableModes.length;
 			if (
 				typeof mode !== "string" ||
@@ -2601,6 +2625,39 @@ export const agentSession = actor({
 			}
 		},
 
+		/** The person's answer to the session's question about text from someone else: run it, which covers the session, or leave it. */
+		answerOthersText: async (c, input: { id: string; choice: OthersTextChoice }): Promise<void> => {
+			await requireSessionUser(c);
+			const meta = liveMeta(c);
+			const asked = meta.othersText;
+			if (!asked || input?.id !== asked.id || (input.choice !== "run_anyway" && input.choice !== "leave"))
+				throw new UserError("That question is no longer open.", { code: "no_question" });
+			delete meta.othersText;
+			let text: string;
+			if (input.choice === "run_anyway") {
+				meta.runsOthersText = Date.now();
+				text = runAnywayWords(meta.harness ?? "windlass", asked.sources, undefined, "session");
+			} else {
+				// Only someone else's part is left: the person's own feedback in the same batch still runs.
+				const pending = meta.githubFeedback?.pending;
+				const own = pending?.entries.filter(entry => entry.access === "owner") ?? [];
+				if (pending && own.length && meta.pull) {
+					pending.entries = own;
+					pending.text = feedbackText(meta, meta.pull.number, own);
+				} else delete meta.githubFeedback?.pending;
+				text = sessionWords.left(asked.sources);
+			}
+			append(c, {
+				turn: meta.turns,
+				kind: "platform",
+				level: "info",
+				text,
+				othersText: { ...asked, answer: input.choice },
+			});
+			await writeMeta(c, meta);
+			startNextFeedback(c, meta);
+		},
+
 		internalGithubFeedback: async (c, notice: FeedbackNotice): Promise<boolean> => {
 			requireServiceFor(c, "call");
 			refuseWhileHeld(c);
@@ -2626,9 +2683,7 @@ export const agentSession = actor({
 				if (taken.length) {
 					const prompt = (feedback.pending ??= { entries: [], text: "" });
 					prompt.entries.push(...taken);
-					prompt.text =
-						"Address the feedback that fits this change on the same branch. Explain any points you leave open.\n\n" +
-						batchText(prompt.entries, { pr: notice.pr, head: meta.pushedHead, session: true });
+					prompt.text = feedbackText(meta, notice.pr, prompt.entries);
 				}
 				feedback.seen.push(...entries.map(({ id, at }) => ({ id, at })));
 			}
@@ -2924,21 +2979,12 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			if (typeof input !== "object" || input === null || typeof input.unasked !== "boolean")
 				throw new UserError("Say whether the agent may publish without asking.", { code: "bad_input" });
-			if (!meta.repo)
-				throw new UserError(
-					"This agent does not work on a repository of your GitHub connection, so it has nowhere to publish to.",
-					{ code: "publish_blocked" },
-				);
-			if (input.unasked) {
-				if (!capabilitiesOf(meta.harness).platformTools.includes("publish"))
-					throw new UserError("This agent has no publish tool. Publish from the panel.", { code: "publish_blocked" });
-				// Its publish comes over MCP, which any process in the container may reach: it asks every time.
-				if (meta.harness && meta.harness !== "windlass")
-					throw new UserError(publishAsksEveryTime(harnessName(meta.harness)), { code: "publish_blocked" });
-				const { sandboxes } = await layerOf(c, meta);
-				const problem = publishUnaskedProblem(commandSandbox(sandboxes.profile(meta.profile)));
-				if (problem !== null) throw new UserError(problem, { code: "publish_blocked" });
-			}
+			const problem = publishUnaskedProblem({
+				repo: meta.repo ?? null,
+				item: !!meta.origin,
+				publishTool: capabilitiesOf(meta.harness).platformTools.includes("publish"),
+			});
+			if (problem !== null) throw new UserError(problem, { code: "publish_blocked" });
 			const active = c.vars.turn;
 			// A request that is being asked about is allowed by turning this on, as by its own "Allow for this session".
 			const asked =
@@ -2951,14 +2997,7 @@ export const agentSession = actor({
 				asked.answer({ choice: PUBLISH_SESSION });
 			} else if ((meta.publishUnasked === true) !== input.unasked) {
 				meta.publishUnasked = input.unasked;
-				note(
-					c,
-					meta.turns,
-					"info",
-					input.unasked
-						? "You let the agent publish this session's work without asking, in the session's panel."
-						: "You turned off publishing without asking in the session's panel: the agent's next request to publish is put to you.",
-				);
+				note(c, meta.turns, "info", publishUnaskedNote(input.unasked));
 			}
 			publish(c);
 			await persist(c);

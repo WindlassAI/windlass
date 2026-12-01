@@ -2,7 +2,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { randomBytes } from "node:crypto";
 import type { SandboxHandle } from "../sandbox/api.js";
-import { isolatedCommand } from "../sandbox/platform-checks.js";
 import { WORKSPACE_GIT_READ } from "../github/git.js";
 import { shellQuote } from "../sandbox/provider.js";
 
@@ -65,7 +64,6 @@ export async function runBaseTests(
 	cwd: string,
 	base: string,
 	tests: NamedTests,
-	isolated: boolean,
 ): Promise<BaseTestResult> {
 	if (!/^[0-9a-f]{40}$/.test(base)) return "unknown";
 	const copy = "/tmp/wlp-base-" + randomBytes(16).toString("hex");
@@ -88,7 +86,7 @@ export async function runBaseTests(
 		);
 		if (prepared.exitCode !== 0) return "unknown";
 		const command = testCommand(tests);
-		const ran = await sandbox.run(isolated ? isolatedCommand(copy, command) : command, {
+		const ran = await sandbox.run(command, {
 			cwd: copy,
 			timeoutMs: 120_000,
 		});

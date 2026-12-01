@@ -27,7 +27,7 @@ import { CheckIcon, CrossIcon, ExternalIcon, RingIcon } from "./Icons";
 import { Select } from "./ui";
 
 /** The trust levels a repository climbs once setup passes, lowest first. */
-const LEVELS = ["Ask first", "Small plans", "Full plans", "Earned merge"] as const;
+const LEVELS = ["Ask first", "Small plans", "Full plans", "Proven"] as const;
 
 export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryPage; offersItems: boolean }) {
 	const { client, explain } = useApp();
@@ -404,9 +404,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 							})
 						}
 					/>
-					{offer === "Small plans"
-						? "This repo earned Small plans — turn on auto-approve for small plans?"
-						: `This repo earned merge for ${offer} — turn on auto-merge for ${offer} items?`}
+					This repo earned Small plans — turn on auto-approve for small plans?
 				</label>
 			))
 		: null;

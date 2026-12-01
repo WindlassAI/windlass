@@ -6,7 +6,7 @@ Choose **Settings** in the top bar (in the account menu on a phone). What you sa
 
 Three places choose what runs, each saving as soon as you change it:
 
-- **Machines → Where work runs**: the default place, Hosted or one of your machines. For a machine, its isolation and what happens when it is offline: **Wait for it**, or **Offer Hosted**, where the item asks you before it moves. Nothing moves to another place, payer or sandbox without asking. See [Where work runs](/docs/machines#where-work-runs).
+- **Machines → Where work runs**: the default place, Hosted or one of your machines. For a machine, what happens when it is offline: **Wait for it**, or **Offer Hosted**, where the item asks you before it moves. Nothing moves to another place, payer or sandbox without asking. See [Where work runs](/docs/machines#where-work-runs).
 - **Connections**: what pays for each agent, hosted and on each of your machines: your plans and your API keys, or an agent's own login on a machine. See [Connections](#connections).
 - **Settings → Models** has two choices. **Builds with** sets the agent, model and effort. **Plans & reviews with** sets the Windlass model and effort for planning and summaries, and for the review of what Windlass builds. Work another agent builds is reviewed by that agent, on the model it builds with; its approval never merges on its own. **Same as building** uses the usual Windlass model.
 - **A repository's Overrides**: a different place, build agent, planning model or hosted sandbox for that repository only.
@@ -15,31 +15,36 @@ An item's own choice comes first, then the repository's, then yours, then the de
 
 ### Connections
 
-Choose **Connections** in the top bar (in the account menu on a phone). The grid has a row for each agent (Windlass, Claude Code, Codex, OpenCode) and a column for **Hosted** and for each paired machine. Each cell says what pays for that agent there now: a plan, one of your API keys, the agent's own login on that machine, or **Not connected**. A cell that is not connected has one button that leads to the right connect: the plan's command, the key's entry, or the Machines page. On a machine, Claude Code and Codex pay as on Hosted, by **Who pays** below, unless Claude Code's own login is kept on that machine. A machine's Claude Code cell offers both: **Your Claude plan, from Windlass**, or **This machine's own login — it never leaves this machine**, with the command to run there and **Switch back to your plan** while that login is kept. See [Claude Code's own login on this machine](/docs/machines#claude-codes-own-login-on-this-machine).
+Choose **Connections** in the top bar (in the account menu on a phone). The page has four parts:
 
-Hosted uses a connected plan first, then a key. **Who pays** has, for Claude Code and Codex, two choices that every turn follows from its start, hosted and on your machines:
+- **Your connections**: one row for each plan and API key, connected ones first. A connected row says which agents it runs on Hosted, for example "Runs Windlass, Claude Code and OpenCode" on an Anthropic key, and how many models it offers. Only the row that pays for what runs your work says **Used by**. A key that stands behind a plan says **Backup for Claude Code when the plan can't pay**. A ChatGPT plan with plans off for your account says **Pays only on your own machines** where the deployment lets you pair machines. Every row has the same layout and actions: **Check** (which reads a key or a plan again; on the ChatGPT plan it rereads the account and, where plans are on, its models), then **Reconnect** and **Disconnect** for a plan, or **Replace…** and **Remove…** for a key. A Claude plan whose token Anthropic no longer accepts says **Check failed** and pays for nothing until a check passes or you reconnect it. A row whose plan or key a saved Pay with choice leaves unused says so, for example "Claude Code is set to pay with your key only.", with a link to change it, and shows **Not in use** rather than **Connected**. A plan that is not connected has no card; where a saved choice needs it, the key's row says so in full and offers to let the key pay again. Until the Pay with choices have been read, the rows say only what is connected; if they cannot be read, the page says so, with **Retry**. A row that is not connected has one button: **Connect** or **Add key…**. One plan or key is enough.
+- **What runs your work**: one line with the agent, model and payer used when nothing is chosen, for example "Windlass on GPT-6.1 Sol, paid by your ChatGPT plan." Where nothing pays, the line says so first, for example "Nothing pays for Windlass on GPT-6.1 Sol yet.", then why and what to do. It appears once your connections, machines, Pay with choices and models have been read; a read that failed says so, with **Retry**. Change the agent in **Settings → Models**, or for one item when you start it.
+- **Machines** (once you have paired one): each machine's agents, and what pays for each there. **Same as Hosted** means it pays as on Hosted; otherwise **This machine's own login**, **Own sign-in**, **Sign in needed** or **Couldn't check**. Claude Code can keep a login of its own on a machine: see [Claude Code's own login on this machine](/docs/machines#claude-codes-own-login-on-this-machine).
+- **Pay with**: for an agent that can use both a plan and a key, which pays first and what happens when the plan reaches its limit; one card per connected plan, described below.
+
+Hosted uses a connected plan first, then a key. For a plan with a key of the same provider, its card under **Pay with** has, for Claude Code or Codex, two choices that every turn follows from its start, hosted and on your machines:
 
 - **Pay with**: **Plan first, then key** (the default), **Plan only**, or **Key only**.
-- **When limited**: what a turn does when the plan hits its limit: **Wait for the reset**, **Use my key**, or **Ask me**. By default work items wait and your own sessions ask. Without a saved key a limited plan always waits.
+- **At the plan's limit**: what a turn does when the plan hits its limit: **Wait for the reset**, **Use my key**, or **Ask me**. By default work items wait and your own sessions ask. Without a saved key a limited plan always waits.
 
 A plan pays only for your own work, never a teammate's, and only for the real Claude Code or Codex. An item filed from Slack, Linear or Jira by someone whose account there is not linked to yours never runs on your plan: it uses your key, or asks. A plan runs a few turns at once (three by default); more wait for one to finish, like a limit.
 
-A plan's cell shows how the platform last saw it:
+A plan's row shows how the platform last saw it:
 
 - **Limited until 14:00**: the plan reached its 5-hour or weekly limit, and the provider said when it resets. **Limited · trying again at 14:00**: the provider named no time, so the platform tries again then, and waits longer each time it is still limited.
 - **Stopped working**: the provider refused the plan's token twice in a row. Choose **Reconnect** and run the command again. Until then, turns use your key where Pay with allows, or say so.
 
-A work item waiting for a limited plan says so on its page, for example "Your Claude plan is limited until 14:00 UTC. This item starts by itself then." It starts by itself at that time. Where a saved key could pay, **Use my key now** runs its next turn on the key instead, once; **Change rule** leads to Who pays.
+A work item waiting for a limited plan says so on its page, for example "Your Claude plan is limited until 14:00 UTC. This item starts by itself then." It starts by itself at that time. Where a saved key could pay, **Use my key now** runs its next turn on the key instead, once; **Change rule** leads to the plan's card.
 
 In your own session, a prompt sent while the plan is limited asks first when your rule is **Ask me** (the default): **Use my key this time** sends it on your key, and **Wait** keeps it in the composer so you can send it after the reset. With **Wait for the reset** the composer says until when and keeps your message.
 
-Windlass has no **Who pays** choice: the model you pick decides. Its ChatGPT models run on your ChatGPT plan, and a model under a provider (such as `openai/gpt-5`) runs on that key. When the ChatGPT plan is limited, hosted Windlass does what the defaults say: a work item waits for the reset, and your own session asks. **Use my key this time** (or **Use my key now** on an item) runs that one turn on your OpenAI key's version of the same model, such as `openai/gpt-5` for `gpt-5`, where your OpenAI key offers it; the next turn is on the plan again. Without such a key, it always waits. Windlass's turns do not count toward the plan's few turns at once. Windlass's limits on the ChatGPT plan show in the plan's cell, as Codex's do.
+Windlass has no Pay with choice: the model you pick decides. The ChatGPT plan's card says first what Windlass does at the limit. Its ChatGPT models run on your ChatGPT plan, and a model under a provider (such as `openai/gpt-5`) runs on that key. When the ChatGPT plan is limited, hosted Windlass does what the defaults say: a work item waits for the reset, and your own session asks. **Use my key this time** (or **Use my key now** on an item) runs that one turn on your OpenAI key's version of the same model, such as `openai/gpt-5` for `gpt-5`, where your OpenAI key offers it; the next turn is on the plan again. Without such a key, it always waits. Windlass's turns do not count toward the plan's few turns at once. Windlass's limits on the ChatGPT plan show in the plan's row, as Codex's do.
 
-When a hosted agent in the composer is not connected, it says so and links to its cell.
+When a hosted agent in the composer is not connected, it says so and links to the plan or key row that would pay for it.
 
 ### Model providers
 
-**Connect**, on the ChatGPT plan row under **Connections → Plans**, shows a command to run in a terminal on your own computer (Node 18 or later):
+**Connect**, on the ChatGPT plan row under **Connections → Your connections**, shows a command to run in a terminal on your own computer (Node 18 or later):
 
 ```sh
 npx @windlassai/cli connect codex
@@ -47,7 +52,7 @@ npx @windlassai/cli connect codex
 
 The command shows a code and opens a Windlass page in your browser. Check that the page shows the same code, then choose **Approve**. The command then runs Windlass's sign-in, which opens ChatGPT's sign-in in your browser. On a computer without a browser it prints a link instead: open it anywhere, approve, and paste the address the browser ends on back into the terminal. The command hands the sign-in to your account; your own Windlass sign-in on that computer is untouched. The platform keeps the sign-in encrypted and refreshes it itself. **Reconnect** replaces it and **Disconnect** removes it. Your platform login and sessions stay with your GitHub or Google identity.
 
-This connection is your **ChatGPT plan**. Windlass's ChatGPT models run on it. Where the platform offers plans, hosted Codex runs on it too, before an OpenAI key, and the row says "Also pays for hosted Codex". Codex's models on the plan come from ChatGPT's own list, read when you connect; **Check again** reads it anew. Until it has been read, Codex offers only **Agent default**. The plan's tokens never enter a sandbox, and turns already running on an old connection stop within a minute of a reconnect or disconnect.
+This connection is your **ChatGPT plan**. Windlass's ChatGPT models run on it. Where the platform offers plans, hosted Codex runs on it too, before an OpenAI key, and the row says it runs Codex too. Codex's models on the plan come from ChatGPT's own list, read when you connect; **Check** reads it anew. Until it has been read, Codex offers only **Agent default**. The plan's tokens never enter a sandbox, and turns already running on an old connection stop within a minute of a reconnect or disconnect.
 
 ### Connect your Claude plan
 
@@ -71,23 +76,32 @@ These keys authorize model requests on your behalf. The platform stores them enc
 
 Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first. **Run this server's tools without asking** is on for a server you add: the platform answers for you, and each call still shows in the timeline with a line that says it was allowed for you. Turn it off to have Windlass ask before each call. A server saved before keeps its setting.
 
-OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls. Claude Code and Codex get none: their images allow only the platform's own MCP server, and Codex would start any other outside its command sandbox. The section says this under its title.
+Windlass asks before a call only in its Ask mode. In Full, the mode a work item runs in, it asks about no tool, so the setting changes nothing there.
 
-OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:
+Your servers stay with a turn whatever it reads: the run's own logs and reviews, a web page, a server's result. A turn that carries text from someone else does not start until you choose **Run it anyway**; once you do, it runs with your servers as you set them.
 
-- None while the conversation holds text from someone else that the platform put into a prompt, such as an issue, a review or CI logs. Text OpenCode reads itself, such as a web page or a file, never cuts a server off.
+OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls.
+
+Claude Code gets your servers as saved, by address or by command, and asks before each call as you set: with **Run this server's tools without asking** off it asks every time, in every mode, and offers no "always". A work item's turn, where nobody answers, gets only the servers it need not ask about.
+
+Codex gets the servers set to run without asking, by address or by command; like OpenCode, it cannot be made to ask in the access it runs with.
+
+For Claude Code and Codex the platform names a session's servers to the agent before each turn, in a file the agent cannot change, so nothing a repository names is started in their place. If that file cannot be written, the turn does not run and says so. On your own machine this needs a runner that can write that file; an older one leaves the servers out and the timeline says to update it.
+
+OpenCode, Claude Code and Codex get a server as Windlass would, or not at all, and the timeline says which it left out and why:
+
 - None in planning or review turns.
-- Not a server that reads a secret the session's commands were not given, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
-- Not a server whose name could pass for the platform's tools or OpenCode's own, such as `windlass`, `apply` or `read`. Save it under another name.
+- Not a server that reads a secret that is not saved, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
+- Not a server whose name could pass for the platform's tools, such as `windlass`, or for OpenCode one of OpenCode's own, such as `apply` or `read`. For Claude Code, not one whose name holds a "." or "__", or whose address holds a `*`. Save it under another name.
 - On Hosted, where the network is limited to named hosts, not a server the sandbox cannot reach: a host that is not allowed, an IP address, or anything but `https` on port 443. Allow a host in the repository's network settings.
 
-> **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs outside the command sandbox, with network access.
+> **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs in the sandbox, with its network access.
 
 A change holds from each agent's next turn. An account can keep 20 servers. A server's name can be up to 64 characters long.
 
 ### Secrets
 
-Account secrets go to MCP servers by default: your own, and a repository's once you approve it. You can also give one to the agent's commands. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
+Account secrets go to MCP servers and to the agent's commands, for every agent of yours. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
 
 ### GitLab
 
@@ -189,11 +203,11 @@ Choose a repository in the rail of **Agents**, then **Saved settings**. Sections
 
 ### Overrides
 
-Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted sandbox** (its size and isolation). Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
+Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted size**. Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
 
 ### Work item approvals
 
-**Auto-approve small plans** and **Auto-merge single items** are separate opt-ins. See [Automatic approvals and merges](/docs/factory#automatic-approvals-and-merges).
+**Auto-approve small plans** is an opt-in. See [Automatic plan approval](/docs/factory#automatic-plan-approval). Reviews do not merge by themselves: you merge.
 
 **Wait for CI on each part** is off by default. With it off, parts can join the feature after their local checks pass, and the Factory watches CI on the assembled branch. Turn it on before the branch opens to require push CI on each part as well. See [Subtasks](/docs/factory#subtasks).
 
@@ -203,7 +217,7 @@ Each row shows what this repository's work runs with and where it comes from: **
 
 ### Setup command
 
-A command that runs once when a workspace is created for the repository, before the agent starts: for example, to install dependencies. It runs with network access, outside the agent's command sandbox, for at most 10 minutes. Builder setup can receive repository secrets of either scope. Reviewer setup receives only setup-scoped secrets. On a machine, **Send saved secrets** must also be enabled.
+A command that runs once when a workspace is created for the repository, before the agent starts: for example, to install dependencies. It runs with the sandbox's network access, for at most 10 minutes. Setup receives the repository's secrets, for a builder and for a reviewer. On a machine, **Send saved secrets** must also be enabled.
 
 It can be 2,000 characters long. Put a longer one in a script in the repository and run that. A change applies to workspaces created after it: an agent that already has one is not set up again.
 
@@ -287,12 +301,12 @@ A change to the list or the setting applies to each hosted agent from its next t
 
 ### Secrets
 
-Repository secrets go to the setup command, and to the MCP servers the repository names, where their definition reads it as `${NAME}`. Choose **Also the agent's commands** to give one to the agent's commands too.
+A repository secret is given to the setup command, to MCP servers that read it as `${NAME}`, and to the agent's commands. Its value is hidden in the timeline, but what a command prints goes to the model.
 
 - A repository can have 50 secrets, and you can have 2,000 over all your repositories.
-- A name uses letters, digits and underscores, does not start with a digit, and is up to 64 characters long. Names the sandbox or Windlass relies on are refused, such as `PATH`, `HOME` or names starting with `WLP_`.
+- A name uses letters, digits and underscores, does not start with a digit, and is up to 64 characters long. Names that would change how the sandbox or an agent runs are refused, such as `PATH`, `HOME`, `ANTHROPIC_BASE_URL` or names starting with `WLP_`, `CLAUDE_`, `CODEX_` or `OPENCODE_`. `GH_TOKEN`, `GITHUB_TOKEN`, `NPM_CONFIG_*` and model keys such as `OPENAI_API_KEY` are allowed. An agent is not given a model key it would sign in with itself (Claude Code: `ANTHROPIC_API_KEY`; Codex: `OPENAI_API_KEY`; Windlass: the key variable of the provider whose key pays for it); the timeline says so, and you can save the key under another name for your tests.
 - A value is at least 8 characters long, so it can be found and taken out of what the platform shows, and at most 16,384 bytes. It can have several lines.
-- A saved value cannot be shown again. Leave the field empty to keep it.
+- A saved value cannot be shown again.
 
 ### MCP server approvals
 

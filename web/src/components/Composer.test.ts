@@ -162,7 +162,7 @@ describe("the composer's submissions", () => {
 		const login = client.login.demo();
 		await vi.advanceTimersByTimeAsync(1000);
 		const auth: AuthResult = await login;
-		const created = client.user(auth).createSession({ profile: "docker-windlass-sandbox" });
+		const created = client.user(auth).createSession({});
 		await vi.advanceTimersByTimeAsync(500);
 		const api = client.session(auth, (await created).id);
 		const messages: string[] = [];

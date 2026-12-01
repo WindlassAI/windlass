@@ -9,7 +9,7 @@ import { AppProvider, useApp, useAuth } from "../state/app";
 import { useAccount } from "../state/hooks";
 import { withChatgpt } from "../test/connected";
 import { chooseOption } from "../test/select";
-import { RepositoryOverrides } from "./RunSettings";
+import { DefaultAgent, RepositoryOverrides } from "./RunSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -22,7 +22,6 @@ it("shows a repository's inherited place and agent with their source, overrides 
 	const user = client.user(auth);
 	await user.saveAccountDefaults({
 		place: { machine: "m_nas" },
-		machineProfile: "docker-windlass-sandbox",
 		placeFallback: "wait",
 	});
 	const start = (await user.repository(7103)).defaults;
@@ -76,7 +75,6 @@ it("shows a repository's inherited place and agent with their source, overrides 
 			await settle();
 		};
 		await chooseAgent();
-		expect((await user.repository(7103)).defaults.machineProfile).toBeNull();
 		expect((await user.repository(7103)).defaults.harness).toBe("claude");
 		// The model comes first; the agent is the last field, optional, and "Automatic" clears the one named.
 		expect(row("Agent").querySelector(".select")!.id).toMatch(/-model$/);
@@ -88,14 +86,15 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		await chooseOption(agentSelect(), "claude");
 		await settle();
 		await press(row("Agent"), "Use your default");
-		expect(row("Place").textContent).toContain("Strict");
+		expect(row("Place").textContent).not.toMatch(/Strict|Open/);
 		await press(row("Place"), "Override for this repository");
-		await chooseOption(row("Place").querySelectorAll<HTMLElement>(".select")[1]!, "docker-hardened");
+		// The machine it already inherits can be pinned: choosing it saves it for the repository.
+		await chooseOption(row("Place").querySelector<HTMLElement>(".select")!, "m_nas");
 		await settle();
 		await chooseAgent();
 		await press(row("Agent"), "Use your default");
 		expect(row("Place").textContent).toContain("set for this repository");
-		expect((await user.repository(7103)).defaults.machineProfile).toBe("docker-hardened");
+		expect((await user.repository(7103)).defaults.place).toEqual({ machine: "m_nas" });
 		expect(row("Agent").textContent).toContain("Windlass");
 		expect(row("Plans & reviews").textContent).toContain("your default");
 		await press(row("Plans & reviews"), "Override for this repository");
@@ -113,5 +112,30 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		host.remove();
 		client.dispose();
 		localStorage.clear();
+	}
+});
+
+it("warns of what pays for the agent that plans and reviews, not of Windlass where another agent plans", async () => {
+	// Nothing connected: the default builds with Claude Code, signed in on the machine; nothing pays for Windlass.
+	const client = createMockClient({ pace: 0 });
+	const auth = {
+		token: "mock:user:u_plans:ada@example.com",
+		profile: { uid: "u_plans", email: "ada@example.com", demo: false },
+	};
+	saveAuth("mock", auth);
+	function Page() {
+		return createElement(DefaultAgent, { account: useAccount() });
+	}
+	const host = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(host);
+	try {
+		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
+		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
+		expect(host.textContent).toContain("Claude Code plans, reviews and summarizes its own work.");
+		expect(host.textContent).not.toContain("Nothing connected can pay for Windlass");
+	} finally {
+		act(() => root.unmount());
+		host.remove();
+		client.dispose();
 	}
 });

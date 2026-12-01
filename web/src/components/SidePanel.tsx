@@ -1,6 +1,6 @@
 /**
  * An agent's side panel, in six sections a user reads at a glance: the agent (its model, mode and
- * repository; its id and start times under "More"), where it runs (the place, Strict or Open and the
+ * repository; its id and start times under "More"), where it runs (the place and the
  * size, then three plain outcome lines, with the technical layers under "How it's isolated"), what it
  * used (cost first where its agent says it, every count and the cache per call under "Token details"),
  * the files it changed, the pull request, and the repository's setup (`RepositorySetupSection`).
@@ -55,11 +55,11 @@ import { RepositorySetupSection } from "./RepositorySetup";
 import { SandboxState, StatusBadge } from "./Status";
 import { AgentGlyph } from "./ui";
 
-function Facts({ summary, profile, view }: { summary: SessionSummary; profile: SandboxProfile; view: SessionView }) {
+function Facts({ summary, view }: { summary: SessionSummary; profile: SandboxProfile; view: SessionView }) {
 	const id = view.windlassSessionId;
 	const [showOptions, setShowOptions] = useState(false);
 	const harness = acpHarnessName(summary);
-	const mode = currentMode(summary, profile);
+	const mode = currentMode(summary);
 	const repository = summary.repository ?? null;
 	return (
 		<section className="panel-section" aria-labelledby="panel-session">
@@ -220,7 +220,7 @@ function WhereItRuns({
 					...(paid && { paidBy: paid.plan ? ("plan" as const) : ("key" as const) }),
 					codex: summary.harness === "codex",
 					opencode: summary.harness === "opencode",
-					mode: currentMode(summary, profile),
+					mode: currentMode(summary),
 				}
 			: null;
 	const size = sizeWords(summary, platform.info?.hostedSizes);
@@ -235,7 +235,6 @@ function WhereItRuns({
 				<span className="panel-where-place" title={place}>
 					{place}
 				</span>
-				<span className="panel-where-profile">{profile.name}</span>
 				{size ? <span className="panel-where-size">{size}</span> : null}
 			</p>
 			{network ? (

@@ -1446,7 +1446,7 @@ async function main(): Promise<void> {
 			const profiles = (await (await fetch(`http://127.0.0.1:${httpPort}/platform/info`)).json()) as {
 				profiles?: Array<{ id: string; available: boolean }>;
 			};
-			const profile = profiles.profiles?.find(entry => entry.available)?.id ?? "docker-windlass-sandbox";
+			const profile = profiles.profiles?.find(entry => entry.available)?.id ?? "docker-hardened";
 			const planOff = /^Your ChatGPT plan isn't enabled for hosted runs on this account\./;
 			const launched = (await caught(user.createSession({ profile: profile as never }))) as
 				| (Error & { code?: string })
@@ -1479,7 +1479,7 @@ async function main(): Promise<void> {
 				"and it wakes with the account's models: they are served from the actor's storage, and Windlass is not asked again",
 				afterWake.source === "account" && afterWake.fetchedAt === lists[0]!.fetchedAt && standin.count("models") === 1,
 			);
-			const unknownModel = await caught(user.createSession({ profile: "docker-windlass-sandbox", model: "gpt-6-sol" }));
+			const unknownModel = await caught(user.createSession({ model: "gpt-6-sol" }));
 			expect(
 				"a model the account does not offer is refused, though the platform's stand-in list has it",
 				(unknownModel as { code?: string } | null)?.code === "bad_model" && standin.count("models") === 1,

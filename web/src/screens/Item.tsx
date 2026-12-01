@@ -23,8 +23,9 @@ import { Inline, PlacementQuestion, PlanQuestion, PlanSection } from "./FeatureP
 import { usePlanReview, type PlanActing as Acting } from "./usePlanReview";
 import { CostByModel, ItemCost, priceSource } from "../components/ItemCost";
 import { ItemSpend } from "../components/ItemSpend";
-import { figureWords, heldFigures, tokenDetail } from "../lib/budget";
-import { costWords, summaryCost } from "../lib/cost";
+import { budgetNote, figureWords, heldFigures, planOnly, tokenDetail, usdLabel } from "../lib/budget";
+import { countedSpend } from "../../../server/src/factory/budget.js";
+import { costWords, planValue, summaryCost } from "../lib/cost";
 import { agentFacts, agentLine, agentWhenStarts, subscriptionSpend } from "../lib/item-agent";
 import { Menu, type MenuItem } from "../components/ui/Menu";
 import { Dialog } from "../components/Dialog";
@@ -616,7 +617,7 @@ const BUDGET_FIELDS: Array<{
 }> = [
 	{
 		key: "usd",
-		label: "Work, at API prices",
+		label: "Paid with API keys",
 		unit: "USD",
 		toInput: value => String(Number(value.toFixed(2))),
 		fromInput: text => Math.round(Number(text) * 100) / 100,
@@ -640,12 +641,18 @@ const BUDGET_FIELDS: Array<{
 	},
 ];
 
-/** The figures that hold the item now (lib/budget.ts `heldFigures`), and hosted time where it runs hosted. */
+/**
+ * The figures that hold the item now (lib/budget.ts `heldFigures`), and hosted time where it runs hosted. No dollar
+ * meter while a plan carried every turn: the budget has counted nothing.
+ */
 const budgetFields = (view: Pick<ItemView, "place" | "budget" | "spent">) => {
-	const held: string[] = heldFigures(view.budget, view.spent);
+	const plan = planOnly(view.spent);
+	const held: string[] = heldFigures(view.budget, countedSpend(view.spent)).filter(
+		figure => !(plan && figure === "usd"),
+	);
 	return BUDGET_FIELDS.filter(field =>
 		field.key === "hostedSeconds" ? view.place.kind === "hosted" : held.includes(field.key),
-	);
+	).map(field => (field.key === "usd" ? { ...field, label: usdLabel(view.spent) } : field));
 };
 
 function RaiseBudget({
@@ -900,7 +907,6 @@ function SecretQuestion({
 			}
 			request={secret}
 			repository={`${view.repository.owner}/${view.repository.name}`}
-			shared={view.agent !== undefined && view.agent.harness !== "windlass"}
 			offline={acting.busy !== null}
 			failure={failure}
 			onAdd={async value => {
@@ -1135,6 +1141,10 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 	const step = view.run?.step;
 	// A feature's figure is its cost (the Total above, the Subtasks box's too): its own allowance is no second meter.
 	const rows = budgetFields(view).filter(field => view.mode !== "orchestrate" || field.key === "hostedSeconds");
+	// What plan turns were worth goes beside the budget, never in it; which turns counted follows it.
+	const value = rates ? planValue(summaryCost(view, rates)) : null;
+	const counted = view.mode === "orchestrate" ? null : budgetNote(view.budget, view.spent);
+	const notes = [value && `${value}.`, counted].filter(Boolean).join(" ");
 	const hosted = view.place.kind === "hosted";
 	const children = view.children ?? [];
 	const partAgents = [...new Set(children.flatMap(child => (child.agent ? [agentLine(child.agent)] : [])))];
@@ -1177,7 +1187,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 			)}
 			<div className="usage-card item-cost-card">
 				<ItemCost view={view} rates={rates} />
-				<ItemSpend spent={view.spent} budget={view.budget} fields={rows} agent={view.agent} />
+				<ItemSpend spent={countedSpend(view.spent)} budget={view.budget} fields={rows} agent={view.agent} />
 				{facts.length > 0 ? (
 					<dl className="item-cost-foot">
 						{facts.map(fact => (
@@ -1189,6 +1199,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 					</dl>
 				) : null}
 			</div>
+			{notes && <p className="usage-note item-budget-note">{notes}</p>}
 			<details className="usage-note item-cost-how">
 				<summary>How this is counted</summary>
 				<CostByModel view={view} rates={rates} />
@@ -1196,21 +1207,25 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 					<div>
 						<dt>Budget</dt>
 						<dd>
-							Every turn counts at API prices, whoever pays. A turn your Claude or ChatGPT plan carried costs you
-							nothing extra, but counts what it would have cost on an API key.
+							Only turns an API key pays for count, at what they cost. Turns on your Claude or ChatGPT plan cost you
+							nothing extra and don't count; what they would have cost is shown for information. The item's turn and
+							time limits still apply.
+							{hosted && " Hosted sandbox time counts whoever pays for the model."}
 						</dd>
 					</div>
 					<div>
 						<dt>Prices</dt>
 						<dd>{priceSource(rates)}</dd>
 					</div>
-					<div>
-						<dt>Tokens</dt>
-						<dd>
-							{tokenDetail(view.budget, view.spent)} They count toward the budget only while a turn can't be priced.
-							Cached input counts at a tenth.
-						</dd>
-					</div>
+					{planOnly(view.spent) ? null : (
+						<div>
+							<dt>Tokens</dt>
+							<dd>
+								{tokenDetail(view.budget, view.spent)} They count toward the budget only while a key turn can't be
+								priced. Cached input counts at a tenth.
+							</dd>
+						</div>
+					)}
 					<div>
 						<dt>Working time</dt>
 						<dd>
@@ -1323,9 +1338,8 @@ function Log({ view, now }: { view: ItemView; now: number }) {
 	);
 }
 
-/** A draft from an issue someone else wrote: its task is that person's text, which its person reads before starting it. */
-const readFirst = (item: Pick<ItemView, "state" | "origin">) =>
-	item.state === "draft" && item.origin !== null && item.origin !== undefined && !originIssue(item.origin).trusted;
+/** A draft of text from someone else (an issue of theirs, an unsigned webhook's delivery): its person reads it before starting it. */
+const readFirst = (item: Pick<ItemView, "state" | "fromOthers">) => item.state === "draft" && !!item.fromOthers?.length;
 
 function IssueOrigin({ origin }: { origin: NonNullable<ItemView["origin"]> }) {
 	const { url, author, tracker, label, provider } = originIssue(origin);
@@ -1408,8 +1422,11 @@ function ReadFirst({ view, acting }: { view: ItemView; acting: Acting }) {
 				<p className="callout callout-info">
 					<InfoIcon />
 					<span>
-						The text below was written by {author} on {origin?.tracker ?? "GitHub"}, not by you. Starting the item gives
-						the agent this text, as it is shown here.
+						{origin
+							? `The text below was written by ${author} on ${origin.tracker}, not by you.`
+							: `The text below is from someone else (${(view.fromOthers ?? []).join("; ")}), not from you.`}{" "}
+						Starting the item gives the agent this text, as it is shown here, and is your choice to run text from
+						someone else for the rest of this item.
 					</span>
 				</p>
 				<div className="item-snapshot">

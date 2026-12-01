@@ -272,7 +272,6 @@ test("an item's page keeps what agents and other people wrote apart, and its cos
 				{ id: "b", text: "Which colour?", answer: "Blue" },
 			],
 		},
-		unattended: ["switch"],
 		subtasks: [{ key: "wiring", state: "done" }],
 		verdicts: [
 			{
@@ -312,8 +311,6 @@ test("an item's page keeps what agents and other people wrote apart, and its cos
 	assert.deepEqual(page.plan, {
 		version: 2,
 		status: "proposed",
-		approve_on_page:
-			"Some parts run an agent that works without asking. Approving them is confirmed on the item's page.",
 		from_agent: {
 			goal: "Turn the light off.",
 			parts: [

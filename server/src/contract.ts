@@ -7,7 +7,7 @@
  * timeline.ts (Windlass/ACP events, timeline), questions.ts (questions, MCP servers), actors.ts (actor
  * actions/events, snapshot), limits.ts (endpoints, paths, size limits), slack.ts (Slack settings), identity.ts
  * (linked accounts on other surfaces), schedules.ts (work items filed on a timer), usage.ts, hosted-sizes.ts,
- * isolation.ts, cost.ts (what an item used, its prices, the Usage summary's items), hooks.ts (webhooks that file
+ * profiles.ts (the profile of each place, and former ids as stored records name them), cost.ts (what an item used, its prices, the Usage summary's items), hooks.ts (webhooks that file
  * items).
  */
 
@@ -29,8 +29,9 @@ export type {
 } from "./contract/usage.js";
 import type { HostedSize, HostedSizeOption } from "./contract/hosted-sizes.js";
 export type { HostedSize, HostedSizeOption } from "./contract/hosted-sizes.js";
-export type { Isolation } from "./contract/isolation.js";
-export { ISOLATION_LINES, ISOLATION_NAMES, PROFILE_ISOLATION, isolationName, openLine } from "./contract/isolation.js";
+import type { SandboxProfileId } from "./contract/profiles.js";
+export type { SandboxProfileId } from "./contract/profiles.js";
+export { CODEX_MODE, WINDLASS_MODES, currentProfile, openLine, readStored } from "./contract/profiles.js";
 export {
 	HOSTED_SIZES,
 	HOSTED_SIZE_NAMES,
@@ -66,30 +67,16 @@ export * from "./contract/hooks.js";
 /** Whose machine runs the sandbox. A session keeps its place for its whole life. */
 export type SandboxPlace = { kind: "hosted" } | { kind: "machine"; machineId: string };
 
-/** The kind of sandbox a session uses. Each place says which profiles it offers. */
-export type SandboxProfileId =
-	| "docker-windlass-sandbox"
-	| "docker-hardened"
-	| "e2b"
-	| "e2b-open"
-	| "daytona"
-	| "firecracker"
-	| "agentos";
-
 export type EgressMode = "open" | "restricted" | "none";
 
 export interface SandboxProfile {
 	id: SandboxProfileId;
-	/** The user's word for it: "Strict" or "Open" (contract/isolation.ts). Where it runs is said beside it, never in it. */
-	name: string;
-	/** One outcome line, free of provider and technology names: "Commands sandboxed, no internet. For untrusted code." */
+	/** What its commands reach, in one line free of provider and technology names: "Commands run freely and can reach the internet." */
 	summary: string;
 	/** How it is isolated, in full: shown only behind "How it's isolated", where provider and technology names belong. */
 	details?: string;
 	/** What isolates the agent, outermost layer first. Short phrases; technical, so only behind "How it's isolated". */
 	layers: string[];
-	/** The `--approval` mode Windlass runs with in this profile. */
-	approval: "auto" | "full";
 	/** Whether commands the agent runs can reach the network. */
 	commandNetwork: boolean;
 	commandNetworkText?: string;
@@ -97,11 +84,7 @@ export interface SandboxProfile {
 	claudeRelay?: true;
 	/** Hosted ACP agents can reach the Settings-key relay from this profile. */
 	platformKeys?: true;
-	/** Commands can read the turn's token file, including a usable relay placeholder. The renewing sign-in stays outside the sandbox. */
-	commandsCanReadAccessToken: boolean;
-	/** Can commands read the real access token? Defaults to commandsCanReadAccessToken when absent. */
-	accessTokenReadable?: boolean;
-	/** A relayed turn keeps only a per-turn placeholder in the sandbox. Without the relay the file holds the access token. */
+	/** A relayed turn keeps only a per-turn placeholder in the sandbox, which commands can read and use. Without the relay the file holds the access token. */
 	modelRelay?: true;
 	available: boolean;
 	/** Why it cannot be chosen yet. Set when `available` is false. */
@@ -116,7 +99,8 @@ export interface PlatformInfo {
 	demoEnabled: boolean;
 	/** The Windlass version inside the sandbox image, e.g. "0.4.0". */
 	windlassVersion: string | null;
-	profiles: SandboxProfile[];
+	/** The sandbox the Hosted place runs: a place has one profile. */
+	profile: SandboxProfile;
 	/** Restricted allows the model API, GitHub and approved hosts. None allows only the model API. Absent when no restriction is reported. */
 	hostedEgress?: "restricted" | "none";
 	/** Smallest first. Omitted when the deployment offers a single fixed size. */
@@ -159,10 +143,11 @@ export interface ModelChoice {
 /** Account-specific model and effort choices, cached by the user actor. */
 export interface ModelList {
 	/**
-	 * An unavailable list has neither a fresh answer nor a cached account list. `plans-off`: the ChatGPT sign-in is
-	 * connected but cannot pay at this place (`WLP_PLAN_USERS` on Hosted), so only the keys' models are listed.
+	 * An unavailable list has neither a fresh answer nor a cached account list. `signed-out`: no ChatGPT plan is
+	 * connected. `plans-off`: the ChatGPT sign-in is connected but cannot pay at this place (`WLP_PLAN_USERS` on Hosted).
+	 * `plan-stopped`: it is connected but stopped working. In those three only the keys' models are listed.
 	 */
-	source: "account" | "harness" | "demo" | "signed-out" | "plans-off" | "unavailable";
+	source: "account" | "harness" | "demo" | "signed-out" | "plans-off" | "plan-stopped" | "unavailable";
 	models: ModelChoice[];
 	/** The model a session starts on where nothing else says: one of `models`. */
 	defaultModel: string;
@@ -304,8 +289,6 @@ export interface SessionCapabilities {
 	usage: "tokens" | "context" | "none";
 	/** Who runs the user's saved checks before a turn is called done: the agent's engine ("required"), or the platform between the agent's prompts ("platform"). */
 	checks: "required" | "platform";
-	/** Whether saved secrets are handed to the agent, with named variables withheld from commands or passed to them. */
-	envLists: boolean;
 	/** The platform's tools it can be given. Without "publish", the person publishes from the side panel. */
 	platformTools: readonly PlatformToolName[];
 	/** Screenshots with a builder's report. */
@@ -401,7 +384,7 @@ export interface SessionSummary {
 	repository?: SessionRepository | null;
 	/** The pull request the platform opened for the session's work, once there is one. */
 	pullRequest?: PullRequestInfo | null;
-	/** May bypass publish confirmation only where isolated commands have neither network nor token-file access. Else ask on every request. */
+	/** The agent's requests to publish go through without asking the user, for the rest of this session. */
 	publishUnasked?: boolean;
 	createdAt: number;
 	/** Last session activity, including turns, questions and pull request changes. */
@@ -493,14 +476,18 @@ export interface CreateSessionInput {
 	size?: 1 | 2 | 4;
 	/** Hosted only, where `PlatformInfo.hostedSizes` offers it: the sandbox's size. Left out: the repository's saved size, else small. */
 	hostedSize?: HostedSize;
-	/** Windlass defaults to the profile approval. Claude prefers auto when offered. */
+	/** Windlass runs commands without asking unless told to ask. Claude prefers auto when offered. */
 	mode?: string;
 	harness?: HarnessId;
 	/** Defaults to "New agent"; replaced by the first prompt’s opening phrase when left unset. */
 	title?: string;
 	/** Left out: run on the hosted layer. */
 	place?: SandboxPlace;
-	profile: SandboxProfileId;
+	/**
+	 * Accepted from clients that still send it, and not read: the session runs in its place's one profile.
+	 * Remove once no supported client (the web app before this release, API callers) sends it.
+	 */
+	profile?: SandboxProfileId | string;
 	/** An account model or a model offered by the machine's harness. Omit to use its default. */
 	model?: string;
 	/** An https git address to clone into the workspace. */
@@ -509,7 +496,7 @@ export interface CreateSessionInput {
 	repository?: { id: GithubId; branch?: string };
 	/** Omission preserves the saved command. An empty string clears it before session creation. */
 	setupCommand?: string;
-	/** With `repository`: `SessionSummary.publishUnasked` to start with. Left out: the agent's requests to publish are asked about. Refused (`bad_input`) for a profile it cannot be on in. */
+	/** With `repository`: `SessionSummary.publishUnasked` to start with. Left out: the agent's requests to publish are asked about. */
 	publishUnasked?: boolean;
 	/** The key of this submission (`IdempotencyKey`): the same key again answers with the session the first attempt made, for as long as that session exists. */
 	idempotencyKey?: IdempotencyKey;

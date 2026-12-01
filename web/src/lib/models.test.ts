@@ -56,7 +56,14 @@ describe("the user's models", () => {
 		expect(modelsNote(plan)).toMatch(/^The models of your ChatGPT plan, as read at \d\d:\d\d /);
 		expect(modelsNote(mockStandInModels("demo"))).toBe("The demo uses a scripted model for every choice.");
 		expect(modelsNote(mockStandInModels("unavailable"))).toContain("could not be loaded");
-		expect(modelsNote(mockStandInModels("signed-out"))).toBe("Connect ChatGPT to see your plan’s models.");
+		// No plan connected: offered as one way, neutrally; where a key's models are listed, nothing is said of the plan.
+		expect(modelsNote(mockStandInModels("signed-out"))).toBe("ChatGPT plan models appear here if you connect one.");
+		const keysOnly = {
+			...mockStandInModels("signed-out"),
+			models: [{ id: "anthropic/claude-opus-5-5", name: null, efforts: [] }],
+		};
+		expect(modelsNote(keysOnly)).toBeNull();
+		expect(modelsNote(mockStandInModels("plan-stopped"))).toContain("stopped working");
 		expect(modelsNote(mockStandInModels("demo"))).toContain("scripted model");
 	});
 });
@@ -102,13 +109,13 @@ describe("the mock's models", () => {
 		const list = await user.models();
 		const none = list.models.find(model => model.efforts.length === 0)!;
 		const some = list.models.find(model => model.efforts.length > 0 && !model.efforts.includes("max"))!;
-		const unknown = await refusal(user.createSession({ profile: "docker-windlass-sandbox", model: "gpt-nope" }));
+		const unknown = await refusal(user.createSession({ model: "gpt-nope" }));
 		expect({ code: unknown.reason, message: unknown.message }).toEqual(
 			serverRefusal(() => chosenModel(list, "gpt-nope")),
 		);
-		const session = await user.createSession({ profile: "docker-windlass-sandbox", model: some.id });
+		const session = await user.createSession({ model: some.id });
 		expect(session.model).toBe(some.id);
-		expect((await user.createSession({ profile: "docker-windlass-sandbox" })).model).toBe(list.defaultModel);
+		expect((await user.createSession({})).model).toBe(list.defaultModel);
 		const api = mock.session(ada, session.id);
 		const tooMuch = await refusal(api.prompt({ text: "hello", effort: "max" }));
 		expect({ code: tooMuch.reason, message: tooMuch.message }).toEqual(

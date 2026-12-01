@@ -35,7 +35,13 @@ import { hasReason } from "../api/client";
 import { MACHINE_REFUSALS } from "../api/errors";
 import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
-import { hostedPickerProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
+import {
+	agentModelsAt,
+	hostedPickerProblem,
+	itemAgentProblem,
+	windlassModelsAt,
+	windlassProblem,
+} from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
 import { AGENT_DEFAULT_NOTES, agentDefaultWho, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
 import { ACCOUNT_AGENTS, subtaskHarnessProblem, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
@@ -51,10 +57,10 @@ import { defaultNeeds, useConnectionInputs, useConnections, useDefaultReads } fr
 import { hostedCredentialsFrom } from "../lib/connections";
 import { agentModelsOf } from "../lib/subtask-agents";
 import { DefaultsProblem, useFilingDefaults, useCatalog } from "../components/StartComposer";
-import { effortChoices, effortsOf, harnessOptions } from "../lib/models";
+import { effortChoices, effortsOf } from "../lib/models";
 import { EffortSelect, ModelSelect, agentDefaultLabel, modelDisplay } from "../components/ModelPicker";
 import { useMachines } from "../state/machines";
-import { hardenedItemNote, machineLabel } from "../lib/machines";
+import { machineItemNote, machineLabel } from "../lib/machines";
 import { ItemModeCost, ItemModePicker } from "../components/ItemModePicker";
 import { ITEM_MODE_WORDS } from "../lib/feature";
 import { Check } from "../components/ui/Check";
@@ -466,8 +472,11 @@ export function NewItemDialog({
 				) ?? null)
 			: null;
 	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
-	const modelList =
-		agent === "windlass" ? windlassList : harnessOptions(chosenMachine, agent, catalog.options, keys).models;
+	const modelList = agentModelsAt({ list: accountModels.list, inputs: connection.inputs, credentials: keys }, agent, {
+		onMachine,
+		machine: chosenMachine,
+		catalog: catalog.options,
+	});
 	const kept = keptModel(modelChoice, agent, modelList, modelFor.agent, modelFor.name);
 	const usedModel = kept.model;
 	const usedEffort = modelChoice !== "" && usedModel === "" ? "" : effortChoice;
@@ -483,13 +492,20 @@ export function NewItemDialog({
 	const run = runOf(modelLayers, mode === "orchestrate" ? "part" : "builder");
 	const planning = mode === "orchestrate" ? runOf(modelLayers, "planner") : null;
 	const destination = checkRunPlace(run, mine, agentModelsOf(mine, catalogs, null));
-	const hostedProfile = platform.info?.profiles.find(p => p.available && p.platformKeys);
+	const hostedKeys = platform.info?.profile.available === true && platform.info.profile.platformKeys === true;
 	// Every agent is listed. One that cannot run here is disabled, with the rule and what to do about it.
 	const agents = MACHINE_HARNESS_ORDER.map(id => ({
 		id,
 		reason: chosenMachine
-			? itemAgentProblem(chosenMachine, id)
-			: hostedPickerProblem(id, keys, !!hostedProfile, connection.inputs?.plans.allowed ?? false, connection.reading),
+			? itemAgentProblem(chosenMachine, id, connection.inputs?.payWith)
+			: hostedPickerProblem(
+					id,
+					keys,
+					hostedKeys,
+					connection.inputs?.plans.allowed ?? false,
+					connection.reading,
+					connection.inputs?.payWith,
+				),
 	}));
 	// Windlass too, where nothing connected pays for it here; and the models it would run, as the server judges them
 	// at filing: a Plan-first item's planner is the session made then, and its parts are judged when it is approved.
@@ -720,7 +736,7 @@ export function NewItemDialog({
 								purpose="item"
 								onChoose={setPlace}
 							>
-								{chosenMachine ? <p className="field-note place-note">{hardenedItemNote(chosenMachine)}</p> : null}
+								{chosenMachine ? <p className="field-note place-note">{machineItemNote(chosenMachine)}</p> : null}
 							</PlaceChoice>
 						) : null}
 						{modelList && modelList.models.length > 0 ? (

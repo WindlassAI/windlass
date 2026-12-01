@@ -42,7 +42,6 @@ const {
 } = await localListeners();
 const ENDPOINT = `http://127.0.0.1:${ENGINE_PORT}`;
 const API = `http://127.0.0.1:${HTTP_PORT}`;
-const PROFILE = "docker-windlass-sandbox" as const;
 const out = mkdtempSync(join(tmpdir(), "wlp-partial-out-"));
 const storages: string[] = [];
 
@@ -178,13 +177,13 @@ async function main() {
 	await firstUser.createApiToken({ name: "partial", scopes: ["items:read"] });
 	const ids: string[] = [];
 	for (const text of ["Say hello", "Say hello again"]) {
-		const { id } = await firstUser.createSession({ profile: PROFILE } as never);
+		const { id } = await firstUser.createSession({});
 		await turn(first.token, first.profile.uid, id, text);
 		ids.push(id);
 	}
 	const secondSession = await client.user
 		.getOrCreate([second.profile.uid], { params: { token: second.token } })
-		.createSession({ profile: PROFILE } as never);
+		.createSession({});
 	const source = join(out, "source");
 	const exported = await script("src/export.ts", ["--out", source, "--pause-ms", "0"]);
 	expect("the source stack exports", exported.code === 0, exported.stderr.slice(-1000));
@@ -197,7 +196,7 @@ async function main() {
 	client = createClient<Registry>({ endpoint: ENDPOINT });
 	const live = await signIn();
 	const liveUser = client.user.getOrCreate([live.profile.uid], { params: { token: live.token } });
-	const liveSession = await liveUser.createSession({ profile: PROFILE } as never);
+	const liveSession = await liveUser.createSession({});
 
 	const uid = first.profile.uid;
 	const refused = await script("src/import.ts", ["--from", source, "--uid", uid]);

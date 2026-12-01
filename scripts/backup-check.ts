@@ -371,7 +371,7 @@ async function signer(): Promise<void> {
 class ScriptedSandbox implements SandboxHandle {
 	readonly id = "scripted";
 	readonly cwd = "/workspace";
-	readonly profile = "e2b" as const;
+	readonly profile = "e2b-open" as const;
 	readonly asked: Array<{ command: string; options: ExecOptions }> = [];
 	constructor(
 		private readonly answer: (step: string, options: ExecOptions) => Partial<ExecResult> | Promise<Partial<ExecResult>>,
@@ -1817,7 +1817,7 @@ async function realSandboxes(settings: S3Settings, store: ObjectStore, prefix: s
 		const id = await layer.sandboxes.create({
 			uid,
 			sessionId: `backup-check-${run}`,
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 		});
 		ids.push(id);
 		const handle = await layer.sandboxes.connect(id);

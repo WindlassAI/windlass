@@ -1,14 +1,6 @@
 /** How the list of agents is grouped and folded, which pull requests a repository's page lists, and what a new agent on a repository starts with. */
 import { describe, expect, it } from "vitest";
-import type {
-	ItemFeed,
-	ItemSummary,
-	ModelList,
-	PlatformInfo,
-	SandboxProfile,
-	SessionRepository,
-	SessionSummary,
-} from "@contract";
+import type { ItemFeed, ItemSummary, ModelList, SessionRepository, SessionSummary } from "@contract";
 import { itemFeed } from "../../../server/src/item-pages";
 import { MAX_TITLE_CHARS } from "@contract";
 import { sessionCapabilities } from "../../../server/src/sandbox/harnesses.js";
@@ -29,7 +21,6 @@ import {
 	shownLimit,
 	startingChoices,
 	startingModel,
-	startingProfile,
 	titleOf,
 	itemOf,
 	workingCounts,
@@ -56,9 +47,9 @@ function session(patch: Partial<SessionSummary> = {}): SessionSummary {
 		capabilities: sessionCapabilities("windlass"),
 		title: `Agent ${made}`,
 		place: { kind: "hosted" },
-		profile: "docker-windlass-sandbox",
+		profile: "docker-hardened",
 		model: "gpt-6.1-sol",
-		mode: "auto",
+		mode: "full",
 		availableModes: [],
 		repoUrl: null,
 		createdAt: made,
@@ -219,19 +210,6 @@ describe("a repository's page", () => {
 });
 
 describe("what a new agent on a repository starts with", () => {
-	const profile = (id: string, available: boolean): SandboxProfile => ({
-		id: id as SandboxProfile["id"],
-		name: `The ${id} sandbox`,
-		summary: "",
-		layers: [],
-		approval: "auto",
-		commandNetwork: false,
-		commandsCanReadAccessToken: false,
-		available,
-	});
-	const info: Pick<PlatformInfo, "profiles"> = {
-		profiles: [profile("docker-windlass-sandbox", true), profile("docker-hardened", true), profile("e2b", false)],
-	};
 	const plan = (source: ModelList["source"] = "account"): ModelList => ({
 		source,
 		models: ["gpt-6.1-sol", "gpt-6-luna"].map(id => ({ id, name: null, efforts: ["low"] })),
@@ -239,149 +217,96 @@ describe("what a new agent on a repository starts with", () => {
 		fetchedAt: source === "account" ? 1 : null,
 	});
 	const models = plan();
+	const saved = (model: string | null) => ({ model, updatedAt: 1 });
 
-	it("is the repository's defaults where the deployment still offers them", () => {
-		const choices = startingChoices({ profile: "docker-hardened", model: "gpt-6-luna", updatedAt: 1 }, info, models);
-		expect(choices).toEqual({
-			profile: "docker-hardened",
-			model: "gpt-6-luna",
-			ignored: { profile: null, model: null },
-		});
-		expect(startingProfile(null, choices, info)).toBe("docker-hardened");
+	it("is the repository's default model where the user's list still has it", () => {
+		const choices = startingChoices(saved("gpt-6-luna"), models);
+		expect(choices).toEqual({ model: "gpt-6-luna", ignored: { model: null } });
 		expect(startingModel("", choices, models)).toBe("gpt-6-luna");
 	});
 
-	it("leaves out a default the deployment no longer has or cannot run, and says so", () => {
-		const gone = startingChoices({ profile: "firecracker", model: "gpt-5.5-terra", updatedAt: 1 }, info, models);
-		expect([gone.profile, gone.model]).toEqual([null, null]);
-		expect(gone.ignored.profile).toBe(
-			"Your saved isolation is no longer offered. Agents here use your account's default instead.",
-		);
+	it("leaves out a default model the list no longer has, and says so", () => {
+		const gone = startingChoices(saved("gpt-5.5-terra"), models);
+		expect(gone.model).toBeNull();
 		expect(gone.ignored.model).toContain("GPT-5.5 Terra");
-		const cannot = startingChoices({ profile: "e2b", model: null, updatedAt: 1 }, info, models);
-		expect(cannot.profile).toBeNull();
-		expect(cannot.ignored.profile).toBe(
-			`${info.profiles.find(profile => profile.id === "e2b")!.name} isolation isn't available here. Agents here use your account's default instead.`,
-		);
 		// The form then starts where it would without a default.
-		expect(startingProfile(null, gone, info)).toBe("docker-windlass-sandbox");
 		expect(startingModel("", gone, models)).toBe("gpt-6.1-sol");
 	});
 
 	it("lets the user's own choice in the form come first, for that agent", () => {
-		const choices = startingChoices({ profile: "docker-hardened", model: "gpt-6-luna", updatedAt: 1 }, info, models);
-		expect(startingProfile("docker-windlass-sandbox", choices, info)).toBe("docker-windlass-sandbox");
+		const choices = startingChoices(saved("gpt-6-luna"), models);
 		expect(startingModel("gpt-6.1-sol", choices, models)).toBe("gpt-6.1-sol");
 		// A choice that cannot be used is no choice.
-		expect(startingProfile("e2b", choices, info)).toBe("docker-hardened");
 		expect(startingModel("gpt-3", choices, models)).toBe("gpt-6-luna");
 	});
 
-	it("goes by the repository's default, then the account's, then the deployment's, each field by itself", () => {
-		const account = startingChoices(
-			{ profile: "docker-hardened", model: "gpt-6-luna", updatedAt: 1 },
-			info,
-			models,
-			"account",
-		);
-		// A repository that says nothing leaves both to the account.
-		const open = layerChoices(startingChoices(null, info, models), account);
-		expect(open).toEqual({
-			profile: "docker-hardened",
+	it("goes by the repository's default, then the account's, then the list's", () => {
+		const account = startingChoices(saved("gpt-6-luna"), models, "account");
+		// A repository that says nothing leaves the model to the account.
+		expect(layerChoices(startingChoices(null, models), account)).toEqual({
 			model: "gpt-6-luna",
-			from: { profile: "account", model: "account" },
+			from: { model: "account" },
 		});
-		// One that saves only a model leaves the sandbox to the account.
-		const half = layerChoices(
-			startingChoices({ profile: null, model: "gpt-6.1-sol", updatedAt: 1 }, info, models),
-			account,
-		);
-		expect(half).toEqual({
-			profile: "docker-hardened",
-			model: "gpt-6.1-sol",
-			from: { profile: "account", model: "repository" },
-		});
-		expect([startingProfile(null, half, info), startingModel("", half, models)]).toEqual([
-			"docker-hardened",
-			"gpt-6.1-sol",
-		]);
+		const own = layerChoices(startingChoices(saved("gpt-6.1-sol"), models), account);
+		expect(own).toEqual({ model: "gpt-6.1-sol", from: { model: "repository" } });
+		expect(startingModel("", own, models)).toBe("gpt-6.1-sol");
 		// The user's own choice in the form comes before both.
-		expect([startingProfile("docker-windlass-sandbox", half, info), startingModel("gpt-6-luna", half, models)]).toEqual(
-			["docker-windlass-sandbox", "gpt-6-luna"],
-		);
-		// Without either, the deployment's first.
-		const none = layerChoices(startingChoices(null, info, models), startingChoices(null, info, models, "account"));
-		expect(none.from).toEqual({ profile: null, model: null });
-		expect([startingProfile(null, none, info), startingModel("", none, models)]).toEqual([
-			"docker-windlass-sandbox",
-			"gpt-6.1-sol",
-		]);
+		expect(startingModel("gpt-6-luna", own, models)).toBe("gpt-6-luna");
+		// Without either, the list's default.
+		const none = layerChoices(startingChoices(null, models), startingChoices(null, models, "account"));
+		expect(none.from).toEqual({ model: null });
+		expect(startingModel("", none, models)).toBe("gpt-6.1-sol");
 	});
 
 	it("holds a model against the user's own list, says of a stand-in that it only stands in, and judges nothing before the list is known", () => {
-		const saved = { profile: null, model: "gpt-7-nova", updatedAt: 1 };
+		const nova = saved("gpt-7-nova");
 		// The plan's list has another default than its first model: that one is what a launch starts on.
 		const luna = { ...models, defaultModel: "gpt-6-luna" };
-		expect(startingModel("", startingChoices(null, info, luna), luna)).toBe("gpt-6-luna");
+		expect(startingModel("", startingChoices(null, luna), luna)).toBe("gpt-6-luna");
 		// A stand-in may lack a model the plan has: the default is left out for now, and the sentence says why.
-		expect(startingChoices(saved, info, plan("unavailable")).ignored.model).toBe(
+		expect(startingChoices(nova, plan("unavailable")).ignored.model).toBe(
 			"The default model, GPT-7 Nova, is not in the list that stands in for your plan's models, so it is ignored for now.",
 		);
-		expect(startingChoices(saved, info, plan("signed-out"), "account").ignored.model).toMatch(
-			/^Your account's default model, GPT-7 Nova, is not in the list that stands in/,
+		// No plan is connected: nothing stands in for anything, the model is a ChatGPT plan's and none pays.
+		expect(startingChoices(nova, plan("signed-out"), "account").ignored.model).toBe(
+			"Your account's default model, GPT-7 Nova, is a ChatGPT plan model, and no ChatGPT plan is connected, so it is ignored.",
 		);
-		expect(startingChoices(saved, info, plan("demo")).ignored.model).toBe(
+		expect(startingChoices(nova, plan("plan-stopped")).ignored.model).toBe(
+			"The default model, GPT-7 Nova, is a ChatGPT plan model, and your ChatGPT plan stopped working, so it is ignored.",
+		);
+		expect(startingChoices(nova, plan("demo")).ignored.model).toBe(
 			"The default model, GPT-7 Nova, is not offered here any more, so it is ignored.",
 		);
-		// Until the list is read nothing is said of the model, and the sandbox is judged all the same.
-		const early = startingChoices({ profile: "docker-hardened", model: "gpt-7-nova", updatedAt: 1 }, info, null);
-		expect(early).toEqual({ profile: "docker-hardened", model: null, ignored: { profile: null, model: null } });
+		// Until the list is read nothing is said of the model.
+		const early = startingChoices(nova, null);
+		expect(early).toEqual({ model: null, ignored: { model: null } });
 		expect(startingModel("gpt-7-nova", early, null)).toBe("gpt-7-nova");
 		expect(startingModel("", early, null)).toBe("");
 	});
 
 	it("passes over a default that cannot be used, of the repository or of the account, and says whose it was", () => {
-		const account = startingChoices({ profile: "e2b", model: "gpt-5.5-terra", updatedAt: 1 }, info, models, "account");
-		expect([account.profile, account.model]).toEqual([null, null]);
-		expect(account.ignored.profile).toBe(
-			`${info.profiles.find(profile => profile.id === "e2b")!.name} isolation isn't available here. New agents use ${info.profiles.find(profile => profile.available)!.name} instead.`,
-		);
+		const account = startingChoices(saved("gpt-5.5-terra"), models, "account");
+		expect(account.model).toBeNull();
 		expect(account.ignored.model).toBe(
 			"Your account's default model, GPT-5.5 Terra, is not among the models your ChatGPT plan offers now, so it is ignored.",
 		);
 		// A provider's model whose key was removed: its key is the reason, not the ChatGPT plan.
-		const keyGone = startingChoices({ profile: null, model: "openai/gpt-5.5", updatedAt: 1 }, info, models);
+		const keyGone = startingChoices(saved("openai/gpt-5.5"), models);
 		expect(keyGone.ignored.model).toBe(
 			"The default model, GPT-5.5, is not in your checked OpenAI models. Add or check your OpenAI key on Connections. It is ignored until then.",
 		);
-		// The repository's unusable default gives way to the account's usable one, and the other way round.
-		const usable = startingChoices({ profile: "docker-hardened", model: null, updatedAt: 1 }, info, models, "account");
-		const gone = startingChoices({ profile: "firecracker", model: "gpt-6-luna", updatedAt: 1 }, info, models);
-		expect(gone.ignored.profile).toBe(
-			"Your saved isolation is no longer offered. Agents here use your account's default instead.",
-		);
-		expect(layerChoices(gone, usable)).toEqual({
-			profile: "docker-hardened",
+		// The repository's usable default stands over the account's unusable one.
+		expect(layerChoices(startingChoices(saved("gpt-6-luna"), models), account)).toEqual({
 			model: "gpt-6-luna",
-			from: { profile: "account", model: "repository" },
-		});
-		expect(layerChoices(gone, account)).toEqual({
-			profile: null,
-			model: "gpt-6-luna",
-			from: { profile: null, model: "repository" },
+			from: { model: "repository" },
 		});
 	});
 
-	it("is the deployment's first sandbox and the default of the user's models without defaults, and nothing before either is known", () => {
-		const none = startingChoices(null, info, models);
-		expect([startingProfile(null, none, info), startingModel("", none, models)]).toEqual([
-			"docker-windlass-sandbox",
-			"gpt-6.1-sol",
-		]);
-		expect(startingChoices({ profile: "docker-hardened", model: "gpt-6-luna", updatedAt: 1 }, null, null)).toEqual(
-			none,
-		);
-		expect([startingProfile(null, none, null), startingModel("", none, null)]).toEqual([null, ""]);
+	it("is the default of the user's models without defaults, and nothing before the list is known", () => {
+		const none = startingChoices(null, models);
+		expect(startingModel("", none, models)).toBe("gpt-6.1-sol");
+		expect(startingChoices(saved("gpt-6-luna"), null)).toEqual(none);
+		expect(startingModel("", none, null)).toBe("");
 	});
 });
 
@@ -512,8 +437,8 @@ describe("a saved model under a stand-in list", () => {
 			defaultModel: "gpt-6.1-sol",
 			models: [{ id: "gpt-6.1-sol", name: null, efforts: ["high"] }],
 		};
-		const saved = { profile: null, model: "gpt-real-7", updatedAt: 1 };
-		const choices = startingChoices(saved, null, standIn);
+		const saved = { model: "gpt-real-7", updatedAt: 1 };
+		const choices = startingChoices(saved, standIn);
 		expect([choices.model, choices.ignored.model]).toEqual(["gpt-real-7", null]);
 		expect(startingModel("", choices, standIn)).toBe("gpt-real-7");
 	});

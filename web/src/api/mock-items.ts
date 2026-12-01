@@ -23,9 +23,7 @@ import {
 	editablePartAgents,
 	planTokens,
 	singleAfterPlanning,
-	subtaskHarness,
 	unsupportedParts,
-	unattendedKeys,
 	validatePlan,
 } from "../../../server/src/factory/feature-plan.js";
 import { newAgent, slotWait as slotWaitSentence } from "../../../server/src/factory/budget.js";
@@ -35,13 +33,13 @@ import {
 	itemCost,
 	mergeUsage,
 	noUsage,
+	onPlan,
 	tokensUsd,
 	turnMeter,
 } from "../../../server/src/factory/cost.js";
 import { finishedItems, itemSize } from "../../../server/src/factory/usage-summary.js";
 import { withAgent } from "../lib/subtask-agents";
 import { harnessName, knownHarness, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
-import { profilesForItems } from "../../../server/src/factory/default-place.js";
 import { itemAgentProblem } from "../lib/availability";
 import { checkItemEffort } from "../../../server/src/account-models.js";
 import {
@@ -92,7 +90,6 @@ import {
 	type PlanSubtask,
 	type MachineSummary,
 	type SandboxPlace,
-	type SandboxProfileId,
 	type SessionRepository,
 	type SessionSummary,
 	type StepKind,
@@ -131,9 +128,7 @@ export const MOCK_ITEMS_STATES = [
 export type MockItemsState = (typeof MOCK_ITEMS_STATES)[number];
 
 export interface MockItemsDeps {
-	hosted(
-		auth: AuthResult,
-	): Pick<PlacementInventory, "hostedProfiles" | "keyProfiles" | "hostedCredentials" | "hostedSizes" | "hostedRates">;
+	hosted(auth: AuthResult): Pick<PlacementInventory, "hosted" | "hostedCredentials" | "hostedSizes" | "hostedRates">;
 	defaultPlace(auth: AuthResult, repo: GithubId): ItemPlaceDefaults | undefined;
 	/** The settings layers a new item resolves over, as the server reads them (user-items.ts, `makeItem`). */
 	runContext(auth: AuthResult, repo: GithubId): RunContext;
@@ -155,11 +150,8 @@ export interface MockItemsDeps {
 	later(ms: number, action: () => void): unknown;
 	/** The user's open live feeds. */
 	feeds(auth: AuthResult): Iterable<UserFeed>;
-	/** Makes the item's agent, as `createSession` does: on this platform's first sandbox unless `profile` says which. */
-	session(
-		auth: AuthResult,
-		input: Omit<CreateSessionInput, "profile"> & { profile?: SandboxProfileId },
-	): Promise<SessionSummary>;
+	/** Makes the item's agent, as `createSession` does, in its place's one sandbox. */
+	session(auth: AuthResult, input: CreateSessionInput): Promise<SessionSummary>;
 	discardSession(auth: AuthResult, id: string): Promise<void>;
 	/** The models an item's new agent would offer: the account's for Windlass, what the machine reported for another harness. */
 	models(auth: AuthResult, harness: HarnessId, machineId: string | null): ModelList;
@@ -353,6 +345,16 @@ const noChecks: Verdict["gate"] = { state: "none_set", required: [] };
 /** Why a turn does not run in a sandbox from before the platform's tools (server/src/agent-publish.ts, `OLD_SANDBOX`): the one refusal an item is handed. */
 const OLD_SANDBOX =
 	"This agent's sandbox is from an older version of the platform, whose Windlass cannot give the agent the platform's tools, so nothing was run. Start a new agent.";
+
+import { untrustedWords } from "../../../server/src/factory/untrusted.js";
+import { originIssue } from "../lib/origin";
+/** As the server: an issue someone else wrote is named as a source of text from someone else. */
+function fromOthersOf(origin: ItemSummary["origin"] | undefined): { fromOthers?: string[] } {
+	if (!origin) return {};
+	const issue = originIssue(origin);
+	if (issue.trusted) return {};
+	return { fromOthers: [untrustedWords.source(issue.provider, issue.label, issue.author.replace(/^@/, ""))] };
+}
 
 function ciRuns(count: number, conclusion: string): VerdictRun[] {
 	const names = [
@@ -915,21 +917,16 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 			title: "Migrate the docs search to the new index",
 			body: "Move the docs search to the new search index and remove the old index's build step.",
 			on: DOCS,
-			state: "waiting",
+			// On the ChatGPT plan, well past $5 of what it would cost on a key: no budget question, it goes on.
+			state: "working",
 			filed: 420,
 			pr: 12,
-			question: {
-				kind: "budget",
-				text: "Used $5.10 of work of its $5 budget. Give it more to continue.",
-				choices: budgetChoices("$2 more"),
-				asked: 130,
-			},
 			run: {
 				n: 1,
 				started: 419,
 				stopReason: null,
 				rounds: { plan: 0, gate: 1, ci: 2, conflict: 0 },
-				step: { n: 9, kind: "ci", started: 130 },
+				step: { n: 9, kind: "ci_fix", started: 130 },
 			},
 			events: [
 				[419, "Started.", undefined, true],
@@ -941,13 +938,31 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 				[220, "The checks passed.", [1, 6, "gate"]],
 				[219, `Pushed ${short(hex(23))} to pull request #12.`, [1, 7, "publish"]],
 				[180, "CI failed: docs.", [1, 8, "ci", 6]],
-				[130, "Asked: Used $5.10 of work of its $5 budget. Give it more to continue.", [1, 9, "ci_fix"]],
+				[130, "The turn started.", [1, 9, "ci_fix"]],
 			],
 			spent: {
-				tokens: 2_100_000,
-				rawTokens: 19_300_000,
-				usd: 5.1,
+				// A plan's turns count no token toward the budget.
+				tokens: 0,
+				rawTokens: 0,
 				turns: 3,
+				usage: {
+					models: [
+						{
+							harness: "windlass",
+							model: "gpt-5",
+							provider: "openai",
+							payer: "plan",
+							turns: 3,
+							unreported: 0,
+							agentUsd: 0,
+							inputTokens: 18_335_000,
+							cachedInputTokens: 15_585_000,
+							outputTokens: 965_000,
+							priced: { inputTokens: 18_335_000, cachedInputTokens: 15_585_000, outputTokens: 965_000 },
+						},
+					],
+					sandbox: [{ size: "standard", seconds: 1.5 * 3600 }],
+				},
 				activeSeconds: 3 * 3600 + 10 * 60,
 				hostedSeconds: 1.5 * 3600,
 			},
@@ -1068,7 +1083,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 					name: "RESEND_API_KEY",
 					why: "The release script sends the notes through Resend, and its integration test calls the API. Without the key the test is skipped, so the email step would ship unverified.",
 					notice:
-						"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.\nIf supplied, this will be saved for this repository with agent scope.",
+						"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.\nIf supplied, this will be saved for this repository: its agents will have it.",
 				},
 			},
 			run: {
@@ -1424,7 +1439,46 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 				],
 			],
 			verdicts: [fed.fourth],
-			spent: { tokens: 3_800_000, turns: 4, activeSeconds: 150 * 60, hostedSeconds: 140 * 60 },
+			// Its ChatGPT plan carried three turns, then was limited and the Anthropic key paid for the fourth: only that counts.
+			spent: {
+				tokens: 320_000,
+				rawTokens: 1_040_000,
+				usd: 1.44,
+				turns: 4,
+				activeSeconds: 150 * 60,
+				hostedSeconds: 140 * 60,
+				usage: {
+					models: [
+						{
+							harness: "windlass",
+							model: "gpt-5",
+							provider: "openai",
+							payer: "plan",
+							turns: 3,
+							unreported: 0,
+							agentUsd: 0,
+							inputTokens: 2_600_000,
+							cachedInputTokens: 2_200_000,
+							outputTokens: 120_000,
+							priced: { inputTokens: 2_600_000, cachedInputTokens: 2_200_000, outputTokens: 120_000 },
+						},
+						{
+							harness: "windlass",
+							model: "anthropic/claude-sonnet-4-5",
+							provider: "anthropic",
+							payer: "key",
+							turns: 1,
+							unreported: 0,
+							agentUsd: 0,
+							inputTokens: 1_000_000,
+							cachedInputTokens: 800_000,
+							outputTokens: 40_000,
+							priced: { inputTokens: 1_000_000, cachedInputTokens: 800_000, outputTokens: 40_000 },
+						},
+					],
+					sandbox: [{ size: "standard", seconds: 140 * 60 }],
+				},
+			},
 		},
 		// At the second review: a second agent reads the change, waits for a sandbox, and was cut off once and is tried again.
 		reviewing(44, "Paginate the artefact list", HARBOR, 71, "running", { turn: "started", interruptions: 0 }),
@@ -1652,9 +1706,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 	function onMachines(): Seed[] {
 		if (machines === null) return [];
 		const usable = machines.filter(
-			machine =>
-				!machine.warnings.some(warning => warning.kind === "outdated") &&
-				machine.profiles.some(profile => profile.available),
+			machine => !machine.warnings.some(warning => warning.kind === "outdated") && machine.profile?.available === true,
 		);
 		const online = usable.find(machine => machine.status === "online");
 		const away = usable.find(machine => machine.status === "offline");
@@ -1941,8 +1993,9 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 	}
 
 	/**
-	 * An item its second review sent back (R4): round 1 asked for changes and its agent fixes them, or round 1 had questions
-	 * and the person is asked (`review_question`). Its reviews are in `SEEDED_REVIEWS`.
+	 * An item its second review sent back (R4): round 1 asked for changes and its agent fixes them, or round 1 had questions,
+	 * its agent answered them in its report, and round 2 still needs the person (`review_question`). Its reviews are in
+	 * `SEEDED_REVIEWS`.
 	 */
 	function reviewed(
 		n: number,
@@ -1962,7 +2015,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 			ago: 22,
 		};
 		const fixing = asked === "changes_requested";
-		const text = `The second agent reviewed ${short(head)} and has questions only you can answer. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
+		const text = `The second agent reviewed ${short(head)} and still has questions after the agent tried to answer them. What is left is in its review below, and what the agent settled or could not is in the agent's report. Have the agent change the work, with your note, or hand it over as it is.`;
 		return {
 			n,
 			title,
@@ -1994,10 +2047,10 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 				n: 1,
 				started: 94,
 				stopReason: null,
-				rounds: { plan: 0, gate: 0, ci: 0, conflict: 0, review: fixing ? 1 : 0 },
+				rounds: { plan: 0, gate: 0, ci: 0, conflict: 0, review: 1 },
 				step: fixing
 					? { n: 6, kind: "review_fix", started: 9, turn: "delivered" }
-					: { n: 5, kind: "review", started: 21 },
+					: { n: 7, kind: "review", started: 14 },
 			},
 			events: [
 				[94, "Started.", undefined, true],
@@ -2012,8 +2065,19 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 							[8, "Waiting for a free slot: 6 of your agents are working.", [1, 6, "review_fix"]],
 						] as Array<[number, string, [number, number, StepKind]]>)
 					: ([
-							[9, `The second review of ${short(head)}: needs you.`, [1, 5, "review"]],
-							[9, `Asked: ${text}`, [1, 5, "review"]],
+							[
+								20,
+								`The second review of ${short(head)}: has questions; the agent is answering them first.`,
+								[1, 5, "review"],
+							],
+							[19, "The turn started.", [1, 6, "review_fix"]],
+							[
+								14,
+								`The agent changed nothing for the review; ${short(head)} is reviewed again, with the agent's report.`,
+								[1, 6, "review_fix"],
+							],
+							[9, `The second review of ${short(head)}: needs you.`, [1, 7, "review"]],
+							[9, `Asked: ${text}`, [1, 7, "review"]],
 						] as Array<[number, string, [number, number, StepKind]]>)),
 			],
 			verdicts: [verdict],
@@ -2452,6 +2516,7 @@ function viewOf(seed: Seed, at: number, uid: string): ItemView {
 		turns: 0,
 		activeSeconds: 0,
 		hostedSeconds: 0,
+		keysOnly: true,
 		...seed.spent,
 		rawTokens: reported,
 		tokens: seed.spent?.rawTokens === undefined ? Math.round(reported / 5) : (seed.spent.tokens ?? 0),
@@ -2532,6 +2597,7 @@ function viewOf(seed: Seed, at: number, uid: string): ItemView {
 		place,
 		source: seed.source ?? "web",
 		origin: seed.origin ?? null,
+		...fromOthersOf(seed.origin),
 		...(seed.schedule && { schedule: seed.schedule }),
 		...(seed.hook && { hook: seed.hook }),
 		state: seed.state,
@@ -3037,7 +3103,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
 		};
 		flag.placement = {
 			place: onNas,
@@ -3045,7 +3110,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
 		};
 		flag.spent = { ...flag.spent, turns: 2 };
 		const golden = child(exporting, "golden", {
@@ -3069,7 +3133,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
 		};
 		golden.events.push({ ...golden.events[golden.events.length - 1]!, at: ago(6), said: LONG_GATE_LINE });
 		const stream = child(exporting, "stream", {
@@ -3100,7 +3163,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason: "Approved overflow from ‘nas’",
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
 		};
 		stream.wait = {
 			reason: "person",
@@ -3469,7 +3531,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Same place as the feature",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
 	};
 	const render = child(table, "render", {
 		n: 72,
@@ -3494,7 +3555,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Approved overflow from ‘studio’",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
 	};
 	// Screenshots each part filed with its report: the feature's page gathers them (`partScreenshots`).
 	withShots(
@@ -3645,7 +3705,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Same place as the feature",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
 	};
 	alerts.children = [detect].map(summaryOf);
 
@@ -3705,7 +3764,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		null,
 	);
 
-	// 9. Mixed agents: the planner proposes Claude Code on Opus for the templates, which works without asking, and leaves the sender on the feature's Windlass model.
+	// 9. Mixed agents: the planner proposes Claude Code on Opus for the templates and leaves the sender on the feature's Windlass model.
 	const mailPlan = featurePlan(
 		1,
 		"proposed",
@@ -4065,7 +4124,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: importPlan.subtasks[2]!.place!.reason,
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
 	};
 	importing.children = [parser, units, cache].map(summaryOf);
 	importing.subtasks = [
@@ -4242,10 +4300,10 @@ function withSeededUsage(items: readonly ItemView[]): void {
 	items.forEach((item, index) => {
 		const parts = (item.children ?? []).flatMap(child => byId.get(child.id) ?? []);
 		item.spent.usage ??= seededUsage(item, index, parts);
-		// Its budget's dollars are its turns' work at API prices, whoever paid, as a turn's end prices them (budget.ts `turnUsd`).
+		// Its budget's dollars are what keys paid for its turns, a plan's counting none, as a turn's end prices them (budget.ts `turnUsd`).
 		const cost = itemCost(item.spent.usage, { models: MOCK_MODEL_PRICES.models, source: null, sandbox: null });
-		if (item.budget.usd !== undefined && cost.lines.length > 0)
-			item.spent.usd ??= Math.round(cost.workUsd * 10_000) / 10_000;
+		const keyUsd = cost.payers.reduce((sum, payer) => (onPlan(payer) ? sum : sum + payer.usd), 0);
+		if (item.budget.usd !== undefined && keyUsd > 0) item.spent.usd ??= Math.round(keyUsd * 10_000) / 10_000;
 		if (item.mode !== "orchestrate") item.workType ??= seededWorkType(item.title);
 	});
 	for (const item of items) {
@@ -4680,7 +4738,6 @@ export function createMockItems(deps: MockItemsDeps) {
 			title: input.title,
 			repository: input.repository,
 			place: destination.place,
-			profile: destination.profile,
 			harness: destination.harness,
 			model: input.model,
 		});
@@ -4846,7 +4903,7 @@ export function createMockItems(deps: MockItemsDeps) {
 			title: sub.title,
 			place: fit.decision.place,
 			repository: { id: item.repository.id, branch: "windlass/feature-" + item.id },
-			...(agentHarness !== "windlass" && { harness: agentHarness, profile: fit.decision.profile }),
+			...(agentHarness !== "windlass" && { harness: agentHarness }),
 			...(agent?.model && { model: agent.model }),
 		});
 		if (item.revision !== revision) throw conflict("The plan changed.");
@@ -5048,20 +5105,6 @@ export function createMockItems(deps: MockItemsDeps) {
 				if (action.version !== plan.version || plan.singleSuggested || plan.questions.some(q => !q.answer))
 					throw conflict("Answer all questions on the current plan first.");
 				if (planRecovery(plan, completed)) throw conflict("Review the requested changes before approval.");
-				// An agent that works without asking runs only where the person confirmed it (blueprint.ts, `approveFeature`).
-				const unconfirmed = plan.subtasks.filter(
-					s => unattendedKeys(plan, completed).includes(s.key) && !action.agents?.includes(s.key),
-				);
-				if (unconfirmed.length)
-					throw new PlatformError(
-						"user",
-						unconfirmed
-							.map(
-								s => `${s.title}: confirm that it runs ${harnessName(subtaskHarness(s))}, which works without asking.`,
-							)
-							.join(" "),
-						{ reason: "bad_input" },
-					);
 				if (deps.checks && deps.checks(auth, item.repository.id) === 0)
 					throw new PlatformError(
 						"user",
@@ -5223,7 +5266,7 @@ export function createMockItems(deps: MockItemsDeps) {
 					if (action.choice === "orchestrate_anyway") return beginRun(auth, item, "Requested a split.");
 				}
 				if (current && action.choice === "approve")
-					return act(auth, item, { kind: "approve_plan", version: plan.version, agents: action.agents });
+					return act(auth, item, { kind: "approve_plan", version: plan.version });
 				if (
 					current &&
 					question.choices.some(c => c.id === action.choice) &&
@@ -5407,7 +5450,6 @@ export function createMockItems(deps: MockItemsDeps) {
 			canRetry: canRetry(item),
 			...(item.plan && {
 				editableAgents: editableAgents(item, item.plan),
-				unattended: unattendedKeys(item.plan, completed),
 				completedSubtasks: [...completed],
 			}),
 		});
@@ -5559,8 +5601,6 @@ export function createMockItems(deps: MockItemsDeps) {
 					place: input.place && runPlace(input.place),
 					harness: input.harness,
 					hostedSize: input.hostedSize,
-					profile: input.profile,
-					machineProfile: input.profile,
 				};
 				// As the server files it (user-items.ts `makeItem`): the connected default first, then the model and
 				// effort filed under the agent that runs them.
@@ -5590,7 +5630,6 @@ export function createMockItems(deps: MockItemsDeps) {
 				if (destination) {
 					input.place = destination.place;
 					input.harness = destination.harness;
-					input.profile = destination.profile ?? input.profile;
 				} else if (!input.place && typeof resolved.place === "object")
 					input.place = { kind: "machine", machineId: resolved.place.machine };
 				// On a machine, its first available sandbox unless the one asked for is available (user-items.ts, `itemProfile`).
@@ -5598,18 +5637,14 @@ export function createMockItems(deps: MockItemsDeps) {
 					input.place?.kind === "machine" ? { kind: "machine", machineId: input.place.machineId } : { kind: "hosted" };
 				// The builder's agent, as user-items.ts `cleanItemInput` and user.ts `makeSession` take it.
 				const harness = resolved.agent;
-				let profile: SandboxProfileId | undefined;
 				if (!destination?.wait && place.kind === "machine") {
 					const machine = machineFor(auth, place.machineId);
-					// The isolations the server lets a work item run this agent in there (`profilesForItems`): the one asked
-					// for where it is among them, else the agent's own. With none, the server's rule, in its words.
-					const usable = profilesForItems(machine, harness).map(one => one.id);
-					const chosen = usable.find(id => id === input.profile) ?? usable[0];
-					if (!chosen) {
+					// Where the server lets a work item run this agent on the machine; else its rule, in its words.
+					if (itemAgentProblem(machine, harness) !== null || !machine.profile?.available) {
 						const offered = machine.harnesses?.find(one => one.id === harness);
 						throw new PlatformError(
 							"user",
-							itemAgentProblem(machine, harness) ??
+							itemAgentProblem(machine, harness, deps.connections(auth)?.payWith) ??
 								`Your machine "${machine.name}" offers no available sandbox profile for this item.`,
 							{
 								reason:
@@ -5621,7 +5656,6 @@ export function createMockItems(deps: MockItemsDeps) {
 							},
 						);
 					}
-					profile = chosen;
 				}
 				// The effort every turn runs at: one the agent reported for the item's model, as the server holds it.
 				if (input.effort !== undefined && input.effort !== null) {
@@ -5640,11 +5674,7 @@ export function createMockItems(deps: MockItemsDeps) {
 						: await deps.session(auth, {
 								title,
 								repository: input.repository,
-								...(place.kind === "machine"
-									? { place, profile }
-									: harness !== "windlass"
-										? { profile: input.profile ?? deps.hosted(auth).keyProfiles?.[0] }
-										: {}),
+								...(place.kind === "machine" && { place }),
 								...(harness !== "windlass" && { harness }),
 								...(input.model ? { model: input.model } : {}),
 							});
@@ -5776,7 +5806,7 @@ export function createMockItems(deps: MockItemsDeps) {
 				{ reason: "runner_outdated" },
 			);
 		}
-		if (machine.profiles.length === 0)
+		if (machine.profile === null)
 			throw new PlatformError(
 				"user",
 				`"${machine.name}" has not connected yet. Start its runner, and once the Machines page shows it online, start the agent again.`,
@@ -6586,10 +6616,29 @@ const SEEDED_REVIEWS: Record<
 		reviews: [
 			{
 				recommendation: "needs_person",
+				before: 12,
 				blocks: [
 					{
 						kind: "summary",
-						text: "The offsets are read from the station file as asked. Two stations have offsets in both the file and the old table, and they disagree.",
+						text: "The offsets are read from the station file as asked. Two stations have offsets in both the file and the old table, and they disagree. I also could not tell whether a station missing from the file should fail the import.",
+					},
+					{
+						kind: "question",
+						text: "For Avonmouth and Ilfracombe the file says +5 min and the old table +7 min. Which should win?",
+					},
+					{
+						kind: "question",
+						text: "Should a station missing from the file fail the import, or keep its old offset?",
+					},
+				],
+			},
+			{
+				recommendation: "needs_person",
+				round: 2,
+				blocks: [
+					{
+						kind: "summary",
+						text: "The agent's report settles the missing station: the task's second criterion says the import fails, and a test covers it. The two stations whose offsets disagree are still open: neither the task nor the repository says which source is right.",
 					},
 					{
 						kind: "question",

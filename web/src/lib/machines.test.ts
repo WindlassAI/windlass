@@ -1,6 +1,6 @@
 /** A machine whose runner reported a container's id for its host name is called by what it is. */
 import { describe, expect, it } from "vitest";
-import { profilesFor } from "../../../server/src/sandbox/profiles.js";
+import { profileFor } from "../../../server/src/sandbox/profiles.js";
 import { hostedSessionNetwork, isMachineIdName, machineHostNote, machineLabel, workspaceNetwork } from "./machines";
 
 describe("machineLabel", () => {
@@ -54,9 +54,8 @@ it("describes a hosted sandbox's network in the deployment's words, and nothing 
 });
 
 it("follows a repository's narrower setting in a hosted session's facts and setup note", () => {
-	const profile = profilesFor("e2b", { windlassSandbox: false, openProfile: true, network: "restricted" }).find(
-		one => one.id === "e2b-open",
-	)!;
+	// The one hosted profile (E2B), on a restricted deployment.
+	const profile = profileFor("e2b", "restricted");
 	const listed = hostedSessionNetwork(profile, "restricted", "listed");
 	expect(listed.egress).toBe("restricted");
 	expect(listed.profile.commandNetworkText).toBe(
@@ -85,7 +84,7 @@ it("follows a repository's narrower setting in a hosted session's facts and setu
 	expect(hostedSessionNetwork(profile, "restricted", undefined).network).toBe("Restricted by the deployment");
 	expect(hostedSessionNetwork(profile, undefined, undefined).egress).toBeUndefined();
 	// An open deployment narrowed by its repository.
-	const open = profilesFor("e2b", { windlassSandbox: false, openProfile: true }).find(one => one.id === "e2b-open")!;
+	const open = profileFor("e2b");
 	expect(hostedSessionNetwork(open, undefined, "restricted").egress).toBe("restricted");
 	expect(hostedSessionNetwork(open, undefined, "restricted").profile.commandNetworkText).toContain(
 		"default package registries",

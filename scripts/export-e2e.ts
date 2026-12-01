@@ -30,7 +30,6 @@ const {
 } = await localListeners();
 const ENDPOINT = `http://127.0.0.1:${ENGINE_PORT}`;
 const API = `http://127.0.0.1:${HTTP_PORT}`;
-const PROFILE = "docker-windlass-sandbox" as const;
 const PLAINTEXT = `export-e2e-${randomBytes(6).toString("hex")}`;
 const storage = mkdtempSync(join(tmpdir(), "wlp-export-e2e-"));
 const out = mkdtempSync(join(tmpdir(), "wlp-export-out-"));
@@ -145,8 +144,8 @@ async function main() {
 		);
 		const { uid } = auth.profile;
 		const user = client.user.getOrCreate([uid], { params: { token: auth.token } });
-		await user.saveAccountSecret({ profile: PROFILE, name: "EXPORT_CHECK", value: PLAINTEXT, scope: "agent" });
-		const { id } = await user.createSession({ profile: PROFILE } as never);
+		await user.saveAccountSecret({ name: "EXPORT_CHECK", value: PLAINTEXT });
+		const { id } = await user.createSession({});
 		const session = client.agentSession.get([uid, id], { params: { token: auth.token } });
 		await session.prompt({ text: "Say hello" } as never);
 		const done = await waitFor("the turn to end", async () => {

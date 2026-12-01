@@ -193,6 +193,11 @@ export interface ItemSpend extends ItemBudget {
 	activeSeconds: number;
 	/** A turn could not be priced: its dollars are not in `usd`, so the token budget holds too. */
 	usdUnknown?: boolean;
+	/**
+	 * Its `usd` is what API keys paid: set on items made since a plan's turns stopped counting. An older item's `usd` may
+	 * hold its plan turns' value too (budget.ts `keyDollars`).
+	 */
+	keysOnly?: true;
 	/** What the item's own turns used, by model, payer and sandbox size: what its cost is priced from (factory/cost.ts). */
 	usage?: import("./cost.js").SpendUsage;
 	/** The part of `usage` spent retrying: turns of a run the person started again, and turns fixing a failed CI. */
@@ -283,6 +288,18 @@ export interface SecretRequest {
 	/** Platform-authored provenance and save destination, one line each. Absent on older requests. */
 	notice?: string;
 }
+
+/**
+ * A person's own session asks before it runs text from someone else (GitHub feedback from another account): run it
+ * anyway, or leave it. One choice to run covers the rest of the session. `text` is the platform's own question.
+ */
+export interface OthersTextQuestion {
+	id: string;
+	/** Where the text came from, in the person's words: "GitHub feedback from @ada". */
+	sources: string[];
+	text: string;
+}
+export type OthersTextChoice = "run_anyway" | "leave";
 
 export interface SetRequestedSecretInput {
 	/** The open item question's id or SessionSnapshot.secretRequest.id, on the requesting session. */
@@ -458,9 +475,9 @@ export interface LinearIssueOrigin {
 	filer?: ItemFiler;
 }
 
-/** Jira text is always third-party, even when the consenting account wrote it. */
+/** `trusted`: as Linear's, by the issue's changelog. */
 export interface JiraIssueOrigin {
-	jira: { id: string; identifier: string; url: string; author: string; trusted: false };
+	jira: { id: string; identifier: string; url: string; author: string; trusted: boolean };
 	sender: string;
 	issue?: undefined;
 	linear?: undefined;
@@ -468,9 +485,9 @@ export interface JiraIssueOrigin {
 	filer?: ItemFiler;
 }
 
-/** A GitLab issue: `iid` is its number in its project; author and sender are GitLab usernames. */
+/** A GitLab issue: `iid` is its number in its project; author and sender are GitLab usernames. `trusted`: as GitHub's. */
 export interface GitlabIssueOrigin {
-	gitlab: { iid: string; url: string; author: string; trusted: false };
+	gitlab: { iid: string; url: string; author: string; trusted: boolean };
 	sender: string;
 	issue?: undefined;
 	linear?: undefined;
@@ -510,7 +527,7 @@ export interface ItemSummary {
 	hook?: import("./hooks.js").ItemHook;
 	/**
 	 * Where someone other than its person wrote its title and text: those sources, in the person's words (an issue
-	 * by someone else, a webhook's sender, a Slack request; factory/untrusted.ts `thirdParty`). Absent: its person's own.
+	 * by someone else, an unsigned webhook's sender; factory/untrusted.ts `thirdParty`). Absent: its person's own.
 	 */
 	fromOthers?: string[];
 	state: ItemState;
@@ -622,8 +639,6 @@ export interface ItemView extends ItemSummary {
 	} | null;
 	canRetry?: boolean;
 	plan?: FeaturePlan | null;
-	/** Remaining unattended subtask keys that each require confirmation at approval. */
-	unattended?: string[];
 	/** Approved parts whose agent can still be changed before job reservation. */
 	editableAgents?: string[];
 	/** With a plan: the keys of its subtasks whose work is integrated, which approval neither places nor confirms again. */
@@ -671,15 +686,11 @@ export interface PlacementNeeds {
 	tags?: string[];
 	screenshots?: boolean;
 	egress?: "open" | "restricted";
-	profile?: SandboxProfileId;
 	cpus?: number;
 	memoryGiB?: number;
 }
 
-/**
- * A part inherits its resolved implementation agent unless the plan specifies one.
- * Claude Code and OpenCode require per-part unattended consent on machines and Hosted.
- */
+/** A part inherits its resolved implementation agent unless the plan specifies one. */
 export interface SubtaskAgent {
 	harness: HarnessId;
 	/** One the place offers for this agent. Left out: the feature's model for Windlass, the agent's own default otherwise. */
@@ -695,7 +706,6 @@ export interface ChildPlacement {
 	reason: string;
 	units: number;
 	sendSecrets: boolean;
-	profile?: SandboxProfileId;
 	/** A machine harness the subtask asked for (`needs.harness`); absent: Windlass. */
 	harness?: HarnessId;
 	/** Hosted: the size its `cpus` and `memoryGiB` chose (`hostedSizeFor`). Absent: the feature's size. */
@@ -858,8 +868,12 @@ export interface CreateItemInput {
 	body: string;
 	/** At most MAX_ACCEPTANCE_CRITERIA, each at most MAX_NOTE_CHARS. */
 	acceptance?: string[];
+	/**
+	 * Accepted from clients that still send it, and not read: an item runs in its place's one profile.
+	 * Remove once no supported client (the web app before this release, API callers) sends it.
+	 */
+	profile?: SandboxProfileId | string;
 	/** Omitted choices inherit the repository, account and deployment settings in order. */
-	profile?: SandboxProfileId;
 	model?: string;
 	reviewModel?: string;
 	effort?: string;
@@ -879,8 +893,8 @@ export type ItemAction =
 	| { kind: "update_feature" }
 	| { kind: "cancel_subtask"; key: string }
 	| { kind: "edit_plan"; version: number; plan: FeaturePlanEdit }
-	/** Approval requires every remaining unattended subtask key. Cross-repo base changes require confirmation at the current heads. */
-	| { kind: "approve_plan"; version: number; agents?: string[]; bases?: Record<string, string> }
+	/** Cross-repo base changes require confirmation at the current heads. */
+	| { kind: "approve_plan"; version: number; bases?: Record<string, string> }
 	| { kind: "run_single" }
 	/** After approval: the agent a subtask that has not started runs; null runs Windlass on the feature's model. */
 	| { kind: "set_subtask_agent"; key: string; agent: SubtaskAgent | null }
@@ -900,5 +914,4 @@ export type ItemAction =
 			choice: ChoiceId;
 			note?: string;
 			budget?: Partial<ItemBudget>;
-			agents?: string[];
 	  };

@@ -1,20 +1,18 @@
 /**
  * The Connections page's API keys: one per provider, which every agent that can use that provider
- * uses. The list is the user's actor's (`modelProviders`); a key is sent once, when it is saved, and
- * only its last four characters come back. `KeyDialog` is also opened from a Connections cell and the
- * first-run setup.
+ * uses (`KeyRow`). A key is sent once, when it is saved, and only its last four characters come back.
+ * `KeyDialog` is also opened from the first-run setup.
  */
-import { MODEL_PROVIDERS, type ModelProvider, type ModelProviderCheck, type ModelProviderStatus } from "@contract";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { ModelProvider, ModelProviderCheck, ModelProviderStatus } from "@contract";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { absoluteTime, day, relativeTime } from "../lib/format";
 import { useApp, useAuth } from "../state/app";
 import { PROVIDERS_CHANGED, useNow } from "../state/hooks";
+import { ConnectionRow } from "./ConnectionRow";
 import { Dialog } from "./Dialog";
 import { AnthropicLogo, GeminiLogo, OpenAILogo, OpenRouterLogo } from "./AgentLogos";
 import { ExternalIcon } from "./Icons";
 import { Failure } from "./ui/Failure";
-import { LoadError } from "./ui/LoadError";
-import { Loading, SkeletonBadge, SkeletonButton } from "./ui/Skeleton";
 import { StatusTag } from "./ui/StatusTag";
 
 const PROVIDERS: Record<ModelProvider, { name: string; placeholder: string; keysUrl: string; logo?: ReactNode }> = {
@@ -44,12 +42,18 @@ const PROVIDERS: Record<ModelProvider, { name: string; placeholder: string; keys
 	},
 };
 
-function ProviderName({ provider }: { provider: ModelProvider }) {
+function ProviderName({ provider, kind }: { provider: ModelProvider; kind?: string }) {
 	const { name, logo } = PROVIDERS[provider];
 	return (
 		<span className="provider-name">
 			{logo}
-			{name}
+			{kind ? (
+				<span>
+					{name} <span className="provider-kind">{kind}</span>
+				</span>
+			) : (
+				name
+			)}
 		</span>
 	);
 }
@@ -197,197 +201,153 @@ function RemoveDialog({
 	);
 }
 
-export function ModelProviders() {
+/**
+ * One provider's key as a row of the Connections list: its last four characters and checks, what it is used for
+ * (`uses`), and its actions. A key not saved is one plain action. `saved` comes from the page, which reads the keys
+ * again whenever one changes (`PROVIDERS_CHANGED`); what the last check said stays with the row for this visit.
+ */
+export function KeyRow({
+	provider,
+	saved,
+	uses,
+	target = false,
+	idle = false,
+}: {
+	provider: ModelProvider;
+	saved: ModelProviderStatus | undefined;
+	uses?: ReactNode;
+	/** Whether a link names this row (`/connections#key-openai`): it is marked. */
+	target?: boolean;
+	/** Saved and checked, but paying for nothing now: its state is said quietly. */
+	idle?: boolean;
+}) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const now = useNow(60_000);
-	const [state, setState] = useState<{ list: ModelProviderStatus[] | null; error: string | null }>({
-		list: null,
-		error: null,
-	});
-	// What the last check said, for this visit: the saved status keeps only whether it passed.
-	const [checks, setChecks] = useState<Partial<Record<ModelProvider, { busy?: boolean; message?: string }>>>({});
-	const [editing, setEditing] = useState<{ provider: ModelProvider; replacing: boolean } | null>(null);
-	const [removing, setRemoving] = useState<ModelProvider | null>(null);
-	const asked = useRef(0);
-
-	const reload = useCallback(() => {
-		const mine = ++asked.current;
-		client
-			.user(auth)
-			.modelProviders()
-			.then(
-				list => mine === asked.current && setState({ list, error: null }),
-				(failure: unknown) =>
-					mine === asked.current && setState(current => ({ list: current.list, error: explain(failure) })),
-			);
-	}, [client, auth, explain]);
-
+	const [last, setLast] = useState<{ busy?: boolean; message?: string }>({});
+	const [editing, setEditing] = useState<{ replacing: boolean } | null>(null);
+	const [removing, setRemoving] = useState(false);
+	const addRef = useRef<HTMLButtonElement>(null);
+	/** Set once the key is removed: focus goes to Add key… when the row shows it. */
+	const focusAdd = useRef(false);
 	useEffect(() => {
-		reload();
-		// A key saved elsewhere on the page (a Connections cell) shows here too.
-		window.addEventListener(PROVIDERS_CHANGED, reload);
-		return () => {
-			asked.current += 1;
-			window.removeEventListener(PROVIDERS_CHANGED, reload);
-		};
-	}, [reload]);
-
-	const put = (provider: ModelProvider, status: ModelProviderCheck | null) => {
+		if (saved || !focusAdd.current || !addRef.current) return;
+		focusAdd.current = false;
+		addRef.current.focus();
+	});
+	const { name } = PROVIDERS[provider];
+	const changed = (status: ModelProviderCheck | null) => {
+		setLast(status?.message ? { message: status.message } : {});
 		window.dispatchEvent(new Event(PROVIDERS_CHANGED));
-		asked.current += 1;
-		setChecks(current => ({ ...current, [provider]: status?.message ? { message: status.message } : {} }));
-		setState(current => {
-			const rest = (current.list ?? []).filter(one => one.provider !== provider);
-			if (!status) return { list: rest, error: null };
-			const { message: _message, ...saved } = status;
-			return { list: [...rest, saved], error: null };
-		});
 	};
-
-	const check = async (provider: ModelProvider) => {
-		setChecks(current => ({ ...current, [provider]: { busy: true } }));
+	const check = async () => {
+		setLast({ busy: true });
 		try {
-			put(provider, await client.user(auth).checkModelProvider(provider));
+			changed(await client.user(auth).checkModelProvider(provider));
 		} catch (failure) {
-			setChecks(current => ({ ...current, [provider]: { message: explain(failure) } }));
+			setLast({ message: explain(failure) });
 		}
 	};
-
-	const { list } = state;
+	const failed =
+		last.message ?? (saved && saved.checkedAt !== null && !saved.ok ? "The last check failed." : undefined);
 	return (
-		<section className="usage-section repo-saved" aria-label="Model keys">
-			{list === null ? (
-				state.error ? (
-					<LoadError subject="Your model providers" error={state.error} reload={reload} />
+		<ConnectionRow
+			id={`key-${provider}`}
+			provider={provider}
+			state={saved ? (saved.ok ? "on" : "bad") : "off"}
+			target={target}
+			title={<ProviderName provider={provider} kind="API key" />}
+			meta={
+				saved ? (
+					<>
+						<span className="provider-last4">…{saved.last4}</span>
+						<span>added {day(saved.addedAt)}</span>
+						{saved.checkedAt !== null ? (
+							<span title={absoluteTime(saved.checkedAt)}>checked {relativeTime(saved.checkedAt, now)}</span>
+						) : null}
+					</>
+				) : null
+			}
+			uses={saved?.ok ? uses : null}
+			tag={
+				saved ? (
+					<StatusTag tone={!saved.ok ? "bad" : idle ? "quiet" : "good"} className="provider-state">
+						{!saved.ok ? "Check failed" : idle ? "Not in use" : "Connected"}
+					</StatusTag>
 				) : (
-					<Loading label="Loading your model providers">
-						<ul className="settings-list" aria-hidden="true">
-							{MODEL_PROVIDERS.map(provider => (
-								<li key={provider} className="usage-kept-row provider-row">
-									<div className="usage-kept-main">
-										<span className="usage-kept-title">
-											<ProviderName provider={provider} />
-										</span>
-									</div>
-									<SkeletonBadge />
-									<div className="provider-actions">
-										<SkeletonButton />
-									</div>
-								</li>
-							))}
-						</ul>
-					</Loading>
+					<span className="provider-state" />
 				)
-			) : (
-				<ul className="settings-list" aria-label="Your model providers">
-					{MODEL_PROVIDERS.map(provider => {
-						const { name } = PROVIDERS[provider];
-						const saved = list.find(one => one.provider === provider);
-						const last = checks[provider] ?? {};
-						const failed =
-							last.message ?? (saved && saved.checkedAt !== null && !saved.ok ? "The last check failed." : undefined);
-						return (
-							<li
-								key={provider}
-								id={`key-${provider}`}
-								className="usage-kept-row provider-row"
-								data-provider={provider}
-							>
-								<div className="usage-kept-main">
-									<span className="usage-kept-title">
-										<ProviderName provider={provider} />
-									</span>
-									{saved ? (
-										<p className="agent-meta">
-											<span className="provider-last4">…{saved.last4}</span>
-											<span>added {day(saved.addedAt)}</span>
-											{saved.ok && saved.models ? (
-												<span>{saved.models.length === 1 ? "1 model" : `${saved.models.length} models`}</span>
-											) : null}
-											{saved.checkedAt !== null ? (
-												<span title={absoluteTime(saved.checkedAt)}>checked {relativeTime(saved.checkedAt, now)}</span>
-											) : null}
-										</p>
-									) : null}
-									{saved?.needsWindlassCheck && (
-										<p className="field-note">Recheck this key to find its Windlass-compatible models.</p>
-									)}
-									{failed ? (
-										<p className="field-note tone-bad" role="status">
-											{failed}
-										</p>
-									) : null}
-								</div>
-								<StatusTag tone={saved ? (saved.ok ? "good" : "bad") : "off"} className="provider-state">
-									{saved ? (saved.ok ? "Connected" : "Check failed") : "No key"}
-								</StatusTag>
-								<div className="provider-actions">
-									{saved ? (
-										<>
-											<button
-												type="button"
-												className="button button-outline button-small"
-												onClick={() => void check(provider)}
-												disabled={last.busy}
-											>
-												<span>
-													{last.busy ? "Checking…" : saved.needsWindlassCheck ? "Recheck" : "Check"}
-													<span className="visually-hidden"> {name}</span>
-												</span>
-											</button>
-											<button
-												type="button"
-												className="button button-outline button-small"
-												onClick={() => setEditing({ provider, replacing: true })}
-											>
-												<span>
-													<span>
-														Replace<span className="visually-hidden"> {name}</span>…
-													</span>
-												</span>
-											</button>
-											<button
-												type="button"
-												className="button button-outline button-small"
-												onClick={() => setRemoving(provider)}
-											>
-												<span>
-													<span>
-														Remove<span className="visually-hidden"> {name}</span>…
-													</span>
-												</span>
-											</button>
-										</>
-									) : (
-										<button
-											type="button"
-											className="button button-outline button-small"
-											onClick={() => setEditing({ provider, replacing: false })}
-										>
-											<span>
-												Add key<span className="visually-hidden"> for {name}</span>…
-											</span>
-										</button>
-									)}
-								</div>
-							</li>
-						);
-					})}
-				</ul>
+			}
+			actions={
+				saved ? (
+					<>
+						<button
+							type="button"
+							className="button button-outline button-small"
+							onClick={() => void check()}
+							disabled={last.busy}
+						>
+							<span>
+								{last.busy ? "Checking…" : saved.needsWindlassCheck ? "Recheck" : "Check"}
+								<span className="visually-hidden"> {name}</span>
+							</span>
+						</button>
+						<button
+							type="button"
+							className="button button-outline button-small"
+							onClick={() => setEditing({ replacing: true })}
+						>
+							<span>
+								Replace<span className="visually-hidden"> {name}</span>…
+							</span>
+						</button>
+						<button type="button" className="button button-outline button-small" onClick={() => setRemoving(true)}>
+							<span>
+								Remove<span className="visually-hidden"> {name}</span>…
+							</span>
+						</button>
+					</>
+				) : (
+					<button
+						ref={addRef}
+						type="button"
+						className="button button-outline button-small"
+						onClick={() => setEditing({ replacing: false })}
+					>
+						<span>
+							Add key<span className="visually-hidden"> for {name}</span>…
+						</span>
+					</button>
+				)
+			}
+		>
+			{saved?.needsWindlassCheck && (
+				<p className="field-note">Recheck this key to find its Windlass-compatible models.</p>
 			)}
-			{list !== null && state.error ? <LoadError inline stale error={state.error} reload={reload} /> : null}
+			{failed ? (
+				<p className="field-note tone-bad" role="status">
+					{failed}
+				</p>
+			) : null}
 			{editing ? (
 				<KeyDialog
-					provider={editing.provider}
+					provider={provider}
 					replacing={editing.replacing}
 					onClose={() => setEditing(null)}
-					onSaved={status => put(editing.provider, status)}
+					onSaved={changed}
 				/>
 			) : null}
 			{removing ? (
-				<RemoveDialog provider={removing} onClose={() => setRemoving(null)} onRemoved={() => put(removing, null)} />
+				<RemoveDialog
+					provider={provider}
+					onClose={() => setRemoving(false)}
+					onRemoved={() => {
+						// The row becomes "Add key…": focus goes to that button, not to the page.
+						focusAdd.current = true;
+						changed(null);
+					}}
+				/>
 			) : null}
-		</section>
+		</ConnectionRow>
 	);
 }

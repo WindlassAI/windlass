@@ -1,6 +1,15 @@
 import type { ChoiceId } from "../contract.js";
 import { harnessName } from "../sandbox/harnesses.js";
 
+/**
+ * What a review's question to the person says of the review, on the item's page and in the places outside Windlass
+ * (sources/asking.ts): `tried` once the builder had its round of the reviewer's questions, `first` when it had none.
+ */
+export const REVIEW_ASKS = {
+	tried: "still has questions after the agent tried to answer them",
+	first: "has questions only you can answer",
+} as const;
+
 export const CHOICES: Record<ChoiceId, string> = {
 	use_hosted: "Run on Hosted",
 	use_windlass: harnessName("windlass"),

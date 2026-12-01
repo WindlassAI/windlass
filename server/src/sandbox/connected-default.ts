@@ -5,7 +5,7 @@
  *
  * It depends on `./harnesses.ts` and `./availability.ts`, which import neither it nor each other's dependents.
  */
-import type { DefaultPlace, HarnessId, MachineSummary } from "../contract.js";
+import type { DefaultPlace, HarnessId, MachineSummary, PayWithChoice } from "../contract.js";
 import { type HostedProfile, type Role, availability, credentialsOf } from "./availability.js";
 import {
 	type ChatgptSignIn,
@@ -24,8 +24,10 @@ export interface Connections {
 	credentials: readonly HostedCredential[];
 	chatgpt: ChatgptSignIn;
 	machines: readonly MachineSummary[];
-	/** The deployment's hosted profiles, as listed (`sandboxes.profiles()`): an agent runs on Hosted only in one of them. */
-	hosted: readonly HostedProfile[];
+	/** The deployment's hosted profile, as listed (`sandboxes.profile()`); null where it runs no hosted sandboxes. */
+	hosted: HostedProfile | null;
+	/** Connections → Pay with: an agent its choice leaves nothing to pay for is not the default. Absent: the defaults. */
+	payWith?: readonly PayWithChoice[];
 }
 
 /** What a saved or chosen setting already decides; the default fills in the rest. */
@@ -58,7 +60,8 @@ const byPreference = (a: MachineSummary, b: MachineSummary) =>
  *   Windlass where the ChatGPT sign-in or a key pays for it, another agent where it is signed in on that machine and
  *   can do the work (`availability`). With the place free, the best such machine (`byPreference`); for unattended work
  *   an offline one still counts, and the work waits for it; a session, which someone is waiting for, takes online ones only.
- * - Otherwise the fixed agent, else Windlass, on the place fixed or Hosted: it is refused there, with what to connect.
+ * - Otherwise the fixed agent, else the first agent only its Pay with choice keeps from Hosted (its refusal names that
+ *   choice as what to change), else Windlass, on the place fixed or Hosted: it is refused there, with what to connect.
  *
  * `roles` is the work the agent must be able to do: every one of them (a Plan-first item's agent plans it and builds its parts).
  */
@@ -67,10 +70,10 @@ export function connectedDefault(
 	fixed: Fixed = {},
 	roles: Role | readonly Role[] = "quick",
 ): ConnectedDefault {
-	const { credentials, chatgpt, machines, hosted } = connections;
+	const { credentials, chatgpt, machines, hosted, payWith } = connections;
 	const work: readonly Role[] = typeof roles === "string" ? [roles] : roles;
 	const agents = fixed.harness ? [fixed.harness] : PREFERRED;
-	const fallback = { harness: agents[0] ?? DEFAULT_AGENT };
+	let fallback = { harness: agents[0] ?? DEFAULT_AGENT };
 	const place = fixed.place ?? null;
 	const doesAll = (judge: (role: Role) => boolean) => work.every(judge);
 	// Windlass is paid for at a place where its list there has a model something pays for, as its launch judges it:
@@ -78,21 +81,24 @@ export function connectedDefault(
 	const windlassPaid = (onMachine: boolean) =>
 		chatgptPays(chatgpt, onMachine) || windlassKeyModels(credentials).length > 0;
 	// What pays is judged here; the rest (roles, profiles, the relay) is the agent's own rule on Hosted.
-	const runsOnHosted = (agent: HarnessId) =>
+	const runsOnHosted = (agent: HarnessId, choices = payWith) =>
 		(usesAccountModels(agent) ? windlassPaid(false) : hostedProviders(agent, credentials).length > 0) &&
 		doesAll(
 			role =>
 				availability({
 					agent,
 					role,
-					place: { kind: "hosted", profiles: hosted },
-					credentials: credentialsOf(credentials),
+					place: { kind: "hosted", profile: hosted },
+					credentials: credentialsOf(credentials, choices),
 					repo: false,
 				}).ok,
 		);
 	if (place === null || place === "hosted") {
-		const paid = agents.find(runsOnHosted);
+		const paid = agents.find(agent => runsOnHosted(agent));
 		if (paid) return { harness: paid };
+		// Where only a saved Pay with choice keeps an agent from running, that agent's refusal says what to change.
+		const narrowed = fixed.harness ? undefined : agents.find(agent => runsOnHosted(agent, []));
+		if (narrowed) fallback = { harness: narrowed };
 		if (place === "hosted") return fallback;
 	}
 	const runsOn = (agent: HarnessId, machine: MachineSummary) => {
@@ -102,7 +108,10 @@ export function connectedDefault(
 		// What pays is judged above; the rest (isolation, runner, sign-in method) is the agent's own rule there.
 		return (
 			paid &&
-			doesAll(role => availability({ agent, role, place: { kind: "machine", machine }, credentials: { keys: [] } }).ok)
+			doesAll(
+				role =>
+					availability({ agent, role, place: { kind: "machine", machine }, credentials: { keys: [], payWith } }).ok,
+			)
 		);
 	};
 	const fixedMachine = typeof place === "object" && place ? place.machine : null;
