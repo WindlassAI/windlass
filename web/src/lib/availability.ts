@@ -8,11 +8,17 @@ import {
 	windlassCredentials,
 	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
-import { DEFAULT_AGENT, type HostedCredential, NO_HOSTED_PROFILE } from "../../../server/src/sandbox/harnesses.js";
+import {
+	DEFAULT_AGENT,
+	type HostedCredential,
+	NO_HOSTED_PROFILE,
+	usesAccountModels,
+} from "../../../server/src/sandbox/harnesses.js";
+import { type ModelSources, modelsAt } from "../../../server/src/factory/agent-models.js";
 import { narrowingChoice } from "../../../server/src/pay-with.js";
-import { unpaidPlanModels } from "../../../server/src/account-models.js";
 import type { ModelList } from "@contract";
 import { type ConnectionInputs, connectionsOf } from "./connections";
+import { type ReportedOptions, harnessOptions } from "./models";
 
 /**
  * Why this agent cannot do this work on the machine, as the server will say it when the work is started: the rule
@@ -82,11 +88,29 @@ export function windlassProblem(
 	);
 }
 
+/** What the server's `modelsAt` reads, from what the pages read: the account's list and its connections. */
+function modelSourcesOf(list: ModelList, inputs: ConnectionInputs): ModelSources {
+	const stopped = inputs.plans.plans.some(plan => plan.provider === "openai" && plan.ok && plan.health === "invalid");
+	return {
+		account: list,
+		keys: inputs.keys,
+		// The demo cannot connect a plan: its list is the deployment's at every place.
+		...(inputs.canConnectChatgpt && {
+			chatgpt: {
+				plansAllowed: inputs.plans.allowed,
+				signedIn: inputs.chatgpt,
+				stopped,
+				narrowed: narrowingChoice(inputs.payWith, DEFAULT_AGENT),
+			},
+		}),
+	};
+}
+
 /**
- * Windlass's models at a place as the server lists them there (`modelsOf` with the place): where the ChatGPT sign-in
- * does not pay (`unpaidPlanModels`: also under Pay with "Key only"), only the keys', a key's model the default, so
- * what is shown is what runs. `list` already follows the choice (the server's `modelsOf`). Null
- * until the list and the connections are read; the account's list as it is for the demo.
+ * Windlass's models at a place as the server lists them there (`modelsAt`): where the ChatGPT sign-in does not pay
+ * (also under Pay with "Key only"), only the keys', a key's model the default, so what is shown is what runs. `list`
+ * already follows the choice (the server's `modelsOf`). Null until the list and the connections are read; the
+ * account's list as it is for the demo.
  */
 export function windlassModelsAt(
 	list: ModelList | null,
@@ -94,10 +118,28 @@ export function windlassModelsAt(
 	onMachine: boolean,
 ): ModelList | null {
 	if (!list || !inputs) return null;
-	if (!inputs.canConnectChatgpt) return list;
-	const stopped = inputs.plans.plans.some(plan => plan.provider === "openai" && plan.ok && plan.health === "invalid");
-	const narrowed = narrowingChoice(inputs.payWith, DEFAULT_AGENT);
-	return unpaidPlanModels(inputs.plans.allowed, onMachine, inputs.keys, stopped, inputs.chatgpt, narrowed) ?? list;
+	return modelsAt(modelSourcesOf(list, inputs), onMachine ? "any-machine" : "hosted")[DEFAULT_AGENT] ?? null;
+}
+
+/** What a page read of the account: its model list, its connections, and what pays on Hosted (null while read). */
+export interface ModelsRead {
+	list: ModelList | null;
+	inputs: ConnectionInputs | null;
+	credentials?: readonly HostedCredential[] | null;
+}
+
+/**
+ * The models `agent` offers where a run is placed, as the pickers show them: the web's reading of the server's
+ * `modelsAt`. Windlass's are the server's own answer (`windlassModelsAt`); another agent's are what its machine
+ * reported or, with no machine, what pays on Hosted offers (`harnessOptions`: null where nothing is listed yet).
+ */
+export function agentModelsAt(
+	read: ModelsRead,
+	agent: HarnessId,
+	at: { onMachine: boolean; machine: MachineSummary | null; catalog?: ReportedOptions },
+): ModelList | null {
+	if (usesAccountModels(agent)) return windlassModelsAt(read.list, read.inputs, at.onMachine);
+	return harnessOptions(at.machine, agent, at.catalog, read.credentials).models;
 }
 
 /**

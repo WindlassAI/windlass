@@ -35,7 +35,13 @@ import { hasReason } from "../api/client";
 import { MACHINE_REFUSALS } from "../api/errors";
 import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
-import { hostedPickerProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
+import {
+	agentModelsAt,
+	hostedPickerProblem,
+	itemAgentProblem,
+	windlassModelsAt,
+	windlassProblem,
+} from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
 import { AGENT_DEFAULT_NOTES, agentDefaultWho, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
 import { ACCOUNT_AGENTS, subtaskHarnessProblem, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
@@ -51,7 +57,7 @@ import { defaultNeeds, useConnectionInputs, useConnections, useDefaultReads } fr
 import { hostedCredentialsFrom } from "../lib/connections";
 import { agentModelsOf } from "../lib/subtask-agents";
 import { DefaultsProblem, useFilingDefaults, useCatalog } from "../components/StartComposer";
-import { effortChoices, effortsOf, harnessOptions } from "../lib/models";
+import { effortChoices, effortsOf } from "../lib/models";
 import { EffortSelect, ModelSelect, agentDefaultLabel, modelDisplay } from "../components/ModelPicker";
 import { useMachines } from "../state/machines";
 import { machineItemNote, machineLabel } from "../lib/machines";
@@ -466,8 +472,11 @@ export function NewItemDialog({
 				) ?? null)
 			: null;
 	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
-	const modelList =
-		agent === "windlass" ? windlassList : harnessOptions(chosenMachine, agent, catalog.options, keys).models;
+	const modelList = agentModelsAt({ list: accountModels.list, inputs: connection.inputs, credentials: keys }, agent, {
+		onMachine,
+		machine: chosenMachine,
+		catalog: catalog.options,
+	});
 	const kept = keptModel(modelChoice, agent, modelList, modelFor.agent, modelFor.name);
 	const usedModel = kept.model;
 	const usedEffort = modelChoice !== "" && usedModel === "" ? "" : effortChoice;

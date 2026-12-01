@@ -21,7 +21,7 @@ import { SettingsGroup, SettingsLayout } from "../components/SettingsGroups";
 import { LoadError, Loading, Skeleton, SkeletonButton } from "../components/ui";
 import { AgentGlyph } from "../components/ui/Pill";
 import { HARNESS_NAMES } from "../lib/acp";
-import { windlassModelsAt } from "../lib/availability";
+import { agentModelsAt, windlassModelsAt } from "../lib/availability";
 import { anyAgentConnected } from "../lib/connections";
 import {
 	type ConnectionInputs,
@@ -41,7 +41,6 @@ import {
 } from "../lib/connection-rows";
 import { type LimitRow, limitMeaning, limitRows } from "../lib/connection-limits";
 import { machineLabel, settingsKeyUpgrade } from "../lib/machines";
-import { harnessOptions } from "../lib/models";
 import { linkProps, useHash } from "../lib/router";
 import { placeName, runModelName, runOf } from "../lib/run";
 import { useApp, useAuth } from "../state/app";
@@ -244,9 +243,10 @@ function useRunNow(
 	// Windlass's models as the server lists them at the run's place (`windlassModelsAt`), and the run held to them.
 	const offered = windlassModelsAt(models.list, inputs, placed.place !== "hosted");
 	const run = runOf({ ...layers, offered });
-	const runList = usesAccountModels(run.agent)
-		? offered
-		: harnessOptions(null, run.agent, undefined, credentials).models;
+	const runList = agentModelsAt({ list: models.list, inputs, credentials }, run.agent, {
+		onMachine: placed.place !== "hosted",
+		machine: null,
+	});
 	const modelId = run.model ?? (usesAccountModels(run.agent) ? (runList?.defaultModel ?? null) : null);
 	const machine =
 		run.place === "hosted" || run.place === "any-machine"

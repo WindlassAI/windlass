@@ -28,6 +28,7 @@ import {
 	type RunRole,
 } from "./resolve-run.js";
 import type { Connections } from "../sandbox/connected-default.js";
+import { modelsAt, placeListOf } from "./agent-models.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
@@ -37,10 +38,8 @@ import {
 	screenshotsProblem,
 	usesAccountModels,
 	windlassProvider,
-	hostedCatalog,
 	hostedProvider,
 	hostedProviders,
-	initialHarnessModels,
 	selectedKey,
 	harnessName,
 	machineHarness,
@@ -86,14 +85,8 @@ export function keptWindlassLists(kept: WindlassLists | undefined, models: Agent
 		const list = models[key];
 		// A stand-in in place of a list that could not be read never replaces a known one, as null does not.
 		if (list?.standIn && next[key]) continue;
-		if (list) {
-			const { defaultModel, standIn } = list;
-			next[key] = {
-				defaultModel,
-				...(standIn && { standIn }),
-				models: list.models.map(({ id, efforts }) => ({ id, efforts })),
-			};
-		} else if (list === null && next[key] === undefined) next[key] = null;
+		if (list) next[key] = placeListOf(list);
+		else if (list === null && next[key] === undefined) next[key] = null;
 	}
 	return JSON.stringify(next) === JSON.stringify(kept ?? {}) ? kept : next;
 }
@@ -531,7 +524,7 @@ function candidate(
 			task.agent,
 			windlass
 				? windlassListAt(inventory.models, false)
-				: initialHarnessModels(hostedCatalog(harness, inventory.hostedCredentials ?? [])),
+				: modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted")[harness],
 			windlass ? windlassModelAt(task, inventory, false) : undefined,
 		);
 		if (modelProblem) return { refused: `hosted: ${modelProblem}.`, permanent: true };

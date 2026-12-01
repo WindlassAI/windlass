@@ -3,7 +3,8 @@
  * timeline and broadcast transient deltas until the next durable event. This client owns the
  * timers for replay, pending questions and cancellation.
  */
-import { modelRefusal, turnEffort, unpaidPlanModels } from "../../../server/src/account-models.js";
+import { modelRefusal, turnEffort } from "../../../server/src/account-models.js";
+import { modelsAt } from "../../../server/src/factory/agent-models.js";
 import {
 	credentialsOf,
 	hostedPayProblem,
@@ -5209,17 +5210,22 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		// Pay with, as the server's `modelsOf`: "Key only" lists the keys' models alone, "Plan only" none of them.
 		const narrowed = world ? narrowingChoice(payWithOf(world), DEFAULT_AGENT) : null;
 		const keys = narrowed === "plan" ? [] : [...(world?.account.providers.values() ?? [])];
-		if (narrowed === "key") return unpaidPlanModels(plansAllowed, false, keys, false, true, narrowed) ?? account;
+		if (narrowed === "key") {
+			const chatgpt = { plansAllowed, signedIn: true, stopped: false, narrowed };
+			return modelsAt({ account: null, chatgpt, keys }, "hosted")[DEFAULT_AGENT] ?? account;
+		}
 		return windlassModels(account, keys);
 	}
-	/** Windlass's models at a place, as the server lists them there (`modelsOf` with the place, `unpaidPlanModels`). */
+	/** Windlass's models at a place, as the server lists them there (`modelsOf` with the place, `modelsAt`). */
 	function placedModelsFor(world: World, onMachine: boolean): ModelList {
 		if (world.profile.demo) return modelsFor(world.profile);
 		const keys = [...world.account.providers.values()];
 		const stopped = plansOf(world).some(p => p.provider === "openai" && p.ok && p.health === "invalid");
 		const signedIn = world.planConnected || !!world.chatgptOnly;
 		const narrowed = narrowingChoice(payWithOf(world), DEFAULT_AGENT);
-		return unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn, narrowed) ?? modelsFor(world.profile);
+		const chatgpt = { plansAllowed, signedIn, stopped, narrowed };
+		const sources = { account: modelsFor(world.profile), chatgpt, keys };
+		return modelsAt(sources, onMachine ? "any-machine" : "hosted")[DEFAULT_AGENT] ?? sources.account;
 	}
 	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
 	function windlassPaying(world: World, onMachine: boolean) {
