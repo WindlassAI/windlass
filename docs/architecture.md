@@ -437,6 +437,19 @@ user's sign-in is held by the platform ([Sign-ins](#sign-ins)), the platform ask
   turn runs on (`bad_effort`: "The effort for gpt-6-luna must be one of: low, medium"). A prompt that names
   neither asks nothing. A session keeps the model it has when the list no longer has it; of such a model
   the platform says nothing and Windlass decides.
+- **One saved model, read as one id.** The run of an item, a part or a step is worked out in one place
+  (`server/src/factory/resolve-run.ts`, `shownRun`). Each layer's saved model (deployment, account,
+  repository, item) is read as one id, `provider/model`, by one mapping over every stored field
+  (`savedModelOf`: `model` is always the account's own agent's, `machineModel` the agent's in scope).
+  Nothing stored is rewritten. The agent that runs takes the model saved for it, in a spelling it can run
+  at the place: its own list there (`modelsAt`) and what pays (`rulesAt`, which asks `whatPays`). Listed as
+  it was saved, a model runs as saved, so one picked from a key's list keeps running on that key. In another
+  spelling it runs only where it is paid as the person asked: by a plan, by what pays for the agent's
+  default there, by a Pay with choice they saved, or by a key where they saved the key's own spelling. A
+  model the person chose for the item is kept and judged at launch. A saved default the agent cannot run
+  there, or that does not take an effort the person chose, gives way to the next saved layer's model or the
+  agent's default; the run records which (`gaveWay`) and the launch form and the item say it in one line. A
+  model saved for another agent is not borrowed.
 
 ```sh
 cd server && npx tsx ../scripts/models-check.ts   # the list's rules, and the real `windlass --models` against a stand-in for the provider's endpoint

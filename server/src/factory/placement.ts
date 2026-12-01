@@ -19,7 +19,8 @@ import {
 	partLayers,
 	partRun,
 	runAgent,
-	runAtPlace,
+	listsOf,
+	storedLayers,
 	runsOnMachine,
 	shownRun,
 	type PlaceList,
@@ -32,6 +33,7 @@ import { runnable, modelsAt, placeListOf } from "./agent-models.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
+	ACCOUNT_AGENTS,
 	type HostedCredential,
 	capabilitiesOf,
 	machineScreenshots,
@@ -657,15 +659,24 @@ export function choosePlacement(
 		// The part at this place from the feature's settings and its own choices, as its launch there makes it
 		// (`partRunFor`): a saved model or effort this place's list does not take gives way to its default; one chosen
 		// for the item or the part is judged. A row stored without the feature's settings has only its stored run
-		// (`runAtPlace`). It is judged as a part: a repair resolves the same (`resolveRun`, `DEFAULT_ROLES`).
+		// (`storedLayers`). It is judged as a part: a repair resolves the same (`resolveRun`, `DEFAULT_ROLES`).
 		const list = windlassListAt(inventory.models, place.kind === "machine");
+		// Every agent's list at the place, as its launch there reads them: Windlass's, and another agent's own (a hosted
+		// agent's from what pays for it, a machine agent's from its runner), so a saved model one lacks gives way here too.
+		const others =
+			place.kind === "hosted"
+				? modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted")
+				: (inventory.models?.machines?.[place.machineId] ?? {});
+		const held = {
+			lists: listsOf({ ...others, ...Object.fromEntries(ACCOUNT_AGENTS.map(agent => [agent, list ?? null])) }),
+		};
 		const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
 		const here = { ...task, place: { prefer, reason: "" } };
 		const placed =
 			task.resolved &&
 			(inventory.defaults
-				? shownRun(partLayers(inventory.defaults, here, "part", undefined, inventory.connections), "part", list, here)
-				: runAtPlace(task.resolved, list));
+				? shownRun(partLayers(inventory.defaults, here, "part", undefined, inventory.connections), "part", held, here)
+				: shownRun(storedLayers(task.resolved), "part", held));
 		// With no list (it could not be read), a saved model or effort is not judged as if chosen: launch decides.
 		const judged = placed && {
 			...runAgent(placed),
