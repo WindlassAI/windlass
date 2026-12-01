@@ -176,12 +176,19 @@ export function payerWords(
 }
 
 /**
+ * Who approves a plan another agent files: the person, unless automatic approval is on and something pays for
+ * Windlass, whose plan check then approves it as it would Windlass's own (blueprint.ts `considerCritic`).
+ */
+export const OTHER_AGENT_PLAN_APPROVAL =
+	"You approve its plans, unless automatic approval is on and something pays for Windlass: then a Windlass check may approve them.";
+
+/**
  * Who plans a Plan-first item and who reviews it, in one line: the agent that builds, as the server resolves the
  * planner and the reviewer (resolve-run.ts). Windlass plans on the planning model; another agent plans on the model
- * it builds with, and a plan it files over MCP always comes to the person (blueprint.ts `considerCritic`).
+ * it builds with, and who approves its plans is `OTHER_AGENT_PLAN_APPROVAL`.
  */
 export function planningLine(planner: HarnessId, model: string): string {
 	return planner === "windlass"
 		? `Planning and review run on Windlass with ${model}.`
-		: `${HARNESS_NAMES[planner]} plans and reviews the work too. Its plans come to you for approval.`;
+		: `${HARNESS_NAMES[planner]} plans and reviews the work too. ${OTHER_AGENT_PLAN_APPROVAL}`;
 }
