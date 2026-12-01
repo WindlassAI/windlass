@@ -367,11 +367,12 @@ function billingOrigin(raw: unknown): string {
 
 async function billingAnswer(c: UsageCtx): Promise<BillingView> {
 	const state = c.vars.items.limits.billing;
-	if (billing()?.exemptUsers.has(c.key[0]!)) return { enabled: false, exempt: true };
+	const settings = billing();
+	if (settings?.exemptUsers.has(c.key[0]!)) return { enabled: false, exempt: true };
 	if (!state) return { enabled: false };
 	const now = Date.now();
 	Object.assign(c.vars.usage.limits, accountLimits(c.vars.items.limits).usage);
-	return billingView(c.db, state, c.vars.usage.numbers(now).hosted ?? null, now);
+	return billingView(c.db, state, c.vars.usage.numbers(now).hosted ?? null, now, settings?.prices.plans());
 }
 
 function billingChanged(c: UsageCtx & Parameters<typeof queueChanged>[0]): void {

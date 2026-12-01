@@ -17,6 +17,7 @@
  */
 
 import { DodoProvider } from "./dodo.js";
+import { PlanPrices } from "./prices.js";
 import type { BillingProvider } from "./provider.js";
 
 export const BILLING_UID = /^u_[A-Za-z0-9_-]{1,62}$/;
@@ -25,6 +26,8 @@ export interface BillingConfig {
 	provider: BillingProvider;
 	graceMs: number;
 	exemptUsers: ReadonlySet<string>;
+	/** The plans to show, with Pro's prices as the provider's products charge them (billing/prices.ts). */
+	prices: PlanPrices;
 }
 
 export function readBillingConfig(env: NodeJS.ProcessEnv = process.env): BillingConfig | null {
@@ -56,17 +59,15 @@ export function readBillingConfig(env: NodeJS.ProcessEnv = process.env): Billing
 		if (!BILLING_UID.test(uid))
 			throw new Error("WLP_BILLING_EXEMPT_USERS must contain comma-separated account uids (u_...).");
 	}
-	return {
-		graceMs,
-		exemptUsers,
-		provider: new DodoProvider({
-			apiKey: need("WLP_DODO_API_KEY"),
-			webhookSecret: need("WLP_DODO_WEBHOOK_SECRET"),
-			environment,
-			products: { month: need("WLP_DODO_PRODUCT_PRO_MONTHLY"), year: need("WLP_DODO_PRODUCT_PRO_YEARLY") },
-			meterEvent,
-		}),
-	};
+	const provider = new DodoProvider({
+		apiKey: need("WLP_DODO_API_KEY"),
+		webhookSecret: need("WLP_DODO_WEBHOOK_SECRET"),
+		environment,
+		products: { month: need("WLP_DODO_PRODUCT_PRO_MONTHLY"), year: need("WLP_DODO_PRODUCT_PRO_YEARLY") },
+		meterEvent,
+	});
+	// Nothing is read from the provider here: the first read starts at server start, or at the first plans shown.
+	return { graceMs, exemptUsers, provider, prices: new PlanPrices(() => provider.proPrices()) };
 }
 
 let read: { value: BillingConfig | null } | null = null;

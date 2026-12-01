@@ -6,6 +6,7 @@
  *   portalLink       the provider's customer portal, to change the card or cancel
  *   parseWebhook     verifies a webhook's signature and turns it into our events (`BillingEvent`), or refuses it
  *   reportUsage      tells the provider of overage minutes, once: the same `eventId` again is ignored by it
+ *   proPrices        what Pro costs, as the provider's products charge it (billing/prices.ts keeps it)
  *
  * The provider is chosen with WLP_BILLING_PROVIDER (billing/config.ts). Unset: no billing, no plans, and the
  * deployment's limits, as before. Dodo Payments is the one adapter (billing/dodo.ts).
@@ -60,6 +61,12 @@ export type UsageReport = {
 	minutes: number;
 };
 
+/** Pro's prices in US cents: per month billed monthly, and per year billed yearly (null: no usable yearly price). */
+export interface ProPrices {
+	monthlyCents: number;
+	yearlyCents: number | null;
+}
+
 export interface BillingProvider {
 	readonly name: string;
 	createCustomer(uid: string, email: string): Promise<string>;
@@ -69,6 +76,8 @@ export interface BillingProvider {
 	/** Null for a signature that does not verify, or a delivery too old. An empty list for events billing does not use. */
 	parseWebhook(headers: Headers, body: string, now: number): BillingEvent[] | null;
 	reportUsage(report: UsageReport): Promise<void>;
+	/** Rejects where the prices cannot be read or are not usable; the caller keeps what it had. */
+	proPrices(): Promise<ProPrices>;
 }
 
 /** A provider error that says nothing of what was sent: its status, and the provider's own code where it gave one. */

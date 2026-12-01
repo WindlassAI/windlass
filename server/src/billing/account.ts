@@ -16,7 +16,7 @@
  */
 
 import type { RawAccess } from "rivetkit/db";
-import type { BillingView, HostedMonth } from "../contract.js";
+import type { BillingView, HostedMonth, PlanInfo } from "../contract.js";
 import { boundedPeriodStart, meterPeriod, shiftMonths, type MeterPeriod } from "./meter.js";
 import {
 	capMinutes,
@@ -412,6 +412,8 @@ export async function billingView(
 	state: BillingState,
 	month: HostedMonth | null,
 	now: number,
+	/** The plans to show; the caller passes them with Pro's prices from the provider (billing/prices.ts). */
+	plans: PlanInfo[] = PLAN_LIST,
 ): Promise<BillingView> {
 	const [reported] =
 		effectivePlan(state, now) === "pro" && state.period === "month"
@@ -434,7 +436,7 @@ export async function billingView(
 		overageMinutes: month ? overageMinutes(state, month.usedSeconds, month.includedSeconds, now) : 0,
 		reportedMinutes: reported?.minutes ?? 0,
 		portal: state.customerId !== null,
-		plans: PLAN_LIST,
+		plans,
 		month,
 	};
 }

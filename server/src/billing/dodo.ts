@@ -15,6 +15,12 @@
  *                        POST /customers { name, email, metadata } answers { customer_id, ... }
  *   customer portal      https://docs.dodopayments.com/api-reference/customers/create-customer-portal-session.md
  *                        POST /customers/{customer_id}/customer-portal/session?return_url=… answers { link }
+ *   product price        https://docs.dodopayments.com/api-reference/products/get-products-1.md (fetched 2026-12-01)
+ *                        GET /products/{id} answers { product_id, is_recurring, price, ... }; a subscription's price is
+ *                        { type: "recurring_price", price, currency, payment_frequency_interval, payment_frequency_count,
+ *                        discount_bps?, ... }, `price` "in the lowest denomination of the currency (e.g., cents for USD)"
+ *                        and the interval one of Day, Week, Month, Year; a subscription with an associated meter (the
+ *                        monthly Pro product, docs/billing.md) is { type: "usage_based_price", fixed_price, ... } instead
  *   metadata             https://docs.dodopayments.com/api-reference/metadata.md
  *                        string values; "Webhook payloads include the metadata of the object"
  *   webhooks             https://docs.dodopayments.com/developer-resources/webhooks.md (Standard Webhooks)
@@ -37,6 +43,7 @@ import {
 	type BillingEvent,
 	type BillingProvider,
 	type CheckoutInput,
+	type ProPrices,
 	type UsageReport,
 } from "./provider.js";
 import { verify } from "./standard-webhooks.js";
@@ -82,6 +89,47 @@ interface DodoPayment {
 	subscription_id?: string | null;
 	customer?: { customer_id?: string; metadata?: Record<string, unknown> };
 	metadata?: Record<string, unknown>;
+}
+
+/** A product's price as GET /products/{id} answers it; only what is read. */
+interface DodoProductPrice {
+	type?: string;
+	price?: unknown;
+	/** The usage-based variant's fixed part: what each period charges before metered usage. */
+	fixed_price?: unknown;
+	currency?: unknown;
+	payment_frequency_interval?: unknown;
+	payment_frequency_count?: unknown;
+	discount_bps?: unknown;
+}
+
+/**
+ * The price a subscription product charges for one billing period, in US cents: what a checkout for it asks. Null when
+ * the product is not a USD subscription billed once every `period` (a yearly product may also be billed every 12
+ * months): the plan's price is then unknown rather than a wrong number. A product with a meter is priced at its fixed
+ * part, since its metered usage is the overage that plans.ts prices. A discount set on the product is taken off, as
+ * Dodo takes it off at checkout.
+ */
+export function dodoPeriodPrice(product: unknown, period: BillingPeriod): number | null {
+	const price = (
+		typeof product === "object" && product !== null ? (product as { price?: unknown }).price : null
+	) as DodoProductPrice | null;
+	if (typeof price !== "object" || price === null) return null;
+	const amount =
+		price.type === "recurring_price" ? price.price : price.type === "usage_based_price" ? price.fixed_price : null;
+	if (price.currency !== "USD") return null;
+	if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0) return null;
+	const interval = price.payment_frequency_interval;
+	const count = price.payment_frequency_count;
+	const once =
+		period === "month"
+			? interval === "Month" && count === 1
+			: (interval === "Year" && count === 1) || (interval === "Month" && count === 12);
+	if (!once) return null;
+	const discount = price.discount_bps;
+	if (discount === undefined || discount === null) return amount;
+	if (typeof discount !== "number" || !Number.isInteger(discount) || discount < 0 || discount > 10_000) return null;
+	return Math.round((amount * (10_000 - discount)) / 10_000);
 }
 
 const ACTIVE_TYPES = new Set(["subscription.active", "subscription.renewed", "subscription.unpaused"]);
@@ -202,6 +250,24 @@ export class DodoProvider implements BillingProvider {
 				},
 			],
 		});
+	}
+
+	async proPrices(): Promise<ProPrices> {
+		const monthly = dodoPeriodPrice(await this.product(this.settings.products.month), "month");
+		// Without a usable monthly price there is nothing to show: the caller keeps what it had.
+		if (monthly === null) throw new BillingProviderError(502, "monthly_price_unusable");
+		let yearly: number | null = null;
+		try {
+			yearly = dodoPeriodPrice(await this.product(this.settings.products.year), "year");
+		} catch (error) {
+			// A yearly product that is gone leaves Pro without a yearly price; any other failure is a failed read.
+			if (!(error instanceof BillingProviderError && error.status === 404)) throw error;
+		}
+		return { monthlyCents: monthly, yearlyCents: yearly };
+	}
+
+	private product(id: string): Promise<unknown> {
+		return this.call<unknown>("GET", `/products/${encodeURIComponent(id)}`);
 	}
 
 	private period(subscription: DodoSubscription): BillingPeriod | null {
