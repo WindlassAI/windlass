@@ -18,9 +18,11 @@ import {
 	drafterRefusal,
 	resolveRun,
 	checkPlacedFor,
+	rulesAt,
 	runFor,
 	runPlace,
 	setupContext,
+	type Held,
 	type PlacedRun,
 	type RunContext,
 } from "../factory/resolve-run.js";
@@ -70,7 +72,8 @@ import {
 	loadItems,
 	queueChanged,
 } from "./user-items.js";
-import type { EnvironmentPlace, EnvironmentSchedule, RepositoryEnvironments } from "../contract.js";
+import type { DefaultPlace, EnvironmentPlace, EnvironmentSchedule, RepositoryEnvironments } from "../contract.js";
+import { modelsAt } from "../factory/agent-models.js";
 import { ENVIRONMENT_SCHEDULES, NEW_SERVER_UNASKED, readStored } from "../contract.js";
 import {
 	HOSTED_SIZE_NAMES,
@@ -230,13 +233,13 @@ import {
 } from "../sandbox/harnesses.js";
 import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
-import { modelProviderActions } from "../credentials/keys.js";
+import { modelProviderActions, providerStatuses } from "../credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions, readPaying } from "../credentials/index.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
-import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from "../credentials/plans.js";
+import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses, plansAllowed } from "../credentials/plans.js";
 import {
 	ACCOUNT_SECRETS_TABLE,
 	ACCOUNT_SECRET_PROJECT,
@@ -1868,7 +1871,8 @@ async function assessRepository(
 		// Setup's run at the place it goes to (`runFor`): a saved model or effort that place does not take gives way.
 		// Its launch (`makeSession`) refuses an agent nothing pays for there: nobody watches setup to connect one later.
 		const at = destination.place.kind;
-		const run = runFor(layers, "setup", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
+		const where = destination.place.kind === "hosted" ? "hosted" : { machine: destination.place.machineId };
+		const run = runFor(layers, "setup", await placeRules(c, profile.demo, where), at);
 		const agent = run.agent;
 		if (destination.place.kind === "hosted") {
 			// Whether the agent can set up there (availability.ts), in Hosted's one profile.
@@ -2074,12 +2078,44 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 }
 
 /** `makeSession` for an item's session, as user-items.ts asks for it, with the action's own context. */
+/**
+ * What a run is held to at a place (`runFor`): every agent's models there (`modelsAt`: the account's own, a hosted
+ * agent's from what pays for it, a machine agent's from its runner), the account's Pay with choices, and what pays as
+ * the launch judges it (`rulesAt`). The demo, which pays for nothing, has its own list alone.
+ */
+async function placeRules(c: CreateCtx, demo: boolean, place: DefaultPlace): Promise<Held> {
+	const account = await modelsOf(c, demo, { onMachine: place !== "hosted" });
+	if (demo) return account;
+	const uid = c.key[0]!;
+	const [connections, keys, plans, payWith, layer] = await Promise.all([
+		accountConnections(c, uid),
+		providerStatuses(c.db),
+		planStatuses(c.db),
+		readPayWith(c.db),
+		getLayer(),
+	]);
+	const machine = typeof place === "object" ? connections.machines.find(m => m.machineId === place.machine) : undefined;
+	const there = machine && (await machineModelLists(c, [machine], () => true))[machine.machineId];
+	const lists = { ...modelsAt({ account, credentials: connections.credentials }, place), ...there };
+	// The account as `whatPays` reads it (paying.ts), as the Connections page gives it.
+	const paying = {
+		keys,
+		plans,
+		plansAllowed: plansAllowed(uid),
+		payWith,
+		machinesOffered: config.machines !== null,
+		hostedProfile: layer.sandboxes.profile(),
+	};
+	return rulesAt(paying, lists, place, machine);
+}
+
 function itemSession(c: CreateCtx): MakeSession {
 	return Object.assign(
 		(profile: UserProfile, input: CreateSessionInput, item: ItemSessionInput) =>
 			makeSession(c, profile, input, null, item),
 		{
 			accountModels: (demo: boolean, place: { onMachine: boolean }) => modelsOf(c, demo, place),
+			placeRules: (demo: boolean, place: DefaultPlace) => placeRules(c, demo, place),
 		},
 	);
 }
@@ -3249,7 +3285,7 @@ export const user = actor({
 			if (!criticAllowed(builder.place)) return CRITIC_ON_MACHINE;
 			if (!paymentJudged(profile)) return null;
 			const models = await modelsOf(c, profile.demo, { onMachine: false });
-			const run = runFor(context, "critic", models, "hosted");
+			const run = runFor(context, "critic", await placeRules(c, profile.demo, "hosted"), "hosted");
 			// As the launch reads it: the keys, the ChatGPT sign-in and the saved Pay with choice.
 			const connected = { ...(await readPaying(c.db, c.key[0]!)), payWith: await readPayWith(c.db) };
 			const paying = windlassCredentials(connected, false, config.machines !== null);
@@ -3278,7 +3314,8 @@ export const user = actor({
 			const { id, branch } = builder.repository;
 			// The critic's run at its place (`runFor`): a saved model or effort that place does not take gives way.
 			const at = builder.place.kind;
-			const run = runFor(context, "critic", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
+			const where = builder.place.kind === "hosted" ? "hosted" : { machine: builder.place.machineId };
+			const run = runFor(context, "critic", await placeRules(c, profile.demo, where), at);
 			await makeSession(
 				c,
 				profile,
