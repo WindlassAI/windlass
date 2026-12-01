@@ -3802,7 +3802,7 @@ async function memoryChecks(): Promise<void> {
 			const acp = watch({ figure: "tokens", stopAt: 1 }, { harness: "claude" });
 			acp.watcher.used(step(5_000, 5_000));
 			acp.watcher.close();
-			// A plan-paid turn: the same tokens at the same prices, its value in dollars of work.
+			// A plan-paid turn does not count toward the item's dollars (`countsToBudget`): the same tokens never stop it.
 			const plan = watch(
 				{ figure: "usd", stopAt: 1.2 },
 				{ credential: { model: "openai/gpt-5", key: { provider: "openai", generation: "p1", plan: true } } },
@@ -3813,7 +3813,7 @@ async function memoryChecks(): Promise<void> {
 			plan.watcher.used(step(400_000, 30_000));
 			plan.watcher.used(step(10_000, 1_000));
 			plan.watcher.close();
-			// Claude Code on a Claude plan: the cost it reports for the turn, at API prices.
+			// Claude Code on a Claude plan: the cost it reports is the plan's value, which stops nothing either.
 			const claude = watch(
 				{ figure: "usd", stopAt: 1 },
 				{
@@ -3826,6 +3826,16 @@ async function memoryChecks(): Promise<void> {
 			const claudeBelow = claude.over.length;
 			claude.watcher.reported({ amount: 1.1, currency: "USD" });
 			claude.watcher.close();
+			// Claude Code on a key: the cost it reports for the turn stops it, as a key's turn of Windlass's does.
+			const claudeKey = watch(
+				{ figure: "usd", stopAt: 1 },
+				{ harness: "claude", credential: { model: "default", key: { provider: "anthropic", generation: "k2" } } },
+			);
+			await sleep(0);
+			claudeKey.watcher.reported({ amount: 0.8, currency: "USD" });
+			const claudeKeyBelow = claudeKey.over.length;
+			claudeKey.watcher.reported({ amount: 1.1, currency: "USD" });
+			claudeKey.watcher.close();
 			assert(
 				below === 0 &&
 					key.over.length === 1 &&
@@ -3834,15 +3844,16 @@ async function memoryChecks(): Promise<void> {
 					tokensBelow === 0 &&
 					JSON.stringify(tokens.over) === "[1100]" &&
 					acp.over.length === 0 &&
+					JSON.stringify(key.figures) === '["usd"]' &&
 					planBelow === 0 &&
-					plan.over.length === 1 &&
-					Math.abs(plan.over[0]! - 1.5) < 1e-9 &&
-					JSON.stringify(plan.figures) === '["usd"]' &&
+					plan.over.length === 0 &&
 					claudeBelow === 0 &&
-					JSON.stringify(claude.over) === "[1.1]",
-				`stops: ${JSON.stringify({ below, key: key.over, unknown: unknown.over, tokensBelow, tokens: tokens.over, acp: acp.over, planBelow, plan: plan.over, claudeBelow, claude: claude.over })}`,
+					claude.over.length === 0 &&
+					claudeKeyBelow === 0 &&
+					JSON.stringify(claudeKey.over) === "[1.1]",
+				`stops: ${JSON.stringify({ below, key: key.over, unknown: unknown.over, tokensBelow, tokens: tokens.over, acp: acp.over, planBelow, plan: plan.over, claudeBelow, claude: claude.over, claudeKeyBelow, claudeKey: claudeKey.over })}`,
 			);
-			return "stopped once past $1.20 at $1.50 on a key and on a plan, at Claude Code's reported $1.10 on a plan, past 1,000 tokens; never below or unknown";
+			return "stopped once past $1.20 at $1.50 on a key, at Claude Code's reported $1.10 on a key, past 1,000 tokens; never below, unknown or on a plan";
 		},
 	);
 	await check("memory: a claim winning the withdrawal update stays started", async () => {
