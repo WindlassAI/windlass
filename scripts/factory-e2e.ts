@@ -4662,6 +4662,9 @@ async function memoryChecks(): Promise<void> {
 				},
 			});
 			const { unpaidPlanModels } = await import("../server/src/account-models.js");
+			const keyModels = unpaidPlanModels(false, false, [
+				{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] },
+			])!;
 			const makeSession = Object.assign(
 				async (_profile: unknown, _input: unknown, ids: { sessionId: string }) => {
 					const summary = {
@@ -4672,10 +4675,11 @@ async function memoryChecks(): Promise<void> {
 					q.c.vars.sessions.set(ids.sessionId, summary as never);
 					return summary;
 				},
-				// Every real context lists the account's models at the place (user.ts `modelsOf`): here, the key's.
+				// Every real context lists the account's models at the place (user.ts `modelsOf`): here, the key's, which
+				// are also what a run is held to there (user.ts `placeRules`).
 				{
-					accountModels: async () =>
-						unpaidPlanModels(false, false, [{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] }])!,
+					accountModels: async () => keyModels,
+					placeRules: async () => async () => keyModels,
 				},
 			);
 			const file = (title: string, reviewModel?: string) =>

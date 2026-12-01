@@ -50,7 +50,6 @@
 	},
 	"server/src/actors/user-items.ts": {
 		"run.agent !== \"windlass\"": 1,
-		"run.agent === \"windlass\"": 1,
 		"session.harness === \"windlass\"": 1
 	},
 	"server/src/actors/user-machines.ts": {
