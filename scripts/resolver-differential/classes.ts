@@ -149,7 +149,8 @@ export const CLASSES: readonly Class[] = [
 			a.model === b.model &&
 			a.payer === b.payer &&
 			a.effort !== b.effort &&
-			!one.chosen.effort &&
+			!b.chosen.includes("effort") &&
+			!a.chosen.includes("effort") &&
 			(a.effort === null || a.effort === one.layers.account.effort || a.effort === one.layers.account.reviewEffort),
 	},
 	{

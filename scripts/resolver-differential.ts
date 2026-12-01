@@ -19,8 +19,8 @@
 // only on purpose: `npx tsx ../scripts/resolver-differential.ts --freeze "<why>"`, which refuses unless after.ts still
 // answers with main's resolver (`AFTER`) and server/src has no uncommitted change, so the data always belongs to one
 // commit. The check fails where the data's digest, the case space or the sample differ from what before.json records,
-// so a changed space or a swapped file cannot pass unseen. Freeze it again on the main the step starts from (once the
-// Pay with choice for Windlass and the one model id have merged): until then a change to what pays is a difference here.
+// so a changed space or a swapped file cannot pass unseen. A change that means to alter what launches or what pays
+// freezes it again and says why; any other change that makes a difference here has changed more than it meant to.
 //
 // The classes the step is expected to produce, and why each is intended (classes.ts holds the invariants):
 // 1. "a saved model or effort the place does not take gives way". Today only Windlass's saved model gives way where
@@ -56,7 +56,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { RunContext } from "../server/src/factory/resolve-run.js";
+import type { RunContext, RunRole } from "../server/src/factory/resolve-run.js";
 import { machineHarness } from "../server/src/sandbox/harnesses.js";
 import { AFTER, type Lists, type Resolver, type Run, main, resolver } from "./resolver-differential/after.js";
 import { CLASSES, compare, report } from "./resolver-differential/classes.js";
@@ -148,8 +148,9 @@ assert.equal(before.length, SAMPLE);
 assert.deepEqual(tally(before), manifest.outcomes, "the frozen outcomes are not the ones before.json counts");
 assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out");
 
-// The classes cannot pass by saying nothing (judged against main's resolver as it is now, not the frozen outcomes): a resolver that lets another agent's saved model give way lands every
-// difference in the first class, and one that sends a model no list has is caught by the global invariants.
+// The classes cannot pass by saying nothing. Each is tried with a stand-in resolver, judged against main's resolver as
+// it is now (not the frozen outcomes): one that makes only that class's difference, and where a look-alike exists one
+// that makes a difference a person would not expect, which must end in no class or break a global invariant.
 {
 	const some = cases.filter((_, n) => n % 9 === 0);
 	const was = outcomesOf(main, some);
@@ -216,6 +217,95 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		[],
 		"reading one id breaks nothing",
 	);
+	// The three classes left: each has a stand-in that makes only its difference (the positive case), and a twin that
+	// makes one a person would not expect (the negative case), which must end in no class.
+	type Change = (run: Run, context: RunContext, role: RunRole, lists: Lists) => Run;
+	const changed = (change: Change): Resolver => ({
+		...main,
+		filed(layers, connections, role, choice, lists) {
+			const found = main.filed(layers, connections, role, choice, lists);
+			return { ...found, run: change(found.run, found.context, role, lists) };
+		},
+		placed: (context, role, lists, at) => change(main.placed(context, role, lists, at), context, role, lists),
+		part: (context, task, role, lists, at) => change(main.part(context, task, role, lists, at), context, role, lists),
+	});
+	const listOf = (run: Run, lists: Lists) => lists(run.place === "hosted" ? "hosted" : "any-machine")[run.agent];
+	/** A saved id as the list spells it: as saved, without its provider, or with OpenAI's. */
+	const spelt = (saved: string | null | undefined, ids: string[]) =>
+		saved ? [saved, saved.replace(/^[^/]+\//, ""), `openai/${saved}`].find(id => ids.includes(id)) : undefined;
+	const untouched = (run: Run) => run.model !== null || run.sources.effort === "item";
+	const judged = (name: string, under: Resolver, allowed: readonly string[], must: string | null) => {
+		// A stand-in for a class makes its change only where the run then launches, as a resolver that holds a saved
+		// model to what pays would: a model in the list is not paid for under every Pay with choice or on every machine.
+		const made = outcomesOf(under, some).map((o, i) => (must === null || o.state === "launched" ? o : was[i]!));
+		const found = compare(some, was, made, encode);
+		const names = new Set(found.map(d => d.class));
+		assert.ok(names.has(must), `${name}: nothing landed in ${must ?? "no class"}`);
+		const strays = found.filter(d => d.class !== null && (!allowed.includes(d.class) || d.breaks.length));
+		if (strays.length) report(strays, line => console.log(line));
+		assert.deepEqual(strays, [], `${name}: a difference in a class it should not reach, or breaking an invariant`);
+		if (must !== null && names.has(null)) report(found, line => console.log(line));
+		if (must !== null) assert.ok(!names.has(null), `${name}: a difference in no class`);
+	};
+	const [gaveWay, reached, spelling, another, planning, effort, same] = CLASSES.map(c => c.name) as [
+		string,
+		string,
+		string,
+		string,
+		string,
+		string,
+		string,
+	];
+	// Windlass, on its default, runs the model saved for another agent (`machineModel`), where its list has it.
+	const others: Change = (run, context, _role, lists) => {
+		const list = listOf(run, lists);
+		if (machineHarness(run.agent) || untouched(run) || !list || list.standIn) return run;
+		const ids = list.models.map(m => m.id);
+		const model = [context.repository, context.account].map(layer => spelt(layer?.machineModel, ids)).find(Boolean);
+		// Only a plan's own spelling: a key's model in the list is not paid for under every Pay with choice, and a
+		// launch that worked would be refused. The step itself has to hold a saved model to what pays, not to the list alone.
+		return model && !model.includes("/") ? { ...run, model, effort: null } : run;
+	};
+	judged("another agent's model", changed(others), [another, spelling, same], another);
+	// The twin runs a listed model nobody saved.
+	const unsaved: Change = (run, _context, _role, lists) => {
+		const list = listOf(run, lists);
+		const model = list?.models.map(m => m.id).find(id => id !== list.defaultModel && id !== "default");
+		return machineHarness(run.agent) || untouched(run) || !list || list.standIn || !model ? run : { ...run, model };
+	};
+	judged("a model nobody saved", changed(unsaved), [gaveWay, reached, spelling, another, effort, same], null);
+	// Another agent's planner or reviewer runs the saved planning model, where its own list has it.
+	const plans =
+		(roles: readonly RunRole[]): Change =>
+		(run, context, role, lists) => {
+			const list = lists(run.place === "hosted" ? "hosted" : run.place)[run.agent];
+			if (!machineHarness(run.agent) || !roles.includes(role) || run.sources.effort === "item" || !list) return run;
+			if (run.sources.model === "item") return run;
+			const ids = list.models.map(m => m.id);
+			const model = [context.repository, context.account].map(layer => spelt(layer?.reviewModel, ids)).find(Boolean);
+			return model && model !== run.model ? { ...run, model, effort: null } : run;
+		};
+	judged(
+		"the planning model",
+		changed(plans(["planner", "reviewer"])),
+		[planning, gaveWay, reached, spelling, another, same],
+		planning,
+	);
+	// The twin gives the planning model to the builder and the parts, which it was never saved for.
+	judged(
+		"the planning model for a builder",
+		changed(plans(["builder", "part", "repair"])),
+		[planning, gaveWay, reached, spelling, another, same],
+		null,
+	);
+	// A saved effort goes, where the person chose none.
+	const drops: Change = run => (run.sources.effort === "item" || run.effort === null ? run : { ...run, effort: null });
+	judged("the effort", changed(drops), [effort, gaveWay, reached, same], effort);
+	// The twin runs an effort nobody saved.
+	const invents: Change = run =>
+		run.sources.effort === "item" || run.model === null ? run : { ...run, effort: "low" };
+	judged("an effort nobody saved", changed(invents), [effort, gaveWay, reached, same], null);
+
 	const breaks: Resolver = {
 		...main,
 		filed(layers, connections, role, choice, lists) {
