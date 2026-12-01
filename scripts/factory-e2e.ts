@@ -574,7 +574,7 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 			["setup-startup", "The drafting agent could not start. The model is unavailable.", []],
 		] as const) {
 			const repo = repos.find(r => r.name === name)!;
-			if (name === "setup-startup") await user.saveAccountDefaults({ model: "saved-choice" });
+			if (name === "setup-startup") await user.saveAccountDefaults({ model: "openai/saved-choice" });
 			await user.runReadiness(repo.id);
 			const run = await waitFor(
 				"the failed setup record",
