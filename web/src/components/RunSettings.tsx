@@ -23,7 +23,7 @@ import {
 	runWords,
 	shownRun,
 	sourceOf,
-	OTHER_AGENT_PLAN_APPROVAL,
+	otherAgentPlanApproval,
 	type RunSource,
 } from "../lib/run";
 import { sizeLabel, sizeName } from "../lib/sizes";
@@ -503,7 +503,7 @@ function windlassPlans(account: RunAccount, context: RunContext, run: ResolvedRu
 
 /** What an agent other than Windlass does besides building: Windlass's planning model is not used for its work. */
 function ownWorkLine(builder: HarnessId): string {
-	return `${HARNESS_NAMES[builder]} plans, reviews and summarizes its own work. ${OTHER_AGENT_PLAN_APPROVAL}`;
+	return `${HARNESS_NAMES[builder]} plans, reviews and summarizes its own work. ${otherAgentPlanApproval(builder)}`;
 }
 
 // ---- a repository's overrides ---------------------------------------------------------------------

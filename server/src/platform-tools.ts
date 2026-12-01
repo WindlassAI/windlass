@@ -134,7 +134,8 @@ export type PlatformToolHandler = (call: TurnPublishRequest, signal: AbortSignal
  * to a person, who decides (for `publish`, also for the rest of the session). "host": only where the model alone can call
  * it (Windlass's host tools):
  *
- *   file_plan_review    the plan critic can approve a plan for automatic execution.
+ *   file_plan_review    the plan critic can approve a plan for automatic execution. Another agent's critic has no
+ *                       tool for it: its verdict is its own last message (factory/autonomy.ts, `PlanVerdictChannel`).
  */
 export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "host">> = Object.freeze({
 	file_repo_setup: "sandbox",

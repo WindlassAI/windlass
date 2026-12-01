@@ -134,7 +134,7 @@ it("warns of what pays for the agent that plans and reviews, not of Windlass whe
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
 		expect(host.textContent).toContain("Claude Code plans, reviews and summarizes its own work.");
 		expect(host.textContent).toContain(
-			"You approve its plans. With automatic approval on, only Windlass's plan check can approve one, where something pays for Windlass.",
+			"With automatic approval on, Windlass checks its plans where something pays for Windlass, and it checks them itself where nothing does.",
 		);
 		expect(host.textContent).not.toContain("Nothing connected can pay for Windlass");
 	} finally {

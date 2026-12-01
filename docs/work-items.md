@@ -116,7 +116,7 @@ passed while no server ran runs once, not once for each time it missed. Each fir
 
 ## Where an item runs
 
-For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`decide-run.ts`: the planner and the reviewer run the builder's agent where it runs, on the planning model; the plan's critic runs Windlass where something pays for it there, else the builder's agent) and passes the saved agent and model to parts. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
+For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`decide-run.ts`: the planner and the reviewer run the builder's agent where it runs, on the planning model; the plan's critic runs Windlass where something pays for it there, else the builder's agent where it has a verdict channel) and passes the saved agent and model to parts. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
 uses the requested `profile` if the machine offers it, otherwise the first available profile in its
 last report. The runner must have reported an available profile at least once. When a turn is due
 and the machine is offline or does not answer, the item waits without spending its budget and resumes
@@ -336,7 +336,7 @@ A builder gets `report`, `ask_person`, `push` and `fetch_base`. A person's sessi
 repository gets `publish`, `push` and `fetch_base`. Both can get `request_secret`: supplying a value
 takes a separate owner action. A summary can file a report. A planner files a plan, through a host tool
 on Windlass or up to three times a turn over MCP on another agent; either way it is taken only while its planning
-turn runs, and automatic approval judges it the same. The critic files its decision through a host tool only. A reviewer gets `file_review`, through a host tool on Windlass
+turn runs, and automatic approval judges it the same. The critic files its decision through a host tool on Windlass, or on Claude Code as its own last message (see automatic approval below), never over MCP. A reviewer gets `file_review`, through a host tool on Windlass
 or once per turn over MCP on a machine agent. A call is answered only
 while the turn's prompt runs; one before it or after it reaches no handler. Over MCP one turn may push
 at most 5 times and fetch the base at most 3 times (`MCP_LIMITS`); a call past that reaches no handler,
@@ -428,9 +428,16 @@ The item records the note and the reviewer receives it as an owner decision. A s
 a revised plan. Unchanged questions keep their approved answers; new questions and scope changes
 need answers. Completed parts stay done. Cancelling the feature cancels its children.
 
-A repository can enable `autoApprovePlans` for small plans. The independent critic, a Windlass session on
-Hosted with no shell, write, edit or subagent tool, no MCP servers and no secrets, must approve,
-and the usual preflight must pass. No agent's parts need a confirmation of their own.
+A repository can enable `autoApprovePlans` for small plans. The independent critic runs where the builder runs and must
+approve, and the usual preflight must pass. It is a Windlass session where something pays for Windlass there, with no
+shell, write, edit or subagent tool, no MCP servers and no secrets, filing through its host tool. Elsewhere it is the
+builder's agent, where its record gives it a verdict channel (`planVerdict`): Claude Code, held to Read, Grep and Glob,
+reading no settings file of the home's or the repository's, with no MCP server, hook or command helper, so that it starts
+no process. Its verdict is its own last message, one JSON decision, as its ACP stream brings it to the server: what a tool
+returns comes as the tool's output, not as its message, and no process but the agent runs to write on that stream. A last
+message that is not one decision leaves the plan to the owner. Codex and OpenCode have no such channel yet: Codex cannot
+be kept from running commands, and OpenCode's local server lets any caller pick another agent, so their plans wait for
+the owner when nothing pays for Windlass. No agent's parts need a confirmation of their own.
 For a two-repository feature each repository must opt in. Each gets its own draft PR and CI policy.
 The combined Actions run checks both pinned heads and records the approved merge order. See
 [Cross-repo features](../web/src/docs/content/factory.md#cross-repo-features).

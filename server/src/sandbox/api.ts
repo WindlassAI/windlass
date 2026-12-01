@@ -468,6 +468,13 @@ export interface RunTurnInput {
 	onSetup?: RunTurnInput["onReport"];
 	onSetupReview?: RunTurnInput["onReport"];
 	onPlanReview?: RunTurnInput["onReport"];
+	/**
+	 * The plan critic's turn on an ACP agent whose verdict is its own last message (`planVerdict` "final-message"): the
+	 * run is held to starting no process (acp-harness.ts, `AcpQuirks.criticRules`), and this is called once, with the
+	 * agent's text after its last tool call as its stream brought it, when the prompt ended with `end_turn` and nothing
+	 * failed. Never with a tool's output or anything filed over MCP.
+	 */
+	onFinalMessage?: (message: string) => void;
 	onPlan?: RunTurnInput["onReport"];
 	/** With `onPlan`: a cross-repo feature's planning turn, whose `file_plan` takes the plan's repositories too. */
 	crossRepoPlan?: boolean;

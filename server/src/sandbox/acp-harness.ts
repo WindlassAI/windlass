@@ -304,10 +304,31 @@ interface AcpQuirks {
 	 * and, for a `review` turn, so that it runs none of the repository's hooks.
 	 */
 	sessionRules?: (ask: readonly string[], unasked: readonly string[], review: boolean) => Fields;
+	/**
+	 * What `session/new` carries for a plan critic (`RunTurnInput.onFinalMessage`), in place of `sessionRules`, so that
+	 * its run starts no process: no command, edit, subagent, hook, helper, MCP server or language server, and no file of
+	 * the home's or the repository's to say otherwise. Then nothing in the sandbox but the agent itself can write on its
+	 * ACP stream, and its last message is its own. Only for an agent whose record says so (`planVerdict`
+	 * "final-message"); absent, its critic turn does not run.
+	 */
+	criticRules?: Fields;
 }
 
+/**
+ * The updates after which the agent's text still runs on as one message: its thinking, and the accounting and settings
+ * it reports. Any other (a tool call or its output, a plan, an update not known here) starts its last message afresh.
+ */
+const KEEPS_FINAL_TEXT: ReadonlySet<string> = new Set([
+	"agent_thought_chunk",
+	"usage_update",
+	"session_info_update",
+	"available_commands_update",
+	"current_mode_update",
+	"config_option_update",
+]);
+
 /** A turn that reviews someone's work: the second review, a requested review, the plan critic. */
-const reviews = (input: RunTurnInput) => !!(input.onReview || input.onPlanReview);
+const reviews = (input: RunTurnInput) => !!(input.onReview || input.onPlanReview || input.onFinalMessage);
 
 /**
  * Claude Code's permission rules for the person's servers, as settings of the session's own
@@ -337,6 +358,40 @@ const claudeSessionRules = (ask: readonly string[], unasked: readonly string[], 
 	},
 });
 
+/**
+ * Claude Code's plan critic (`AcpQuirks.criticRules`), as claude-agent-acp 0.109.0 takes `_meta.claudeCode.options`
+ * (its v1 acp-agent.js `newSession`: these keys are passed on as given, `settings` as the CLI's flag settings):
+ *   tools           only Read, Grep and Glob: no Bash, PowerShell, Monitor, Agent (whose text the adapter would also
+ *                   send as agent text), Skill, Workflow, LSP, edits, web or scheduling tool is in the model's context.
+ *   settingSources  none: no settings file of the home's or the repository's is read by the session, so none adds a
+ *                   hook, a helper, a plugin, an MCP server or environment. The image's managed settings still hold.
+ *   strictMcpConfig no `.mcp.json`; the session declares no server (a critic is served no platform tool).
+ *   settings        flag settings, which also reach the adapter's own `claude auth status` probe that reads the home's
+ *                   and the repository's files in the session's directory: every helper that would run a command
+ *                   empty (the CLI runs a helper only when its string is not empty), hooks and skill shell off.
+ */
+const CLAUDE_CRITIC_RULES: Fields = {
+	_meta: {
+		claudeCode: {
+			options: {
+				tools: ["Read", "Grep", "Glob"],
+				settingSources: [],
+				strictMcpConfig: true,
+				settings: {
+					disableAllHooks: true,
+					disableSkillShellExecution: true,
+					apiKeyHelper: "",
+					awsAuthRefresh: "",
+					awsCredentialExport: "",
+					gcpAuthRefresh: "",
+					otelHeadersHelper: "",
+					proxyAuthHelper: "",
+				},
+			},
+		},
+	},
+};
+
 const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 	claude: {
 		mcpNeedsBridge: false,
@@ -345,6 +400,7 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 		rateLimit: (meta, at) => claudeLimit(meta["_claude/rateLimit"], at),
 		titleWaitMs: 15_000,
 		sessionRules: claudeSessionRules,
+		criticRules: CLAUDE_CRITIC_RULES,
 	},
 	opencode: { mcpNeedsBridge: false, errorInfo: false, wrapsProviderErrors: true },
 	codex: {
@@ -512,8 +568,19 @@ export class AcpHarness implements Harness {
 			return result;
 		}
 		const questions = new AbortController();
+		// A plan critic whose verdict is its last message: only where its run can be held to starting no process.
+		const critic = input.onFinalMessage !== undefined;
+		if (critic && (profile.capabilities.planVerdict !== "final-message" || !quirks.criticRules)) {
+			result.failure = { reason: "engine", message: `${profile.name} cannot check a plan here.` };
+			return result;
+		}
 		// The platform's tools this turn is given, served over this connection (MCP over ACP), and only while its prompt runs.
 		const tools = turnPlatformTools(input, "sandbox");
+		// Its turn is served no tool and starts no server or check: nothing it reads can come back as a filing.
+		if (critic && (tools.size > 0 || input.servers?.length || input.checks?.length)) {
+			result.failure = { reason: "engine", message: "A plan check takes no tools, servers or checks." };
+			return result;
+		}
 		const mcp = tools.size
 			? new PlatformMcpServer(
 					tools,
@@ -562,6 +629,7 @@ export class AcpHarness implements Harness {
 		// The model's errors in this prompt (`AcpQuirks.modelError`), and the agent's text since the last of them.
 		let modelError = null as { status?: number; final: boolean } | null;
 		let modelErrorText = "";
+		let finalText = "";
 		let run: SandboxProcess | undefined;
 		let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
 		// "checking": a prompt was answered with `end_turn` and the platform runs the repository's checks (platform-checks.ts), maybe to prompt again.
@@ -617,6 +685,11 @@ export class AcpHarness implements Harness {
 							update.status === "pending"
 						)
 							openCalls.add(id);
+					}
+					// The agent's own text since its last tool call: a critic's verdict is read from it (`onFinalMessage`).
+					if (phase === "running") {
+						if (update.sessionUpdate === "agent_message_chunk") finalText += text(object(update.content).text);
+						else if (!KEEPS_FINAL_TEXT.has(update.sessionUpdate)) finalText = "";
 					}
 					if (quirks.modelError && phase === "running") {
 						const error = update.sessionUpdate === "session_info_update" ? quirks.modelError(update) : null;
@@ -825,7 +898,9 @@ export class AcpHarness implements Harness {
 			const settings = {
 				cwd: input.reviewDirectory ?? handle.cwd,
 				mcpServers: [...(served ? [PLATFORM_MCP_SERVER] : []), ...own.servers],
-				...((own.servers.length > 0 || reviews(input)) && quirks.sessionRules?.(own.ask, own.unasked, reviews(input))),
+				...(critic
+					? quirks.criticRules
+					: (own.servers.length > 0 || reviews(input)) && quirks.sessionRules?.(own.ask, own.unasked, reviews(input))),
 			};
 			const prior = input.windlassSessionId;
 			// Enable updates synchronously at the open reply. Replay preceding a load reply is
@@ -1002,6 +1077,7 @@ export class AcpHarness implements Harness {
 				const again = await gate.settle();
 				if (again === null || input.signal?.aborted) break;
 				phase = "running";
+				finalText = "";
 				gate.sent();
 				answered = await rpc.request<Fields>("session/prompt", prompt(again), {
 					onResult: () => {
@@ -1106,6 +1182,14 @@ export class AcpHarness implements Harness {
 			keepError(stderr.flush());
 			result.aborted = input.signal?.aborted ?? false;
 		}
+		if (
+			input.onFinalMessage &&
+			acp.stopReason === "end_turn" &&
+			result.failure === null &&
+			!result.aborted &&
+			acp.stepLimit === undefined
+		)
+			input.onFinalMessage(redactor.text(finalText));
 		return result;
 	}
 }

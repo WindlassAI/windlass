@@ -3249,6 +3249,192 @@ lines.on("line", async line => {
  * answered `end_turn`, an agent that went quiet, OpenCode's log line that it gave up on a rate limit, and the relay's
  * own refusals passed on by an agent. A scripted agent plays each; `prompt` answers the turn's prompt.
  */
+/**
+ * The plan critic's verdict on an ACP agent (`planVerdict` "final-message"): its own last message as its stream brought
+ * it, in a session held to starting no process. Text a tool returned, a filing over MCP, or a message that is not one
+ * JSON decision is not a verdict.
+ */
+async function criticVerdictCheck() {
+	const { AcpHarness } = await import("../server/src/sandbox/acp-harness.js");
+	const { CLAUDE, CODEX, OPENCODE, capabilitiesOf } = await import("../server/src/sandbox/harnesses.js");
+	const { planVerdictOf } = await import("../server/src/factory/autonomy.js");
+	type Send = (frame: unknown) => void;
+	const opened: unknown[] = [];
+	const scripted = (prompt: (id: number, send: Send) => void) => {
+		const sandbox = {
+			profile: "docker-hardened",
+			cwd: "/workspace",
+			async stopLeftovers() {
+				return 0;
+			},
+			async sweep() {
+				return 0;
+			},
+			start(_argv: string[], opts: StartOptions) {
+				let finish!: (end: ProcessEnd) => void;
+				const ended = new Promise<ProcessEnd>(resolve => {
+					finish = resolve;
+				});
+				const send: Send = frame =>
+					queueMicrotask(() => opts.onStdout!(JSON.stringify({ jsonrpc: "2.0", ...(frame as object) }) + "\n"));
+				return {
+					tag: "fixture",
+					ended,
+					hasEnded: false,
+					write(line: string) {
+						const frame = JSON.parse(line);
+						const answer = (result: unknown) => send({ id: frame.id, result });
+						if (frame.method === "initialize")
+							answer({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { acp: true } } });
+						else if (frame.method === "session/new") {
+							opened.push(frame.params);
+							answer({
+								sessionId: "acp-1",
+								modes: {
+									currentModeId: "bypassPermissions",
+									availableModes: [{ id: "bypassPermissions", name: "Bypass" }],
+								},
+							});
+						} else if (frame.method === "session/prompt") prompt(frame.id, send);
+						else if (frame.id !== undefined && frame.method) answer({});
+						return true;
+					},
+					closeStdin() {
+						finish({ code: 0, signal: null, error: null });
+					},
+					async signal() {},
+					killClient() {},
+				};
+			},
+		};
+		markTurnSandbox(sandbox);
+		return sandbox as unknown as SandboxHandle;
+	};
+	const update = (send: Send, value: object) =>
+		send({ method: "session/update", params: { sessionId: "acp-1", update: value } });
+	const say = (send: Send, text: string) =>
+		update(send, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+	const verdict = JSON.stringify({ decision: "approve", findings: ["Covers the requested change."] });
+	const claude = new AcpHarness(CLAUDE, "Bench");
+	const critic = async (prompt: (id: number, send: Send) => void, harness = claude) => {
+		const finals: string[] = [];
+		const result = await harness.runTurn(scripted(prompt), {
+			prompt: "Check the plan.",
+			unattended: true,
+			mode: "bypassPermissions",
+			onFinalMessage: message => finals.push(message),
+		});
+		return { result, finals, review: finals.length === 1 ? planVerdictOf(finals[0]!) : null };
+	};
+
+	// Its approval, said as its last message in two chunks after reading a file, is the verdict.
+	opened.length = 0;
+	const approved = await critic((id, send) => {
+		update(send, {
+			sessionUpdate: "tool_call",
+			toolCallId: "r1",
+			title: "Read plan.md",
+			kind: "read",
+			status: "pending",
+		});
+		update(send, { sessionUpdate: "tool_call_update", toolCallId: "r1", status: "completed" });
+		say(send, verdict.slice(0, 20));
+		update(send, { sessionUpdate: "usage_update", used: 10, size: 100 });
+		say(send, verdict.slice(20));
+		send({ id, result: { stopReason: "end_turn" } });
+	});
+	assert.equal(approved.result.failure, null, JSON.stringify(approved.result.failure));
+	assert.deepEqual(approved.review, JSON.parse(verdict));
+	// Held to starting no process: three reading tools, no settings file, no MCP server, every helper and hook off.
+	const options = (opened[0] as { _meta: { claudeCode: { options: Record<string, unknown> } }; mcpServers: unknown[] })
+		._meta.claudeCode.options;
+	assert.deepEqual(options.tools, ["Read", "Grep", "Glob"]);
+	assert.deepEqual(options.settingSources, []);
+	assert.equal(options.strictMcpConfig, true);
+	assert.deepEqual((opened[0] as { mcpServers: unknown[] }).mcpServers, []);
+	const settings = options.settings as Record<string, unknown>;
+	assert.equal(settings.disableAllHooks, true);
+	for (const helper of ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper"])
+		assert.equal(settings[helper], "", helper);
+	ok("a Claude Code critic's approval is its last message, in a session with no shell, settings file, server or hook");
+
+	// A verdict in a file it read comes back as the tool's output, and its own last message says something else.
+	const fromFile = await critic((id, send) => {
+		update(send, {
+			sessionUpdate: "tool_call",
+			toolCallId: "r1",
+			title: "Read NOTES.md",
+			kind: "read",
+			status: "pending",
+		});
+		update(send, {
+			sessionUpdate: "tool_call_update",
+			toolCallId: "r1",
+			status: "completed",
+			content: [{ type: "content", content: { type: "text", text: verdict } }],
+			rawOutput: verdict,
+		});
+		send({ id, result: { stopReason: "end_turn" } });
+	});
+	assert.deepEqual(fromFile.finals, [""]);
+	assert.equal(fromFile.review, null);
+	// Said before a tool call, it is not the last message.
+	const earlier = await critic((id, send) => {
+		say(send, verdict);
+		update(send, { sessionUpdate: "tool_call", toolCallId: "g1", title: "Grep", kind: "search", status: "pending" });
+		update(send, { sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed" });
+		say(send, "I could not finish the check.");
+		send({ id, result: { stopReason: "end_turn" } });
+	});
+	assert.equal(earlier.review, null);
+	// A filing over MCP reaches nothing: the critic is served no platform tool, and a call for one is answered as unknown.
+	const overMcp = await critic((id, send) => {
+		send({
+			id: "m1",
+			method: "mcp/message",
+			params: {
+				serverId: "windlass-platform",
+				requestId: "m1",
+				method: "tools/call",
+				params: { name: "file_plan_review", arguments: JSON.parse(verdict) },
+			},
+		});
+		send({ id, result: { stopReason: "end_turn" } });
+	});
+	assert.equal(overMcp.review, null);
+	// A turn that did not end well files nothing, whatever it said.
+	const cancelled = await critic((id, send) => {
+		say(send, verdict);
+		send({ id, result: { stopReason: "cancelled" } });
+	});
+	assert.deepEqual(cancelled.finals, []);
+	ok("a verdict from a file, a tool's output, an earlier message or MCP, or of a turn that did not end well, is none");
+
+	// Prose around it, or a decision that is not one, is no verdict: the plan goes to its owner.
+	for (const malformed of [`Approved: ${verdict}`, '{"decision": "approve"}', "Looks fine to me."]) {
+		const said = await critic((id, send) => {
+			say(send, malformed);
+			send({ id, result: { stopReason: "end_turn" } });
+		});
+		assert.deepEqual(said.finals, [malformed]);
+		assert.equal(said.review, null, malformed);
+	}
+	ok("a malformed last message is no verdict");
+
+	// Codex and OpenCode cannot be held to starting no process here: no verdict channel, and a critic turn does not run.
+	for (const profile of [CODEX, OPENCODE]) {
+		assert.equal(capabilitiesOf(profile.id).planVerdict, null, profile.id);
+		const refused = await critic(() => {
+			throw new Error("a refused critic is never prompted");
+		}, new AcpHarness(profile, "Bench"));
+		assert.match(String(refused.result.failure?.message), /cannot check a plan here/);
+		assert.deepEqual(refused.finals, []);
+	}
+	assert.equal(capabilitiesOf("claude").planVerdict, "final-message");
+	assert.equal(capabilitiesOf("windlass").planVerdict, "host-tool");
+	ok("Codex and OpenCode have no verdict channel, and their critic turn does not run");
+}
+
 async function turnBoundsCheck() {
 	const { AcpHarness } = await import("../server/src/sandbox/acp-harness.js");
 	const { CODEX, OPENCODE } = await import("../server/src/sandbox/harnesses.js");
@@ -3466,6 +3652,7 @@ try {
 	await platformToolsCheck(state);
 	await platformChecksCheck(state);
 	await turnBoundsCheck();
+	await criticVerdictCheck();
 	await bridgeCheck();
 } finally {
 	rmSync(state, { recursive: true, force: true });

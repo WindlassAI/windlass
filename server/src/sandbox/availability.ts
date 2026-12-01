@@ -83,6 +83,8 @@ const acpRoles = (agent: AcpProfile): readonly Role[] => [
 		: []),
 	// An agent that can file a review reviews the work it built.
 	...(agent.items && agent.capabilities.platformTools.includes("file_review") ? (["reviewer"] as const) : []),
+	// An agent with a verdict channel no other process can write to checks the plans it builds (`planVerdict`).
+	...(agent.items && agent.capabilities.planVerdict ? (["critic"] as const) : []),
 	// An agent that can file setup guides and their review sets up a repository where Windlass can't be paid for.
 	...(agent.items &&
 	agent.capabilities.platformTools.includes("file_repo_setup") &&
@@ -585,9 +587,9 @@ function windlassUnpaidWords(credentials: Credentials, model: string | undefined
 	return { code: found.code, says, fix: fix.text };
 }
 
-/** Why automatic approval cannot check a plan: Windlass checks it, and nothing connected pays for Windlass. */
+/** Why automatic approval cannot check a plan: no agent that can check one is paid for where the item runs. */
 export const CRITIC_UNPAID =
-	"Automatic approval runs a Windlass check of the plan, and nothing connected pays for Windlass, so this plan needs your approval.";
+	"Automatic approval runs a check of the plan where the item runs, and nothing connected there can run it, so this plan needs your approval.";
 
 /**
  * Why Windlass cannot launch on `asked` (absent: `models`' default, this place's list), judged before the model is

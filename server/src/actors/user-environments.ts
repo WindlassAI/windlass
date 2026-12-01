@@ -238,7 +238,7 @@ export const AGENT_SWITCH_MS = 24 * 3_600_000;
 
 /**
  * Whether a session's agent may choose what the environment is built for: the person's own sessions and an item's
- * builder, not the plan critic (always Windlass), the reviewer, repository setup or a build.
+ * builder, not the plan critic, the reviewer, repository setup or a build.
  */
 export function choosesAgent(s: Pick<SessionSummary, "environmentBuild" | "readiness" | "item">): boolean {
 	return !s.environmentBuild && !s.readiness && !s.item?.planCritic && s.item?.role !== "reviewer";

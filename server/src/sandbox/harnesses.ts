@@ -48,8 +48,13 @@ export interface HarnessCapabilities {
 	 * built on the screenshots sandbox image.
 	 */
 	reportScreenshots: boolean;
-	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
-	restrictedReview: boolean;
+	/**
+	 * How it files a plan critic's verdict, which can start a plan's work unasked, so only by a channel no other process
+	 * in the sandbox can write to (factory/autonomy.ts, `PlanVerdictChannel`): Windlass's restricted reviewer through its
+	 * host tool; an ACP agent by its own last message, in a run held to starting no process (`AcpQuirks.criticRules`).
+	 * Null: it cannot check a plan, and its plans wait for the person.
+	 */
+	planVerdict: "host-tool" | "final-message" | null;
 	/**
 	 * How the person's own MCP servers (Settings) reach it: written into its configuration file in the sandbox
 	 * ("config-file", Windlass's, which asks before their tools as the person set); declared in its `session/new`
@@ -147,7 +152,7 @@ export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
 		"file_repo_setup_review",
 	),
 	reportScreenshots: true,
-	restrictedReview: true,
+	planVerdict: "host-tool",
 	userServers: "config-file",
 	projectServerApproval: true,
 	checks: "required",
@@ -179,7 +184,7 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	questions: true,
 	platformTools: tools(),
 	reportScreenshots: false,
-	restrictedReview: false,
+	planVerdict: null,
 	// Each agent's record says whether it takes them, once it is known that it can do so safely.
 	userServers: { withheld: "it has not been shown to take them safely" },
 	projectServerApproval: false,
@@ -399,6 +404,8 @@ export const CLAUDE: AcpProfile = {
 		backups: true,
 		reportScreenshots: true,
 		userServers: { via: "session-new" },
+		// Its plan critic runs with Read, Grep and Glob only, reading no settings file, and files by its last message.
+		planVerdict: "final-message",
 		// Claude Code ranks it above the plan's token.
 		ownSignIn: ["ANTHROPIC_API_KEY"],
 	}),

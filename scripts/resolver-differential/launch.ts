@@ -12,7 +12,7 @@ import {
 	decideRun,
 	isRefused,
 } from "../../server/src/factory/decide-run.js";
-import { canonicalModelId, capabilitiesOf, machineHarness } from "../../server/src/sandbox/harnesses.js";
+import { canonicalModelId, machineHarness } from "../../server/src/sandbox/harnesses.js";
 import type { Case, RunSettings } from "./space.js";
 
 export interface Outcome {
@@ -160,13 +160,8 @@ export function outcomeOf(one: Case, upTo?: "builder"): Outcome {
 	if (isRefused(builder) || upTo || role === "quick")
 		return outcome(one, builder, ownPart ? "" : chose, role === "quick" ? "step" : "builder");
 	const ask = { place: builder.place, agent: builder.agent };
-	if (role === "critic") {
-		const critic = decideRun(account, context, "critic", ask);
-		// Its verdict counts only from an agent with the restricted reviewer (user.ts `criticRun`).
-		if (!isRefused(critic) && !capabilitiesOf(critic.agent).restrictedReview)
-			return { ...outcome(one, critic, chose, "step"), state: "refused", code: "critic_unpaid", payer: "nothing" };
-		return outcome(one, critic, chose, "step");
-	}
+	// The critic as user.ts `criticRun` runs it: decideRun takes only an agent with a verdict channel (`planVerdict`).
+	if (role === "critic") return outcome(one, decideRun(account, context, "critic", ask), chose, "step");
 	if (!ownPart) return outcome(one, decideRun(account, context, role as RunRole, ask), chose, "step");
 	const agent = chosen.agent
 		? {

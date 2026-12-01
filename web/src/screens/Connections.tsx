@@ -20,7 +20,7 @@ import {
 } from "../../../server/src/factory/decide-run";
 import { runnable } from "../../../server/src/factory/agent-models.js";
 import { PAY_WITH_HARNESSES, payWithCause, payWithChange } from "../../../server/src/pay-with.js";
-import { capabilitiesOf, harnessName, planProviders } from "../../../server/src/sandbox/harnesses.js";
+import { capabilitiesOf, planProviders } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
 import { DefaultsProblem } from "../components/StartComposer";
@@ -219,19 +219,14 @@ const ROLE_WORDS: Partial<Record<RunRole, string>> = {
 
 /**
  * Where something won't run with what is linked: each role decideRun refuses, with its sentence. The critic as the
- * server runs it (user.ts `criticRun`): where the builder runs, and only on an agent that can file a verdict the
- * platform can trust.
+ * server runs it (user.ts `criticRun`): where the builder runs.
  */
 function wontWork(account: RunAccount, context: RunContext, builder: Decision): Wont[] {
 	const wont: Wont[] = [];
 	for (const [role, words] of Object.entries(ROLE_WORDS) as [RunRole, string][]) {
 		const ask = role === "critic" ? { place: builder.place, agent: builder.agent } : {};
 		const decided = decideRun(account, context, role, ask);
-		const why = isRefused(decided)
-			? decided.refused
-			: role === "critic" && !capabilitiesOf(decided.agent).restrictedReview
-				? `Nothing pays for Windlass where items run, and ${harnessName(decided.agent)} can't file a plan verdict the platform can trust, so plans need your approval.`
-				: null;
+		const why = isRefused(decided) ? decided.refused : null;
 		if (!why) continue;
 		const same = wont.find(one => one.why === why);
 		if (same) same.roles.push(words);

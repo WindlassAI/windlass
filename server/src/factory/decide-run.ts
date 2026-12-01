@@ -9,7 +9,8 @@
  *    a part's or repair's own. Nothing saved: the agent's default at the place.
  * 2. Agent: the nearest saved or chosen one; else, from the model, the first agent that runs it at the place with
  *    something paying (Windlass first); else Windlass where something pays for it, else the first connected agent.
- *    Setup never takes a saved agent. The critic runs Windlass where something pays for it, else the builder's agent.
+ *    Setup never takes a saved agent. The critic runs Windlass where something pays for it, else the builder's agent
+ *    where its record gives it a verdict channel (`planVerdict`; availability refuses the critic role otherwise).
  * 3. Spelling follows what pays (`agentModelIds`), never the other way round.
  * 4. What pays is `whatPays` alone, in Pay with's order: a plan the person connected that offers the model pays for it
  *    unless Pay with says otherwise; a key pays only where Pay with lets it, or the model is one no plan of theirs runs.
