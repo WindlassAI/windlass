@@ -479,13 +479,25 @@ sandbox), so E2B holds the older, wider network until the re-apply after the res
 (between turns, and the plan's-hour `refresh`) and thawing them after the re-apply is not built: it needs a safe
 way to tell the agent's processes from the platform's in the guest (the lookup stub, a plan's relay) and a thaw on
 every resume path, and E2B's own timeout pause, which the platform cannot precede, would still leave the window.
-The real run (steps 3 and 3b) decides whether it is needed. A re-apply that fails on a resume (a connect, a start
+Measured against real E2B (the run below): E2B keeps a sandbox's configuration across a pause, a start from the disk
+and the plan's-hour `refresh` (steps 2, 3b, 4, 5), so where the setting did not change while the sandbox was paused the
+restored processes have the setting it had. Where it was narrowed while paused, they had the older, wider network for
+about 0.8 s after the resume (two rounds of a probe reached a raw IP and the npm registry), and the re-apply landed
+1.1 to 1.6 s after the connect began (step 3). E2B refuses `updateNetwork` on a paused sandbox (it answers that the
+sandbox is not found, and the sandbox stays paused and unchanged: step 8), so a save cannot close that window by
+reaching a paused sandbox early. A re-apply that fails on a resume (a connect, a start
 from the disk, a `refresh`) pauses the sandbox again before the error is returned, as a failed hardening does, so
 nothing of the session's goes on running on the network it had.
 
-**Before relying on it: the run against real E2B.** The checks run on an in-memory E2B. Against a real deployment
-(a short-lived deployment label, one repository of your own with a setup command that runs `npm ci`), go through
-these and write down each answer. **[safety]** marks what decides whether a narrowed sandbox can reach what it must
+**Connections already open.** A tightening does not cut a connection that is already open: `updateNetwork` refuses
+new connections to a host taken off the list (a name still pinned in `/etc/hosts` included), but a download that was
+running from that host kept running at its full rate after the save (step 6). What a command started before the
+save can go on sending until it ends.
+
+**The run against real E2B.** The checks run on an in-memory E2B; these steps were run against real E2B on
+2026-12-01 (results after the list) and are kept to run again after a change to the provider, the template or
+E2B's SDK. Against a real deployment (a short-lived deployment label, one repository of your own with a setup
+command that runs `npm ci`), go through these and write down each answer. **[safety]** marks what decides whether a narrowed sandbox can reach what it must
 not; **[speed]** how quickly and completely a tightening lands; **[usable]** whether the narrow settings still work.
 
 1. **[usable]** Make a hosted agent on the repository with **Only this list** and run one turn. On the sandbox,
@@ -524,6 +536,30 @@ not; **[speed]** how quickly and completely a tightening lands; **[usable]** whe
     setup command fails, and the timeline's first blocked-host line names the setting with its link.
 13. **[usable]** With **Restricted** under an `open` deployment, and with **Only this list**: clone and push work, and
     only the expected registries answer.
+
+Results of the run on 2026-12-01 (PR #139 at 5d0f0631; this head's provider over E2B's SDK, under a deployment label
+of its own, from the existing small template `windlass-platform-sandbox`; commands run as the agent's user through
+the provider, with no model turn):
+
+| Step | Result |
+|---|---|
+| 1 | Pass. Only the model API, GitHub and the listed host are allowed: npm and PyPI refused, the listed host 200, the model API 401, `git ls-remote` works, a raw IP refused. |
+| 2 | E2B's `getInfo` shows a paused sandbox's network configuration, the one given. The re-apply landed 1.1 s after the connect began, before `e2b.sandbox.resumed`. |
+| 3 | The limit holds as described: narrowed while paused, the restored probe reached a raw IP and the npm registry for about 0.8 s (two rounds) before the re-apply refused both. |
+| 3b | Pass. E2B kept the configuration across the pause: nothing reached after the resume. |
+| 4 | Pass. E2B kept the configuration across a start from the disk (E2B's reboot-resume of a sandbox whose daemon was stopped); the provider's next connect gave it again with the names pinned. The provider's own restart path was not driven. |
+| 5 | Pass. The `refresh` paused, resumed and re-applied (`e2b.network.changed`) before the hold returned; E2B kept the configuration. |
+| 6 | An established download kept running at full rate after its host was taken off (see "Connections already open"). |
+| 7 | Pass. `updateNetwork` on a running, unheld sandbox left its timeout (`endAt`) unchanged. |
+| 8 | E2B refuses `updateNetwork` on a paused sandbox ("not found"); it stays paused and unchanged. |
+| 9 | Pass. A host taken off the list, its name still pinned, is refused for a new connection. |
+| 10 | Pass. Clearing the configuration (`updateNetwork` with none) is accepted; the sandbox reaches any host after. |
+| 11 | Pass. With the re-apply's `updateNetwork` failing (the failure injected into the provider's client), the connect failed and E2B showed the sandbox paused. |
+| 12 | Pass for the network: clone works, a push reaches GitHub (refused for want of credentials, not by the network), npm refused, the model API reachable. The timeline line was not checked (no server). |
+| 13 | Pass. Restricted under an `open` deployment: npm and PyPI 200, another host refused, git works. |
+
+Not covered by that run: a whole turn with a model, a push with credentials, the timeline's blocked-host line, and
+templates built from this head (the run used the account's existing small template, built by an older build).
 
 With every resume re-applying the network before anything of the session's runs where the platform orders it,
 steps 2, 4 and 5 no longer decide safety: they tell how much work the re-apply does. Steps 3 and 3b do: processes
@@ -573,7 +609,7 @@ again in the background three times. A session without a sandbox reads it at its
 | The sandbox | When a tighter setting reaches it |
 |---|---|
 | a turn holds it | at once: E2B's list and the pinned names (`applyEgress`) |
-| running between turns | at once, E2B's list alone (`updateNetwork`, no connect, so it is neither started nor extended); the names are pinned again at its next connect |
+| running between turns | at once for new connections, E2B's list alone (`updateNetwork`, no connect, so it is neither started nor extended; a connection already open goes on); the names are pinned again at its next connect |
 | paused | at its next connect, which reads the setting again and applies the newest when it runs |
 | made from a snapshot | it is a new sandbox: made with the setting read at that turn's start, and given the newest at the connect that follows |
 
