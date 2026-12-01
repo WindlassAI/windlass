@@ -71,6 +71,39 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 				),
 		};
 	}
+	// Repo setup's read-only wiring pass: no platform tool, a fresh session, one note that resolves and one that does not.
+	if (input.repoSetup && !input.onSetup && !input.onSetupReview && !input.onReport) {
+		if (
+			turnPlatformTools(input).size ||
+			input.windlassSessionId ||
+			!input.prompt.includes("Collect notes of these kinds")
+		)
+			throw Error("Invalid wiring turn.");
+		const notes = [
+			{
+				kind: "registration",
+				title: "The readme names the fixture",
+				note: "Keep the readme title in step with the repository name.",
+				evidence: [{ file: "README.md", line: 1 }],
+			},
+			{
+				kind: "trap",
+				title: "Past the end",
+				note: "Cites a line the readme lacks.",
+				evidence: [{ file: "README.md", line: 99 }],
+			},
+		];
+		input.onEvent?.({ type: "text.ended", data: { text: "```json\n" + JSON.stringify(notes) + "\n```" } });
+		return {
+			exitCode: 0,
+			aborted: false,
+			timedOut: false,
+			windlassSessionId: "wiring",
+			summary: { type: "cli.summary", outcome: "succeeded" },
+			stderrTail: "",
+			failure: null,
+		};
+	}
 	if (input.onSetup || input.onSetupReview) {
 		const names = hostToolsMeta(turnPlatformTools(input)).hostTools.map(t => t.name);
 		const tool = input.onSetupReview ? "file_repo_setup_review" : "file_repo_setup";
@@ -142,7 +175,7 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 		if (
 			input.windlassSessionId ||
 			host.size !== 1 ||
-			turnPlatformTools(input, "sandbox").size ||
+			turnPlatformTools(input, "sandbox").size !== 1 ||
 			readdirSync(join(repo, "notes")).length !== 1 ||
 			!readFileSync(join(repo, "notes", readdirSync(join(repo, "notes"))[0]), "utf8").includes("README")
 		)
@@ -174,11 +207,12 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 	if (input.onSetup) {
 		const host = turnPlatformTools(input),
 			mcp = turnPlatformTools(input, "sandbox");
+		// The setup tool is the turn's only one, and it is one an agent may be served over MCP (platform-tools.ts).
 		if (
 			host.size !== 1 ||
 			!host.has("file_repo_setup") ||
-			mcp.size ||
-			!input.untrusted?.length ||
+			mcp.size !== 1 ||
+			!mcp.has("file_repo_setup") ||
 			input.onQuestion ||
 			!input.reviewDirectory
 		)
@@ -209,6 +243,11 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 		const ref = { file: "README.md", line: 1 };
 		const noteId = notes.find(n => n.verdict === "team")!.noteId;
 		const revise = input.prompt.includes("Name the root guide clearly.");
+		if (
+			input.prompt.includes("Wiring notes") &&
+			(!input.prompt.includes("The readme names the fixture") || input.prompt.includes("Past the end"))
+		)
+			throw Error("The draft got wiring notes whose evidence was not checked.");
 		if (revise && input.windlassSessionId !== "draft-turn")
 			throw Error("The read-only revision lost the original draft.");
 		const skill = (name: string, file: string) => ({
@@ -309,10 +348,8 @@ FakeHandle.prototype.run = async function (command, options = {}) {
 		command.includes("/tmp/wlp-transport") ||
 		command.includes(".windlass-inputs");
 	const setup = options.env?.WLP_SETUP === "1" && command === "exec 2>&1; sh index/setup.sh";
-	const guideWrite = command.startsWith("test ! -L") || command.startsWith("if test -d .claude");
-	const restore = command.startsWith("git -c core.hooksPath=/dev/null restore");
 	const guideRead = command.startsWith("test -f ") && options.cwd?.startsWith("/tmp/wlp-");
-	if (!platformGit && !setup && !guideWrite && !guideRead && !restore) return fakeRun.call(this, command, options);
+	if (!platformGit && !setup && !guideRead) return fakeRun.call(this, command, options);
 	const dir = join(root, this.id),
 		work = join(dir, "workspace"),
 		scratch = join(dir, "tmp");
@@ -330,11 +367,7 @@ FakeHandle.prototype.run = async function (command, options = {}) {
 			"bash",
 			["-c", command.replaceAll("/tmp/wlp-", scratch + "/wlp-")],
 			{
-				cwd: guideRead
-					? join(dir, options.cwd!.replace("/tmp/", "tmp/"))
-					: (guideWrite || restore) && options.cwd
-						? options.cwd.replace(this.cwd, work)
-						: work,
+				cwd: guideRead ? join(dir, options.cwd!.replace("/tmp/", "tmp/")) : work,
 				env: {
 					PATH: "/usr/bin:/bin",
 					HOME: dir,

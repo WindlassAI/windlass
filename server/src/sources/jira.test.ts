@@ -171,7 +171,7 @@ test("notices mention the item's person; a question says what is needed in plain
 			question: {
 				id: "q3",
 				kind: "secret_needed",
-				text: "A secret was requested for STRIPE_KEY.\nIf supplied, this will be saved for this repository with agent scope.",
+				text: "A secret was requested for STRIPE_KEY.\nIf supplied, this will be saved for this repository: its agents will have it.",
 				secret: { name: "STRIPE_KEY", why: "tests" },
 				choices: [{ id: "add_secret", label: "Add it and continue" }],
 			} as never,
@@ -182,7 +182,7 @@ test("notices mention the item's person; a question says what is needed in plain
 	)!;
 	assert.match((secret.blocks![0] as { text: string }).text, /needs a secret value.*entered in Windlass only/);
 	assert.deepEqual(secret.blocks![1], { kind: "paragraph", label: "Secret:", text: "STRIPE_KEY", code: true });
-	assert.ok(!JSON.stringify(secret).includes("agent scope"));
+	assert.ok(!JSON.stringify(secret).includes("its agents will have it"));
 	const ready = jiraNotice("ready", item({ state: "review", pr }), binding(), repo, url)!;
 	assert.match(ready.lines[0]!, /pull request acme\/web#42 "Add rate limit to login" is ready for review\.$/);
 	assert.equal(jiraNotice("ready", item({ state: "review" }), binding(), repo, url), null);
@@ -220,7 +220,7 @@ test("a plan notice shows the goal, the parts, a few checks, the budget and the 
 		{ kind: "paragraph", label: "Goal:", text: "Rate-limit login" },
 		{ kind: "list", label: "2 parts:", items: ["API", "UI"] },
 		{ kind: "list", label: "Checks:", items: ["one", "two", "three", "four", "and 2 more"] },
-		{ kind: "paragraph", label: "Budget:", text: "up to about $6." },
+		{ kind: "paragraph", label: "Budget:", text: "up to about $6 on API keys. Work your plan pays for doesn't count." },
 		{
 			kind: "list",
 			label: "Question to answer in Windlass:",

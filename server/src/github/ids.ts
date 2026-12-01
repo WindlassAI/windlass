@@ -2,6 +2,9 @@ import type { GithubId } from "../contract.js";
 
 const digits = /^[0-9]{1,20}$/;
 
+/** A repository setup branch: `windlass/repo-setup-<YYYYMMDD>`, with "-2", "-3"… when that name was taken (repo-setup/publish.ts). */
+export const SETUP_BRANCH = /^windlass\/repo-setup-\d{8}(?:-\d+)?$/;
+
 /** Node 24 supplies the original token, even when the parsed number has lost precision. */
 export function parseGithubJson(raw: string): unknown {
 	return JSON.parse(raw, (key: string, value: unknown, context?: { source?: string }) => {

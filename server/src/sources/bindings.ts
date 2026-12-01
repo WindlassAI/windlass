@@ -63,7 +63,11 @@ export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 				trusted: issue.trusted,
 				...(github.origin.filer && { filer: github.origin.filer }),
 			},
-			trigger: { via: null, at: github.triggeredAt, senderId: String(github.senderId) },
+			trigger: {
+				via: github.reactionTarget?.startsWith("issue_comment:") ? "mention" : "label",
+				at: github.triggeredAt,
+				senderId: String(github.senderId),
+			},
 			...("modeReason" in github && { modeReason: github.modeReason }),
 			extra: {
 				installationId: github.installationId,
@@ -91,10 +95,10 @@ export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 			origin: {
 				author: gitlab.author,
 				sender: gitlab.sender,
-				trusted: false,
+				trusted: gitlab.trusted,
 				...(gitlab.filer && { filer: gitlab.filer }),
 			},
-			trigger: null,
+			trigger: { via: gitlab.via === "note" ? "mention" : "label", at: gitlab.triggeredAt, senderId: gitlab.senderId },
 			extra: { projectId: gitlab.project.id, via: gitlab.via },
 		});
 	const tracker = (t: Tracker) => ({
@@ -137,7 +141,7 @@ export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 			role: "origin",
 			generation: "message",
 			mappingGeneration: slack.generation,
-			origin: { author: "", sender: "", trusted: false, ...(slack.filer && { filer: slack.filer }) },
+			origin: { author: "", sender: "", trusted: slack.trusted, ...(slack.filer && { filer: slack.filer }) },
 			trigger: null,
 			...(slack.modeReason && { modeReason: slack.modeReason }),
 		});
@@ -163,8 +167,8 @@ export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 			role: "origin",
 			generation: webhook.generation,
 			mappingGeneration: null,
-			// Whatever a webhook is sent is another system's text, never its owner's.
-			origin: { author: "", sender: "", trusted: false },
+			// A delivery signed with the owner's secret is theirs, like a schedule's run; anyone can send an unsigned one.
+			origin: { author: "", sender: "", trusted: webhook.signed },
 			trigger: null,
 		});
 	return list;
@@ -231,7 +235,12 @@ const LEGACY: {
 	},
 	gitlab: {
 		origin: binding => ({
-			gitlab: { iid: binding.ref.id, url: binding.ref.url ?? "", author: binding.origin.author, trusted: false },
+			gitlab: {
+				iid: binding.ref.id,
+				url: binding.ref.url ?? "",
+				author: binding.origin.author,
+				trusted: binding.origin.trusted,
+			},
 			sender: binding.origin.sender,
 			...filerOf(binding),
 		}),
@@ -247,7 +256,7 @@ const LEGACY: {
 	},
 	jira: {
 		origin: binding => ({
-			jira: { ...tracker(binding), trusted: false },
+			jira: { ...tracker(binding), trusted: binding.origin.trusted },
 			sender: binding.origin.sender,
 			...filerOf(binding),
 		}),
@@ -304,6 +313,20 @@ export function filingNote(binding: SourceBinding): string {
 	if (author && sender) return filedFrom(what, author, sender);
 	if (author) return `Filed from ${what}, written by ${author}.`;
 	return sender ? `Filed from ${what}. Filed by ${sender}.` : `Filed from ${what}.`;
+}
+
+/**
+ * How the item's person asked for an issue themselves, as the item's log says it: they added the label, assigned it, or
+ * wrote the comment that asks. Null for a filing nobody chose by hand (a message, a schedule's run), and for an
+ * assignment where that only assigns the issue to the person themselves (`SourceCaps.assignsToPerson`).
+ */
+export function askedBy(binding: SourceBinding): string | null {
+	const caps = sourceCaps(binding.ref.source);
+	if (caps.noun !== "issue") return null;
+	const via = binding.trigger?.via;
+	if (via === "assignment") return caps.assignsToPerson ? null : "assigned this issue to Windlass";
+	if (via === "label") return "labelled this issue";
+	return "asked for this issue in a comment";
 }
 
 /** The binding's filing as an untrusted source of the item's text, when it is someone else's. */

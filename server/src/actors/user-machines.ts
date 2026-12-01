@@ -17,12 +17,11 @@ import {
 } from "../contract.js";
 import type { Registry } from "../registry.js";
 import { machineDetails } from "../machines/details.js";
-import { machineProfiles } from "../machines/profiles.js";
+import { machineProfile } from "../machines/profiles.js";
 import { BUILT_IN_STORE_LIMITS } from "../sandbox/store-limits.js";
 import { codeDigest } from "../runner-keys.js";
 import { compactReport, type CatalogId } from "../runner/catalog.js";
 import { MACHINE_ID, MIN_RUNNER_VERSION, PAIRING_TTL_MS, versionAtLeast } from "../runner/control.js";
-import { MACHINE_PROFILES } from "../runner/protocol.js";
 import { createGrant, isActorGone } from "./internal.js";
 import type { MachineUpdate } from "./machine.js";
 import { asPairingError, pairingGone } from "./machine-pairing.js";
@@ -184,7 +183,7 @@ export async function listMachines(c: {
 			arch: row.arch,
 			...facts,
 			machineId: row.id,
-			profiles: report ? machineProfiles(machineLabel(row), report) : [],
+			profile: report ? machineProfile(machineLabel(row), report) : null,
 			sendSecrets: !!row.send,
 			agents: sessions.length,
 			sandboxes: (report?.sandboxes ?? [])
@@ -197,11 +196,7 @@ export async function listMachines(c: {
 				}))
 				.sort((a, b) => b.usedAt - a.usedAt),
 			freeDiskBytes: report?.freeDiskBytes ?? null,
-			commandSandbox: report?.commandSandbox ?? null,
-			...(report && {
-				egress: report.egress ?? "open",
-				allowedProfiles: report.allowedProfiles ?? [...MACHINE_PROFILES],
-			}),
+			...(report && { egress: report.egress ?? "open" }),
 			...(report?.egressDomains && { egressDomains: report.egressDomains }),
 			...(report?.claudeRelay && { claudeRelay: true as const }),
 			...(harnesses && { harnesses }),
@@ -267,7 +262,7 @@ export async function launchMachineProfiles(db: RawAccess, uid: string, id: stri
 		egress: report.egress,
 		allowedProfiles: report.allowedProfiles,
 		harnesses: report.harnesses?.map(h => listedPaying(h, keys, plans, choices)),
-		profiles: machineProfiles(name, report),
+		profile: machineProfile(name, report),
 	};
 }
 
@@ -500,6 +495,11 @@ export const machineActions = {
 			id,
 		);
 		return row ?? null;
+	},
+	/** Whether any row names the machine: listed, offline or a pairing still being confirmed. The orphan cleanup asks. */
+	async internalMachineIndexed(c: Ctx, id: string): Promise<boolean> {
+		requireServiceFor(c, "call");
+		return (await c.db.execute("SELECT 1 FROM machines WHERE id = ?", String(id))).length > 0;
 	},
 	async internalMachineChanged(c: Ctx, id: string, facts: MachineUpdate | null): Promise<boolean> {
 		requireServiceFor(c, "call");

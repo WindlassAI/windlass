@@ -24,7 +24,7 @@ import { describe, expect, it, vi } from "vitest";
 import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
 import { PAY_WITH_HARNESSES, listedPaying, machinePaysWith } from "../../../server/src/pay-with.js";
 import { hostedCredentialsOf, type Paying, type PayingAccount, whatPays } from "../../../server/src/paying.js";
-import { MACHINE_PROFILES } from "../../../server/src/runner/protocol.js";
+import { MACHINE_PROFILE } from "../../../server/src/runner/protocol.js";
 import {
 	type Availability,
 	type Role,
@@ -62,7 +62,7 @@ import { credentialRows } from "./connection-rows";
 
 const HOUR = 60 * 60 * 1000;
 const NOW = Date.now();
-const hostedProfiles = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
+const hostedProfile = { id: "e2b-open" as const, available: true, platformKeys: true as const };
 
 const MODELS = {
 	openai: ["gpt-6.1-sol"],
@@ -109,18 +109,15 @@ const account = (over: Partial<PayingAccount> = {}): PayingAccount => ({
 	plansAllowed: true,
 	payWith: [],
 	machinesOffered: true,
-	hostedProfiles,
+	hostedProfile,
 	...over,
 });
 
 const profile = (id: SandboxProfile["id"]): SandboxProfile => ({
 	id,
-	name: id,
 	summary: "",
 	layers: [],
-	approval: "auto",
 	commandNetwork: true,
-	commandsCanReadAccessToken: false,
 	available: true,
 });
 /** An agent as the machine's runner reports it, before the server applies the account to it. */
@@ -172,10 +169,8 @@ function listedFor(a: PayingAccount, report: Report): MachineSummary {
 		since: 1,
 		agents: 0,
 		sandboxes: [],
-		commandSandbox: null,
 		freeDiskBytes: null,
-		profiles: [profile("docker-hardened"), profile("docker-windlass-sandbox")],
-		allowedProfiles: ["docker-hardened"],
+		profile: profile("docker-hardened"),
 		sendSecrets: false,
 		warnings: report.warnings ?? [],
 		egress: "open",
@@ -339,7 +334,7 @@ const inputsOf = (f: Fixture): ConnectionInputs => {
 	);
 	const inputs = pageInputsOf(shared, {
 		demo: false,
-		hostedProfiles: f.account.hostedProfiles ?? null,
+		hostedProfile: f.account.hostedProfile ?? null,
 		payWith: f.account.payWith,
 	});
 	if (!inputs) throw new Error("the page has nothing to read");
@@ -398,7 +393,7 @@ describe("the page says what the server would do", () => {
 			credentials: hostedCredentialsOf(f.account.keys, f.account.plans, f.account.plansAllowed),
 			chatgpt: { connected: chatgptUsable(f.account), plansAllowed: f.account.plansAllowed },
 			machines: machinesOf(f),
-			hosted: hostedProfiles,
+			hosted: hostedProfile,
 		};
 		const chosen = connectedDefault(connections);
 		const place = (chosen.place && machinesOf(f).find(m => m.machineId === chosen.place?.machine)) || "hosted";
@@ -525,8 +520,8 @@ describe("launch, plan approval and the turn agree on every enumerated account",
 			.filter(p => p.ok && p.health !== "invalid" && (a.plansAllowed || p.provider === "openai"))
 			.map(p => p.provider);
 
-	const PROFILES = MACHINE_PROFILES.map(id => ({ id, available: true, platformKeys: true as const }));
-	const HOSTED = [{ id: "e2b-open" as SandboxProfileId, available: true, platformKeys: true as const }];
+	const MACHINE = { id: MACHINE_PROFILE, available: true, platformKeys: true as const };
+	const HOSTED = { id: "e2b-open" as SandboxProfileId, available: true, platformKeys: true as const };
 
 	/** A machine whose runner reports every agent, with or without a login of its own there, the account's listing applied. */
 	function machineOf(a: Account, ownLogin: boolean): MachineSummary {
@@ -541,15 +536,14 @@ describe("launch, plan approval and the turn agree on every enumerated account",
 			status: "online",
 			warnings: [],
 			egress: "open",
-			allowedProfiles: [...MACHINE_PROFILES],
-			profiles: PROFILES,
+			profile: MACHINE,
 			harnesses: Object.values(machineHarnesses).map(agent =>
 				listedPaying(
 					{
 						id: agent.id,
 						signIn: ownLogin ? "token" : "none",
 						keyRelay: true as const,
-						modes: MACHINE_PROFILES.flatMap(p => itemModeOf(agent.id, p) ?? []),
+						modes: [itemModeOf(agent.id) ?? "default"],
 						...(ownLogin && agent.id === "opencode" && { machineProviders: ["free"] }),
 					},
 					keys,
@@ -593,10 +587,10 @@ describe("launch, plan approval and the turn agree on every enumerated account",
 		const inputs = inputsOf(a);
 		const where = onMachine
 			? ({ kind: "machine", machine: place } as const)
-			: ({ kind: "hosted", profiles: HOSTED } as const);
+			: ({ kind: "hosted", profile: HOSTED } as const);
 		let verdict: Availability;
 		if (!machineHarness(agent)) {
-			const credentials = windlassCredentials(connectionsOf(inputs, [], []), onMachine, true);
+			const credentials = windlassCredentials(connectionsOf(inputs, [], null), onMachine, true);
 			verdict = availability({ agent, role, place: where, credentials, repo: false });
 			if (verdict.ok) {
 				const unpaid = windlassLaunchRefusal(credentials, windlassList(a, onMachine), undefined);

@@ -32,6 +32,7 @@
         "server/src/repo-setup/**",
         "scripts/agents-docs-check.ts",
         "scripts/readiness-check.ts",
+        "scripts/setup-commit-git-check.ts",
         "server/src/factory/reviewer-task.ts",
         "server/src/factory/verified-check.ts",
         "server/src/github/**",
@@ -97,6 +98,7 @@
         "continue-session": "tsx ../scripts/continue-session-check.ts",
         "harness": "tsx ../scripts/harness-check.ts",
         "availability": "tsx --test src/sandbox/availability.test.ts",
+        "acp-servers": "tsx --test src/sandbox/acp-servers.test.ts",
         "agent-screenshots": "tsx --test src/sandbox/screenshots.test.ts",
         "connected-default": "tsx --test src/sandbox/connected-default.test.ts",
         "paying": "tsx --test src/paying.test.ts",
@@ -111,6 +113,7 @@
     "network": "tsx ../scripts/network-check.ts",
         "repository": "tsx ../scripts/repository-check.ts",
         "repo-setup": "tsx ../scripts/readiness-check.ts",
+        "setup-commit-git": "tsx --test ../scripts/setup-commit-git-check.ts",
         "review": "tsx ../scripts/review-check.ts",
         "reviewer-task": "tsx ../scripts/reviewer-task-check.ts",
         "runner-control": "tsx ../scripts/runner-control-check.ts",
@@ -123,6 +126,7 @@
         "untrusted": "tsx ../scripts/untrusted-check.ts",
         "sources": "tsx --test src/sources/registry.test.ts src/sources/updates.test.ts src/sources/bindings.test.ts",
         "api-input": "tsx --test src/api-input.test.ts",
+        "session-pages": "tsx --test src/actors/agent-session/pages.test.ts",
         "mcp-tools": "tsx --test src/mcp-tools.test.ts",
         "session-title": "tsx ../scripts/session-title-check.ts",
         "usage": "tsx ../scripts/usage-check.ts",
@@ -153,6 +157,7 @@
     "actors": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-sections.ts",
         "server/src/index.ts",
         "server/src/registry.ts",
@@ -207,6 +212,7 @@
     "machines": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/runner/**",
         "server/src/machines/**",
         "server/src/runner-routes.ts",
@@ -241,6 +247,7 @@
     "factory": {
       "timeout": 25,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "server/src/factory/**",
         "server/src/github/**",
@@ -287,6 +294,7 @@
     "webhook": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "scripts/issue-intake-fixture.ts",
         "server/src/github/**",
@@ -306,6 +314,7 @@
     "gitlab": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/gitlab-{check,protocol-check,standin,workspace-fixture}.ts",
         "scripts/{check-listeners,check-sections,issue-intake-fixture,login-http}.ts",
         "server/src/gitlab/**",
@@ -325,6 +334,7 @@
     "linear": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "scripts/issue-intake-fixture.ts",
         "server/src/linear/**",
@@ -351,6 +361,7 @@
     "jira": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/jira/**",
         "server/src/sources/**",
         "server/src/factory/**",
@@ -371,6 +382,7 @@
     "hooks": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/hooks/**",
         "server/src/sources/**",
         "server/src/contract{,/hooks}.ts",
@@ -387,6 +399,7 @@
     "slack": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/slack/**",
         "server/src/sources/**",
         "server/src/contract{,/slack}.ts",
@@ -405,6 +418,7 @@
     "schedules": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/schedules/**",
         "server/src/sources/**",
         "server/src/contract{,/schedules,/items}.ts",
@@ -419,6 +433,45 @@
         "schedules": "tsx ../scripts/schedule-check.ts"
       }
     },
+    "export": {
+      "timeout": 15,
+      "paths": [
+        "server/src/export.ts",
+        "server/src/export/**",
+        "server/src/import.ts",
+        "server/src/import/**",
+        "scripts/export-*.ts",
+        "scripts/import-*.ts",
+        "scripts/machine-orphans-check.ts",
+        "server/src/{engine-actors,machine-orphans}.ts",
+        "server/src/machines/orphans.ts",
+        "scripts/{check-listeners,check-cleanup,check-wait,login-http}.ts",
+        "scripts/check-secret.ts",
+        "server/src/{registry,auth,tokens}.ts",
+        "server/src/signin/seal.ts",
+        "server/src/actors/**",
+        "server/src/billing/**",
+        "server/src/credentials/**",
+        "server/src/{account-models,account-secrets,api-tokens,environments,pay-with,personal-servers,repository-checks,repository-defaults,repository-network,usage,user-limits}.ts",
+        "server/src/hooks/store.ts",
+        "server/src/repo-setup/notes.ts",
+        "server/src/runner/journal.ts",
+        "server/src/slack/thread.ts"
+      ],
+      "checks": {
+        "export-coverage": "tsx --test ../scripts/export-coverage-check.ts",
+        "export-tables": "tsx --test ../scripts/export-tables-check.ts",
+        "export-run": "tsx --test ../scripts/export-run-check.ts",
+        "machine-orphans": "tsx --test ../scripts/machine-orphans-check.ts",
+        "export-e2e": "tsx ../scripts/export-e2e.ts",
+        "import-hold": "tsx --test ../scripts/import-hold-check.ts",
+        "import-restore": "tsx --test ../scripts/import-restore-check.ts",
+        "import-rows": "tsx --test ../scripts/import-rows-check.ts",
+        "import-roundtrip": "tsx ../scripts/import-roundtrip-e2e.ts",
+        "import-partial": "tsx ../scripts/import-partial-e2e.ts",
+        "import-hold-e2e": "tsx ../scripts/import-hold-e2e.ts"
+      }
+    },
     "sandbox-docker": {
       "timeout": 25,
       "images": ["base"],
@@ -427,7 +480,6 @@
         "sandbox/Dockerfile",
         "sandbox/wlp-run",
         "sandbox/wlp-pnpm",
-        "sandbox/seccomp-bwrap.json",
         "sandbox/build.sh",
         "sandbox/fetch-windlass.sh",
         "server/src/sandbox/**",
@@ -458,7 +510,7 @@
         "mcp": { "only": ["github-docker", "mcp", "model-relay-docker", "hosted-key-docker", "windlass-key-docker"] }
       },
       "checks": {
-        "sandbox-1": "WLP_CHECK_SECTIONS='image,screenshot images,profiles,provider,session data volumes,protocol client,seccomp,reviewer commands,profile docker-' tsx ../scripts/sandbox-check.ts",
+        "sandbox-1": "WLP_CHECK_SECTIONS='image,screenshot images,profiles,provider,session data volumes,protocol client,reviewer commands,profile docker-' tsx ../scripts/sandbox-check.ts",
         "sandbox-2": "WLP_CHECK_SECTIONS='failures,sign-in,token source,session token isolation,valid-for,pnpm pins' tsx ../scripts/sandbox-check.ts",
         "mcp": "tsx ../scripts/mcp-check.ts",
         "model-relay-docker": "tsx ../scripts/model-relay-docker-check.ts",
@@ -515,9 +567,9 @@
       "timeout": 30,
       "images": ["base"],
       "paths": [
+        "scripts/check-cleanup.ts",
         "sandbox/Dockerfile",
         "sandbox/wlp-run",
-        "sandbox/seccomp-bwrap.json",
         "sandbox/build.sh",
         "sandbox/fetch-windlass.sh",
         "server/src/index.ts",
@@ -564,6 +616,7 @@
       "timeout": 25,
       "images": ["base", "shots"],
       "paths": [
+        "scripts/check-cleanup.ts",
         "runner/**",
         "sandbox/Dockerfile",
         "sandbox/wlp-run",
@@ -591,7 +644,9 @@
         "scripts/{claude-relay,opencode}-docker-check.mjs",
         "scripts/machine-backup-check.ts",
         "server/src/sandbox/{backup-scripts,machine-backups,session-files}.ts",
-        "scripts/opencode-provider-registry.mjs"
+        "scripts/opencode-provider-registry.mjs",
+        "server/src/sandbox/acp-servers.ts",
+        "sandbox/harness/opencode/**"
       ],
       "shards": {
         "runner": { "only": ["runner"], "images": ["base"] },
@@ -624,7 +679,7 @@
         "sandbox/relay/server.cjs",
         "runner/src/claude-relay.ts",
         "runner/src/egress-proxy.mjs",
-        "server/src/sandbox/codex-modes.ts",
+        "server/src/contract/profiles.ts",
         "server/src/sandbox/acp-harness.ts",
         "server/src/sandbox/platform-checks.ts",
         "server/src/sandbox/harnesses.ts",
@@ -634,14 +689,10 @@
         "runner/src/docker-executor.ts",
         "fixtures/codex/**",
         "fixtures/opencode/channel.mjs",
-        "scripts/codex-docker-check.mjs",
-        "scripts/codex-sandbox-escape-check.mjs",
-        "scripts/codex-check-sandbox-check.mjs"
+        "scripts/codex-docker-check.mjs"
       ],
       "checks": {
-        "codex-docker": "tsx ../scripts/codex-docker-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
-        "codex-escape-docker": "tsx ../scripts/codex-sandbox-escape-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
-        "codex-check-sandbox-docker": "tsx ../scripts/codex-check-sandbox-check.mjs \"$WLP_CI_CODEX_IMAGE\""
+        "codex-docker": "tsx ../scripts/codex-docker-check.mjs \"$WLP_CI_CODEX_IMAGE\""
       }
     }
   }

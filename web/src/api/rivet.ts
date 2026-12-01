@@ -236,6 +236,10 @@ export function createRivetClient(
 			...(connection.tokens ? { getToken: source.token } : {}),
 			// `devtools` defaults to true on localhost and injects a script from the endpoint; the app does not want it.
 			devtools: false,
+			// JSON instead of the default binary encoding: replies are then `application/json`, which the edge compresses
+			// (session lists ~10x, timelines 3-4x), while binary replies cross it uncompressed. Far from the server this
+			// is most of a large reply's time. RivetKit's JSON keeps BigInt and binary values.
+			encoding: "json",
 		});
 	});
 	// A server that is not there is said by `info`, and by whatever asks for the client next.
@@ -503,11 +507,9 @@ export function createRivetClient(
 			saveRepositoryNetwork: (repositoryId, entries) => act("saveRepositoryNetwork", { repositoryId, entries }),
 			dismissNetworkRequest: (repositoryId, host) => act("dismissNetworkRequest", { repositoryId, host }),
 			scanRepositoryNetwork: repositoryId => act("scanRepositoryNetwork", repositoryId),
-			repositorySecrets: (repositoryId, profile) => act("repositorySecrets", { repositoryId, profile }),
-			saveRepositorySecret: (repositoryId, profile, secret) =>
-				act("saveRepositorySecret", { repositoryId, profile, ...secret }),
-			deleteRepositorySecret: (repositoryId, profile, name) =>
-				act("deleteRepositorySecret", { repositoryId, profile, name }),
+			repositorySecrets: repositoryId => act("repositorySecrets", { repositoryId }),
+			saveRepositorySecret: (repositoryId, secret) => act("saveRepositorySecret", { repositoryId, ...secret }),
+			deleteRepositorySecret: (repositoryId, name) => act("deleteRepositorySecret", { repositoryId, name }),
 			repository: repositoryId => act("repository", repositoryId),
 			setGuideCheck: (id, enabled) => act("setGuideCheck", id, enabled),
 			setSetupWeekly: (id, enabled) => act("setSetupWeekly", id, enabled),
@@ -536,9 +538,9 @@ export function createRivetClient(
 			savePayWith: input => act("savePayWith", input),
 			useKeyNow: itemId => act("useKeyNow", itemId),
 			githubStarterIssues: repositoryId => act("githubStarterIssues", repositoryId),
-			accountSecrets: profile => act("accountSecrets", { profile }),
-			saveAccountSecret: (profile, secret) => act("saveAccountSecret", { profile, ...secret }),
-			deleteAccountSecret: (profile, name) => act("deleteAccountSecret", { profile, name }),
+			accountSecrets: () => act("accountSecrets"),
+			saveAccountSecret: secret => act("saveAccountSecret", secret),
+			deleteAccountSecret: name => act("deleteAccountSecret", { name }),
 			allowance: () => act("allowance"),
 			usage: () => act("usage"),
 			freeSandbox: sessionId => act("freeSandbox", sessionId),
@@ -658,6 +660,8 @@ export function createRivetClient(
 			forgetServer: name => act("forgetServer", { name }),
 			allowHost: host => act("allowHost", { host }),
 			setRequestedSecret: input => act("setRequestedSecret", input),
+			answerOthersText: input => act("answerOthersText", input),
+			timelineBefore: before => act("timelineBefore", { before }),
 			resync() {
 				for (const reload of reloads) reload();
 			},
@@ -798,7 +802,9 @@ export function createRivetClient(
  *    RivetError whose `code` is the UserError's code (its message may be "Connection closed: ...").
  * 7. Ordering. The response of `snapshot()` called over the connection is delivered before the
  *    events broadcast after the actor computed it. Items that arrive earlier are buffered and
- *    replayed (deduplicated by `seq`), deltas that arrive earlier are dropped.
+ *    replayed (deduplicated by `seq`), deltas that arrive earlier are dropped. The snapshot holds the
+ *    newest part of the timeline, up to its last item, so the items after it follow without a gap; the
+ *    items before that part come from `timelineBefore` (a stateless call), which never change once stored.
  * 8. Encoding. The default ("bare") carries the contract's plain JSON values unchanged, including
  *    `null`, nested objects with unknown fields (`WindlassEvent`) and numbers above 2^31 (`at`).
  * 9. Questions. The event is named "question" and carries the `PendingQuestion`, or `null` (an

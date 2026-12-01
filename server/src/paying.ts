@@ -6,8 +6,7 @@
  * an account the way they do and calls it, with the steps agent-session.ts takes around it (the two ChatGPT steps
  * here), so the answer cannot drift from what runs. The Connections page and its agreement test ask `whatPays`.
  *
- * What `whatPays` does not model, so that nobody takes it for the whole launch: the profile a launch is asked for (it
- * judges the place's profiles, the first that can run); Windlass with no model named (the caller names the model the
+ * What `whatPays` does not model, so that nobody takes it for the whole launch: Windlass with no model named (the caller names the model the
  * server lists at the place); hosted OpenCode's "default" model, which the turn swaps for its catalog's default; the
  * plan's parallel-turn cap (no turn is running) and the person's "use my key" this once (`keyOnce`); an item filed
  * from another surface (`filer`); a turn pinned to a credential, or paused and resumed; demo accounts and environment
@@ -68,10 +67,10 @@ export interface PayingAccount {
 	/** Whether the deployment lets users pair machines: a refusal offers one only then. */
 	machinesOffered: boolean;
 	/**
-	 * The deployment's hosted profiles (`sandboxes.profiles()`). Absent (not read yet): a hosted agent's launch check is
-	 * not judged, only what its turn would pay with.
+	 * The deployment's hosted profile (`sandboxes.profiles()`), null where it has none. Absent (not read yet): a hosted
+	 * agent's launch check is not judged, only what its turn would pay with.
 	 */
-	hostedProfiles?: readonly HostedProfile[];
+	hostedProfile?: HostedProfile | null;
 }
 
 /** What pays on Hosted (credentials/index.ts `hostedCredentials`): checked keys, and usable plans where plans are on. */
@@ -270,14 +269,17 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 		});
 
 	// The launch check, as the launch passes it (no Pay with: a choice that leaves nothing is refused at the turn).
-	const judgedHosted = place.kind === "hosted" && !!account.hostedProfiles;
+	const judgedHosted = place.kind === "hosted" && account.hostedProfile !== undefined;
 	if (machine || judgedHosted) {
 		const verdict = availability({
 			agent,
 			role,
-			place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles: account.hostedProfiles ?? [] },
+			place: machine ? { kind: "machine", machine } : { kind: "hosted", profile: account.hostedProfile ?? null },
 			// As user.ts `makeSession` passes them: the person's Pay with applied on Hosted, and named on a machine.
-			credentials: windlass ? windlassPaying : credentialsOf(machine ? [] : credentials, account.payWith),
+			// On a machine the listing says what pays; a plan that stopped working is still named as the cause.
+			credentials: windlass
+				? windlassPaying
+				: credentialsOf(machine ? credentials.filter(one => one.plan && one.stopped) : credentials, account.payWith),
 			repo: false,
 		});
 		if (!verdict.ok) {

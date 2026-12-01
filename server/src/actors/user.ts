@@ -12,12 +12,15 @@ import {
 	setupKnowledge,
 } from "../repo-setup/notes.js";
 import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
+import { setupBranchRefusal } from "../repo-setup/own-head.js";
 import {
 	deploymentSize,
+	drafterRefusal,
 	resolveRun,
 	checkPlacedFor,
 	runFor,
 	runPlace,
+	setupContext,
 	type PlacedRun,
 	type RunContext,
 } from "../factory/resolve-run.js";
@@ -68,7 +71,7 @@ import {
 	queueChanged,
 } from "./user-items.js";
 import type { EnvironmentPlace, EnvironmentSchedule, RepositoryEnvironments } from "../contract.js";
-import { ENVIRONMENT_SCHEDULES } from "../contract.js";
+import { ENVIRONMENT_SCHEDULES, NEW_SERVER_UNASKED, readStored } from "../contract.js";
 import {
 	HOSTED_SIZE_NAMES,
 	HOSTED_SIZES,
@@ -81,7 +84,7 @@ import type { GithubId, CreateItemInput, ItemListPage, ItemSummary, Schedule } f
 import { randomBytes } from "node:crypto";
 import { actor, event, UserError, type ActorCron } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
-import { serviceParams } from "../auth.js";
+import { IMPORT_SUBJECT, serviceParams } from "../auth.js";
 import { MACHINE_ID } from "../runner/control.js";
 import { machineActor } from "../sandbox/runner-layer.js";
 import {
@@ -132,9 +135,7 @@ import {
 	type RepositoryView,
 	type MachineSummary,
 	type MachineHostUpdate,
-	type SandboxProfile,
 	type SavedRepository,
-	type SecretScope,
 	type SessionSummary,
 	type UsageNumbers,
 	type UserProfile,
@@ -181,7 +182,7 @@ import {
 } from "./user-github.js";
 import { githubApp, type GithubApp } from "../github/app.js";
 import { isBranchName } from "../github/git.js";
-import type { StoredRepository } from "../github/publish.js";
+import { authorOf, type StoredRepository } from "../github/publish.js";
 import {
 	GithubProblem,
 	type StoredConnection,
@@ -212,7 +213,6 @@ import {
 	windlassLaunchRefusal,
 	windlassRefusal,
 } from "../sandbox/availability.js";
-import { codexModes } from "../sandbox/codex-modes.js";
 import {
 	DEFAULT_AGENT,
 	capabilitiesOf,
@@ -238,14 +238,12 @@ import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from 
 import {
 	ACCOUNT_SECRETS_TABLE,
 	ACCOUNT_SECRET_PROJECT,
-	SecretNotFound,
 	TooManySecrets,
 	accountSecretNames,
 	deleteAccountSecret,
 	listedAccountSecrets,
 	saveAccountSecret,
 } from "../account-secrets.js";
-import { publishAsksEveryTime, publishUnaskedProblem } from "../agent-publish.js";
 import {
 	PERSONAL_SERVERS_TABLE,
 	ServerProblem,
@@ -266,9 +264,7 @@ import {
 	unavailableSecretName,
 	validRequestedSecretName,
 	cleanSecretName,
-	cleanSecretScope,
 	cleanSecretValue,
-	commandSandbox,
 	listedSecrets,
 	saveRepoSecret,
 	sealSecret,
@@ -321,16 +317,22 @@ import {
 	saveSetupScan,
 	claimAssessment,
 	finishAssessment,
+	renewAssessment,
+	recordSetupProgress,
 	repositoryReadiness,
 	READINESS_TABLE,
 	READINESS_TICK,
 	SETUP_LEASE_MS,
+	readWeeklyCrons,
 	scheduleName,
 	scheduleSetup,
+	setWeeklySetup,
+	SETUP_WEEKLY_TABLES,
+	weeklySetupOn,
 	setupInputs,
 } from "./user-readiness.js";
 import { applyOffers, offered, type OfferRow } from "../factory/readiness-track.js";
-import type { Judgment } from "../factory/readiness.js";
+import type { Judgment, SetupProgress } from "../factory/readiness.js";
 import { readinessPrompt } from "../factory/readiness-filing.js";
 import { scanCiHistory } from "../github/ci-history.js";
 import { scanRepoSetup } from "../github/setup-checks.js";
@@ -360,6 +362,7 @@ import type {
 	ActorClient,
 } from "./internal.js";
 import { continuedInput, copyAgentSession } from "./continue-session.js";
+import { publishUnaskedProblem } from "../agent-publish.js";
 import { errorText } from "../util.js";
 import { AccountCheckout, billingTables, readBilling } from "../billing/account.js";
 import { billing } from "../billing/config.js";
@@ -382,6 +385,24 @@ import {
 import { boundedText, type UserVars, type UserCtx } from "./user/state.js";
 import { chatgptPlan, modelInput, modelsOf, signinActions, writeActorProfile, type ModelsCtx } from "./user/signin.js";
 import { readUsage, sizesOf, queueOverageReport, usageActions } from "./user/usage.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { insertRows } from "../import/rows.js";
+import { userSpec } from "../export/specs/user.js";
+import {
+	EXPORT_ID,
+	hasAlarm,
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	readHold,
+	refuseWhileHeld,
+	releaseActor,
+	startsWork,
+} from "../import/hold.js";
+import { holdOnCreate, type RestoreInput } from "../import/restore.js";
 export { itemSharing, readUsage } from "./user/usage.js";
 
 export const DEFAULT_TITLE = "New agent";
@@ -425,12 +446,13 @@ function broadcastSessions(c: UserCtx): void {
 
 async function storeSession(c: UserCtx, summary: SessionSummary, submission: Submission | null = null): Promise<void> {
 	await c.db.execute(
-		"INSERT INTO sessions (id, created_at, summary, key, sent) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary",
+		"INSERT INTO sessions (id, created_at, summary, key, sent, changed) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary, changed = excluded.changed",
 		summary.id,
 		summary.createdAt,
 		JSON.stringify(summary),
 		submission?.key ?? null,
 		submission?.sent ?? null,
+		Date.now(),
 	);
 }
 
@@ -447,9 +469,10 @@ async function storeReport(c: UserCtx, summary: SessionSummary, checkedAt = 0): 
 	}
 	c.vars.sessions.set(summary.id, summary);
 	await c.db.execute(
-		"UPDATE sessions SET summary = ?, launch_until = ? WHERE id = ?",
+		"UPDATE sessions SET summary = ?, launch_until = ?, changed = ? WHERE id = ?",
 		JSON.stringify(summary),
 		c.vars.launchUntil.get(summary.id) ?? null,
+		Date.now(),
 		summary.id,
 	);
 	broadcastSessions(c);
@@ -645,17 +668,21 @@ function sessionSetupKey(session: SessionSummary | undefined) {
 	return session?.repository?.provider === "gitlab" ? null : setupProjectKey(session?.repository?.id);
 }
 
+/** The hourly check of a published setup's pull request, while notes wait on it (`internalCheckSetupPulls`). */
+function scheduleNoteCleanup(cron: Pick<ActorCron, "set">, id: GithubId) {
+	return cron.set({
+		name: "setup-note-cleanup-" + id,
+		expression: `${Number(BigInt(id) % 60n)} * * * *`,
+		action: "internalCheckSetupPulls",
+		args: [id],
+		maxHistory: 0,
+	});
+}
+
 function setupKeyOf(repositoryId: unknown): string {
 	const key = setupProjectKey(repositoryId);
 	if (key === null) throw new UserError("Choose one of the listed repositories.", { code: "bad_input" });
 	return key;
-}
-
-async function secretProfile(id: unknown): Promise<SandboxProfile> {
-	const { sandboxes } = await getLayer();
-	const profile = sandboxes.profiles().find(item => item.id === id);
-	if (!profile) throw new UserError("Choose one of the listed sandboxes.", { code: "bad_input" });
-	return profile;
 }
 
 /** Check both stores by name alone, including secrets withheld from this session. */
@@ -674,15 +701,15 @@ async function requestedSecretConflict(
 	if (!row) return null;
 	return reader === "agent"
 		? unavailableSecretName(name)
-		: `${name} already exists for this ${row.source}, so nothing was saved. To let agents use it, change its scope under Secrets.`;
+		: `${name} already exists for this ${row.source}, so nothing was saved. Change it under Secrets.`;
 }
 
-async function listSecrets(db: RawAccess, project: string, profile: SandboxProfile): Promise<RepositorySecrets> {
-	const rows = await db.execute<{ name: string; scope: string; updated_at: number }>(
-		"SELECT name, scope, updated_at FROM repo_secret WHERE project = ? ORDER BY name",
+async function listSecrets(db: RawAccess, project: string): Promise<RepositorySecrets> {
+	const rows = await db.execute<{ name: string; updated_at: number }>(
+		"SELECT name, updated_at FROM repo_secret WHERE project = ? ORDER BY name",
 		project,
 	);
-	const listed = listedSecrets(rows, profile);
+	const listed = listedSecrets(rows);
 	// A secret of the account under the same name is not used in this repository's sessions: the list says where that is so.
 	const account = rows.length === 0 ? new Set<string>() : await accountSecretNames(db);
 	return account.size === 0
@@ -711,41 +738,22 @@ async function saveSecret(
 	project: string,
 	label: string,
 	name: string,
-	value: string | undefined,
-	scope: SecretScope,
+	value: string,
 ): Promise<void> {
-	let saved: "kept" | "new" | "replaced" = "kept";
-	if (value === undefined) {
-		const [found] = await c.db.execute<{ n: number }>(
-			"SELECT COUNT(*) AS n FROM repo_secret WHERE project = ? AND name = ?",
-			project,
-			name,
-		);
-		if ((found?.n ?? 0) === 0)
-			throw new UserError(`No secret named ${name} is saved for this repository.`, { code: "secret_not_found" });
-		await c.db.execute(
-			"UPDATE repo_secret SET scope = ?, updated_at = ? WHERE project = ? AND name = ?",
-			scope,
-			Date.now(),
-			project,
-			name,
-		);
-	} else {
-		// The limits and the write are one conditional statement: saves at the same moment cannot pass a limit together.
-		const result = await saveRepoSecret(c.db, {
-			uid,
-			project,
-			label,
-			name,
-			sealed: sealSecret(serverSealer(), uid, project, name, value),
-			scope,
-			now: Date.now(),
-		});
-		checkSecretLimit(result);
-		saved = result === "replaced" ? "replaced" : "new";
-	}
+	// The limits and the write are one conditional statement: saves at the same moment cannot pass a limit together.
+	const result = await saveRepoSecret(c.db, {
+		uid,
+		project,
+		label,
+		name,
+		sealed: sealSecret(serverSealer(), uid, project, name, value),
+		now: Date.now(),
+	});
+	checkSecretLimit(result);
 	// The name, never anything of the value: not its length either.
-	console.log(`[wlp] secret.saved uid=${uid} project=${project} name=${name} scope=${scope} value=${saved}`);
+	console.log(
+		`[wlp] secret.saved uid=${uid} project=${project} name=${name} value=${result === "replaced" ? "replaced" : "new"}`,
+	);
 }
 
 function secretInput<T>(clean: () => T): T {
@@ -940,7 +948,7 @@ async function repositoryView(
 		}
 	}
 	const knowledge = await setupKnowledge(c.db, c.vars.profile!.uid, project);
-	const policy = await repoPolicy(c, project, !!(await c.cron.get(scheduleName(repositoryId))), scanError);
+	const policy = await repoPolicy(c, project, await weeklySetupOn(c.cron, c.db, repositoryId), scanError);
 	return {
 		id: repositoryId,
 		name: name === "" ? null : name,
@@ -1008,7 +1016,7 @@ async function accountView(db: RawAccess): Promise<AccountSettings> {
 	return {
 		defaults,
 		servers: servers.map(server => listedServer(server, secrets)),
-		serverReach: personalServerReach(sandboxes.profiles(), sandboxes.egress?.()),
+		serverReach: personalServerReach(sandboxes.profile(), sandboxes.egress?.()),
 		limits: {
 			servers: MAX_PERSONAL_SERVERS,
 			definitionBytes: MAX_SERVER_DEFINITION_BYTES,
@@ -1022,9 +1030,9 @@ async function accountView(db: RawAccess): Promise<AccountSettings> {
  * sandbox of `profile`, and which repositories have a secret of their own under its name. The value's
  * column is not read, of either table, so no value can be in the answer.
  */
-async function listAccountSecrets(db: RawAccess, profile: SandboxProfile): Promise<AccountSecrets> {
-	const rows = await db.execute<{ name: string; scope: string; updated_at: number }>(
-		"SELECT name, scope, updated_at FROM account_secret ORDER BY name",
+async function listAccountSecrets(db: RawAccess): Promise<AccountSecrets> {
+	const rows = await db.execute<{ name: string; updated_at: number }>(
+		"SELECT name, updated_at FROM account_secret ORDER BY name",
 	);
 	const shared =
 		rows.length === 0
@@ -1032,7 +1040,7 @@ async function listAccountSecrets(db: RawAccess, profile: SandboxProfile): Promi
 			: await db.execute<{ name: string; project: string; label: string }>(
 					"SELECT name, project, label FROM repo_secret WHERE name IN (SELECT name FROM account_secret)",
 				);
-	return listedAccountSecrets(rows, shared, profile);
+	return listedAccountSecrets(rows, shared);
 }
 
 function serverInput<T>(clean: () => T): T {
@@ -1183,8 +1191,6 @@ async function continueFrom(
 					machineCopy: source.place.kind === "machine" && source.copy ? { from: parent.id, ...source.copy } : null,
 					// Kept beside a copy: should the copy not come back in the new sandbox, the agent still learns what came before.
 					handoff: source.handoff,
-					tainted: source.tainted,
-					secretRequestBlocked: source.secretRequestBlocked,
 				},
 			},
 		});
@@ -1202,10 +1208,8 @@ const REFUSAL_CODES: Record<Code, string> = {
 	role_is_windlass_only: "bad_input",
 	agent_quick_only: "bad_input",
 	agent_sessions_only: "bad_input",
-	agent_needs_isolation: "bad_input",
 	profile_unknown: "bad_profile",
 	profile_unavailable: "profile_unavailable",
-	profile_not_allowed: "profile_unavailable",
 	no_relay: "profile_unavailable",
 	nothing_pays: "harness_signed_out",
 	windlass_not_connected: "harness_signed_out",
@@ -1215,9 +1219,7 @@ const REFUSAL_CODES: Record<Code, string> = {
 	runner_signing_disabled: "runner_signing_disabled",
 	machine_not_connected: "machine_not_connected",
 	machine_lacks_agent: "bad_input",
-	sandbox_check_missing: "bad_input",
 	not_signed_in: "harness_signed_out",
-	sign_in_unknown: "harness_signed_out",
 	sign_in_method: "bad_input",
 	model_not_payable: "harness_signed_out",
 	no_network_for_repo: "bad_input",
@@ -1270,10 +1272,6 @@ async function makeSession(
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);
 	const caps = capabilitiesOf(harness);
-	// An ACP agent whose modes its profile decides, as far as the machine probed them (Codex's, codex-modes.ts).
-	const profileModes = acp?.capabilities.modes === "profile";
-	// Its publish comes over MCP, which any process in the container may reach (platform-tools.ts): it asks every time.
-	if (acp && input.publishUnasked) throw new UserError(publishAsksEveryTime(acp.name), { code: "bad_input" });
 	let repoUrl = cleanRepoUrl(input.repoUrl);
 	const givenTitle = input.title === undefined || input.title === null ? null : cleanTitle(input.title);
 	// A setup command is saved for a repository of the GitHub connection, and is checked before GitHub is asked anything.
@@ -1287,12 +1285,6 @@ async function makeSession(
 	}
 	if (input.publishUnasked !== undefined && input.publishUnasked !== null && typeof input.publishUnasked !== "boolean")
 		throw new UserError("Say yes or no to letting the agent publish without asking.", { code: "bad_input" });
-	if (input.publishUnasked === true && (input.repository === undefined || input.repository === null)) {
-		throw new UserError(
-			"An agent can publish only to a repository of your GitHub connection. Choose one, or leave that setting off.",
-			{ code: "bad_input" },
-		);
-	}
 	// A repository of the user's GitHub connection: GitHub is asked now whether this user may read it.
 	let repo: StoredRepository | null = null;
 	if (item?.gitlab) {
@@ -1343,12 +1335,16 @@ async function makeSession(
 		if (repoUrl && place.kind === "hosted" && (await getLayer()).sandboxes.egress?.() === "none")
 			throw new UserError(HOSTED_OFFLINE_REPOSITORY, { code: "bad_input" });
 		const offered = machine?.harnesses?.find(entry => entry.id === harness);
-		const profiles = machine ? machine.profiles : (await getLayer()).sandboxes.profiles();
 		// A hosted agent's own model list comes from the checks of the plans and keys that can pay for it (`hostedCatalog`).
 		const credentials =
 			place.kind === "hosted" && caps.models === "harness" ? (await connections()).credentials : undefined;
 		// Connections → Pay with: launch applies the choice the turn will (`payerUnder`), on Hosted and on a machine.
 		const payWith = acp && !profile.demo ? (await connections()).payWith : undefined;
+		// On a machine the listing says what pays (`listedPaying`); a plan that stopped working is named as the cause.
+		const stoppedPlans =
+			place.kind === "machine" && acp && !profile.demo
+				? (await connections()).credentials.filter(one => one.plan && one.stopped)
+				: [];
 		// What pays for Windlass, wherever it runs: the ChatGPT sign-in for its own models where it may pay there
 		// (`chatgptPays`), a checked key for a `provider/…` model. A demo calls no model and an environment build runs
 		// no agent: neither is judged.
@@ -1365,21 +1361,27 @@ async function makeSession(
 			role: item ? "quick" : "session",
 			place: machine
 				? { kind: "machine", machine }
-				: { kind: "hosted", profiles, agentScreenshots: config.hostedAgentScreenshots },
-			profile: input.profile,
-			credentials: windlass ?? credentialsOf(credentials ?? [], payWith),
+				: {
+						kind: "hosted",
+						profile: (await getLayer()).sandboxes.profile(),
+						agentScreenshots: config.hostedAgentScreenshots,
+					},
+			credentials: windlass ?? credentialsOf(credentials ?? stoppedPlans, payWith),
 			repo: false,
 		});
 		if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
 		const itemSignIn = item && acp?.itemTokens === "sign-in" ? (machine ? offered?.method : "api-key") : undefined;
+		const unasked = input.publishUnasked === true;
+		const unaskedProblem = unasked
+			? publishUnaskedProblem({ repo, item: !!item, publishTool: caps.platformTools.includes("publish") })
+			: null;
+		if (unaskedProblem !== null) throw new UserError(unaskedProblem, { code: "bad_input" });
 		const hostedSize =
 			place.kind === "hosted"
 				? await sessionHostedSize(c, input.hostedSize, repo?.provider === "github" ? setupKeyOf(repo.id) : null, item)
 				: undefined;
-		const chosen = profiles.find(candidate => candidate.id === input.profile)!;
-		// Letting the agent publish unasked is for sandboxes whose commands cannot ask in its name.
-		const unaskedProblem = repo && input.publishUnasked === true ? publishUnaskedProblem(commandSandbox(chosen)) : null;
-		if (unaskedProblem !== null) throw new UserError(unaskedProblem, { code: "bad_input" });
+		// The place's one profile: a `profile` a client still sends is not read.
+		const chosen = { id: verdict.profile };
 		const catalog =
 			offered?.optionsDigest && place.kind === "machine"
 				? await machineCatalog(c, place.machineId, offered.id).catch(() => null)
@@ -1387,17 +1389,12 @@ async function makeSession(
 		if (offered?.optionsDigest && !catalog)
 			throw new UserError("The machine’s current model list could not be read. Try again.", { code: "bad_input" });
 		const options = credentials ? hostedCatalog(harness, credentials) : availableCatalog(catalog ?? undefined, offered);
-		const modes = initialSessionModes(
-			chosen.id,
-			harness,
-			!!item,
-			profileModes ? codexModes(chosen.id, machine ? (offered?.modes ?? []) : undefined) : options?.modes,
-		);
+		const modes = initialSessionModes(harness, !!item, options?.modes);
 		if (input.mode !== undefined) {
 			if (
 				typeof input.mode !== "string" ||
 				!input.mode.trim() ||
-				(caps.modes === "profile" && !modes.availableModes.some(m => m.id === input.mode))
+				(caps.modes === "fixed" && !modes.availableModes.some(m => m.id === input.mode))
 			)
 				throw new UserError("Choose a mode offered by this agent.", { code: "bad_input" });
 			modes.mode = input.mode;
@@ -1418,8 +1415,7 @@ async function makeSession(
 			const again = availability({
 				agent: harness,
 				role: item ? "quick" : "session",
-				place: { kind: "hosted", profiles },
-				profile: input.profile,
+				place: { kind: "hosted", profile: (await getLayer()).sandboxes.profile() },
 				credentials: credentialsOf(credentials, payWith),
 				model,
 				repo: false,
@@ -1471,7 +1467,7 @@ async function makeSession(
 							url: repo.url,
 						},
 						pullRequest: null,
-						publishUnasked: input.publishUnasked === true,
+						publishUnasked: unasked,
 					}
 				: {}),
 			createdAt: now,
@@ -1527,13 +1523,12 @@ async function makeSession(
 			...(machine ? { machineName: machine.name } : {}),
 			profile: summary.profile,
 			// An item's session takes its profile's mode for its agent in the actor (`itemModeOf`): none is passed for it.
-			...(!item && { mode: profileModes ? modes.mode : input.mode }),
-			...(profileModes && { codexModes: modes.availableModes }),
+			...(!item && { mode: modes.mode }),
 			...(options && { harnessOptions: options }),
 			model,
 			repoUrl,
 			repo,
-			publishUnasked: repo !== null && input.publishUnasked === true,
+			publishUnasked: unasked,
 			demo: caps.demo && profile.demo,
 			createdAt: now,
 		}).catch(async (error: unknown) => {
@@ -1596,7 +1591,6 @@ async function cleanRunDefaults(
 	const layer = await getLayer();
 	return cleanDefaults(
 		input,
-		layer.sandboxes.profiles(),
 		await modelsOf(c, profile.demo),
 		sizesOf(c, layer).map(size => size.id),
 		itemMachines(c.vars.machines),
@@ -1617,7 +1611,6 @@ async function applyPlaceChange(
 }
 
 async function forgetSession(c: UserCtx, id: string): Promise<void> {
-	await c.db.execute("DELETE FROM session_secret_grant WHERE session_id = ?", id);
 	await c.db.execute("DELETE FROM requested_secret_receipt WHERE session_id = ?", id);
 	await c.db.execute("DELETE FROM sessions WHERE id = ?", id);
 	c.vars.sessions.delete(id);
@@ -1666,6 +1659,33 @@ async function retireDrafters(c: CreateCtx, uid: string, project: string) {
 	}
 }
 
+/**
+ * Why a setup run that would publish must not start: its open setup pull request has commits setup did not make
+ * (repo-setup/own-head.ts), so the publication would be refused after the whole draft and review. Null when there is
+ * none, or when GitHub could not be asked: the publication checks again before it pushes.
+ */
+async function foreignSetupBranch(c: CreateCtx, id: GithubId, previous: SetupPublication | null) {
+	const app = requireGithub(),
+		connection = requireConnection(c);
+	try {
+		const { installation, repository } = await resolveRepository(app, connection, id, "read");
+		return await app.withToken(
+			installation.id,
+			{ repositoryId: id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
+			token => setupBranchRefusal(app, token, repository, repository.defaultBranch, previous, authorOf(connection)),
+			{ revokeAfter: true },
+		);
+	} catch (error) {
+		console.warn(`[wlp] setup.branch_unchecked: ${errorText(error)}`);
+		return null;
+	}
+}
+
+/** Repo setup's actions are refused where the deployment does not offer it (WLP_REPO_SETUP). */
+function requireRepoSetup() {
+	if (!config.repoSetup) throw new UserError("Repo setup is not offered on this deployment.", { code: "forbidden" });
+}
+
 async function assessRepository(
 	c: CreateCtx,
 	profile: UserProfile,
@@ -1674,6 +1694,7 @@ async function assessRepository(
 	selected?: string[],
 	answers?: Record<string, "keep" | "drop">,
 ) {
+	requireRepoSetup();
 	const project = setupKeyOf(id);
 	if (!(await claimAssessment(c.db, project, session, Date.now()))) return;
 	try {
@@ -1688,18 +1709,28 @@ async function assessRepository(
 		);
 		const repoDefaults = await readDefaults(c.db, project),
 			account = await readAccountDefaults(c.db);
-		const layers = { account, repository: repoDefaults };
+		// Setup runs the agent the account's connections pay for at the place the saved settings name (Hosted when none),
+		// never a saved "Builds with" agent, and never a machine the default would pick (resolve-run.ts `setupContext`).
+		const connections = profile.demo ? null : await accountConnections(c, profile.uid);
+		const hosted = connections?.credentials ?? [];
+		const layers = setupContext({ account, repository: repoDefaults }, connections);
 		const destination = checkRunPlace(resolveRun(layers, "setup"), itemMachines(c.vars.machines));
 		if (destination.wait) throw new UserError(destination.wait, { code: "place_unavailable" });
 		// Setup's run at the place it goes to (`runFor`): a saved model or effort that place does not take gives way.
+		// Its launch (`makeSession`) refuses an agent nothing pays for there: nobody watches setup to connect one later.
 		const at = destination.place.kind;
 		const run = runFor(layers, "setup", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
-		let profileId = destination.profile;
+		const agent = run.agent;
 		if (destination.place.kind === "hosted") {
-			const profiles = (await getLayer()).sandboxes.profiles().filter(p => p.available);
-			profileId = run.profile ?? profiles[0]?.id;
+			// Whether the agent can set up there (availability.ts), in Hosted's one profile.
+			const verdict = availability({
+				agent,
+				role: "setup",
+				place: { kind: "hosted", profile: (await getLayer()).sandboxes.profile() },
+				credentials: credentialsOf(hosted),
+			});
+			if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
 		}
-		if (!profileId) throw new UserError("The usual place for this repository is unavailable.", { code: "bad_profile" });
 		let draft: DraftRequest | undefined;
 		if (selected) {
 			const { notes, publication } = await setupKnowledge(c.db, profile.uid, project);
@@ -1720,7 +1751,16 @@ async function assessRepository(
 				)
 			)
 				throw new UserError("Choose an answer for a current question.", { code: "bad_input" });
-			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, answers };
+			draft = {
+				areas: scan.areas,
+				later: scan.later,
+				noteIds: selected,
+				previous: publication,
+				answers,
+				skills: config.repoSetupSkills,
+			};
+			const refused = await foreignSetupBranch(c, id, publication);
+			if (refused) throw new UserError(refused, { code: "bad_input" });
 		}
 		await c.db.execute("UPDATE readiness SET inputs=? WHERE session=?", inputs.key, session);
 		const prompt = readinessPrompt(inputs.evidence, draft);
@@ -1738,8 +1778,13 @@ async function assessRepository(
 				project,
 				firstAnswer,
 			);
-			if (!pending?.drafter || !c.vars.sessions.has(pending.drafter))
+			const drafter = pending?.drafter ? c.vars.sessions.get(pending.drafter) : undefined;
+			if (!pending?.drafter || !drafter)
 				throw new UserError("The setup session has ended. Run setup again.", { code: "bad_input" });
+			// The drafter's session keeps the agent and place it was made with: the answer runs there only if
+			// setup still would.
+			const changed = drafterRefusal(drafter, { harness: agent, place: destination.place });
+			if (changed) throw new UserError(changed, { code: "bad_input" });
 			await sessionActor(c, profile.uid, pending.drafter).internalAssessRepository(prompt, readiness);
 			return;
 		}
@@ -1749,8 +1794,7 @@ async function assessRepository(
 			{
 				repository: { id },
 				place: destination.place,
-				profile: profileId,
-				// Setup's tools are the setup agent's alone: it is named, never the account's default.
+				// Named, so the session never takes a default of its own.
 				harness: run.agent,
 				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),
 			},
@@ -1791,7 +1835,6 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 			const { sandboxes } = await getLayer();
 			const offered = hostedSizesForPlan(sandboxes.sizes?.() ?? [], accountLimits(c.vars.items.limits).plan);
 			const deployment = {
-				profile: sandboxes.profiles().find(p => p.available)?.id,
 				hostedSize: deploymentSize(offered.map(s => s.id)),
 			};
 			return {
@@ -1799,6 +1842,7 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 				checks: (await readChecks(c.db, project)).checks,
 				secrets: n,
 				deployment,
+				...(sandboxes.profile().available && { hosted: sandboxes.profile().id }),
 				account: await readAccountDefaults(c.db),
 				defaults: await readDefaults(c.db, project),
 				label: label?.label ?? project,
@@ -2002,7 +2046,7 @@ async function loadUserState(c: { key: string[]; db: RawAccess }): Promise<UserV
 	const created = new Map<string, Submission & { id: string }>();
 	for (const { summary, key, sent, launch_until, launch_claim } of rows) {
 		// A summary stored before it carried its agent's capabilities, or with those of an older build, takes this build's.
-		const parsed = { ...(JSON.parse(summary) as SessionSummary) };
+		const parsed = { ...readStored<SessionSummary>(summary) };
 		parsed.capabilities = sessionCapabilities(parsed.harness);
 		sessions.set(parsed.id, parsed);
 		if (launch_until !== null) launchUntil.set(parsed.id, launch_until);
@@ -2039,6 +2083,7 @@ async function loadUserState(c: { key: string[]; db: RawAccess }): Promise<UserV
 		listed: null,
 		machines: new Map((await listMachines({ db: c.db, key: c.key, vars: { sessions } })).map(m => [m.machineId, m])),
 		items,
+		importHold: await readHold(c.db),
 	};
 }
 
@@ -2141,25 +2186,28 @@ export const user = actor({
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS requested_secret_receipt (session_id TEXT PRIMARY KEY, request_id TEXT NOT NULL)",
 			);
-			await db.execute(
-				"CREATE TABLE IF NOT EXISTS session_secret_grant (session_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(session_id, name))",
-			);
+			// Saved secrets reach every agent without a grant per session. One-time: remove after the first deploy that runs it.
+			await db.execute("DROP TABLE IF EXISTS session_secret_grant");
 			// Before the column checks below: the API token table is one of them.
 			for (const table of ITEM_TABLES) await db.execute(table);
 			for (const table of SCHEDULE_TABLES) await db.execute(table);
 			await prepareHookTables(db);
 			await db.execute(READINESS_TABLE);
+			for (const table of SETUP_WEEKLY_TABLES) await db.execute(table);
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS setup_offer(project TEXT, offer TEXT, earned INTEGER, off INTEGER, PRIMARY KEY(project,offer))",
 			);
 			for (const [table, column, definition] of [
 				["readiness", "diagnosis", "TEXT"],
+				["readiness", "phase", "TEXT"],
 				["token_generation", "disconnected", "INTEGER NOT NULL DEFAULT 0"],
 				["token_generation", "disconnect_job", "TEXT"],
 				["sessions", "disconnect_pending", "INTEGER NOT NULL DEFAULT 0"],
 				["api_token", "window_count", "INTEGER NOT NULL DEFAULT 0"],
 				["items", "changed", "INTEGER NOT NULL DEFAULT 0"],
 				["sessions", "launch_claim", "INTEGER"],
+				// When the session last reported to this index: an export can skip a session that has not since its last run.
+				["sessions", "changed", "INTEGER"],
 				["setup_command", "snapshot_connection", "INTEGER"],
 				["model_provider", "windlass_models", "TEXT"],
 				...MODEL_PLAN_COLUMNS,
@@ -2187,6 +2235,8 @@ export const user = actor({
 			);
 			await db.execute(NOTES_TABLE);
 			await db.execute(PUBLICATION_TABLE);
+			// Setup's record of a push that opened no pull request, no longer kept. One-time: remove after the first deploy that runs it.
+			await db.execute("DROP TABLE IF EXISTS setup_unopened");
 			await db.execute("CREATE INDEX IF NOT EXISTS readiness_project ON readiness(project,at DESC)");
 			await db.execute(ENVIRONMENT_SCHEDULE_TABLE);
 			await db.execute(
@@ -2244,9 +2294,12 @@ export const user = actor({
 			// Windlass's ChatGPT limits are the ChatGPT plan's now (provider-accounts.ts `accountLocation`). One-time: remove after the first deploy that runs it.
 			await moveWindlassLimits(db);
 			await billingTables(db);
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
 
+	// Only an import gives an input: it holds the account from its first start (import/restore.ts).
+	onCreate: (c, input?: RestoreInput) => holdOnCreate(c, "user", input),
 	createVars: loadUserState,
 	// Actions do not receive the handshake request. Retain its origin for OAuth ticket redemption.
 	createConnState: c => ({ origin: c.request?.headers.get("origin") ?? null }),
@@ -2281,6 +2334,8 @@ export const user = actor({
 		await dropHostedSnapshots(c.key[0]);
 	},
 	onWake: async c => {
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("user", c.key, c.vars.importHold);
 		queueOverageReport(c);
 		if (c.vars.profile)
 			void c.keepAwake(
@@ -2302,6 +2357,9 @@ export const user = actor({
 		queueChanged(c);
 		await notifyRemovedMachines(c);
 		await notifyProviderWaits(c, c.vars.items.items.values());
+		await readWeeklyCrons(c.cron, c.db).catch(error =>
+			c.log.warn({ msg: "could not read the weekly setup jobs", error: String(error) }),
+		);
 		await wakeSchedules(c, itemSession(c)).catch(error =>
 			c.log.warn({ msg: "could not set the schedules' timer again", error: String(error) }),
 		);
@@ -2318,8 +2376,41 @@ export const user = actor({
 	},
 
 	actions: {
+		internalExportSchema: c => exportSchema(c, userSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, userSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, userSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, userSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, userSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the account, and its wake re-syncs GitHub, sets the schedules' timer, the turn queue and the
+		// environment builds again and reports overage. What no wake sets again is set here first (import/hold.ts).
+		internalImportRelease: (c, exportId: string) =>
+			releaseActor(c, "user", exportId, async () => {
+				for (const { repository } of await c.db.execute<{ repository: string }>("SELECT repository FROM setup_weekly"))
+					await scheduleSetup(c.cron, repository, true);
+				const published = await c.db.execute<{ project: string }>(
+					"SELECT DISTINCT project FROM setup_notes WHERE pr IS NOT NULL AND expires > ?",
+					Date.now(),
+				);
+				for (const { project } of published) {
+					const id = /^github:(\d+)$/.exec(project)?.[1];
+					if (id) await scheduleNoteCleanup(c.cron, id);
+				}
+				const [notes] = await c.db.execute<{ at: number | null }>("SELECT MIN(expires) AS at FROM setup_notes");
+				if (notes?.at != null && !(await hasAlarm(c.schedule, "internalExpireSetupNotes")))
+					await c.schedule.at(Math.max(Date.now(), notes.at), "internalExpireSetupNotes");
+				const [hooks] = await c.db.execute<{ at: number | null }>("SELECT MIN(due_at) AS at FROM hook_delivery");
+				if (hooks?.at != null && !(await hasAlarm(c.schedule, HOOK_DRAIN_ACTION)))
+					await c.schedule.at(Math.max(Date.now(), hooks.at), HOOK_DRAIN_ACTION);
+				if (!(await hasAlarm(c.schedule, "internalJiraRenew"))) await jira.armJiraRenewal(c);
+			}),
 		[RETRY_DISCONNECT]: async (c, attempt = 1): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const [pending] = await c.db.execute<{ gen: number; disconnect_job: string | null }>(
 				"SELECT gen, disconnect_job FROM token_generation WHERE gen > disconnected AND (disconnect_job = ? OR disconnect_job IS NULL)",
 				c.scheduledFire.id,
@@ -2433,6 +2524,7 @@ export const user = actor({
 			return row ?? null;
 		},
 		internalMachineApproval: machineActions.internalMachineApproval,
+		internalMachineIndexed: machineActions.internalMachineIndexed,
 		internalMachineChanged: async (c, id: string, facts: MachineUpdate | null): Promise<void> => {
 			const before = c.vars.machines.get(id);
 			const inventoryChanged = await machineActions.internalMachineChanged(c, id, facts);
@@ -2458,7 +2550,10 @@ export const user = actor({
 		internalReleaseAttachment: itemActions.internalReleaseAttachment,
 		internalSettleAttachments: itemActions.internalSettleAttachments,
 		internalDeleteItemAttachments: itemActions.internalDeleteItemAttachments,
-		[ATTACHMENT_SWEEP_ACTION]: c => itemActions.internalAttachmentSweep(c),
+		[ATTACHMENT_SWEEP_ACTION]: c => {
+			refuseWhileHeld(c);
+			return itemActions.internalAttachmentSweep(c);
+		},
 		itemAttachmentLinks: itemActions.itemAttachmentLinks,
 		internalApiItemAttachment: itemActions.internalApiItemAttachment,
 		listItems: (c, page?: ItemListPage): ItemSummary[] => itemActions.listItems(c, page),
@@ -2497,13 +2592,16 @@ export const user = actor({
 			}
 			return null;
 		},
-		internalGitlabIntake: (c, delivery: import("./issue-intake.js").GitlabTrigger) =>
-			itemActions.internalGitlabIntake(c, delivery, itemSession(c)),
+		internalGitlabIntake: (c, delivery: import("./issue-intake.js").GitlabTrigger) => {
+			refuseWhileHeld(c);
+			return itemActions.internalGitlabIntake(c, delivery, itemSession(c));
+		},
 		internalGitlabWake: async (
 			c,
 			delivery: Extract<import("../gitlab/webhook.js").GitlabDelivery, { event: "pipeline" | "merge_request" }>,
 		) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const nudges = [...c.vars.items.items.values()].flatMap(item => {
 				const repo = item.repository;
 				if (
@@ -2538,8 +2636,10 @@ export const user = actor({
 					console.warn(`[wlp] gitlab.nudge_failed item=${nudges[i]!.id}`);
 			});
 		},
-		internalGithubIntake: (c, input: import("../factory/intake.js").IntakeTrigger) =>
-			itemActions.internalGithubIntake(c, input, itemSession(c)),
+		internalGithubIntake: (c, input: import("../factory/intake.js").IntakeTrigger) => {
+			refuseWhileHeld(c);
+			return itemActions.internalGithubIntake(c, input, itemSession(c));
+		},
 
 		...jira.jiraSettingsActions,
 		internalJiraCallback: (c, nonce: string, origin: string, code: string | null, hash: string) => {
@@ -2552,14 +2652,17 @@ export const user = actor({
 		},
 		internalJiraRenew: c => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			return jira.renewJiraWebhooks(c);
 		},
 		internalJiraWrite: (c, input: JiraItemWrite) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return jira.writeJiraItem(c, input);
 		},
 		internalJiraDelivery: (c, delivery: JiraDelivery, digest: string) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return jira.fileJiraDelivery(c, delivery, digest, (filing, uid) =>
 				uid === c.key[0]
 					? itemActions.internalTrackerIntake(c, filing, itemSession(c))
@@ -2570,13 +2673,18 @@ export const user = actor({
 		internalTrackerIntake: (
 			c,
 			filing: import("../factory/intake.js").LinearFiling | import("./issue-intake.js").SiteJiraFiling,
-		) => itemActions.internalTrackerIntake(c, filing, itemSession(c)),
+		) => {
+			refuseWhileHeld(c);
+			return itemActions.internalTrackerIntake(c, filing, itemSession(c));
+		},
 		...slackSettingsActions,
 		...linkedAccountActions,
-		internalSlackIntake: (c, filing: import("../factory/intake.js").SlackFiling) =>
-			itemActions.internalSlackIntake(c, filing, itemSession(c)),
-		internalSlackAct: itemActions.internalSlackAct,
-		internalSlackReply: itemActions.internalSlackReply,
+		internalSlackIntake: (c, filing: import("../factory/intake.js").SlackFiling) => {
+			refuseWhileHeld(c);
+			return itemActions.internalSlackIntake(c, filing, itemSession(c));
+		},
+		internalSlackAct: startsWork(itemActions.internalSlackAct),
+		internalSlackReply: startsWork(itemActions.internalSlackReply),
 
 		linear: async (c): Promise<LinearStatus> => {
 			requireUser(c);
@@ -2612,6 +2720,7 @@ export const user = actor({
 		},
 		internalLinearWrite: async (c, input: LinearItemWrite) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return writeLinearItem(c, input);
 		},
 		internalLinearClaim: async (c, nonce: string) => {
@@ -2620,15 +2729,19 @@ export const user = actor({
 		},
 		internalLinearDelivery: (c, delivery: import("../linear/webhook.js").LinearDelivery) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return fileLinearDelivery(c, delivery, (filing, uid) =>
 				uid === c.key[0]
 					? itemActions.internalTrackerIntake(c, filing, itemSession(c))
 					: userActor(c, uid).internalTrackerIntake(filing),
 			);
 		},
-		createItem: (c, input: CreateItemInput): Promise<ItemSummary> => itemActions.createItem(c, input, itemSession(c)),
-		actOnItem: itemActions.actOnItem,
-		mergeGitlabItem: itemActions.mergeGitlabItem,
+		createItem: (c, input: CreateItemInput): Promise<ItemSummary> => {
+			refuseWhileHeld(c);
+			return itemActions.createItem(c, input, itemSession(c));
+		},
+		actOnItem: startsWork(itemActions.actOnItem),
+		mergeGitlabItem: startsWork(itemActions.mergeGitlabItem),
 		factoryLimits: itemActions.factoryLimits,
 		apiTokens: itemActions.apiTokens,
 		createApiToken: itemActions.createApiToken,
@@ -2637,30 +2750,49 @@ export const user = actor({
 		createHook: hookSettingsActions.createHook,
 		revokeHook: hookSettingsActions.revokeHook,
 		setHookSigning: hookSettingsActions.setHookSigning,
-		internalHookDeliver: (c, input: HookDelivery) => receiveHook(c, input),
-		[HOOK_DRAIN_ACTION]: (c): Promise<void> => itemActions.internalHookDrain(c, itemSession(c)),
-		internalApiCreateItem: (c, input: { token: string; item: CreateItemInput }): Promise<ItemSummary> =>
-			itemActions.internalApiCreateItem(c, input, itemSession(c)),
+		internalHookDeliver: (c, input: HookDelivery) => {
+			refuseWhileHeld(c);
+			return receiveHook(c, input);
+		},
+		[HOOK_DRAIN_ACTION]: (c): Promise<void> => {
+			refuseWhileHeld(c);
+			return itemActions.internalHookDrain(c, itemSession(c));
+		},
+		internalApiCreateItem: (c, input: { token: string; item: CreateItemInput }): Promise<ItemSummary> => {
+			refuseWhileHeld(c);
+			return itemActions.internalApiCreateItem(c, input, itemSession(c));
+		},
 		internalApiItem: itemActions.internalApiItem,
 		internalApiItems: itemActions.internalApiItems,
-		internalApiAct: itemActions.internalApiAct,
-		internalFeatureChild: (c, input: { parent: string; child: string; cancel?: boolean }) =>
-			itemActions.internalFeatureChild(c, input, itemSession(c), () => agentModels(c)),
+		internalApiAct: startsWork(itemActions.internalApiAct),
+		internalFeatureChild: (c, input: { parent: string; child: string; cancel?: boolean }) => {
+			refuseWhileHeld(c);
+			return itemActions.internalFeatureChild(c, input, itemSession(c), () => agentModels(c));
+		},
 		internalItemChanged: itemActions.internalItemChanged,
 		internalItemFacts: (c, ids: string[] | string): ItemFacts =>
 			itemActions.internalItemFacts(c, typeof ids === "string" ? [ids] : ids),
-		internalRequestTurn: itemActions.internalRequestTurn,
+		internalRequestTurn: startsWork(itemActions.internalRequestTurn),
 		internalTurnDone: itemActions.internalTurnDone,
 		internalWithdrawTurn: itemActions.internalWithdrawTurn,
-		[QUEUE_ACTION]: (c): Promise<void> => itemActions.internalTurnQueue(c),
+		[QUEUE_ACTION]: (c): Promise<void> => {
+			refuseWhileHeld(c);
+			return itemActions.internalTurnQueue(c);
+		},
 		schedules: scheduleActions.schedules,
-		createSchedule: scheduleActions.createSchedule,
+		createSchedule: startsWork(scheduleActions.createSchedule),
 		updateSchedule: scheduleActions.updateSchedule,
 		pauseSchedule: scheduleActions.pauseSchedule,
-		resumeSchedule: scheduleActions.resumeSchedule,
-		runScheduleNow: (c, id: string): Promise<Schedule> => scheduleActions.runScheduleNow(c, id, itemSession(c)),
+		resumeSchedule: startsWork(scheduleActions.resumeSchedule),
+		runScheduleNow: (c, id: string): Promise<Schedule> => {
+			refuseWhileHeld(c);
+			return scheduleActions.runScheduleNow(c, id, itemSession(c));
+		},
 		deleteSchedule: scheduleActions.deleteSchedule,
-		[SCHEDULE_ACTION]: (c): Promise<void> => scheduleActions.internalScheduleTick(c, itemSession(c)),
+		[SCHEDULE_ACTION]: (c): Promise<void> => {
+			refuseWhileHeld(c);
+			return scheduleActions.internalScheduleTick(c, itemSession(c));
+		},
 		me: (c): UserProfile => requireUser(c),
 		openGitlab: (c): Promise<boolean> => {
 			requireUser(c);
@@ -2677,6 +2809,7 @@ export const user = actor({
 
 		createSession: async (c, input: CreateSessionInput): Promise<SessionSummary> => {
 			const profile = requireUser(c);
+			refuseWhileHeld(c);
 			if (typeof input !== "object" || input === null)
 				throw new UserError("Choose a sandbox for the agent.", { code: "bad_input" });
 			let attempt: Promise<SessionSummary>;
@@ -2699,6 +2832,7 @@ export const user = actor({
 
 		continueSession: async (c, input: ContinueSessionInput): Promise<SessionSummary> => {
 			const profile = requireUser(c);
+			refuseWhileHeld(c);
 			if (typeof input !== "object" || input === null || typeof input.id !== "string")
 				throw new UserError("Choose the agent to continue.", { code: "bad_input" });
 			if (input.stack !== undefined && input.stack !== null && typeof input.stack !== "boolean")
@@ -2739,6 +2873,7 @@ export const user = actor({
 
 		deleteSession: async (c, id: string): Promise<void> => {
 			const profile = requireUser(c);
+			refuseWhileHeld(c);
 			const existing = typeof id === "string" ? c.vars.sessions.get(id) : undefined;
 			if (!existing) throw new UserError("That agent does not exist.", { code: "session_not_found" });
 			const owned = itemSessionRefusal(c, existing);
@@ -2777,11 +2912,11 @@ export const user = actor({
 		billingCheckout: usageActions.billingCheckout,
 		billingPortal: usageActions.billingPortal,
 		setOverageCap: usageActions.setOverageCap,
-		internalRetryOverage: usageActions.internalRetryOverage,
-		internalBillingEvent: usageActions.internalBillingEvent,
+		internalRetryOverage: startsWork(usageActions.internalRetryOverage),
+		internalBillingEvent: startsWork(usageActions.internalBillingEvent),
 		usage: usageActions.usage,
 		costRates: usageActions.costRates,
-		freeSandbox: usageActions.freeSandbox,
+		freeSandbox: startsWork(usageActions.freeSandbox),
 
 		github: (c): GithubStatus => {
 			requireUser(c);
@@ -2960,9 +3095,9 @@ export const user = actor({
 				!builder?.item ||
 				builder.item.role === "reviewer" ||
 				!builder.repository ||
-				!criticAllowed(builder.place, (await getLayer()).sandboxes.profile(builder.profile))
+				!criticAllowed(builder.place)
 			)
-				// The second check of a plan runs only where Windlass's own command sandbox holds it: hosted, in Strict.
+				// The second check of a plan runs hosted, in the critic's restricted reviewer session.
 				throw new UserError(
 					`Windlass couldn't double-check this plan automatically ${builder?.place.kind === "machine" ? "on your machine" : "in this sandbox"}. Review it yourself, then approve or ask for changes.`,
 					{ code: "bad_profile" },
@@ -3012,15 +3147,10 @@ export const user = actor({
 			const project = setupKeyOf(key);
 			const hasOffers = (await c.db.execute("SELECT 1 FROM setup_offer WHERE project=? AND off=0 LIMIT 1", project))
 				.length;
-			const { autoApprovePlans, autoMergeSingles, waitForCiOnEachPart, mergeKinds } = hasOffers
+			const { autoApprovePlans, waitForCiOnEachPart } = hasOffers
 				? (await repoPolicy(c, project)).defaults
 				: await readDefaults(c.db, project);
-			return {
-				mergeKinds,
-				autoApprovePlans: !!autoApprovePlans,
-				autoMergeSingles: !!autoMergeSingles,
-				waitForCiOnEachPart: !!waitForCiOnEachPart,
-			};
+			return { autoApprovePlans: !!autoApprovePlans, waitForCiOnEachPart: !!waitForCiOnEachPart };
 		},
 
 		repositoryChecks: async (c, repositoryId: GithubId): Promise<RepositoryChecks> => {
@@ -3278,6 +3408,7 @@ export const user = actor({
 			input: { repositoryId: GithubId; place?: EnvironmentPlace },
 		): Promise<RepositoryEnvironments> => {
 			requireUser(c);
+			refuseWhileHeld(c);
 			const project = setupKeyOf(input?.repositoryId);
 			if (input.place !== undefined && (typeof input.place !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(input.place)))
 				throw new UserError("Choose one of the places listed.", { code: "bad_input" });
@@ -3304,6 +3435,7 @@ export const user = actor({
 			return environmentsView(host, project);
 		},
 		internalEnvironmentTick: async (c): Promise<void> => {
+			refuseWhileHeld(c);
 			if (!c.vars.profile) return;
 			await changeEnvironments(c, environmentTick).catch((error: unknown) =>
 				c.log.warn({ msg: "environment builds could not be started", error: String(error) }),
@@ -3324,6 +3456,7 @@ export const user = actor({
 			screenshots: boolean,
 		): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const session = c.vars.sessions.get(boundedText(sessionId, 200));
 			const project = sessionSetupKey(session);
 			if (!session || !project || session.environmentBuild || (kind !== "missed" && kind !== "cold")) return;
@@ -3348,12 +3481,11 @@ export const user = actor({
 			return readSetup(c.db, boundedText(project, 600));
 		},
 
-		repositorySecrets: async (c, input: { repositoryId: GithubId; profile: string }): Promise<RepositorySecrets> => {
+		repositorySecrets: async (c, input: { repositoryId: GithubId }): Promise<RepositorySecrets> => {
 			requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
-			const profile = await secretProfile(input?.profile);
 			try {
-				return await listSecrets(c.db, project, profile);
+				return await listSecrets(c.db, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The repository's secrets could not be read. Try again.");
 			}
@@ -3361,39 +3493,32 @@ export const user = actor({
 
 		saveRepositorySecret: async (
 			c,
-			input: { repositoryId: GithubId; profile: string; name: string; value?: string; scope: SecretScope },
+			input: { repositoryId: GithubId; name: string; value: string },
 		): Promise<RepositorySecrets> => {
 			const user = requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
-			const profile = await secretProfile(input?.profile);
 			const name = secretInput(() => cleanSecretName(input?.name));
-			const scope = secretInput(() => cleanSecretScope(input?.scope));
-			const value =
-				input?.value === undefined || input?.value === null
-					? undefined
-					: secretInput(() => cleanSecretValue(input.value));
+			// No value: an older client changing a scope, which secrets no longer have.
+			const value = input?.value == null ? null : secretInput(() => cleanSecretValue(input.value));
 			try {
-				await saveSecret(c, user.uid, project, await labelFor(c, input.repositoryId, project), name, value, scope);
-				return await listSecrets(c.db, project, profile);
+				if (value !== null)
+					await saveSecret(c, user.uid, project, await labelFor(c, input.repositoryId, project), name, value);
+				return await listSecrets(c.db, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret could not be saved. Try again.");
 			}
 		},
 
-		deleteRepositorySecret: async (
-			c,
-			input: { repositoryId: GithubId; profile: string; name: string },
-		): Promise<RepositorySecrets> => {
+		deleteRepositorySecret: async (c, input: { repositoryId: GithubId; name: string }): Promise<RepositorySecrets> => {
 			const user = requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
-			const profile = await secretProfile(input?.profile);
 			const name = boundedText(input?.name, 200);
 			try {
 				await c.db.execute("DELETE FROM repo_secret WHERE project = ? AND name = ?", project, name);
 				console.log(
 					`[wlp] secret.deleted uid=${user.uid} project=${project} name=${name.replace(/[^A-Za-z0-9_]/g, "?")}`,
 				);
-				return await listSecrets(c.db, project, profile);
+				return await listSecrets(c.db, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret could not be deleted. Try again.");
 			}
@@ -3430,13 +3555,9 @@ export const user = actor({
 						// An item recovering after a restart replays the exact ciphertext it already saved.
 						const same =
 							project === ACCOUNT_SECRET_PROJECT
-								? await tx.execute(
-										"SELECT 1 FROM account_secret WHERE name = ? AND sealed = ? AND scope = 'agent'",
-										name,
-										sealed,
-									)
+								? await tx.execute("SELECT 1 FROM account_secret WHERE name = ? AND sealed = ?", name, sealed)
 								: await tx.execute(
-										"SELECT 1 FROM repo_secret WHERE project = ? AND name = ? AND sealed = ? AND scope = 'agent'",
+										"SELECT 1 FROM repo_secret WHERE project = ? AND name = ? AND sealed = ?",
 										project,
 										name,
 										sealed,
@@ -3446,7 +3567,7 @@ export const user = actor({
 					}
 					const conflict = await requestedSecretConflict(tx, project, name, "person");
 					if (conflict) throw new UserError(conflict, { code: "secret_exists" });
-					if (project === ACCOUNT_SECRET_PROJECT) await saveAccountSecret(tx, name, "agent", sealed, Date.now());
+					if (project === ACCOUNT_SECRET_PROJECT) await saveAccountSecret(tx, name, sealed, Date.now());
 					else {
 						const repo = session.repository!;
 						checkSecretLimit(
@@ -3455,15 +3576,12 @@ export const user = actor({
 								project,
 								label: `${repo.owner}/${repo.name}`,
 								name,
-								scope: "agent",
 								sealed,
 								now: Date.now(),
 							}),
 						);
 					}
 					await tx.execute("INSERT OR REPLACE INTO requested_secret_receipt VALUES (?, ?)", sessionId, input.requestId);
-					if (session.harness && session.harness !== "windlass")
-						await tx.execute("INSERT OR IGNORE INTO session_secret_grant VALUES (?, ?)", sessionId, name);
 				});
 			} catch (error) {
 				if (error instanceof TooManySecrets) throw new UserError(error.message, { code: "too_many_secrets" });
@@ -3479,33 +3597,26 @@ export const user = actor({
 			const session = c.vars.sessions.get(id);
 			if (!session) return { project: null, secrets: [], checks: [], account: { secrets: [], servers: [] } };
 			const send = session.place.kind === "hosted" || (await machineSecrets(c.db, session.place.machineId)) === true;
-			const requestedNames =
-				send && session.harness && session.harness !== "windlass"
-					? (
-							await c.db.execute<{ name: string }>("SELECT name FROM session_secret_grant WHERE session_id = ?", id)
-						).map(row => row.name)
-					: undefined;
 			const redactOnly =
 				session.readiness ||
 				(!send && (session.item?.role === "reviewer" || (!!session.harness && session.harness !== "windlass")));
 			const kept =
 				send || redactOnly
-					? await c.db.execute<{ name: string; scope: string; sealed: string }>(
-							"SELECT name, scope, sealed FROM account_secret ORDER BY name",
+					? await c.db.execute<{ name: string; sealed: string }>(
+							"SELECT name, sealed FROM account_secret ORDER BY name",
 						)
 					: [];
 			await refreshSecretRows(c.db, serverSealer(), c.key[0], ACCOUNT_SECRET_PROJECT, kept);
 			const account = {
 				secrets: kept.map(row => ({
 					name: row.name,
-					scope: row.scope === "agent" ? ("agent" as const) : ("setup" as const),
 					sealed: row.sealed,
 				})),
 				servers: (await readServers(c.db)).map(({ name, definition, unasked }) => ({ name, definition, unasked })),
 			};
 			const project = sessionSetupKey(session);
 			if (project === null)
-				return { project: null, secrets: [], checks: [], account, requestedNames, ...(redactOnly && { redactOnly }) };
+				return { project: null, secrets: [], checks: [], account, ...(redactOnly && { redactOnly }) };
 			// The hosts its repository's list allows, for a hosted sandbox. A cross-repo feature's own session reads every
 			// repository of the feature, and is given the hosts of each one's list (`unionHosts`).
 			const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
@@ -3529,8 +3640,8 @@ export const user = actor({
 					: (lists[0]?.hosts ?? []);
 			const rows =
 				send || redactOnly
-					? await c.db.execute<{ name: string; scope: string; sealed: string }>(
-							"SELECT name, scope, sealed FROM repo_secret WHERE project = ? ORDER BY name",
+					? await c.db.execute<{ name: string; sealed: string }>(
+							"SELECT name, sealed FROM repo_secret WHERE project = ? ORDER BY name",
 							project,
 						)
 					: [];
@@ -3556,7 +3667,7 @@ export const user = actor({
 					: undefined;
 			const screenshots = (await readDefaults(c.db, project)).screenshots && config.factory.screenshots;
 			const browserImage =
-				itemScreenshots(session.item, session.harness, session.profile, screenshots) &&
+				itemScreenshots(session.item, session.harness, screenshots) &&
 				(session.place.kind === "hosted"
 					? hostedAgentScreenshots(session.harness, config.hostedAgentScreenshots)
 					: machineScreenshots(c.vars.machines.get(session.place.machineId), session.harness));
@@ -3573,7 +3684,6 @@ export const user = actor({
 				: undefined;
 			return {
 				project,
-				requestedNames,
 				network,
 				...(snapshotSetup?.command && { snapshotSetup }),
 				...(environment && { environment }),
@@ -3581,7 +3691,6 @@ export const user = actor({
 				screenshots,
 				secrets: rows.map(row => ({
 					name: row.name,
-					scope: row.scope === "agent" ? "agent" : "setup",
 					sealed: row.sealed,
 				})),
 				checks,
@@ -3592,11 +3701,15 @@ export const user = actor({
 		[READINESS_TICK]: async (c, id: GithubId): Promise<void> => {
 			const fire = c.scheduledFire;
 			if (fire?.name !== scheduleName(id)) throw new UserError("This action is internal.", { code: "forbidden" });
-			if (!c.vars.profile || !(await c.cron.get(fire.name))) return;
+			refuseWhileHeld(c);
+			// A weekly run saved while Repo setup was offered stops quietly once the deployment turns it off.
+			if (!config.repoSetup) return;
+			if (!c.vars.profile || !(await weeklySetupOn(c.cron, c.db, id))) return;
 			const session = "s_" + digest(["readiness", id, fire.scheduledAt]).slice(0, 16);
 			await assessRepository(c, c.vars.profile, id, session);
 		},
 		setGuideCheck: async (c, id: GithubId, enabled: boolean) => {
+			requireRepoSetup();
 			requireUser(c);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to check guides.", { code: "bad_input" });
 			await resolveRepository(requireGithub(), requireConnection(c), id, "write");
@@ -3604,13 +3717,15 @@ export const user = actor({
 			return repositoryView(c, id, setupKeyOf(id));
 		},
 		setSetupWeekly: async (c, id: GithubId, enabled: boolean): Promise<void> => {
+			if (enabled) requireRepoSetup();
 			requireUser(c);
 			setupKeyOf(id);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to run weekly.", { code: "bad_input" });
 			if (enabled) await resolveRepository(requireGithub(), requireConnection(c), id, "read");
-			await scheduleSetup(c.cron, id, enabled);
+			await setWeeklySetup(c.cron, c.db, id, enabled);
 		},
 		addSetupNotes: async (c, id: GithubId, files: NoteInput[]) => {
+			requireRepoSetup();
 			const user = requireUser(c),
 				project = setupKeyOf(id);
 			await resolveRepository(requireGithub(), requireConnection(c), id, "write");
@@ -3628,6 +3743,7 @@ export const user = actor({
 		},
 		internalExpireSetupNotes: async c => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const removed = await c.db.execute<{ project: string }>(
 				"DELETE FROM setup_notes WHERE expires<=? RETURNING project",
 				Date.now(),
@@ -3655,14 +3771,7 @@ export const user = actor({
 			const s = c.vars.sessions.get(session);
 			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
 			const id = s.repository.id;
-			if (decisions.length)
-				await c.cron.set({
-					name: "setup-note-cleanup-" + id,
-					expression: `${Number(BigInt(id) % 60n)} * * * *`,
-					action: "internalCheckSetupPulls",
-					args: [id],
-					maxHistory: 0,
-				});
+			if (decisions.length) await scheduleNoteCleanup(c.cron, id);
 			await c.db.transaction(tx => savePublication(tx, c.key[0], setupKeyOf(id), publication, decisions, session));
 			const head = publication.head;
 			await guideFilesFor(c, id).internalSetGuideCheck({ installation });
@@ -3681,10 +3790,19 @@ export const user = actor({
 						data: { pr: publication.pull.number, head, base: source, merged: false },
 					});
 		},
+		// A setup turn, or a resumed segment of it, starts: the lease of its attempt runs from now (`renewAssessment`).
+		// An answer runs in the drafter's session under an attempt of its own.
+		internalSetupStarted: async (c, session: string, attempt: string): Promise<"renewed" | "ended" | "taken"> => {
+			requireServiceFor(c, "call");
+			const s = c.vars.sessions.get(session);
+			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
+			return renewAssessment(c.db, setupKeyOf(s.repository.id), attempt, Date.now());
+		},
 		// Reconcile missed close deliveries and installations without webhooks.
 		internalCheckSetupPulls: async (c, id: GithubId) => {
 			const job = "setup-note-cleanup-" + id;
 			if (c.scheduledFire?.name !== job) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const project = setupKeyOf(id);
 			const rows = await c.db.execute<{ pr: number }>(
 				"SELECT DISTINCT pr FROM setup_notes WHERE project=? AND pr IS NOT NULL AND expires>?",
@@ -3725,8 +3843,14 @@ export const user = actor({
 			answers?: Record<string, "keep" | "drop">,
 		): Promise<RepositoryView> => {
 			const profile = requireUser(c);
+			refuseWhileHeld(c);
 			await assessRepository(c, profile, id, undefined, notes, answers);
 			return repositoryView(c, id, setupKeyOf(id));
+		},
+		internalSetupProgress: async (c, session: string, attempt: string, step: SetupProgress): Promise<void> => {
+			requireServiceFor(c, "call");
+			if (!c.vars.sessions.get(session)?.readiness) return;
+			await recordSetupProgress(c.db, attempt, step);
 		},
 		internalReadinessResult: async (
 			c,
@@ -3816,8 +3940,6 @@ export const user = actor({
 				const saved = await c.db.transaction(async tx => {
 					if (change.autoApprovePlans !== undefined)
 						await tx.execute("DELETE FROM setup_offer WHERE project=? AND offer='Small plans'", project);
-					if (change.autoMergeSingles !== undefined)
-						await tx.execute("DELETE FROM setup_offer WHERE project=? AND offer!='Small plans'", project);
 					await applyPlaceChange(change, input, c.vars.machines, () => readDefaults(tx, project));
 					return saveDefaults(tx, project, label, change, Date.now());
 				});
@@ -3855,7 +3977,7 @@ export const user = actor({
 				await c.db.execute("DELETE FROM repository_defaults WHERE project = ?", project);
 				await c.db.execute("DELETE FROM repository_network WHERE project = ?", project);
 				await c.db.execute("DELETE FROM network_request WHERE project = ?", project);
-				await scheduleSetup(c.cron, repositoryId, false);
+				await setWeeklySetup(c.cron, c.db, repositoryId, false);
 				await c.cron.delete("setup-note-cleanup-" + repositoryId);
 				await c.db.execute("DELETE FROM setup_scan WHERE project=?", project);
 				await c.db.execute("DELETE FROM setup_offer WHERE project=?", project);
@@ -3928,7 +4050,7 @@ export const user = actor({
 					return saveAccountDefaults(tx, change, Date.now());
 				});
 				console.log(
-					`[wlp] defaults.saved uid=${profile.uid} project=account${change.profile === undefined ? "" : ` profile=${change.profile ?? "none"}`}${change.model === undefined ? "" : ` model=${change.model ?? "none"}`}`,
+					`[wlp] defaults.saved uid=${profile.uid} project=account${change.model === undefined ? "" : ` model=${change.model ?? "none"}`}`,
 				);
 				return saved;
 			} catch (error) {
@@ -3944,10 +4066,12 @@ export const user = actor({
 			// Decided before anything is awaited: what is stored is what Windlass takes, or nothing is.
 			const name = serverInput(() => cleanServerName(input?.name));
 			const definition = serverInput(() => cleanServerDefinition(input?.definition));
-			const unasked = serverInput(() => cleanUnasked(input?.unasked));
+			// A new server that says nothing runs its tools without asking (NEW_SERVER_UNASKED); a change keeps what was saved.
+			const unasked = serverInput(() => cleanUnasked(input?.unasked, NEW_SERVER_UNASKED));
 			const existing = input?.existing === true;
 			try {
-				if (existing) await changeServer(c.db, name, definition, unasked, Date.now());
+				if (existing)
+					await changeServer(c.db, name, definition, input?.unasked === undefined ? null : unasked, Date.now());
 				else await addServer(c.db, name, definition, unasked, Date.now());
 			} catch (error) {
 				if (error instanceof ServerProblem) throw new UserError(error.message, { code: error.code });
@@ -4082,61 +4206,50 @@ export const user = actor({
 			if (after && (after.health !== before?.health || after.limitedUntil !== before?.limitedUntil)) queueChanged(c);
 		},
 
-		accountSecrets: async (c, input: { profile: string }): Promise<AccountSecrets> => {
+		accountSecrets: async (c): Promise<AccountSecrets> => {
 			requireUser(c);
-			const profile = await secretProfile(input?.profile);
 			try {
-				return await listAccountSecrets(c.db, profile);
+				return await listAccountSecrets(c.db);
 			} catch (error) {
 				throw clientError(c.log, error, "Your account's secrets could not be read. Try again.");
 			}
 		},
 
-		saveAccountSecret: async (
-			c,
-			input: { profile: string; name: string; value?: string; scope: SecretScope },
-		): Promise<AccountSecrets> => {
+		saveAccountSecret: async (c, input: { name: string; value: string }): Promise<AccountSecrets> => {
 			const user = requireUser(c);
-			const profile = await secretProfile(input?.profile);
 			const name = secretInput(() => cleanSecretName(input?.name));
-			const scope = secretInput(() => cleanSecretScope(input?.scope));
-			const value =
-				input?.value === undefined || input?.value === null
-					? undefined
-					: secretInput(() => cleanSecretValue(input.value));
-			try {
-				await saveAccountSecret(
-					c.db,
-					name,
-					scope,
-					value === undefined ? undefined : sealSecret(serverSealer(), user.uid, ACCOUNT_SECRET_PROJECT, name, value),
-					Date.now(),
-				);
-			} catch (error) {
-				if (error instanceof TooManySecrets) throw new UserError(error.message, { code: "too_many_secrets" });
-				if (error instanceof SecretNotFound) throw new UserError(error.message, { code: "secret_not_found" });
-				throw clientError(c.log, error, "The secret could not be saved. Try again.");
+			// No value: an older client changing a scope, which secrets no longer have.
+			const value = input?.value == null ? null : secretInput(() => cleanSecretValue(input.value));
+			if (value !== null) {
+				try {
+					await saveAccountSecret(
+						c.db,
+						name,
+						sealSecret(serverSealer(), user.uid, ACCOUNT_SECRET_PROJECT, name, value),
+						Date.now(),
+					);
+				} catch (error) {
+					if (error instanceof TooManySecrets) throw new UserError(error.message, { code: "too_many_secrets" });
+					throw clientError(c.log, error, "The secret could not be saved. Try again.");
+				}
+				console.log(`[wlp] secret.saved uid=${user.uid} project=${ACCOUNT_SECRET_PROJECT} name=${name}`);
 			}
-			console.log(
-				`[wlp] secret.saved uid=${user.uid} project=${ACCOUNT_SECRET_PROJECT} name=${name} scope=${scope} value=${value === undefined ? "kept" : "saved"}`,
-			);
 			try {
-				return await listAccountSecrets(c.db, profile);
+				return await listAccountSecrets(c.db);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret was saved, but the list could not be read again. Reload the page.");
 			}
 		},
 
-		deleteAccountSecret: async (c, input: { profile: string; name: string }): Promise<AccountSecrets> => {
+		deleteAccountSecret: async (c, input: { name: string }): Promise<AccountSecrets> => {
 			const user = requireUser(c);
-			const profile = await secretProfile(input?.profile);
 			const name = boundedText(input?.name, 200);
 			try {
 				await deleteAccountSecret(c.db, name);
 				console.log(
 					`[wlp] secret.deleted uid=${user.uid} project=${ACCOUNT_SECRET_PROJECT} name=${name.replace(/[^A-Za-z0-9_]/g, "?")}`,
 				);
-				return await listAccountSecrets(c.db, profile);
+				return await listAccountSecrets(c.db);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret could not be deleted. Try again.");
 			}
@@ -4228,6 +4341,7 @@ export const user = actor({
 		internalRemoveBackup: async (c, sessionId: string): Promise<void> => {
 			// RivetKit sets `scheduledFire` on the context of a call its schedule makes; a client cannot.
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const [row] = await c.db.execute<{ tries: number; schedule_id: string; machine: string | null }>(
 				"SELECT tries, schedule_id, machine FROM backup_removal WHERE session = ?",
 				sessionId,
@@ -4264,6 +4378,40 @@ export const user = actor({
 			}
 		},
 
+		/**
+		 * A partial restore of one session (src/import.ts --session): its index row and its per-session rows, into an
+		 * account that may be live. Refused when the account knows the session already: a restore never overwrites.
+		 */
+		internalImportSession: async (
+			c,
+			exportId: string,
+			row: ExportRow,
+			perSession: { receipts: ExportRow[] },
+		): Promise<{ imported: true }> => {
+			requireServiceFor(c, IMPORT_SUBJECT);
+			if (typeof exportId !== "string" || !EXPORT_ID.test(exportId))
+				throw new UserError("That is not an export id.", { code: "bad_request" });
+			const id = row?.id;
+			if (typeof id !== "string" || typeof row.summary !== "string")
+				throw new UserError("A session's index row is needed.", { code: "bad_request" });
+			if (c.vars.sessions.has(id))
+				throw new UserError("The account has this session already.", { code: "import_conflict" });
+			const summary = { ...(JSON.parse(row.summary) as SessionSummary) };
+			if (summary.id !== id) throw new UserError("The index row is for another session.", { code: "bad_request" });
+			const ofSession = (rows: ExportRow[] | undefined) => (rows ?? []).filter(r => r.session_id === id);
+			await c.db.transaction(async tx => {
+				await insertRows(tx, "sessions", [row]);
+				await insertRows(tx, "requested_secret_receipt", ofSession(perSession?.receipts));
+			});
+			summary.capabilities = sessionCapabilities(summary.harness);
+			c.vars.sessions.set(id, summary);
+			if (typeof row.key === "string" && typeof row.sent === "string")
+				c.vars.created.set(row.key, { key: row.key, sent: row.sent, id });
+			broadcastSessions(c);
+			console.log(`[wlp] import.session uid=${c.key[0]} session=${id} export=${exportId}`);
+			return { imported: true };
+		},
+
 		internalSessionChanged: async (c, summary: SessionSummary): Promise<void> => {
 			requireService(c);
 			if (typeof summary?.id !== "string" || !c.vars.sessions.has(summary.id)) return;
@@ -4273,6 +4421,7 @@ export const user = actor({
 
 		internalRemoveBackupLater: async (c, sessionId: string, machineId?: string): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			if (typeof sessionId !== "string" || sessionId === "")
 				throw new UserError("A session id is needed.", { code: "bad_request" });
 			if (machineId !== undefined && (typeof machineId !== "string" || !MACHINE_ID.test(machineId)))
@@ -4290,6 +4439,7 @@ export const user = actor({
 
 		internalCheckLaunch: async (c, id: string, until: number): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			if (c.vars.launchUntil.get(id) !== until) return;
 			const entry = c.vars.sessions.get(id);
 			if (!entry) return;
@@ -4318,6 +4468,7 @@ export const user = actor({
 			claim: number | null;
 		}> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const uid = c.key[0];
 			// An item session's turn holds a slot of the turn queue (user-items.ts), counted here instead of by its summary.
 			// A session on one of the user's machines is neither counted nor refused (`hostedLimitsApply`).
@@ -4415,10 +4566,10 @@ export const user = actor({
 			console.log(`[wlp] run.released uid=${c.key[0]} session=${sessionId}`);
 			return { released: true };
 		},
-		internalReserve: usageActions.internalReserve,
-		internalClaimPlace: usageActions.internalClaimPlace,
+		internalReserve: startsWork(usageActions.internalReserve),
+		internalClaimPlace: startsWork(usageActions.internalClaimPlace),
 		internalSettle: usageActions.internalSettle,
-		internalSweepSandboxes: usageActions.internalSweepSandboxes,
+		internalSweepSandboxes: startsWork(usageActions.internalSweepSandboxes),
 		internalRelease: usageActions.internalRelease,
 	},
 });

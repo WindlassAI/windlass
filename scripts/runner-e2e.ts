@@ -14,6 +14,7 @@
  * Docker. Prints one PASS/FAIL line per check and exits 1 if any failed.
  */
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { localListeners, portFree } from "./check-listeners.js";
 import { type ChildProcess, spawn } from "node:child_process";
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
@@ -34,6 +35,7 @@ import { StandInRunner, assert, enginePrompts, until, opened } from "./runner-st
 import { GithubStandin } from "./github-standin.js";
 import { FakeRunner } from "./runner-fake.js";
 import { sleep } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const {
 	engine: PORT,
@@ -140,6 +142,7 @@ class Server {
 		if (!child) return;
 		child.kill("SIGTERM");
 		await until("the server to exit", () => this.child === null, 40_000).catch(() => child.kill("SIGKILL"));
+		await stopEngine(this.storage);
 		await until("the engine's ports to be free", async () => (await portFree(PORT)) && (await portFree(HTTP)), 20_000);
 	}
 
@@ -149,14 +152,7 @@ class Server {
 		if (!child) return;
 		child.kill("SIGKILL");
 		await until("the server to exit", () => this.child === null, 20_000);
-		try {
-			const runtime = JSON.parse(
-				readFileSync(join(this.storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-			) as { pid?: number };
-			if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-		} catch {
-			// No engine left, which is the point.
-		}
+		await stopEngine(this.storage, { sig: "SIGKILL" });
 		await until("the engine's ports to be free", async () => (await portFree(PORT)) && (await portFree(HTTP)), 20_000);
 	}
 
@@ -264,7 +260,7 @@ async function serverNode(): Promise<void> {
 	userActions.internalSessionSecrets = async (c, id) => {
 		const sealed = await readSecrets(c, id);
 		if (existsSync(join(process.env.RIVETKIT_STORAGE_PATH!, "unreadable-secret"))) {
-			sealed.account!.secrets.push({ name: "TEST", scope: "setup", sealed: "unreadable" });
+			sealed.account!.secrets.push({ name: "TEST", sealed: "unreadable" });
 		}
 		return sealed;
 	};
@@ -819,23 +815,19 @@ async function linkChecks(): Promise<void> {
 				report: {
 					kind: "report",
 					docker: { ok: true },
-					commandSandbox: { ok: false, reason: "Bubblewrap could not start" },
+					commandSandbox: {
+						ok: false,
+						reason: "This runner makes no command sandbox: commands run directly in the container.",
+					},
 					freeDiskBytes: 10e9,
 					sandboxes: [],
 				},
 			});
 			await advance(50);
 			assert(b.log.calls.join() === "facts", `calls: ${b.log.calls.join()}`);
-			const profile = b.sandboxes.profile("docker-windlass-sandbox");
-			assert(
-				profile.name === "Strict" && profile.details?.includes('your machine "Bench"'),
-				`profile: ${profile.name}, ${profile.details}`,
-			);
-			assert(
-				!profile.available && profile.unavailableReason === "Bubblewrap could not start",
-				`availability: ${profile.available}, ${profile.unavailableReason}`,
-			);
-			return `${profile.name}: ${profile.unavailableReason}`;
+			const profile = b.sandboxes.profile();
+			assert(profile.details?.includes('your machine "Bench"'), `profile: ${profile.details}`);
+			return `${profile.id}: ${profile.available}`;
 		});
 
 		await check("link: losing an idle socket pushes the offline banner without inviting the runner back", async () => {
@@ -894,18 +886,17 @@ async function claudeChecks(
 ) {
 	const runner = new StandInRunner(ORIGIN, ENDPOINT, { claude: true, stateDir });
 	const user = client.user.get([uid], { params: { token } });
-	const profile = "docker-hardened" as const;
 	await runner.pair(user);
 	try {
 		await runner.connectControl();
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
-		const launch = { place, profile, harness: "claude" } as const;
+		const launch = { place, harness: "claude" } as const;
 		await until("the second machine's report", async () =>
-			(await user.machines()).find(m => m.machineId === place.machineId && m.commandSandbox),
+			(await user.machines()).find(m => m.machineId === place.machineId && m.profile !== null),
 		);
 		const session = await user.createSession(launch);
 		let watch = new Watch(client, uid, session.id, token);
-		const snapshot = () => watch.conn.snapshot();
+		const snapshot = () => wholeSnapshot(watch.conn);
 		const play = async (text: string, model?: string, effort?: string) => {
 			const { turn } = await watch.conn.prompt({ text, model, effort });
 			const end = await watch.untilEnded(turn);
@@ -932,21 +923,27 @@ async function claudeChecks(
 				return await ready();
 			});
 		try {
-			await check("Claude launch accepts only an offering machine and the hardened profile", async () => {
-				const refused = await Promise.all([
-					refusal(user.createSession({ ...launch, place: { kind: "hosted" } })),
-					refusal(user.createSession({ ...launch, profile: "docker-windlass-sandbox" })),
-					refusal(user.createSession({ ...launch, place: windlassPlace })),
-				]);
-				assert(refused.join() === "profile_unavailable,bad_input,bad_input", refused.join(", "));
-				assert(
-					session.harness === "claude" &&
-						session.model === "default" &&
-						(await snapshot()).summary.harness === "claude",
-					"wrong harness or initial model",
-				);
-				return refused.join(", ");
-			});
+			await check(
+				"Claude launch accepts only a machine that offers it, and reads no profile a client names",
+				async () => {
+					const refused = await Promise.all([
+						refusal(user.createSession({ ...launch, place: { kind: "hosted" } })),
+						refusal(user.createSession({ ...launch, place: windlassPlace })),
+					]);
+					assert(refused.join() === "profile_unavailable,bad_input", refused.join(", "));
+					// A profile a client still names is not read: the launch is taken in the machine's one profile.
+					const named = await user.createSession({ ...launch, profile: "docker-windlass-sandbox" as never });
+					assert(named.profile === "docker-hardened" && named.harness === "claude", JSON.stringify(named));
+					await user.deleteSession(named.id);
+					assert(
+						session.harness === "claude" &&
+							session.model === "default" &&
+							(await snapshot()).summary.harness === "claude",
+						"wrong harness or initial model",
+					);
+					return refused.join(", ");
+				},
+			);
 			await check("Claude creation refuses an unknown reported model with bad_input", async () => {
 				const options = {
 					defaultModel: "opus",
@@ -999,7 +996,7 @@ async function claudeChecks(
 						const since = runner.acpInput.length;
 						const switched = await seen.conn.prompt({ text: "plain", model: "sonnet", effort: "high" });
 						assert((await seen.untilEnded(switched.turn)).outcome === "succeeded", "model switch failed");
-						const file = join(stateDir, "wlp-fake-acp-" + (await seen.conn.snapshot()).windlassSessionId + ".json");
+						const file = join(stateDir, "wlp-fake-acp-" + (await wholeSnapshot(seen.conn)).windlassSessionId + ".json");
 						assert(JSON.parse(readFileSync(file, "utf8")).effort === "default", "new model missed its default effort");
 						assert(
 							!runner.acpInput
@@ -1013,7 +1010,7 @@ async function claudeChecks(
 								.length === 1,
 							"missing or repeated effort fallback",
 						);
-						const models = (await seen.conn.snapshot()).summary.harnessModels?.models;
+						const models = (await wholeSnapshot(seen.conn)).summary.harnessModels?.models;
 						assert(
 							models?.some(m => m.id === "opus" && m.efforts.includes("high")) &&
 								models.some(m => m.id === "sonnet" && !m.efforts.includes("high")),
@@ -1069,7 +1066,7 @@ async function claudeChecks(
 						seen.items.some(i => i.kind === "acp" && i.update.title === "Inspect the files"),
 						"missing title update",
 					);
-					const titles = [(await seen.conn.snapshot()).summary.title, (await snapshot()).summary.title];
+					const titles = [(await wholeSnapshot(seen.conn)).summary.title, (await snapshot()).summary.title];
 					assert(titles[0] === "My notes" && titles[1] === "Inspect the files", titles.join(" / "));
 				} finally {
 					await seen.conn.dispose();
@@ -1169,7 +1166,7 @@ async function claudeChecks(
 					await seen.untilEnded(turn);
 					assert(other.mode === "plan" && sentModes(before).join() === "plan", JSON.stringify(sentModes(before)));
 					assert((await refusal(seen.conn.setMode({ mode: "unknown" }))) === "bad_input", "accepted an unlisted mode");
-					assert((await seen.conn.snapshot()).summary.mode === "plan", "refusal changed the selected mode");
+					assert((await wholeSnapshot(seen.conn)).summary.mode === "plan", "refusal changed the selected mode");
 				} finally {
 					await seen.conn.dispose();
 					await user.deleteSession(other.id);
@@ -1187,7 +1184,10 @@ async function claudeChecks(
 					const notes = seen.items.filter(
 						i => i.kind === "platform" && i.text.includes("no-longer-offered") && i.text.includes("default"),
 					);
-					assert(notes.length === 1 && (await seen.conn.snapshot()).summary.mode === "default", JSON.stringify(notes));
+					assert(
+						notes.length === 1 && (await wholeSnapshot(seen.conn)).summary.mode === "default",
+						JSON.stringify(notes),
+					);
 				} finally {
 					await seen.conn.dispose();
 					await user.deleteSession(other.id);
@@ -1441,15 +1441,87 @@ async function claudeChecks(
 			const back = await fetch(github.authorize("ada", url), { redirect: "manual" });
 			await user.githubComplete(back.headers.get("location")!.split("#github=")[1]!);
 			await check(
+				"Claude's commands get a saved secret on a session's first turn, and none with the machine's switch off",
+				async () => {
+					const value = randomBytes(16).toString("hex");
+					await user.saveRepositorySecret({ repositoryId: repo.id, name: "HARBOR_DEPLOY", value });
+					// A new session's first turn: what its agent was started with, and what the timeline shows of the value.
+					const firstTurn = async () => {
+						const created = await user.createSession({ ...launch, repository: { id: repo.id } });
+						const seen = new Watch(client, uid, created.id, token);
+						try {
+							const { turn } = await seen.conn.prompt({ text: `secret:${value}` });
+							const end = await seen.untilEnded(turn);
+							assert(end.outcome === "succeeded", `the turn ended ${end.outcome}`);
+							const saved = await wholeSnapshot(seen.conn);
+							const content = JSON.stringify([saved, seen.items, seen.deltas]);
+							assert(
+								!content.includes(value) && content.includes("[secret:HARBOR_DEPLOY]"),
+								"saved secret exposed or redaction missing",
+							);
+							assert(!saved.secretRequest, "the session asked for a secret that is saved");
+							return runner.acpStarts.findLast(start => start.sessionId === created.id)?.secretEnv;
+						} finally {
+							await seen.conn.dispose();
+						}
+					};
+					const sent = await firstTurn();
+					assert(sent?.HARBOR_DEPLOY === value, "the agent was started without the saved secret");
+					await user.setMachineSecrets({ machineId: place.machineId, send: false });
+					try {
+						const withheld = await firstTurn();
+						assert(withheld && !("HARBOR_DEPLOY" in withheld), "the machine's switch is off and the secret was sent");
+					} finally {
+						await user.setMachineSecrets({ machineId: place.machineId, send: true });
+					}
+					return "sent with nothing asked, redacted in the timeline, withheld with the switch off";
+				},
+			);
+			await check(
+				"Claude is not handed a saved ANTHROPIC_API_KEY, gets other model keys, and the timeline says so once a session",
+				async () => {
+					const own = randomBytes(16).toString("hex");
+					const other = randomBytes(16).toString("hex");
+					await user.saveRepositorySecret({ repositoryId: repo.id, name: "ANTHROPIC_API_KEY", value: own });
+					await user.saveRepositorySecret({ repositoryId: repo.id, name: "OPENAI_API_KEY", value: other });
+					const created = await user.createSession({ ...launch, repository: { id: repo.id } });
+					const seen = new Watch(client, uid, created.id, token);
+					try {
+						for (const text of ["plain", "plain again"]) {
+							const end = await seen.untilEnded((await seen.conn.prompt({ text })).turn);
+							assert(end.outcome === "succeeded", `the turn ended ${end.outcome}`);
+						}
+						const starts = runner.acpStarts.filter(start => start.sessionId === created.id);
+						assert(
+							starts.length === 2 &&
+								starts.every(
+									start => !("ANTHROPIC_API_KEY" in start.secretEnv) && start.secretEnv.OPENAI_API_KEY === other,
+								),
+							`the agent's environment: ${starts.map(start => Object.keys(start.secretEnv)).join(" | ")}`,
+						);
+						const said = (await wholeSnapshot(seen.conn)).timeline.filter(
+							item =>
+								item.kind === "platform" &&
+								item.text ===
+									"ANTHROPIC_API_KEY was not given to Claude Code: it would sign in with it instead of your plan or key. Its commands do not get it either; save it under another name if your tests need it.",
+						);
+						assert(said.length === 1, `the line was said ${said.length} times in two turns`);
+					} finally {
+						await seen.conn.dispose();
+						await user.deleteRepositorySecret({ repositoryId: repo.id, name: "ANTHROPIC_API_KEY" });
+						await user.deleteRepositorySecret({ repositoryId: repo.id, name: "OPENAI_API_KEY" });
+					}
+					return "withheld on both turns, said once";
+				},
+			);
+			await check(
 				"Claude redacts a saved repository secret in the prompt, streamed chunks and tool output",
 				async () => {
 					const value = randomBytes(16).toString("hex");
 					await user.saveRepositorySecret({
 						repositoryId: repo.id,
-						profile,
 						name: "HARBOR_KEY",
 						value,
-						scope: "setup",
 					});
 					await user.setMachineSecrets({ machineId: place.machineId, send: false });
 					const created = await user.createSession({ ...launch, repository: { id: repo.id } });
@@ -1465,7 +1537,7 @@ async function claudeChecks(
 						await until("a steerable turn", () => seen.deltas.find(d => d.turn === steering.turn && "acp" in d));
 						assert((await seen.conn.prompt({ text: value })).steered, "the fixture did not accept the steer");
 						await seen.untilEnded(steering.turn);
-						const saved = await seen.conn.snapshot();
+						const saved = await wholeSnapshot(seen.conn);
 						// Cut to 80 characters at the last whole word, the run of x's is too long to keep.
 						const expected = "Check [secret:HARBOR_KEY] [secret:HARBOR_KEY]…";
 						assert(
@@ -1484,7 +1556,7 @@ async function claudeChecks(
 				},
 			);
 			await check("Windlass and Claude on the same stand-in retain their respective event kinds", async () => {
-				const other = await user.createSession({ place, profile });
+				const other = await user.createSession({ place });
 				const seen = new Watch(client, uid, other.id, token);
 				try {
 					const { turn } = await seen.conn.prompt({ text: "Write the primes" });
@@ -1502,7 +1574,7 @@ async function claudeChecks(
 				return "both engines isolated";
 			});
 			await check("Windlass sends the selected approval on open and resume", async () => {
-				const other = await user.createSession({ place, profile, mode: "ask" });
+				const other = await user.createSession({ place, mode: "ask" });
 				const seen = new Watch(client, uid, other.id, token);
 				try {
 					for (const [method, expected] of [
@@ -1542,7 +1614,6 @@ async function claudeChecks(
 					...raw,
 					place: { kind: "hosted" },
 					mode: "single",
-					profile,
 					start: true,
 				});
 				assert(waiting.question?.kind === "run_place" && waiting.awaitingPlace, "missing placement question");
@@ -1551,26 +1622,13 @@ async function claudeChecks(
 					"started a builder on an unavailable placement",
 				);
 				await user.actOnItem({ id: waiting.id, action: { kind: "cancel" } });
-				// An isolation the agent never runs in is refused where it is chosen, not filed to wait for it.
-				const before = (await user.listItems()).length;
-				const strict = await user
-					.createItem({ ...raw, place, mode: "single", profile: "docker-windlass-sandbox", start: true })
-					.then(
-						() => null,
-						(error: Error & { code?: string }) => error,
-					);
-				assert(
-					strict?.code === "bad_input" && /runs only in Open isolation on/.test(strict.message),
-					`Strict was not refused at filing: ${strict?.code} ${strict?.message}`,
-				);
-				assert((await user.listItems()).length === before, "a refused filing left an item");
 				const planFirst = await user.createItem({ ...raw, place, mode: "orchestrate", start: false });
 				assert(
 					planFirst.mode === "orchestrate" && planFirst.resolved?.agent === "claude",
 					"A Plan-first item was not planned by the agent that builds it",
 				);
 				await user.actOnItem({ id: planFirst.id, action: { kind: "cancel" } });
-				const item = await user.createItem({ ...raw, place, mode: "single", profile });
+				const item = await user.createItem({ ...raw, place, mode: "single" });
 				const builder = (await user.listSessions()).find(s => s.id === item.sessionId);
 				assert(
 					item.agent?.harness === "claude" &&
@@ -1784,7 +1842,7 @@ async function main(): Promise<void> {
 		await runner.pair(user);
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
 		const newSession = (repoUrl?: string): Promise<SessionSummary> =>
-			user.createSession({ place, profile: "docker-hardened", ...(repoUrl ? { repoUrl } : {}) });
+			user.createSession({ place, ...(repoUrl ? { repoUrl } : {}) });
 		const refusal = (p: Promise<unknown>) =>
 			p.then(
 				() => "accepted",
@@ -1817,14 +1875,14 @@ async function main(): Promise<void> {
 				reserve: { cpus: 0, memoryBytes: 0 },
 			};
 			await runner.connectControl();
-			await until("machine report", async () => (await user.machines()).some(m => m.commandSandbox));
+			await until("machine report", async () => (await user.machines()).some(m => m.profile !== null));
 			await check(
 				"a fresh Claude session shows the machine catalog before turn one, then adopts the live ACP catalog",
 				async () => {
-					const created = await user.createSession({ place, profile: "docker-hardened", harness: "claude" });
+					const created = await user.createSession({ place, harness: "claude" });
 					const seen = new Watch(client, uid, created.id, token);
 					try {
-						const before = await seen.conn.snapshot();
+						const before = await wholeSnapshot(seen.conn);
 						assert(before.windlassSessionId === null && before.summary.turns === 0, "session already opened");
 						for (const summary of [created, before.summary]) {
 							deepStrictEqual(summary.harnessModels, {
@@ -1838,7 +1896,7 @@ async function main(): Promise<void> {
 						}
 						const { turn } = await seen.conn.prompt({ text: "plain" });
 						assert((await seen.untilEnded(turn)).outcome === "succeeded", "first turn failed");
-						const after = (await seen.conn.snapshot()).summary;
+						const after = (await wholeSnapshot(seen.conn)).summary;
 						assert(
 							after.harnessModels?.defaultModel === "default" &&
 								after.harnessModels.models.some(m => m.id === "default"),
@@ -1856,7 +1914,7 @@ async function main(): Promise<void> {
 				},
 			);
 			await check("Codex refuses a forged sandbox mode and prompts with the machine login command", async () => {
-				const launch = { place, profile: "docker-hardened" as const, harness: "codex" as const };
+				const launch = { place, harness: "codex" as const };
 				assert(
 					(await refusal(user.createSession({ ...launch, mode: "workspace-write" }))) === "bad_input",
 					"forged launch mode accepted",
@@ -1878,21 +1936,11 @@ async function main(): Promise<void> {
 				}
 				return "restricted mode refused at create and setMode, signed-out turn refused";
 			});
-			await check("Codex keeps a saved restricted mode when the machine loses its inner sandbox", async () => {
-				const report = runner.fake.report;
-				const codex = report.harnesses!.find(h => h.id === "codex")!;
-				report.allowedProfiles = ["docker-hardened", "docker-windlass-sandbox"];
-				codex.modes = ["agent-full-access", "workspace-write"];
-				codex.signIn = "token";
-				runner.report();
-				const hasInner = async () =>
-					(await user.machines())
-						.find(m => m.machineId === place.machineId)
-						?.harnesses?.find(h => h.id === "codex")
-						?.modes?.includes("workspace-write");
-				await until("Codex sandbox probe passed", hasInner);
-				// A runner from before Auto review was withdrawn still reports it: the platform never offers it.
+			await check("Codex has its one mode, whatever modes a machine's runner reports", async () => {
+				const codex = runner.fake.report.harnesses!.find(h => h.id === "codex")!;
+				// A runner from before reports the modes of Codex's own sandbox, and Auto review: none of them is offered.
 				codex.modes = ["agent-full-access", "read-only", "workspace-write", "agent"];
+				codex.signIn = "token";
 				runner.report();
 				await until(
 					"Codex reported every mode",
@@ -1900,70 +1948,28 @@ async function main(): Promise<void> {
 						(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.find(h => h.id === "codex")
 							?.modes?.length === 4,
 				);
-				assert(
-					(await refusal(
-						user.createSession({
-							place,
-							profile: "docker-windlass-sandbox",
-							harness: "codex",
-							mode: "agent-full-access",
-						}),
-					)) === "bad_input",
-					"Container access offered on the Windlass sandbox profile",
-				);
-				assert(
-					(await refusal(
-						user.createSession({ place, profile: "docker-windlass-sandbox", harness: "codex", mode: "agent" }),
-					)) === "bad_input",
-					"Auto review offered on the Windlass sandbox profile",
-				);
-				const plain = await user.createSession({ place, profile: "docker-windlass-sandbox", harness: "codex" });
-				const plainSeen = new Watch(client, uid, plain.id, token);
-				try {
-					const summary = (await plainSeen.conn.snapshot()).summary;
+				const others = ["workspace-write", "read-only", "agent"];
+				for (const mode of others)
 					assert(
-						summary.mode === "workspace-write",
-						`default Codex mode on the Windlass sandbox profile is ${summary.mode}`,
+						(await refusal(user.createSession({ place, harness: "codex", mode }))) === "bad_input",
+						`${mode} was taken at launch`,
 					);
-					assert(
-						summary.availableModes.map(m => m.id).join() === "read-only,workspace-write",
-						"Windlass sandbox profile offered more than Read-only and Workspace access",
-					);
-					assert(
-						(await refusal(plainSeen.conn.setMode({ mode: "agent" }))) === "bad_input",
-						"setMode reached Auto review on the Windlass sandbox profile",
-					);
-					assert(
-						(await refusal(plainSeen.conn.setMode({ mode: "agent-full-access" }))) === "bad_input",
-						"setMode reached Container access on the Windlass sandbox profile",
-					);
-				} finally {
-					await plainSeen.conn.dispose();
-					await user.deleteSession(plain.id);
-				}
-				const created = await user.createSession({
-					place,
-					profile: "docker-windlass-sandbox",
-					harness: "codex",
-					mode: "workspace-write",
-				});
+				const created = await user.createSession({ place, harness: "codex" });
 				const seen = new Watch(client, uid, created.id, token);
 				try {
-					codex.modes = ["agent-full-access"];
-					codex.modeReason = "The machine's Codex sandbox probe failed.";
-					runner.report();
-					await until("Codex sandbox probe failed", async () => (await hasInner()) === false);
-					const denied = await seen.conn.prompt({ text: "hello" }).then(
-						() => "",
-						(error: Error) => error.message,
+					const summary = (await wholeSnapshot(seen.conn)).summary;
+					assert(
+						summary.mode === "agent-full-access" &&
+							summary.availableModes.map(m => m.id).join() === "agent-full-access",
+						`Codex's modes: ${summary.mode} of ${summary.availableModes.map(m => m.id).join()}`,
 					);
-					assert(denied.includes(codex.modeReason), "turn omitted the probe failure");
-					assert((await seen.conn.snapshot()).summary.mode === "workspace-write", "saved mode escalated");
+					for (const mode of others)
+						assert((await refusal(seen.conn.setMode({ mode }))) === "bad_input", `setMode reached ${mode}`);
 				} finally {
 					await seen.conn.dispose();
 					await user.deleteSession(created.id);
 				}
-				return "turn refused before creating a container and the saved mode is preserved";
+				return "Container access only: the other modes are refused at launch and at setMode";
 			});
 			if (process.argv[2] === "inventory") return;
 			const { machineFairnessChecks } = await import("./machine-fairness-check.js");
@@ -2006,7 +2012,7 @@ async function main(): Promise<void> {
 		await machineIs("online");
 		// A launch reads the machine's profiles from its report in the user's list.
 		await until("the machine's report in the user's list", async () =>
-			(await user.machines()).some(machine => machine.commandSandbox !== null),
+			(await user.machines()).some(machine => machine.profile !== null),
 		);
 		const boxesOf = (sessionId: string) => [...runner.boxes.values()].filter(box => box.sessionId === sessionId);
 		const turn = async (
@@ -2035,14 +2041,14 @@ async function main(): Promise<void> {
 			const snapshot = await snapshotOf(client, uid, main.id, token);
 			assert(snapshot.summary.sandbox === "none", `sandbox: ${snapshot.summary.sandbox}`);
 			const machine = (await user.machines()).find(row => row.machineId === place.machineId);
-			const open = machine?.profiles.find(profile => profile.id === "docker-hardened");
+			const open = machine?.profile;
 			assert(
-				open?.name === "Open" && open.available && open.details?.includes(runner.fake.details.name),
+				open?.available && open.details?.includes(runner.fake.details.name),
 				`machine profile: ${JSON.stringify(open)}`,
 			);
 			deepStrictEqual(snapshot.profile, open);
 			assert(runner.attaches === before, "reading the profile opened a runner socket");
-			return snapshot.profile.name;
+			return snapshot.profile.id;
 		});
 
 		let plainEvents = 0;
@@ -2073,7 +2079,7 @@ async function main(): Promise<void> {
 		await check(
 			"a hosted session of the same person still takes its hold and its kept place; the machine's takes neither",
 			async () => {
-				const hosted = await user.createSession({ place: { kind: "hosted" }, profile: "docker-hardened" });
+				const hosted = await user.createSession({ place: { kind: "hosted" } });
 				try {
 					const { ended } = await turn(hosted.id, "Write the primes");
 					assert(ended.outcome === "succeeded", `the hosted turn ended ${ended.outcome}: ${ended.message}`);
@@ -2096,8 +2102,8 @@ async function main(): Promise<void> {
 		await check(
 			`a session on the machine takes no running slot: with the ceiling at ${CEILING} and a hosted turn running it starts, a second hosted one is refused, and a hosted one starts beside a machine turn`,
 			async () => {
-				const hosted = await user.createSession({ place: { kind: "hosted" }, profile: "docker-hardened" });
-				const second = await user.createSession({ place: { kind: "hosted" }, profile: "docker-hardened" });
+				const hosted = await user.createSession({ place: { kind: "hosted" } });
+				const second = await user.createSession({ place: { kind: "hosted" } });
 				try {
 					const busy = new Watch(client, uid, hosted.id, token);
 					try {
@@ -2552,7 +2558,7 @@ async function main(): Promise<void> {
 			// in between waits for its place and has no session yet.
 			await until("the user's list to show the machine online", async () =>
 				(await user.machines()).some(
-					m => m.machineId === place.machineId && m.status === "online" && m.commandSandbox !== null,
+					m => m.machineId === place.machineId && m.status === "online" && m.profile !== null,
 				),
 			);
 		};
@@ -2563,7 +2569,6 @@ async function main(): Promise<void> {
 				title,
 				body,
 				repository: { id: repo.id },
-				profile: "docker-hardened",
 				place,
 				start: true,
 			});
@@ -2583,7 +2588,7 @@ async function main(): Promise<void> {
 				const session = client.agentSession.get([uid, id], { params: { token } });
 				try {
 					await until("the item's first turn to produce output", async () =>
-						(await session.snapshot()).timeline.some(i => i.turn === 1 && i.kind === "windlass"),
+						(await wholeSnapshot(session)).timeline.some(i => i.turn === 1 && i.kind === "windlass"),
 					);
 					await server.stop();
 					await runner.setOffline(true);
@@ -2604,7 +2609,7 @@ async function main(): Promise<void> {
 					try {
 						await until(
 							"the replacement server to see the machine pause",
-							async () => (await conn.snapshot()).summary.paused?.reason === "machine",
+							async () => (await wholeSnapshot(conn)).summary.paused?.reason === "machine",
 						);
 						if (scenario === "second restart and missed hello") {
 							// Keep the session awake after its offline startup check. The item's
@@ -2620,11 +2625,11 @@ async function main(): Promise<void> {
 						await machineIs("online");
 						const ended = await until(
 							"the resumed item turn to end",
-							async () => (await conn.snapshot()).timeline.find(i => i.turn === 1 && i.kind === "turn.ended"),
+							async () => (await wholeSnapshot(conn)).timeline.find(i => i.turn === 1 && i.kind === "turn.ended"),
 							60_000,
 						);
 						assert(ended.kind === "turn.ended" && ended.outcome === "succeeded", JSON.stringify(ended));
-						const notes = (await conn.snapshot()).timeline.filter(
+						const notes = (await wholeSnapshot(conn)).timeline.filter(
 							i => i.turn === 1 && i.kind === "platform" && i.code === "turn_resumed",
 						);
 						assert(notes.length === 1, "expected exactly one resumed segment");
@@ -2687,7 +2692,7 @@ async function main(): Promise<void> {
 				await runner.setOffline(false);
 				const end = await until(
 					"the item to recover the lost process",
-					async () => (await session.snapshot()).timeline.find(i => i.turn === 1 && i.kind === "turn.ended"),
+					async () => (await wholeSnapshot(session)).timeline.find(i => i.turn === 1 && i.kind === "turn.ended"),
 					60_000,
 				);
 				assert(
@@ -3176,7 +3181,7 @@ async function main(): Promise<void> {
 		for (const served of runner.served.values()) served.ws?.close();
 		await server.stop();
 		await github.stop();
-		if (failed === 0) rmSync(server.storage, { recursive: true, force: true });
+		if (failed === 0) await removeDir(server.storage);
 		else console.log(`\nserver log and state kept in ${server.storage}`);
 	}
 }
@@ -3199,7 +3204,7 @@ async function forceSleep(sessionId: string): Promise<void> {
 }
 
 function snapshotOf(client: Client, uid: string, id: string, token: string): Promise<SessionSnapshot> {
-	return client.agentSession.get([uid, id], { params: { token } }).snapshot();
+	return wholeSnapshot(client.agentSession.get([uid, id], { params: { token } }));
 }
 
 if (process.argv[2] === "node") await serverNode();
@@ -3216,7 +3221,7 @@ else if (process.argv[2] === "egress") {
 		);
 	} finally {
 		await server.stop();
-		rmSync(server.storage, { recursive: true, force: true });
+		await removeDir(server.storage);
 	}
 	process.exit(0);
 } else {

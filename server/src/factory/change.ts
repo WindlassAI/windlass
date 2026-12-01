@@ -3,9 +3,7 @@ import { SIZE_WEIGHT } from "../billing/meter.js";
 import type { OutOfMemory } from "../sandbox/api.js";
 import {
 	MAX_ITEM_BODY_CHARS,
-	isolationName,
 	outOfMemoryWords,
-	type HarnessId,
 	type ReviewRecord,
 	type TurnOutcome,
 	type Verified,
@@ -19,7 +17,17 @@ import { subtaskMinimum, approvalText, planRecovery } from "./feature-plan.js";
 import { crossRepo, plannerText } from "./cross-repo.js";
 import { MAX_PROVIDER_WAIT, MINUTE, providerWait, usageRefusal } from "../provider-usage.js";
 import { PLATFORM_TOOLS, refusalMessage } from "../provider-refusal.js";
-import { budgetStop, itemAgent, noteAgentTurn, spellTokens, spellUsd, turnBudget, type TurnBudget } from "./budget.js";
+import {
+	budgetStop,
+	countedSpend,
+	countsToBudget,
+	itemAgent,
+	noteAgentTurn,
+	spellTokens,
+	spellUsd,
+	turnBudget,
+	type TurnBudget,
+} from "./budget.js";
 import { addSandbox, addTurn, noUsage, sandboxSeconds } from "./cost.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
 import type { HostedSplit } from "../contract.js";
@@ -53,7 +61,7 @@ import type {
 } from "./types.js";
 import { ASK_WHEN_BLOCKED, BUILDER_ASSUMPTIONS, PUBLISH_SERVER, REPORT_TOOL } from "../agent-publish.js";
 import type { PersonDecision } from "./reviewer-task.js";
-import { sources, thirdParty, untrustedWords } from "./untrusted.js";
+import { runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted.js";
 import { failureFingerprint, gateFingerprint, verdictCi, verdictOf, verdictWords } from "./verdict.js";
 
 export const RULES = {
@@ -245,9 +253,8 @@ export class Change {
 	}
 }
 
-export function hostedChoice(_agent?: HarnessId, profile?: FeatureJob["hostedProfile"]) {
-	const isolation = profile ? ` (${isolationName(profile)})` : "";
-	return { id: "use_hosted" as const, label: "Run on Hosted" + isolation };
+export function hostedChoice() {
+	return { id: "use_hosted" as const, label: "Run on Hosted" };
 }
 
 export const IMPLEMENT: TurnPlan = {
@@ -259,11 +266,23 @@ export const IMPLEMENT: TurnPlan = {
 	fetchBase: null,
 };
 
-/** The owner must have approved every uncontained source before delivery. */
+/**
+ * Whether the person let this turn's text from someone else run: one choice covers the item (`runsOthers`), and a
+ * source let through before there was such a choice still covers only itself (`unsandboxed`).
+ */
 export const unsandboxedOf = (item: FactoryItem, list: readonly string[] | undefined): { unsandboxed?: true } => {
 	const outside = thirdParty(list);
-	return outside.length && outside.every(source => item.unsandboxed?.includes(source)) ? { unsandboxed: true } : {};
+	if (!outside.length) return {};
+	const chosen = item.runsOthers?.length || outside.every(source => item.unsandboxed?.includes(source));
+	return chosen ? { unsandboxed: true } : {};
 };
+
+/** Records the person's choice to run `outside`, text from someone else, and says so once, when it is first made. */
+export function choseToRun(c: Change, outside: readonly string[], how?: string): void {
+	const { item } = c;
+	if (!item.runsOthers?.length) c.say(runAnywayWords(itemAgent(item).harness, outside, how));
+	item.runsOthers = sources(item.runsOthers, outside);
+}
 
 export const marked = (...lists: Array<readonly string[] | undefined | null>): Pick<TurnPlan, "untrusted"> => {
 	const list = sources(...lists);
@@ -334,7 +353,6 @@ export const withNote = (text: string, note: string | null) =>
 
 export function beginRun(c: Change, plan: TurnPlan): void {
 	resetRun(c, plan.kind);
-	if (plan.kind === "refine") c.run.planInputsTrusted = !thirdParty(plan.untrusted).length;
 	nextTurn(c, plan);
 }
 
@@ -549,7 +567,7 @@ export const failuresOf = (run: Run): string[] => run.failures ?? (run.lastFailu
 function heldBudget(c: Change): { budget: ItemBudget; spent: ItemSpend } {
 	const { item } = c;
 	const working = item.workingSince === null ? 0 : Math.max(0, c.at - item.workingSince) / 1000;
-	const spent = { ...item.spent, activeSeconds: item.spent.activeSeconds + working };
+	const spent = countedSpend({ ...item.spent, activeSeconds: item.spent.activeSeconds + working });
 	// A feature's own turns (planning, summary, review) are held to its own allowance; its subtasks hold to theirs.
 	const feature = item.mode === "orchestrate";
 	return {
@@ -670,7 +688,6 @@ export function nextTurn(c: Change, plan: TurnPlan): void {
 		const note = ASKING.has(plan.kind) ? (item.ownerNote ?? null) : null;
 		if (note !== null) delete item.ownerNote;
 		const untrusted = marked(plan.untrusted);
-		if (plan.kind === "refine" && thirdParty(plan.untrusted).length) run.planInputsTrusted = false;
 		// The whole task goes with its own sources: the session sends one text or the other, with the sources of that one.
 		const freshPrompt = fresh && {
 			fresh: {
@@ -799,9 +816,16 @@ export function spendTurn(c: Change, spend: TurnSpend, providerRefusal?: ItemPro
 }
 
 export function chargeTurn(item: FactoryItem, spend: TurnSpend): void {
-	// An item stored before raw tokens were kept counted them raw: they start from what it counted.
-	item.spent.rawTokens = (item.spent.rawTokens ?? item.spent.tokens) + (spend.rawTokens ?? spend.tokens);
-	item.spent.tokens += spend.tokens;
+	// Only what a key pays per token counts toward the budget. A plan's turn counts no token or dollar: it stays in the
+	// usage below, by payer, and the turn and time rules hold it.
+	if (countsToBudget(spend.meter)) {
+		// An item stored before raw tokens were kept counted them raw: they start from what it counted.
+		item.spent.rawTokens = (item.spent.rawTokens ?? item.spent.tokens) + (spend.rawTokens ?? spend.tokens);
+		item.spent.tokens += spend.tokens;
+		// A key turn that could not be priced leaves tokens holding too.
+		if (spend.usd === null) item.spent.usdUnknown = true;
+		else if (spend.usd !== undefined) item.spent.usd = roundCents((item.spent.usd ?? 0) + spend.usd);
+	}
 	if (spend.agent) noteAgentTurn(item, spend.agent);
 	if (spend.meter) {
 		addTurn((item.spent.usage ??= noUsage()), spend.meter);
@@ -809,9 +833,6 @@ export function chargeTurn(item: FactoryItem, spend: TurnSpend): void {
 		if (item.run?.retry || item.run?.step.kind === "ci_fix")
 			addTurn((item.spent.retryUsage ??= noUsage()), spend.meter);
 	}
-	// The turn's dollars of work, whoever paid; a turn that could not be priced leaves tokens holding too.
-	if (spend.usd === null) item.spent.usdUnknown = true;
-	else if (spend.usd !== undefined) item.spent.usd = roundCents((item.spent.usd ?? 0) + spend.usd);
 	item.spent.turns += 1;
 	if (item.place.kind === "hosted") item.spent.hostedSeconds = Math.max(item.spent.hostedSeconds, spend.hostedSeconds);
 	noteHostedTime(item, spend.hosted);
@@ -988,6 +1009,7 @@ function reviewerInput(c: Change, ci: CiProgress, pr: number): ReviewerInput {
 		records,
 		filings: RULES.reviewFilings,
 		earlier: review?.earlier ?? [],
+		...(review?.earlierQuestions?.length && { questions: review.earlierQuestions }),
 		decisions: c.item.decisions ?? [],
 	};
 }
@@ -1052,18 +1074,16 @@ export function askPlan(c: Change, criticReason?: string, criticFindings?: strin
 }
 
 export function askPlacement(c: Change, job: FeatureJob) {
-	const choices: Question["choices"] = job.repairOffer
-		? [{ id: "approve", label: "Run this repair without asking" }, choice("give_up")]
-		: [
-				...(job.task.resolved?.agent === "codex"
-					? [choice("use_windlass"), choice("use_claude"), choice("use_opencode")]
-					: []),
-				...(job.askMachine ? [choice("wait")] : []),
-				...(job.offerHosted ? [hostedChoice(job.task.resolved?.agent, job.hostedProfile)] : []),
-				{ id: "revise" as const, label: "Revise the placement" },
-				{ id: "again", label: "Retry allowed places" },
-				{ id: "give_up", label: "Give up the subtask" },
-			];
+	const choices: Question["choices"] = [
+		...(job.task.resolved?.agent === "codex"
+			? [choice("use_windlass"), choice("use_claude"), choice("use_opencode")]
+			: []),
+		...(job.askMachine ? [choice("wait")] : []),
+		...(job.offerHosted ? [hostedChoice()] : []),
+		{ id: "revise" as const, label: "Revise the placement" },
+		{ id: "again", label: "Retry allowed places" },
+		{ id: "give_up", label: "Give up the subtask" },
+	];
 	ask(c, "placement_refused", job.task.title + ": " + job.placementRefusal, choices, null, null, undefined, {
 		child: job.id,
 	});

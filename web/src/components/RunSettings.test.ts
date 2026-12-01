@@ -22,7 +22,6 @@ it("shows a repository's inherited place and agent with their source, overrides 
 	const user = client.user(auth);
 	await user.saveAccountDefaults({
 		place: { machine: "m_nas" },
-		machineProfile: "docker-windlass-sandbox",
 		placeFallback: "wait",
 	});
 	const start = (await user.repository(7103)).defaults;
@@ -68,22 +67,34 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		await press(row("Place"), "Use your default");
 		expect((await user.repository(7103)).defaults.place).toBeNull();
 		expect(row("Place").textContent).toContain("your default");
+		// The agent is the last field of its row, after the model and effort.
+		const agentSelect = () => [...row("Agent").querySelectorAll<HTMLButtonElement>("button.select")].at(-1)!;
 		const chooseAgent = async () => {
 			await press(row("Agent"), "Override for this repository");
-			await chooseOption(row("Agent").querySelector<HTMLElement>(".select")!, "claude");
+			await chooseOption(agentSelect(), "claude");
 			await settle();
 		};
 		await chooseAgent();
-		expect((await user.repository(7103)).defaults.machineProfile).toBeNull();
+		expect((await user.repository(7103)).defaults.harness).toBe("claude");
+		// The model comes first; the agent is the last field, optional, and "Automatic" clears the one named.
+		expect(row("Agent").querySelector(".select")!.id).toMatch(/-model$/);
+		expect(agentSelect().labels?.[0]?.textContent).toBe("Agentoptional");
+		await chooseOption(agentSelect(), "");
+		await settle();
+		expect((await user.repository(7103)).defaults.harness).toBeNull();
+		expect(agentSelect().textContent).toContain("Automatic (Windlass)");
+		await chooseOption(agentSelect(), "claude");
+		await settle();
 		await press(row("Agent"), "Use your default");
-		expect(row("Place").textContent).toContain("Strict");
+		expect(row("Place").textContent).not.toMatch(/Strict|Open/);
 		await press(row("Place"), "Override for this repository");
-		await chooseOption(row("Place").querySelectorAll<HTMLElement>(".select")[1]!, "docker-hardened");
+		// The machine it already inherits can be pinned: choosing it saves it for the repository.
+		await chooseOption(row("Place").querySelector<HTMLElement>(".select")!, "m_nas");
 		await settle();
 		await chooseAgent();
 		await press(row("Agent"), "Use your default");
 		expect(row("Place").textContent).toContain("set for this repository");
-		expect((await user.repository(7103)).defaults.machineProfile).toBe("docker-hardened");
+		expect((await user.repository(7103)).defaults.place).toEqual({ machine: "m_nas" });
 		expect(row("Agent").textContent).toContain("Windlass");
 		expect(row("Plans & reviews").textContent).toContain("your default");
 		await press(row("Plans & reviews"), "Override for this repository");

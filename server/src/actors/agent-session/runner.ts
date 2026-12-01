@@ -1,3 +1,4 @@
+import { describeError } from "../../auth.js";
 import { config } from "../../config.js";
 import { layerFor } from "../../layer.js";
 import type { SandboxLayer } from "../../sandbox/api.js";
@@ -29,6 +30,23 @@ export function runnerLink(c: Ctx, machineId: string): RunnerLink {
 		c.vars.restored = null;
 	}
 	return c.vars.runner;
+}
+
+/**
+ * Freshens what a snapshot shows of the machine: its reach (the banner) and its profiles (from its last report).
+ * Answers what the snapshot should wait for. Once the link has heard the machine, nothing: the refresh runs on
+ * in the background and a new reach reaches the client as a `machine` event. Before that, the first read.
+ * A failed refresh is logged, never thrown.
+ */
+export function snapshotFacts(c: Ctx): Promise<void> | null {
+	const link = c.vars.runner;
+	if (!link) return null;
+	// Both fields the snapshot shows: the profiles need the report, the banner a reach.
+	const known = link.known !== null && link.reach() !== null;
+	const refresh = link
+		.snapshotFacts()
+		.catch(error => c.log.warn({ msg: "could not refresh the machine's facts", error: describeError(error) }));
+	return known ? null : refresh;
 }
 
 /** WLP_RUNNER_DURABLE_TURNS: a machine session keeps its runner conversation and its turn's protocol state (runner/journal.ts). */

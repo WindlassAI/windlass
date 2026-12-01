@@ -19,7 +19,7 @@ export class DaytonaGuest extends HostedGuest {
 		size: HostedSize,
 		settings: DaytonaSettings,
 	) {
-		super(vm.id, vm.labels[META.uid]!, "daytona", "full", settings, vm.labels[META.session]);
+		super(vm.id, vm.labels[META.uid]!, "daytona", settings, vm.labels[META.session]);
 		this.size = size;
 		this.image = vm.snapshot;
 		this.heartbeatMs = Math.floor(settings.idleTimeoutMs / 3);

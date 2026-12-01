@@ -24,7 +24,7 @@ Run one command from the repository root.
 ## Naming
 
 - `*-check.ts` is a standalone check, run from `server/` with its tsx, as in `cd server && npx tsx ../scripts/setup-check.ts`. Some import `node:test` and need `tsx --test`, such as `./readiness-check.ts`, `./install-script-check.ts` and `./kept-sandbox-check.ts`. Copy the exact invocation from `./ci-groups.json` or root `package.json`.
-- `*-check.mjs` files are dependency-free. Relay and wizard checks run under `node --test` from the root, as in root `pnpm test:factory`. The `*-docker-check.mjs` files, `./codex-sandbox-escape-check.mjs` and `./codex-check-sandbox-check.mjs` take an image argument and run under `tsx` in the `sandbox-docker` and `codex-docker` groups.
+- `*-check.mjs` files are dependency-free. Relay and wizard checks run under `node --test` from the root, as in root `pnpm test:factory`. The `*-docker-check.mjs` files take an image argument and run under `tsx` in the `sandbox-docker` and `codex-docker` groups.
 - `*-e2e.ts` starts real servers on fresh state: `./e2e.ts`, `./factory-e2e.ts`, `./runner-e2e.ts` (first argument `inventory`, `fairness`, `claude`, `egress` or none) and `./connection-e2e.ts`.
 - `*-provider-test.ts` exercises a sandbox provider against a stand-in: `./e2b-provider-test.ts` and `./daytona-provider-test.ts`.
 - `*-standin.*` is a loopback HTTP stand-in for an external service, used by checks: `./github-standin.ts`, `./gitlab-standin.ts`, `./linear-standin.ts`, `./jira-standin.ts`, `./slack-standin.ts`, `./runner-standin.ts` and `./e2b-network-standin.mjs`, which models E2B egress for `e2b-provider-test.ts --docker`.
@@ -40,6 +40,7 @@ Reuse these instead of re-implementing them in a new check. A new check reports 
 - `./check-wait.ts` holds `sleep` (from `server/src/util.ts`) and `waitFor(what, probe, timeoutMs, everyMs)`, which polls until the probe gives a value other than undefined, null or false, and throws a timeout naming `what`.
 - `./check-sections.ts` holds `matchesSection(name)` for `WLP_CHECK_SECTIONS`, and `sectionMatcher(variable)` and `sectionPrefixes(variable)` for a check's own variable such as `FACTORY_ONLY`.
 - `./check-listeners.ts` holds `localListeners(httpCount)`, which reserves RivetKit engine and HTTP ports outside the kernel's ephemeral range so parallel checks do not collide, and `portFree(port)`.
+- `./check-cleanup.ts` ends a check that ran a server on a fresh state directory. `stopChild(child)` signals a spawned server, waits for it and everything it started to exit, and kills what does not; `stopEngine(storage)` does the same for the RivetKit engine recorded in the directory, which runs in its own process group and can outlive its server; `removeDir(dir)` removes the directory with retries and reports, rather than throws, a failure. Stop and wait before removing, or the engine's last writes race the removal (ENOTEMPTY).
 - `./check-secret.ts` sets a random `WLP_SECRET` when imported. Import it before server config so a multi-node check shares a key without writing a secret file under `.data`.
 - `./check-image.ts` holds `imageId()`, which resolves the sandbox image tag once so every container in a check uses the same image.
 - `./check-bucket.ts` holds `bucketSettings()`, which reads S3 settings from backup config or the R2 endpoint, bucket and key variables.
@@ -60,7 +61,6 @@ Each check parses its own filter, so the semantics differ. Copy the exact case n
 | `WEBHOOK_ONLY` | `./webhook-check.ts` | One case-sensitive prefix, not split on commas. |
 | `LINEAR_ONLY` | `./linear-check.ts` via `./check-sections.ts` | Comma-separated, trimmed prefixes. Later cases depend on state from earlier ones. |
 | `RUNNER_E2E_ONLY` | `./runner-e2e.ts` | A regular expression tested against case names, so `.` and `(` are special. |
-| `WLP_ESCAPE_ONLY` | `./codex-sandbox-escape-check.mjs`, `./codex-check-sandbox-check.mjs` | A substring anywhere in the case name. |
 
 `./runner-check.ts` uses flags instead, such as `--snapshots-only`, `--sizing-only`, `--profiles-only` and `--main-only`. Checks that import `node:test` take `--test-name-pattern`.
 

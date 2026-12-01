@@ -74,12 +74,12 @@ describe("the item page's dollars", () => {
 		});
 		expect(host.querySelector(".item-model-payer")?.textContent).toBe("your Anthropic key");
 	});
-	it("values a plan's turns at API prices, and splits hosted time into included and extra", () => {
+	it("counts a plan's turns (their value is said under the card), and splits hosted time into included and extra", () => {
 		const usage = used({ key: plan }, 2400);
 		usage.hosted = { includedSeconds: 1800, extraSeconds: 600, extraUsd: 0.06 };
 		expect(facts(render(view({ spent: spent(usage) })))).toEqual({
 			Total: "$0.06 extra",
-			"Included in your Claude plan": "1 turn · ≈ $3.00 at API prices",
+			"Included in your Claude plan": "1 turn",
 			"Included in your Windlass plan": "30 hosted min",
 			"Extra hosted time": "10 hosted min · $0.06",
 		});
@@ -95,7 +95,7 @@ describe("the item page's dollars", () => {
 		);
 		expect(facts(host)).toEqual({
 			Total: "Included in your plans",
-			"Included in your machine's plan": "1 turn · ≈ $3.00 at API prices",
+			"Included in your machine's plan": "1 turn",
 			Sandbox: "$0.00: your machine",
 		});
 		expect(host.querySelector(".item-model-payer")?.textContent).toBe("your machine's plan");

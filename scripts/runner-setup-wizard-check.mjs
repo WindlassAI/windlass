@@ -27,7 +27,6 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 				["OpenCode: sign in now?", ""],
 				["OpenCode provider", "openai"],
 				["Enter the openai API key", secret],
-				["Which Docker profiles", ""],
 				["What may the agents", "2"],
 				["Public hosts commands may reach [@npm,@pypi,@github]", "@npm,example.com"],
 				["Limits:", ""],
@@ -36,7 +35,7 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 		);
 		await record("lines-first-run", first.output.replaceAll(secret, "[key]"));
 		assert.equal(first.code, 0, first.output.replaceAll(secret, "[key]"));
-		assert.equal(first.answered, 11);
+		assert.equal(first.answered, 10);
 		assert.ok(!first.output.includes(secret));
 		assert.match(first.output, /docker-desktop" is the name of Docker's VM/);
 		assert.match(first.output, /2\. Enter {5}WXYZ-1210/);
@@ -53,14 +52,13 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 		);
 		assert.ok(
 			runs[0].endsWith(
-				`${runner} run --platform ${m.origin} --harness claude --harness opencode --harness codex --allow-profile docker-hardened --allow-profile docker-windlass-sandbox --egress restricted --egress-domains @npm,example.com`,
+				`${runner} run --platform ${m.origin} --harness claude --harness opencode --harness codex --egress restricted --egress-domains @npm,example.com`,
 			),
 			runs[0],
 		);
 		assert.ok(runs[0].includes("-v windlass-runner:" + m.state), runs[0]);
 		assert.deepEqual(JSON.parse(await readFile(join(m.state, "setup.json"), "utf8")), {
 			agents: ["claude", "opencode", "codex"],
-			windlassSandbox: true,
 			network: { mode: "restricted", domains: ["@npm", "example.com"] },
 			limits: { snapshotDisk: "10GB", keepFree: "40GB" },
 		});
@@ -76,13 +74,12 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 				["Machine name [Build box]", ""],
 				["Numbers separated by commas, 0 for none [1,2,3]", ""],
 				["OpenCode: signed in on this machine", ""],
-				["Which Docker profiles", ""],
 				["Only some public hosts - a list such as @npm,@pypi,@github,example.com  [default]", "q"],
 			],
 		);
 		await record("lines-rerun-cancel", again.output);
 		assert.equal(again.code, 1, again.output);
-		assert.equal(again.answered, 7);
+		assert.equal(again.answered, 6);
 		assert.match(again.output, /Keep this pairing \(m_b{16}\) {2}\[default\]/);
 		assert.match(again.output, /Setup cancelled\. Nothing more was changed\. The pairing is kept/);
 		assert.equal((await m.serviceRuns()).length, 1);
@@ -101,9 +98,7 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 		assert.equal(network.code, 0, network.output);
 		const replaced = (await m.serviceRuns()).at(-1);
 		assert.ok(
-			replaced.endsWith(
-				`run --platform ${m.origin} --harness claude --harness opencode --harness codex --allow-profile docker-hardened --allow-profile docker-windlass-sandbox --egress open`,
-			),
+			replaced.endsWith(`run --platform ${m.origin} --harness claude --harness opencode --harness codex --egress open`),
 			replaced,
 		);
 		assert.equal(JSON.parse(await readFile(join(m.state, "setup.json"), "utf8")).network.mode, "open");
@@ -113,7 +108,7 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 		await record("lines-quick-no-terminal", quick.output);
 		assert.equal(quick.code, 0, quick.output);
 		assert.doesNotMatch(quick.output, /sign in|signing in/i);
-		assert.doesNotMatch(quick.output, /Machine name|Which Docker profiles|What may the agents|Limits:/);
+		assert.doesNotMatch(quick.output, /Machine name|What may the agents|Limits:/);
 		assert.equal((await m.serviceRuns()).length, 3);
 		assert.deepEqual(m.asked, ["/runner/pair", "/runner/pair/poll"]);
 

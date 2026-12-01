@@ -34,7 +34,7 @@ Events
 
 Git and publishing
 
-- `./git.ts` builds the clone, checkout, commit, fetch and push scripts the platform runs in a session sandbox.
+- `./git.ts` builds the clone, checkout, commit, fetch and push scripts the platform runs in a session sandbox, and `buildCommit`, a commit the transport user makes from content the server holds.
 - `./git-flags.ts` holds the git flags every platform git runs with; kept apart so the sandbox providers the runner bundles can import it.
 - `./private-git.py` runs in the session container and bridges the agent's worktree to the platform-owned git directory.
 - `./publish.ts` clones, pushes the session branch and opens or updates the pull request (`PullProblem`, `PublishEvidence`).

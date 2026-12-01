@@ -27,8 +27,12 @@ export const wantedBranch = (title: string) => `windlass/${branchWords(title) ||
  * A standalone agent's branch: `windlass/<the title in whole words>`, or with "-2", "-3"… after it when
  * the code host already has that branch, so that a push never lands on another agent's branch.
  */
-export async function freeBranch(title: string, taken: (name: string) => Promise<boolean>): Promise<string> {
-	const wanted = wantedBranch(title);
+export function freeBranch(title: string, taken: (name: string) => Promise<boolean>): Promise<string> {
+	return freeName(wantedBranch(title), taken);
+}
+
+/** `wanted`, or `wanted` with "-2", "-3"… after it: the first name `taken` says the code host does not have. */
+export async function freeName(wanted: string, taken: (name: string) => Promise<boolean>): Promise<string> {
 	for (let n = 1; n <= 20; n++) {
 		const name = n === 1 ? wanted : `${wanted}-${n}`;
 		if (!(await taken(name))) return name;
@@ -37,7 +41,10 @@ export async function freeBranch(title: string, taken: (name: string) => Promise
 }
 
 /** `freeBranch` against the repository at its code host, with one token for every name it tries. A refusal other than "no such branch" is thrown. */
-export function freeBranchAt(bound: BoundHost, title: string): Promise<string> {
+export function freeBranchAt(
+	bound: Pick<BoundHost, "host" | "owner" | "name" | "withToken">,
+	title: string,
+): Promise<string> {
 	return bound.withToken({ contents: "read" }, token =>
 		freeBranch(title, branch => bound.host.hasBranch(token, bound.owner, bound.name, branch)),
 	);

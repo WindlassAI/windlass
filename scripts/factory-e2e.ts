@@ -17,12 +17,14 @@
  */
 
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { connectChatgpt } from "./chatgpt-connect.js";
 import { commitsBehindBase, subtaskBranch } from "../server/src/github/feature.js";
 import { branchFor } from "../server/src/codehost/branch.js";
 import { BaseMergeConflict, updateBranchFromBase } from "../server/src/github/publish.js";
 import { StandInObjectStore } from "../server/src/bucket/stand-in.js";
 import { verdictWords } from "../server/src/factory/verdict.js";
+import { FILED_TEXT_WITHHELD } from "../server/src/repo-setup/phase.js";
 import { localListeners, portFree } from "./check-listeners.js";
 import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -44,6 +46,7 @@ import { optionsDigest } from "../server/src/runner/catalog.js";
 import { GithubStandin, type StandinRepository, type StandinPull } from "./github-standin.js";
 import { sectionMatcher, sectionPrefixes } from "./check-sections.js";
 import { sleep } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../server");
 const {
@@ -179,14 +182,7 @@ class Server {
 		child.kill(signal);
 		await waitFor("the server to exit", () => this.child === null, 45_000, 100).catch(() => child.kill("SIGKILL"));
 		await sleep(500);
-		try {
-			const runtime = JSON.parse(
-				readFileSync(join(this.storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-			) as { pid?: number };
-			if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-		} catch {
-			// No engine left, which is the point.
-		}
+		await stopEngine(this.storage, { sig: "SIGKILL" });
 		await waitFor(
 			"the engine's ports to be free",
 			async () =>
@@ -196,8 +192,8 @@ class Server {
 		);
 	}
 
-	remove(): void {
-		if (failed === 0) rmSync(this.storage, { recursive: true, force: true });
+	async remove(): Promise<void> {
+		if (failed === 0) await removeDir(this.storage);
 		else console.log(`server state and log kept in ${this.storage}`);
 	}
 }
@@ -255,7 +251,7 @@ const said = (view: ItemView) => view.events.map(event => event.said);
  */
 const marksIn = (client: Client, auth: Awaited<ReturnType<typeof world>>["auth"]) => async (sessionId: string) => {
 	const timeline = (
-		await client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }).snapshot()
+		await wholeSnapshot(client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }))
 	).timeline;
 	const prompts: string[] = [];
 	let taint: string | null = null;
@@ -342,6 +338,9 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 		const { user } = await world(server, standin, {
 			WLP_FEATURE_TEST_GIT: join(server.storage, "git"),
 			WLP_GITHUB_WEBHOOK_SECRET: server.secret,
+			// Skills are off by default; this case covers their whole path, so it turns them on.
+			WLP_REPO_SETUP: "1",
+			WLP_REPO_SETUP_SKILLS: "1",
 		});
 		await user.saveRepositorySetup({ repositoryId: repo.id, command: "make prepare" });
 		await user.saveRepositoryChecks({ repositoryId: repo.id, checks: [{ name: "verify", command: "make verify" }] });
@@ -380,15 +379,16 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 				);
 				assert(filing.proposals.length === candidates, "Missing skill previews.");
 				for (const proposal of filing.proposals) {
+					// Notes are selected for this run, so no filed text is stored (repo-setup/phase.ts `filed`).
 					assert(
-						proposal.description === "Verify the starter service's source layout." &&
-							proposal.body.startsWith("## When to use"),
-						"Missing skill description or body.",
+						proposal.description === FILED_TEXT_WITHHELD && proposal.body === FILED_TEXT_WITHHELD,
+						"A skill's filed text was stored while notes were selected.",
 					);
+					// With notes selected the smoke check's reason names neither the filed command nor its output.
 					const reason = proposal.path.includes("/bad-read/")
 						? "Smoke check exited 1."
 						: proposal.path.includes("/bad-reference/")
-							? "missing path missing"
+							? "a path it names is missing"
 							: proposal.path.includes("/unreviewed/")
 								? "Added during revision without review."
 								: "Accepted after review.";
@@ -400,7 +400,7 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 				}
 				assert(
 					filing.staticallyRejected.length === 1 &&
-						filing.staticallyRejected[0].reason.includes("missing path missing"),
+						filing.staticallyRejected[0].reason.includes("a path it names is missing"),
 					"Missing static drop reason.",
 				);
 				assert(
@@ -414,6 +414,13 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 				"Skill preview appeared in the pull request body.",
 			);
 			assert(skills.droppedByReview.length === (repeat ? 0 : 1), "Missing review drop reason.");
+			const wiring = view.readiness.diagnosis?.wiring;
+			assert(
+				repeat
+					? wiring?.outcome === "skipped"
+					: wiring?.outcome === "ran" && wiring.notes.kept === 1 && wiring.notes.dropped === 1,
+				"Wrong wiring pass result: " + JSON.stringify(wiring),
+			);
 			assert(
 				!pull.body.includes("windlass-platform:verified") && !pull.body.includes("What was verified"),
 				"Setup PR contains session verification.",
@@ -533,7 +540,7 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 	} finally {
 		await server.stop();
 		execFileSync("chmod", ["-R", "u+w", server.storage]);
-		server.remove();
+		await server.remove();
 	}
 });
 await check("repo-setup: keep the failed phase on the owner's run", async () => {
@@ -549,6 +556,8 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 				WLP_FEATURE_TEST_GIT: join(server.storage, "git"),
 				WLP_TEST_SETUP_MODEL: "1",
 				WLP_ALLOWED_EMAILS: "ada@example.invalid",
+				WLP_REPO_SETUP: "1",
+				WLP_REPO_SETUP_SKILLS: "1",
 			},
 			"routing",
 		);
@@ -643,7 +652,7 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 	} finally {
 		await server.stop();
 		execFileSync("chmod", ["-R", "u+w", server.storage]);
-		server.remove();
+		await server.remove();
 	}
 });
 if (only.length && only.every(prefix => prefix.startsWith("repo-setup"))) {
@@ -810,12 +819,12 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 						(await other.factoryLimits()).dailyTokens === 9000000 && (await other.usage()).usedModelTokens === 0,
 						"one account changed another",
 					);
-					const ownSession = await other.createSession({ profile: "docker-hardened" });
+					const ownSession = await other.createSession({});
 					const own = client.agentSession.get([second.profile.uid, ownSession.id], { params: { token: second.token } });
 					await own.prompt({ text: "Run two parallel tool calls." });
 					const ownEnd = await waitFor(
 						"the other user's interactive turn",
-						async () => (await own.snapshot()).timeline.find(e => e.kind === "turn.ended"),
+						async () => (await wholeSnapshot(own)).timeline.find(e => e.kind === "turn.ended"),
 						60_000,
 					);
 					assert(ownEnd.usage && ownEnd.usage.inputTokens > 0, "the fixture reported no model usage");
@@ -833,7 +842,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 					const session = client.agentSession.get([uid, item.sessionId], { params: { token: auth.token } });
 					const finished = await waitFor(
 						"the admitted Factory step to finish",
-						async () => (await session.snapshot()).timeline.find(e => e.kind === "turn.ended"),
+						async () => (await wholeSnapshot(session)).timeline.find(e => e.kind === "turn.ended"),
 						60_000,
 					);
 					assert(
@@ -846,7 +855,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 							usage.factoryLimits.dailyTokens === 1,
 						"the Usage total disagrees with the turn report",
 					);
-					const personal = await user.createSession({ profile: "docker-hardened" });
+					const personal = await user.createSession({});
 					const agent = client.agentSession.get([uid, personal.id], { params: { token: auth.token } });
 					assert(
 						(await refused(() => agent.prompt({ text: "Continue." }), "daily_token_cap")).includes("00:00 UTC"),
@@ -877,7 +886,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 		);
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 	if (only.length === 1) {
 		await standin.stop();
@@ -967,7 +976,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await ciServer.stop();
-		ciServer.remove();
+		await ciServer.remove();
 	}
 	const singleServer = new Server();
 	try {
@@ -1021,7 +1030,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					"The planner has no session of its own.",
 				);
 				const timelineOf = async (id: string) =>
-					(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot())
+					(await wholeSnapshot(client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } })))
 						.timeline;
 				const opened = (timeline: Awaited<ReturnType<typeof timelineOf>>) =>
 					timeline.flatMap(e => (e.kind === "windlass" && e.event.type === "fake.session_open" ? [e.event] : []));
@@ -1064,18 +1073,16 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		);
 	} finally {
 		await singleServer.stop();
-		singleServer.remove();
+		await singleServer.remove();
 	}
 	const refusalServer = new Server();
 	try {
 		await check("orchestrator refusal: a planner's provider 400 reaches the owner on its first attempt", async () => {
 			const { user, client, auth } = await world(refusalServer, standin);
-			const profile = "docker-windlass-sandbox";
+			const profile = "docker-hardened";
 			await user.saveRepositorySecret({
 				repositoryId: harbor.id,
-				profile,
 				name: "TEST_VALUE",
-				scope: "agent",
 				value: "fixture-secret-value",
 			});
 			const item = await user.createItem({
@@ -1092,7 +1099,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 			const session = client.agentSession.get([auth.profile.uid, view.plannerSessionId], {
 				params: { token: auth.token },
 			});
-			const snapshot = await session.snapshot();
+			const snapshot = await wholeSnapshot(session);
 			const end = snapshot.timeline.find(e => e.kind === "turn.ended");
 			const reason =
 				"HTTP 400: Invalid value: 'ultra'. Supported values are: 'none','minimal','low','medium','high','xhigh','max'. [param: reasoning.effort]";
@@ -1113,7 +1120,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 			);
 			await user.actOnItem({ id: item.id, action: { kind: "answer", question: view.question.id, choice: "again" } });
 			await untilItem(user, item.id, "the retried planner", v => v.spent.turns === 2);
-			const prompts = (await session.snapshot()).timeline.filter(e => e.kind === "user");
+			const prompts = (await wholeSnapshot(session)).timeline.filter(e => e.kind === "user");
 			assert(prompts.length === 2, "expected two planner deliveries");
 			for (const prompt of prompts)
 				assert(
@@ -1124,7 +1131,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await refusalServer.stop();
-		refusalServer.remove();
+		await refusalServer.remove();
 	}
 	const usageServer = new Server();
 	try {
@@ -1152,9 +1159,9 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				view.wait?.reason === "provider" && !view.question && view.wait.retryAt! >= startedAt + 121 * 60_000,
 				stateOf(view),
 			);
-			const snapshot = await client.agentSession
-				.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } })
-				.snapshot();
+			const snapshot = await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }),
+			);
 			assert(
 				!JSON.stringify([snapshot.timeline, view]).includes("canary"),
 				"private Windlass limit fields reached the page",
@@ -1180,7 +1187,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await usageServer.stop();
-		usageServer.remove();
+		await usageServer.remove();
 	}
 	const unknownServer = new Server();
 	try {
@@ -1224,7 +1231,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		);
 	} finally {
 		await unknownServer.stop();
-		unknownServer.remove();
+		await unknownServer.remove();
 	}
 	if (only.length === 1 && only[0] === "orchestrator usage") {
 		await standin.stop();
@@ -1387,7 +1394,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await updateServer.stop();
-		updateServer.remove();
+		await updateServer.remove();
 	}
 	const summaryServer = new Server();
 	try {
@@ -1446,7 +1453,8 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				"Expected one locally verified CI fix before handover.",
 			);
 			const timelineOf = async (id: string) =>
-				(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot()).timeline;
+				(await wholeSnapshot(client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } })))
+					.timeline;
 			// The plan was made in the planner's own session; the feature's own session never planned.
 			assert(done.plannerSessionId, "The planner has no session of its own.");
 			const planning = await timelineOf(done.plannerSessionId);
@@ -1480,7 +1488,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await summaryServer.stop();
-		summaryServer.remove();
+		await summaryServer.remove();
 	}
 	const server = new Server();
 	try {
@@ -1575,9 +1583,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				await user.saveRepositorySetup({ repositoryId: harbor.id, command: "sh index/setup.sh" });
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
-					profile: "docker-windlass-sandbox",
 					name: "SETUP_FIXTURE",
-					scope: "setup",
 					value: "fixture-only",
 				});
 				const base = standin.branchHead(harbor, "main")!;
@@ -1647,9 +1653,9 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 						"echo child-setup\n",
 					"The first subtask did not change the setup script.",
 				);
-				const snapshot = await client.agentSession
-					.get([auth.profile.uid, secondChild.sessionId], { params: { token: auth.token } })
-					.snapshot();
+				const snapshot = await wholeSnapshot(
+					client.agentSession.get([auth.profile.uid, secondChild.sessionId], { params: { token: auth.token } }),
+				);
 				const setup = snapshot.timeline.find(e => e.kind === "setup" && e.state === "succeeded");
 				assert(
 					setup?.kind === "setup" && setup.output.trim() === "seed-setup",
@@ -1772,7 +1778,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		);
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 	if (only.length === 1) {
 		await standin.stop();
@@ -1905,9 +1911,9 @@ if (!only.length || only.some(name => name.startsWith("cross-repo"))) {
 					120_000,
 				);
 				if (page.plan?.status !== "proposed") {
-					const snapshot = await client.agentSession
-						.get([auth.profile.uid, page.sessionId], { params: { token: auth.token } })
-						.snapshot();
+					const snapshot = await wholeSnapshot(
+						client.agentSession.get([auth.profile.uid, page.sessionId], { params: { token: auth.token } }),
+					);
 					throw new Error(
 						"No plan: " +
 							stateOf(page) +
@@ -2155,7 +2161,7 @@ if (!only.length || only.some(name => name.startsWith("cross-repo"))) {
 	} finally {
 		after();
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 	if (only.length === 1) {
 		await standin.stop();
@@ -2216,7 +2222,7 @@ await check("reviewer: hosted egress on a two-part plan", async () => {
 		return "matching egress dispatched both parts; mismatched egress explained the owner handoff";
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 });
 if (only.length === 1 && only[0] === "reviewer: hosted egress") {
@@ -2244,7 +2250,6 @@ await check("reviewer: plan questions go to the critic only with recommendations
 			const item = await user.createItem({
 				mode: "orchestrate",
 				repository: { id: repo.id },
-				profile: "docker-windlass-sandbox",
 				title: "Update the guide",
 				body,
 				start: true,
@@ -2256,9 +2261,9 @@ await check("reviewer: plan questions go to the critic only with recommendations
 				v => !!v.question || !!v.children?.length,
 			);
 			assert(view.plannerSessionId, "The planner has no session of its own.");
-			const planner = await client.agentSession
-				.get([auth.profile.uid, view.plannerSessionId], { params: { token: auth.token } })
-				.snapshot();
+			const planner = await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, view.plannerSessionId], { params: { token: auth.token } }),
+			);
 			const prompt = planner.timeline.find(e => e.kind === "user");
 			assert(
 				prompt?.text.includes("Ask only questions whose answers change the work") === (scenario !== "off"),
@@ -2288,7 +2293,7 @@ await check("reviewer: plan questions go to the critic only with recommendations
 		await client.dispose();
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 	return "checked planner guidance, both owner fallbacks and the answer delivered to the first subtask";
 });
@@ -2298,126 +2303,92 @@ if (only.length === 1 && only[0] === "reviewer: plan questions") {
 }
 
 if (!only.length || only.some(name => name.startsWith("reviewer"))) {
-	await check("reviewer: autonomy uses a restricted critic and merges the reviewed single item", async () => {
-		const server = new Server();
-		try {
-			const repo = standin.addRepository({ owner: "ada", name: "autonomy", installation });
-			const head = standin.commit(repo, "reviewed", { "change.txt": "change" }, "Item change", "main");
-			const { user, auth, client } = await world(server, standin, {
-				WLP_FACTORY_REVIEWER: "on",
-				WLP_FAKE_REVIEW_HEAD: head,
-			});
-			const id = repo.id;
-			const defaults = (await user.repository(id)).defaults;
-			assert(!defaults.autoApprovePlans && !defaults.autoMergeSingles, "Both settings should start off.");
-			await user.saveRepositoryDefaults({ repositoryId: id, autoApprovePlans: true, autoMergeSingles: true });
-			await user.saveRepositoryChecks({ repositoryId: id, checks: [{ name: "test", command: "true" }] });
-			const feature = await user.createItem({
-				mode: "orchestrate",
-				repository: { id },
-				profile: "docker-windlass-sandbox",
-				model: "gpt-6-luna",
-				title: "Update the guide",
-				body: "Update one paragraph. (suggest-single) (report)",
-				start: true,
-			});
-			const single = await untilItem(user, feature.id, "the critic decision", v => v.mode === "single" || !!v.question);
-			assert(
-				single.plan?.approvedBy === "critic" &&
-					single.events.some(e => e.by === "critic" && e.said.startsWith("Approved automatically:")),
-				JSON.stringify(single.events),
-			);
-			const { criticSessionId } = await import("../server/src/factory/feature-ids.js");
-			const critic = await client.agentSession
-				.get([auth.profile.uid, criticSessionId(feature.id)], { params: { token: auth.token } })
-				.snapshot();
-			assert(
-				critic.summary.model === "gpt-6-luna" &&
-					single.ranWith?.critic?.model === critic.summary.model &&
-					critic.summary.turns === 1 &&
-					critic.summary.sandbox === "none",
-				"Critic did not use the resolved model or release its checkout.",
-			);
-			const pull = await waitFor(
-				"the stand-in pull request",
-				() => standin.pulls.find(p => p.repository === id),
-				60_000,
-			);
-			pull.headSha = head;
-			pull.mergeable = true;
-			pull.title = "The final PR title";
-			setCi(repo, head, "success");
-			const done = await untilItem(
-				user,
-				feature.id,
-				"the automatic squash merge",
-				v => v.state === "done" || !!v.question,
-				CI_WAIT_MS,
-			);
-			assert(done.ranWith?.reviewer?.model === "gpt-6-luna", "The reviewer did not use the resolved model.");
-			assert(
-				done.state === "done" &&
-					done.events.some(e => e.said === "Merged automatically: verdict pass, CI green, review approved."),
-				JSON.stringify(done.events),
-			);
-			const writes = standin.requests.filter(r => r.method === "PUT" && r.path.endsWith("/autonomy/pulls/1/merge"));
-			assert(
-				writes.length === 1 && writes[0].auth === "installation" && writes[0].status === 200,
-				JSON.stringify(writes),
-			);
-			// Handed over to merge itself: its comment and check say it is being merged, not that it waits for review.
-			const handedComment = (p: StandinPull) =>
-				p.comments.find(one => one.user.login === `${standin.slug}[bot]` && one.body.includes("<!-- windlass-item:"));
-			const merging = await waitFor("the hand-off comment", () => handedComment(pull), 30_000);
-			assert(merging.body.includes("**Checks and review passed; merging automatically**"), merging.body);
-			assert(
-				standin.checks.some(c => c.repository === id && c.output?.title === "Passed; merging"),
-				JSON.stringify(standin.checks.map(c => c.output?.title)),
-			);
-			const next = await user.createItem({
-				mode: "single",
-				repository: { id },
-				profile: "docker-windlass-sandbox",
-				title: "Protected change",
-				body: "Update the guide. (report)",
-				start: true,
-			});
-			const protectedPull = await waitFor(
-				"protected pull request",
-				() => standin.pulls.find(p => p.repository === id && p.number === 2),
-				60_000,
-			);
-			protectedPull.headSha = head;
-			protectedPull.mergeable = true;
-			protectedPull.mergeRefusal = "Branch protection requires a human approval.";
-			const refused = await untilItem(
-				user,
-				next.id,
-				"GitHub's merge refusal",
-				v => v.events.some(e => e.said.includes(protectedPull.mergeRefusal!)),
-				CI_WAIT_MS,
-			);
-			assert(
-				refused.state === "review" && !protectedPull.merged,
-				"GitHub refusal did not leave the item for its owner.",
-			);
-			// Handed back to the person: the comment and the check ask for their review again.
-			await waitFor(
-				"the hand-off comment asking for review",
-				() => handedComment(protectedPull)?.body.includes("**Ready for your review**") || undefined,
-				30_000,
-			);
-			await waitFor(
-				"the check asking for review",
-				() => standin.checks.some(c => c.repository === id && c.output?.title === "Ready for review") || undefined,
-				30_000,
-			);
-			return "one charged critic turn, a head-pinned squash with the PR title, and protected-branch refusal handed over";
-		} finally {
-			await server.stop();
-			server.remove();
-		}
-	});
+	await check(
+		"reviewer: autonomy uses a restricted critic, and the reviewed single item is handed over to merge",
+		async () => {
+			const server = new Server();
+			try {
+				const repo = standin.addRepository({ owner: "ada", name: "autonomy", installation });
+				const head = standin.commit(repo, "reviewed", { "change.txt": "change" }, "Item change", "main");
+				const { user, auth, client } = await world(server, standin, {
+					WLP_FACTORY_REVIEWER: "on",
+					WLP_FAKE_REVIEW_HEAD: head,
+				});
+				const id = repo.id;
+				const defaults = (await user.repository(id)).defaults;
+				assert(!defaults.autoApprovePlans, "Auto-approval should start off.");
+				await user.saveRepositoryDefaults({ repositoryId: id, autoApprovePlans: true });
+				await user.saveRepositoryChecks({ repositoryId: id, checks: [{ name: "test", command: "true" }] });
+				const feature = await user.createItem({
+					mode: "orchestrate",
+					repository: { id },
+					model: "gpt-6-luna",
+					title: "Update the guide",
+					body: "Update one paragraph. (suggest-single) (report)",
+					start: true,
+				});
+				const single = await untilItem(
+					user,
+					feature.id,
+					"the critic decision",
+					v => v.mode === "single" || !!v.question,
+				);
+				assert(
+					single.plan?.approvedBy === "critic" &&
+						single.events.some(e => e.by === "critic" && e.said.startsWith("Approved automatically:")),
+					JSON.stringify(single.events),
+				);
+				const { criticSessionId } = await import("../server/src/factory/feature-ids.js");
+				const critic = await wholeSnapshot(
+					client.agentSession.get([auth.profile.uid, criticSessionId(feature.id)], { params: { token: auth.token } }),
+				);
+				assert(
+					critic.summary.model === "gpt-6-luna" &&
+						single.ranWith?.critic?.model === critic.summary.model &&
+						critic.summary.turns === 1 &&
+						critic.summary.sandbox === "none",
+					"Critic did not use the resolved model or release its checkout.",
+				);
+				const pull = await waitFor(
+					"the stand-in pull request",
+					() => standin.pulls.find(p => p.repository === id),
+					60_000,
+				);
+				pull.headSha = head;
+				pull.mergeable = true;
+				pull.title = "The final PR title";
+				setCi(repo, head, "success");
+				// Checks, CI and review pass on the same commit: the item is handed to its person. Nothing merges by itself.
+				const handed = await untilItem(
+					user,
+					feature.id,
+					"the hand-over for review",
+					v => v.state === "review" || v.state === "done" || !!v.question,
+					CI_WAIT_MS,
+				);
+				assert(handed.ranWith?.reviewer?.model === "gpt-6-luna", "The reviewer did not use the resolved model.");
+				assert(handed.state === "review" && !pull.merged, JSON.stringify(handed.events));
+				const writes = standin.requests.filter(r => r.method === "PUT" && r.path.endsWith("/autonomy/pulls/1/merge"));
+				assert(writes.length === 0, JSON.stringify(writes));
+				const handedComment = (p: StandinPull) =>
+					p.comments.find(one => one.user.login === `${standin.slug}[bot]` && one.body.includes("<!-- windlass-item:"));
+				await waitFor(
+					"the hand-off comment asking for review",
+					() => handedComment(pull)?.body.includes("**Ready for your review**") || undefined,
+					30_000,
+				);
+				await waitFor(
+					"the check asking for review",
+					() => standin.checks.some(c => c.repository === id && c.output?.title === "Ready for review") || undefined,
+					30_000,
+				);
+				return "one charged critic turn; the reviewed, passing commit handed to its person, with no merge request sent";
+			} finally {
+				await server.stop();
+				await server.remove();
+			}
+		},
+	);
 }
 if (only.length === 1 && only[0] === "reviewer: autonomy") {
 	await standin.stop();
@@ -2446,7 +2417,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			assert(info.items?.reviewer === true, `platform info has items: ${JSON.stringify(info.items)}`);
 			return "items: { reviewer: true }";
 		});
-		await check("reviewer: builder and reviewer keep their profile mode", async () => {
+		await check("reviewer: builder and reviewer keep the mode of an item's agent", async () => {
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
@@ -2459,37 +2430,32 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			for (const id of [view.sessionId, view.reviewerSessionId]) {
 				const agent = client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } });
 				await refused(() => agent.setMode({ mode: "ask" }), "bad_input");
-				const { summary } = await agent.snapshot();
-				assert(summary.mode === "auto" && summary.availableModes.length === 0, JSON.stringify(summary));
+				const { summary } = await wholeSnapshot(agent);
+				// An item's Windlass runs commands without asking (Full): nobody is there to answer in Ask.
+				assert(summary.mode === "full" && summary.availableModes.length === 0, JSON.stringify(summary));
 			}
-			return "both sessions refused setMode and retained auto";
+			return "both sessions refused setMode and retained full";
 		});
 		await check(
 			"reviewer: actual turn offer, independent filing, head, comment, ownership and both ledgers",
 			async () => {
-				const profile = "docker-windlass-sandbox";
 				await user.saveRepositoryDefaults({ repositoryId: harbor.id, screenshots: true });
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
-					profile,
 					name: "BUILD_ONLY",
-					scope: "agent",
 					value: "fixture-builder-only-value",
 				});
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
-					profile,
 					name: "SETUP_ONLY",
-					scope: "setup",
 					value: "fixture-setup-only-value",
 				});
 				await user.saveAccountSecret({
-					profile,
 					name: "ACCOUNT_ONLY",
-					scope: "agent",
 					value: "fixture-account-only-value",
 				});
-				await user.savePersonalServer({ name: "builder-notes", definition: { command: "cat" } });
+				// Saved to ask, as before new servers ran their tools without asking: the reviewer gets none either way.
+				await user.savePersonalServer({ name: "builder-notes", definition: { command: "cat" }, unasked: false });
 				await user.saveRepositoryChecks({ repositoryId: harbor.id, checks: [{ name: "build", command: "true" }] });
 				await user.saveRepositorySetup({ repositoryId: harbor.id, command: "true" });
 				const item = await user.createItem({
@@ -2509,7 +2475,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				assert(view.reviewerSessionId, "missing reviewer session");
 				const keys = [auth.profile.uid, view.reviewerSessionId];
 				const session = client.agentSession.get(keys, { params: { token: auth.token } });
-				const snapshot = await session.snapshot();
+				const snapshot = await wholeSnapshot(session);
 				const first = snapshot.timeline.find(e => e.kind === "user");
 				const inbox = snapshot.timeline.find(e => e.kind === "windlass" && e.event.type === "inbox.enqueued");
 				assert(
@@ -2574,9 +2540,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				assert(
 					setup?.kind === "platform" &&
 						setup.text.includes("SETUP_ONLY") &&
-						!setup.text.includes("BUILD_ONLY") &&
+						setup.text.includes("BUILD_ONLY") &&
 						!setup.text.includes("ACCOUNT_ONLY"),
-					"reviewer setup secret scopes differ",
+					"the reviewer's setup was not handed the repository's secrets, or was handed the account's",
 				);
 				assert(
 					view.review?.state === "filed" && view.review.recommendation === "approve" && view.reviews.length === 1,
@@ -2719,9 +2685,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 					const now = await user.item(item.id);
 					const replies = now.reviewerSessionId
 						? (
-								await client.agentSession
-									.get([auth.profile.uid, now.reviewerSessionId], { params: { token: auth.token } })
-									.snapshot()
+								await wholeSnapshot(
+									client.agentSession.get([auth.profile.uid, now.reviewerSessionId], { params: { token: auth.token } }),
+								)
 							).timeline.flatMap(e =>
 								e.kind === "windlass" && e.event.type === "fake.review_reply"
 									? [JSON.stringify(e.event.data).slice(0, 300)]
@@ -2758,9 +2724,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				);
 				const timeline = JSON.stringify(
 					(
-						await client.agentSession
-							.get([auth.profile.uid, view.reviewerSessionId!], { params: { token: auth.token } })
-							.snapshot()
+						await wholeSnapshot(
+							client.agentSession.get([auth.profile.uid, view.reviewerSessionId!], { params: { token: auth.token } }),
+						)
 					).timeline,
 				);
 				assert(
@@ -2769,9 +2735,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				);
 				const builder = JSON.stringify(
 					(
-						await client.agentSession
-							.get([auth.profile.uid, view.sessionId], { params: { token: auth.token } })
-							.snapshot()
+						await wholeSnapshot(
+							client.agentSession.get([auth.profile.uid, view.sessionId], { params: { token: auth.token } }),
+						)
 					).timeline,
 				);
 				assert(
@@ -2779,20 +2745,37 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 						builder.includes("No check for the empty page"),
 					"the builder's fix turn lacks the finding",
 				);
-				// Each reviewer turn reached Windlass marked as the builder's report, and the fix turn as the reviewer's findings.
+				// The builder's report (to the reviewer) and the reviewer's findings (to the builder) are the run's own text:
+				// each goes labelled in its prompt with no marker, so Windlass is not tainted by them, and each session's
+				// timeline says once that the text went labelled only.
 				const reviewerMarks = await untrustedMarks(view.reviewerSessionId!),
 					builderMarks = await untrustedMarks(view.sessionId);
-				const report = `the builder's report on pull request #${view.pullRequest?.number}`;
 				assert(
-					reviewerMarks.prompts.length === 2 &&
-						reviewerMarks.prompts.every(p => p === report) &&
-						reviewerMarks.taint === report,
+					reviewerMarks.prompts.length === 0 && reviewerMarks.taint === null,
 					`reviewer marks ${JSON.stringify(reviewerMarks)}`,
 				);
 				assert(
-					builderMarks.prompts.join() ===
-						(await import("../server/src/factory/untrusted.js")).untrustedWords.review(first.head),
+					builderMarks.prompts.length === 0 && builderMarks.taint === null,
 					`builder marks ${JSON.stringify(builderMarks)}`,
+				);
+				const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
+				const notesOf = async (sessionId: string) =>
+					(
+						await wholeSnapshot(
+							client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }),
+						)
+					).timeline.flatMap(entry => (entry.kind === "platform" ? [entry.text] : []));
+				const report = `the builder's report on pull request #${view.pullRequest?.number}`;
+				assert(
+					(await notesOf(view.reviewerSessionId!)).filter(text => text === labelledNote("windlass", [report]))
+						.length === 1,
+					"the reviewer's timeline does not say once that the builder's report went labelled only",
+				);
+				assert(
+					(await notesOf(view.sessionId)).filter(
+						text => text === labelledNote("windlass", [untrustedWords.review(first.head)]),
+					).length === 1,
+					"the builder's timeline does not say once that the reviewer's findings went labelled only",
 				);
 				return `2 reviews, 1 fix turn, round 2 answered r1.f1; check ${view.verifiedCheck?.conclusion}`;
 			},
@@ -2801,16 +2784,15 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
-				profile: "docker-hardened",
 				title: "Networked profile",
 				body: "Change the homepage.",
 				start: true,
 			});
 			const view = await untilItem(user, item.id, "the networked review", v => v.state === "review", CI_WAIT_MS);
 			assert(view.reviewerSessionId && view.review?.state === "filed", "the networked review did not file");
-			const { summary } = await client.agentSession
-				.get([auth.profile.uid, view.reviewerSessionId!], { params: { token: auth.token } })
-				.snapshot();
+			const { summary } = await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, view.reviewerSessionId!], { params: { token: auth.token } }),
+			);
 			assert(summary.profile === "docker-hardened", "the reviewer used a different profile");
 			return summary.profile;
 		});
@@ -2826,7 +2808,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			const v = await untilItem(user, item.id, "the text-only review", v => v.state === "review", CI_WAIT_MS);
 			const timeline = async (id: string) =>
 				JSON.stringify(
-					(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot())
+					(await wholeSnapshot(client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } })))
 						.timeline,
 				);
 			const builder = await timeline(item.sessionId),
@@ -2847,7 +2829,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 		});
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 }
 await check("reviewer: a pull ref missing the expected commit hands over before Windlass starts", async () => {
@@ -2876,9 +2858,9 @@ await check("reviewer: a pull ref missing the expected commit hands over before 
 				view.reviewNone?.includes("checkout of aaaaaaa failed"),
 			"missing a reason for the unavailable head",
 		);
-		const snapshot = await client.agentSession
-			.get([auth.profile.uid, view.reviewerSessionId], { params: { token: auth.token } })
-			.snapshot();
+		const snapshot = await wholeSnapshot(
+			client.agentSession.get([auth.profile.uid, view.reviewerSessionId], { params: { token: auth.token } }),
+		);
 		assert(
 			snapshot.summary.turns === 2 &&
 				view.spent.turns === 3 &&
@@ -2899,7 +2881,7 @@ await check("reviewer: a pull ref missing the expected commit hands over before 
 		return view.reviewNone ?? undefined;
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 });
 if (only.length && only.every(name => name.startsWith("reviewer"))) {
@@ -3820,7 +3802,7 @@ async function memoryChecks(): Promise<void> {
 			const acp = watch({ figure: "tokens", stopAt: 1 }, { harness: "claude" });
 			acp.watcher.used(step(5_000, 5_000));
 			acp.watcher.close();
-			// A plan-paid turn: the same tokens at the same prices, its value in dollars of work.
+			// A plan-paid turn does not count toward the item's dollars (`countsToBudget`): the same tokens never stop it.
 			const plan = watch(
 				{ figure: "usd", stopAt: 1.2 },
 				{ credential: { model: "openai/gpt-5", key: { provider: "openai", generation: "p1", plan: true } } },
@@ -3831,7 +3813,7 @@ async function memoryChecks(): Promise<void> {
 			plan.watcher.used(step(400_000, 30_000));
 			plan.watcher.used(step(10_000, 1_000));
 			plan.watcher.close();
-			// Claude Code on a Claude plan: the cost it reports for the turn, at API prices.
+			// Claude Code on a Claude plan: the cost it reports is the plan's value, which stops nothing either.
 			const claude = watch(
 				{ figure: "usd", stopAt: 1 },
 				{
@@ -3844,6 +3826,16 @@ async function memoryChecks(): Promise<void> {
 			const claudeBelow = claude.over.length;
 			claude.watcher.reported({ amount: 1.1, currency: "USD" });
 			claude.watcher.close();
+			// Claude Code on a key: the cost it reports for the turn stops it, as a key's turn of Windlass's does.
+			const claudeKey = watch(
+				{ figure: "usd", stopAt: 1 },
+				{ harness: "claude", credential: { model: "default", key: { provider: "anthropic", generation: "k2" } } },
+			);
+			await sleep(0);
+			claudeKey.watcher.reported({ amount: 0.8, currency: "USD" });
+			const claudeKeyBelow = claudeKey.over.length;
+			claudeKey.watcher.reported({ amount: 1.1, currency: "USD" });
+			claudeKey.watcher.close();
 			assert(
 				below === 0 &&
 					key.over.length === 1 &&
@@ -3852,15 +3844,16 @@ async function memoryChecks(): Promise<void> {
 					tokensBelow === 0 &&
 					JSON.stringify(tokens.over) === "[1100]" &&
 					acp.over.length === 0 &&
+					JSON.stringify(key.figures) === '["usd"]' &&
 					planBelow === 0 &&
-					plan.over.length === 1 &&
-					Math.abs(plan.over[0]! - 1.5) < 1e-9 &&
-					JSON.stringify(plan.figures) === '["usd"]' &&
+					plan.over.length === 0 &&
 					claudeBelow === 0 &&
-					JSON.stringify(claude.over) === "[1.1]",
-				`stops: ${JSON.stringify({ below, key: key.over, unknown: unknown.over, tokensBelow, tokens: tokens.over, acp: acp.over, planBelow, plan: plan.over, claudeBelow, claude: claude.over })}`,
+					claude.over.length === 0 &&
+					claudeKeyBelow === 0 &&
+					JSON.stringify(claudeKey.over) === "[1.1]",
+				`stops: ${JSON.stringify({ below, key: key.over, unknown: unknown.over, tokensBelow, tokens: tokens.over, acp: acp.over, planBelow, plan: plan.over, claudeBelow, claude: claude.over, claudeKeyBelow, claudeKey: claudeKey.over })}`,
 			);
-			return "stopped once past $1.20 at $1.50 on a key and on a plan, at Claude Code's reported $1.10 on a plan, past 1,000 tokens; never below or unknown";
+			return "stopped once past $1.20 at $1.50 on a key, at Claude Code's reported $1.10 on a key, past 1,000 tokens; never below, unknown or on a plan";
 		},
 	);
 	await check("memory: a claim winning the withdrawal update stays started", async () => {
@@ -5200,73 +5193,13 @@ async function machineChecks(): Promise<void> {
 		runner.fake.report.docker = { ok: true };
 		if (!runner.control) await runner.connectControl();
 		runner.report();
-		await waitFor(
-			"available machine profiles",
-			async () => (await user.machines())[0]?.profiles.some(p => p.available),
-			15_000,
-		);
-
-		await check("machine: the owner policy gates personal and item launches", async () => {
-			const profile = "docker-windlass-sandbox";
-			const waiting = await user.createSession({ place, profile });
-			runner.fake.report.allowedProfiles = ["docker-hardened"];
-			runner.report();
-			try {
-				const machine = await waitFor(
-					"the owner policy in the Machines page",
-					async () => {
-						const row = (await user.machines())[0];
-						return row?.allowedProfiles?.length === 1 && row;
-					},
-					5_000,
-				);
-				const denied = machine.profiles.find(p => p.id === profile);
-				assert(
-					denied?.available === false && denied.unavailableReason?.includes("--allow-profile " + profile),
-					"missing refusal in the launch picker",
-				);
-				assert(
-					machine.profiles.some(p => p.id === "docker-hardened" && p.available),
-					"hardened unavailable",
-				);
-				const message = await refused(() => user.createSession({ place, profile }), "profile_unavailable");
-				assert(message.includes("--allow-profile " + profile), message);
-				const blocked = await user.createItem({ ...task, profile, start: true });
-				const question = (await user.item(blocked.id)).question;
-				assert(question?.text.includes("--allow-profile " + profile), JSON.stringify(question));
-				const creates = runner.creates;
-				const session = client.agentSession.get([auth.profile.uid, waiting.id], { params: { token: auth.token } });
-				await session.prompt({ text: "Write the primes" });
-				const ended = await waitFor(
-					"the pending session’s first turn",
-					async () => (await session.snapshot()).timeline.find(item => item.kind === "turn.ended"),
-					20_000,
-				);
-				assert(
-					ended.outcome === "error" && ended.message?.includes(denied.unavailableReason!) && runner.creates === creates,
-					"a session opened before revocation reached the runner or missed the refusal",
-				);
-				return denied.unavailableReason!;
-			} finally {
-				delete runner.fake.report.allowedProfiles;
-				runner.report();
-				await waitFor(
-					"legacy report to offer both profiles",
-					async () => {
-						const row = (await user.machines())[0];
-						return row?.allowedProfiles?.length === 2 && row.profiles.filter(p => p.available).length === 2;
-					},
-					5_000,
-				);
-				await user.deleteSession(waiting.id);
-			}
-		});
+		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
 
 		await check(
 			"machine: a generated title applies to a personal session and leaves an item's title with its builder",
 			async () => {
 				const prompt = "Read the repo (session title)";
-				const personal = await user.createSession({ place, profile: "docker-hardened" });
+				const personal = await user.createSession({ place });
 				const session = (id: string) =>
 					client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } });
 				await session(personal.id).prompt({ text: prompt });
@@ -5277,7 +5210,7 @@ async function machineChecks(): Promise<void> {
 							waitFor(
 								"the session to finish its turn",
 								async () => {
-									const page = await session(id).snapshot();
+									const page = await wholeSnapshot(session(id));
 									return (
 										page.timeline.some(i => i.kind === "windlass") &&
 										page.timeline.some(i => i.kind === "turn.ended") &&
@@ -5357,10 +5290,12 @@ async function machineChecks(): Promise<void> {
 		await check(
 			"machine: a Claude Code item runs in the hardened container without asking, publishes the platform's commit and CI decides",
 			async () => {
-				const hosted = await refused(
-					() => user.createItem({ ...task, place: undefined, harness: "claude" }),
-					"bad_input",
-				);
+				// With no place named it starts where the account's default puts it, in that place's one sandbox:
+				// no profile stands between Claude Code and the place any more.
+				const unplaced = await user.createItem({ ...task, place: undefined, harness: "claude", start: false });
+				assert(unplaced.agent?.harness === "claude", JSON.stringify(unplaced.agent));
+				const placed = JSON.stringify(unplaced.place);
+				await user.actOnItem({ id: unplaced.id, action: { kind: "cancel" } });
 				const planFirst = await user.createItem({ ...task, mode: "orchestrate", harness: "claude", start: false });
 				assert(
 					planFirst.mode === "orchestrate" && planFirst.agent?.harness === "claude",
@@ -5451,11 +5386,11 @@ async function machineChecks(): Promise<void> {
 				);
 				await refused(() => user.createItem({ ...task, model: "gpt-nonesuch" }), "bad_model");
 				await user.actOnItem({ id: windlass.id, action: { kind: "cancel" } });
-				return `refused hosted (${hosted}), unknown (${unknown}); bypassPermissions, two allow-once answers, 33,500 tokens reported, CI decides`;
+				return `no place named: ${placed}; refused unknown (${unknown}); bypassPermissions, two allow-once answers, 33,500 tokens reported, CI decides`;
 			},
 		);
 
-		await check("machine: a Codex item is filed on each profile it runs on, in that profile's item mode", async () => {
+		await check("machine: a Codex item is filed in the machine's one profile, in its item mode", async () => {
 			// A demo account cannot connect the ChatGPT plan that pays for Codex on a machine: a signed-in account with
 			// one connects its own machine, which offers Codex with no login of its own there.
 			const signedIn = await fixtureLogin(client, standin, "machine-codex");
@@ -5483,22 +5418,22 @@ async function machineChecks(): Promise<void> {
 					async () => {
 						const row = (await owner.machines())[0];
 						return (
-							row?.profiles.filter(p => p.available).length === 2 &&
-							row.harnesses?.some(h => h.id === "codex" && h.method === "chatgpt")
+							row?.profile?.available === true && row.harnesses?.some(h => h.id === "codex" && h.method === "chatgpt")
 						);
 					},
 					15_000,
 				);
 				const codexTask = { ...task, place: { kind: "machine" as const, machineId: codexRunner.id.machineId } };
 				for (const [profile, mode] of [
+					// A profile a client still names is not read: either way it is the machine's one, in Codex's one mode.
 					["docker-hardened", "agent-full-access"],
-					["docker-windlass-sandbox", "workspace-write"],
+					["docker-windlass-sandbox", "agent-full-access"],
 				] as const) {
 					// Filing makes the builder's session; it used to be refused with "A work item and its reviewer use the profile's approval mode."
 					const item = await owner.createItem({
 						...codexTask,
 						title: `Codex on ${profile}`,
-						profile,
+						profile: profile as never,
 						harness: "codex",
 					});
 					filed.push(item.id);
@@ -5506,7 +5441,7 @@ async function machineChecks(): Promise<void> {
 					assert(
 						item.agent?.harness === "codex" &&
 							builder?.harness === "codex" &&
-							builder.profile === profile &&
+							builder.profile === "docker-hardened" &&
 							builder.mode === mode,
 						JSON.stringify(builder && { harness: builder.harness, profile: builder.profile, mode: builder.mode }),
 					);
@@ -5519,7 +5454,7 @@ async function machineChecks(): Promise<void> {
 		});
 
 		await check(
-			"machine: a Claude Code item is filed only where it is known to be signed in, and its turn checks again",
+			"machine: a Claude Code item is filed unless its runner says it is signed out, and its turn checks again",
 			async () => {
 				const reported = async (signIn: "token" | "none" | "unknown") => {
 					runner.fake.report.harnesses = [
@@ -5534,11 +5469,23 @@ async function machineChecks(): Promise<void> {
 				};
 				try {
 					await reported("unknown");
-					const unknown = await refused(
-						() => user.createItem({ ...task, title: "Claude, sign-in unknown", harness: "claude" }),
-						"harness_signed_out",
-					);
-					assert(/could not say whether Claude Code has a login of its own there/.test(unknown), unknown);
+					// The runner could not check: the item is filed and its turn starts. A signed-out agent then says so itself,
+					// by its error, and the item asks once with what to do.
+					const filed = await user.createItem({
+						...task,
+						title: "Claude, sign-in unknown",
+						body: "Fix the program (signedout).",
+						harness: "claude",
+					});
+					const from = runner.acpInput.length;
+					if (filed.state === "draft") await user.actOnItem({ id: filed.id, action: { kind: "start" } });
+					const stopped = await untilItem(user, filed.id, "the sign-in question", view => !!view.question);
+					assert(stopped.question!.text.includes("Authentication required"), stopped.question!.text);
+					assert(/Connect a plan or add a key on Connections\./.test(stopped.question!.text), stopped.question!.text);
+					const prompts = runner.acpInput.slice(from).join("").split('"session/prompt"').length - 1;
+					assert(prompts === 1, `${prompts} prompts reached the agent before the item asked`);
+					const unchecked = [stopped.question!.text];
+					await user.actOnItem({ id: filed.id, action: { kind: "cancel" } });
 					await reported("token");
 					const draft = await user.createItem({
 						...task,
@@ -5568,7 +5515,7 @@ async function machineChecks(): Promise<void> {
 						JSON.stringify({ spent: asked.spent, agent: asked.agent }),
 					);
 					await user.actOnItem({ id: draft.id, action: { kind: "cancel" } });
-					return `refused at filing (${unknown}); paused at its turn (${asked.question!.text})`;
+					return `sign-in unchecked: started and asked once (${unchecked.join(" | ")}); signed out: paused at its turn (${asked.question!.text})`;
 				} finally {
 					await reported("token");
 				}
@@ -5677,7 +5624,7 @@ async function machineChecks(): Promise<void> {
 					});
 					const asked = await waitFor(
 						"the Windlass item's prompt",
-						async () => (await session.snapshot()).timeline.find(e => e.kind === "user"),
+						async () => (await wholeSnapshot(session)).timeline.find(e => e.kind === "user"),
 						60_000,
 					);
 					assert(
@@ -5707,13 +5654,13 @@ async function machineChecks(): Promise<void> {
 		);
 
 		await check("machine: a plain ACP secret request identifies the sandbox and account reach", async () => {
-			const person = await user.createSession({ place, profile: "docker-hardened", harness: "claude" });
+			const person = await user.createSession({ place, harness: "claude" });
 			const session = client.agentSession.get([auth.profile.uid, person.id], { params: { token: auth.token } });
 			try {
 				await session.prompt({ text: "platformsecret" });
 				const request = await waitFor(
 					"the sandbox request",
-					async () => (await session.snapshot()).secretRequest,
+					async () => (await wholeSnapshot(session)).secretRequest,
 					60_000,
 				);
 				assert(
@@ -5736,16 +5683,16 @@ async function machineChecks(): Promise<void> {
 		});
 
 		await check(
-			"machine: Claude Code's push, fetch_base and publish over MCP say any process may have made them, stop at a turn's limits, and a publish is asked every time",
+			"machine: Claude Code's push, fetch_base and publish over MCP say any process may have made them, stop at a turn's limits, and a publish is asked with the same choices as anywhere",
 			async () => {
-				const { MCP_CALL_WORDS, publishAsksEveryTime } = await import("../server/src/agent-publish.js");
+				const { MCP_CALL_WORDS, PUBLISH_FOR_SESSION_MEANS } = await import("../server/src/agent-publish.js");
 				const { overLimit } = await import("../server/src/platform-tools.js");
 				const lines = async (id: string) =>
 					waitFor(
 						"the turn's platform lines",
 						async () => {
 							const timeline = (
-								await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot()
+								await wholeSnapshot(client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }))
 							).timeline;
 							return (
 								timeline.some(e => e.kind === "turn.ended") &&
@@ -5782,26 +5729,23 @@ async function machineChecks(): Promise<void> {
 					"the limits were not said: " + JSON.stringify(said),
 				);
 
-				// A person's session: the publish is put to the person every time, never "for this session", and the setting is refused.
+				// A person's session: the publish is put to the person, who may allow the session as for any agent; "Don't allow" declines.
 				const person = await user.createSession({
 					place,
-					profile: "docker-hardened",
 					harness: "claude",
 					repository: { id: harbor.id },
 				});
 				const session = client.agentSession.get([auth.profile.uid, person.id], { params: { token: auth.token } });
 				try {
-					const unasked = await refused(() => session.setPublishUnasked({ unasked: true }), "publish_blocked");
-					assert(unasked === publishAsksEveryTime("Claude Code"), unasked);
 					await session.prompt({ text: "Push and publish (platformpush)." });
 					const question = await waitFor(
 						"the publish question",
-						async () => (await session.snapshot()).question,
+						async () => (await wholeSnapshot(session)).question,
 						60_000,
 					);
 					assert(
-						question.choices.map(c => c.id).join() === "once,deny" &&
-							question.details.some(d => d.includes("came over MCP")),
+						question.choices.map(c => c.id).join() === "once,session,deny" &&
+							question.details.some(d => d.includes(PUBLISH_FOR_SESSION_MEANS)),
 						JSON.stringify(question),
 					);
 					await session.answer({ questionId: question.id, choice: "deny" });
@@ -5814,22 +5758,65 @@ async function machineChecks(): Promise<void> {
 						),
 						JSON.stringify(personSaid),
 					);
-					return `item: ${over.length} lines over MCP, both limits held; person: asked once or deny, ${unasked}`;
+
+					// "Allow for this session" over MCP: the next publish, over MCP too, is not asked about, still says any
+					// process may have made it, and its @mention notifies nobody.
+					const turnLines = (turn: number) =>
+						waitFor(
+							`turn ${turn}'s platform lines`,
+							async () => {
+								const timeline = (await wholeSnapshot(session)).timeline;
+								return (
+									timeline.some(e => e.kind === "turn.ended" && e.turn === turn) &&
+									timeline.flatMap(e => (e.kind === "platform" && e.turn === turn ? [e.text] : []))
+								);
+							},
+							60_000,
+						);
+					const asked = await session.prompt({ text: "Publish it (platformpublish)." });
+					const again = await waitFor(
+						"the second publish question",
+						async () => {
+							const q = (await wholeSnapshot(session)).question;
+							return q?.turn === asked.turn ? q : undefined;
+						},
+						60_000,
+					);
+					await session.answer({ questionId: again.id, choice: "session" });
+					const allowedSaid = await turnLines(asked.turn);
+					assert(
+						allowedSaid.some(line => line.includes("you allowed it for the rest of this session")),
+						JSON.stringify(allowedSaid),
+					);
+					const unasked = await session.prompt({ text: "Publish it again (platformpublish)." });
+					const unaskedSaid = await turnLines(unasked.turn);
+					const snapshot = await wholeSnapshot(session);
+					assert(
+						snapshot.question === null &&
+							unaskedSaid.some(
+								line =>
+									line.startsWith("The agent asked to publish, which this session allows without asking.") &&
+									line.endsWith(MCP_CALL_WORDS),
+							),
+						JSON.stringify(unaskedSaid),
+					);
+					const pull = standin.pulls.find(p => p.repository === harbor.id && p.title === "From the sandbox");
+					assert(pull?.body.includes("cc @\u200bada") === true, JSON.stringify(pull?.body));
+					return `item: ${over.length} lines over MCP, both limits held; person: asked, declined, allowed for the session, then unasked over MCP`;
 				} finally {
 					await user.deleteSession(person.id);
 				}
 			},
 		);
 
+		// `keysOnly` marks how the item counts, not something it spent.
+		const nothingSpent = (spent: object) => Object.values(spent).every(n => typeof n !== "number" || n === 0);
 		await check("machine: offline at launch waits without spend and resumes to review", async () => {
 			await runner.setOffline(true);
 			await waitFor("offline in the index", async () => (await user.machines())[0]?.status === "offline", 15_000);
-			const item = await user.createItem({ ...task, profile: "docker-windlass-sandbox", start: true });
+			const item = await user.createItem({ ...task, start: true });
 			const waiting = await untilItem(user, item.id, "machine decision", view => view.question?.kind === "run_place");
-			assert(
-				waiting.question?.text.includes("offline") && Object.values(waiting.spent).every(n => n === 0),
-				JSON.stringify(waiting),
-			);
+			assert(waiting.question?.text.includes("offline") && nothingSpent(waiting.spent), JSON.stringify(waiting));
 			await user.actOnItem({ id: item.id, action: { kind: "answer", question: waiting.question!.id, choice: "wait" } });
 			await runner.setOffline(false);
 			const pushed = await untilItem(user, item.id, "push after reconnection", view => !!view.pullRequest);
@@ -5846,15 +5833,13 @@ async function machineChecks(): Promise<void> {
 				CI_WAIT_MS,
 			);
 			assert(
-				[...runner.boxes.values()].some(
-					box => box.sessionId === item.sessionId && box.profile === "docker-windlass-sandbox",
-				),
+				[...runner.boxes.values()].some(box => box.sessionId === item.sessionId && box.profile === "docker-hardened"),
 				"the selected machine profile was not used",
 			);
 			assert(review.reviewerSessionId, "missing machine reviewer");
-			const reviewer = await client.agentSession
-				.get([auth.profile.uid, review.reviewerSessionId], { params: { token: auth.token } })
-				.snapshot();
+			const reviewer = await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, review.reviewerSessionId], { params: { token: auth.token } }),
+			);
 			assert(
 				reviewer.summary.place.kind === "machine" && reviewer.summary.place.machineId === place.machineId,
 				"reviewer left the builder’s machine",
@@ -5871,7 +5856,7 @@ async function machineChecks(): Promise<void> {
 			const view = await untilItem(user, waiting.id, "the unanswered attach", v => v.wait?.reason === "machine");
 			assert(
 				view.wait?.sentence === 'Waiting for your machine "Test machine" to come back online.' &&
-					Object.values(view.spent).every(n => n === 0),
+					nothingSpent(view.spent),
 				JSON.stringify(view.spent),
 			);
 			await user.removeMachine({ machineId: place.machineId, removeSandboxes: false });
@@ -5899,7 +5884,7 @@ async function machineChecks(): Promise<void> {
 	} finally {
 		await runner.setOffline(true);
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 }
 
@@ -5922,14 +5907,10 @@ async function subtaskAgentChecks(): Promise<void> {
 		await runner.pair(user);
 		await runner.connectControl();
 		runner.report();
-		await waitFor(
-			"available machine profiles",
-			async () => (await user.machines())[0]?.profiles.some(p => p.available),
-			15_000,
-		);
+		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
 		await check(
-			"machine: a Plan-first plan with mixed agents is approved only with the owner's confirmation, and its Claude Code child starts on its own model",
+			"machine: a Plan-first plan with mixed agents is approved like any other, and its Claude Code child starts on its own model",
 			async () => {
 				const options = {
 					defaultModel: "default",
@@ -6005,7 +5986,7 @@ async function subtaskAgentChecks(): Promise<void> {
 						() =>
 							user.actOnItem({
 								id: filed.id,
-								action: { kind: "approve_plan", version: off.plan!.version, agents: [plan.subtasks[0]!.key] },
+								action: { kind: "approve_plan", version: off.plan!.version },
 							}),
 						"bad_input",
 					);
@@ -6014,21 +5995,9 @@ async function subtaskAgentChecks(): Promise<void> {
 						id: filed.id,
 						action: { kind: "edit_plan", version: off.plan!.version, plan },
 					});
-					assert(
-						/works without asking/.test(edited.question?.text ?? ""),
-						"the approval text does not name the agent that works without asking: " + edited.question?.text,
-					);
-					// The planner's choice of an agent that works without asking is never approved without the owner naming it.
-					const unconfirmed = await refused(
-						() => user.actOnItem({ id: filed.id, action: { kind: "approve_plan", version: edited.plan!.version } }),
-						"bad_input",
-					);
-					assert(/confirm that it runs Claude Code, which works without asking/.test(unconfirmed), unconfirmed);
+					// A Claude Code part is approved like any other: nothing more to confirm.
 					const sent = runner.acpInput.length;
-					await user.actOnItem({
-						id: filed.id,
-						action: { kind: "approve_plan", version: edited.plan!.version, agents: [plan.subtasks[0]!.key] },
-					});
+					await user.actOnItem({ id: filed.id, action: { kind: "approve_plan", version: edited.plan!.version } });
 					const running = await untilItem(user, filed.id, "the first child", v => v.children?.length === 1, 60_000);
 					// The index keeps no agent: the child's own page has it.
 					const child = await user.item(running.children![0]!.id);
@@ -6079,7 +6048,7 @@ async function subtaskAgentChecks(): Promise<void> {
 						),
 						"the subtask's effort was not set",
 					);
-					return `approval refused without the owner's confirmation ("${unconfirmed}"); child on Claude Code ${builder.model} in ${builder.profile}`;
+					return `approved with nothing more to confirm; child on Claude Code ${builder.model} in ${builder.profile}`;
 				} finally {
 					if (feature) await user.actOnItem({ id: feature.id, action: { kind: "cancel" } }).catch(() => undefined);
 					runner.fake.report.harnesses = harnesses;
@@ -6090,7 +6059,7 @@ async function subtaskAgentChecks(): Promise<void> {
 	} finally {
 		await runner.setOffline(true);
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 }
 
@@ -6106,18 +6075,14 @@ async function keptChecks(): Promise<void> {
 		await runner.pair(user);
 		await runner.connectControl();
 		runner.report();
-		await waitFor(
-			"available machine profiles",
-			async () => (await user.machines())[0]?.profiles.some(p => p.available),
-			15_000,
-		);
+		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
 		const session = (id: string) => client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } });
 		const turn = async (id: string) => {
 			await session(id).prompt({ text: "Write the primes" });
 			return waitFor(
 				"the turn's end",
-				async () => (await session(id).snapshot()).timeline.find(item => item.kind === "turn.ended"),
+				async () => (await wholeSnapshot(session(id))).timeline.find(item => item.kind === "turn.ended"),
 				30_000,
 			);
 		};
@@ -6126,7 +6091,7 @@ async function keptChecks(): Promise<void> {
 			"machine kept: five machine sandboxes leave the hosted cap untouched, five hosted fill it, and a sixth hosted is refused",
 			async () => {
 				for (let n = 0; n < 5; n++) {
-					const own = await user.createSession({ place, profile: "docker-hardened", title: `Machine ${n + 1}` });
+					const own = await user.createSession({ place, title: `Machine ${n + 1}` });
 					made.push(own.id);
 					const ended = await turn(own.id);
 					assert(ended.outcome === "succeeded", `machine turn ${n + 1}: ${ended.outcome} ${ended.message ?? ""}`);
@@ -6138,7 +6103,7 @@ async function keptChecks(): Promise<void> {
 					`machine sandboxes counted among the kept: ${JSON.stringify(usage.sandboxes)}`,
 				);
 				for (let n = 0; n < 5; n++) {
-					const hosted = await user.createSession({ profile: "docker-hardened", title: `Hosted ${n + 1}` });
+					const hosted = await user.createSession({ title: `Hosted ${n + 1}` });
 					made.push(hosted.id);
 					const ended = await turn(hosted.id);
 					assert(
@@ -6148,7 +6113,7 @@ async function keptChecks(): Promise<void> {
 				}
 				usage = await user.usage();
 				assert(usage.sandboxes.kept === 5 && usage.sandboxes.limit === 5, JSON.stringify(usage.sandboxes));
-				const sixth = await user.createSession({ profile: "docker-hardened", title: "Hosted 6" });
+				const sixth = await user.createSession({ title: "Hosted 6" });
 				made.push(sixth.id);
 				const message = await refused(
 					() => session(sixth.id).prompt({ text: "Write the primes" }),
@@ -6167,10 +6132,10 @@ async function keptChecks(): Promise<void> {
 			async () => {
 				runner.maxSandboxes = 6;
 				try {
-					const sixth = await user.createSession({ place, profile: "docker-hardened", title: "Machine 6" });
+					const sixth = await user.createSession({ place, title: "Machine 6" });
 					made.push(sixth.id);
 					assert((await turn(sixth.id)).outcome === "succeeded", "the machine's sixth sandbox was refused");
-					const seventh = await user.createSession({ place, profile: "docker-hardened", title: "Machine 7" });
+					const seventh = await user.createSession({ place, title: "Machine 7" });
 					made.push(seventh.id);
 					const ended = await turn(seventh.id);
 					assert(
@@ -6191,7 +6156,7 @@ async function keptChecks(): Promise<void> {
 	} finally {
 		await runner.setOffline(true);
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 }
 
@@ -6622,11 +6587,10 @@ try {
 	await check(
 		"ci: a failing CI gets a fix turn, and the same CI failure again stops at once with a question",
 		async () => {
-			// On "Docker + Windlass sandbox", where Windlass can sandbox a tainted session's commands: the fix turn is marked (below).
+			// The fix turn carries the run's own text: labelled, with no marker and no taint (below).
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
-				profile: "docker-windlass-sandbox",
 				title: "Tighten the bolts",
 				body: "Make the bolts tight.",
 				start: true,
@@ -6644,66 +6608,69 @@ try {
 					asked.run?.rounds.ci === 1,
 				`${stateOf(asked)}; ${said(asked).join(" / ")}`,
 			);
-			// The fix turn's prompt reached Windlass marked as CI's (the fake records `_meta["windlass/untrusted"]` and taints the session once, as 0.6.0 does).
+			// The fix turn's prompt reached Windlass labelled and with no marker: the platform marks none of its own text
+			// (no prompt is marked for Windlass, whose taint rule is off, and none reports a taint).
 			const marks = await untrustedMarks(item.sessionId);
-			const source = (await import("../server/src/factory/untrusted.js")).untrustedWords.ci(pull.head);
-			assert(marks.prompts.join() === source && marks.taint === source, `marks ${JSON.stringify(marks)}`);
-			return `${fixes} CI failures, ${asked.run.rounds.ci} fix round; ${asked.question.text}; marked “${source}”`;
+			assert(marks.prompts.length === 0 && marks.taint === null, `marks ${JSON.stringify(marks)}`);
+			return `${fixes} CI failures, ${asked.run.rounds.ci} fix round; ${asked.question.text}; no marker`;
 		},
 	);
 
-	await check(
-		"untrusted: on Docker, hardened, a CI fix turn runs, labelled only, and the timeline says so once",
-		async () => {
-			const item = await user.createItem({
-				mode: "single",
-				repository: { id: harbor.id },
-				profile: "docker-hardened",
-				title: "Loosen the bolts",
-				body: "Make the bolts loose.",
-				start: true,
-			});
-			const pushed = await untilItem(user, item.id, "the push", view => view.pullRequest !== null, 60_000);
-			const pull = standin.pulls.find(one => one.repository === harbor.id && one.number === pushed.pullRequest?.number);
-			assert(pull, "no pull request");
-			setCi(harbor, pull.head, "failure", "service test (secret)");
-			const asked = await untilItem(user, item.id, "the question", view => view.question !== null, CI_WAIT_MS * 2);
-			const fixes = said(asked).filter(line => line.startsWith("CI failed")).length;
-			// The fix turn ran (the same failure came back after it), as on a profile that marks the text.
-			assert(
-				asked.question?.kind === "rounds" &&
-					/same failure/.test(asked.question.text) &&
-					fixes === 2 &&
-					asked.run?.rounds.ci === 1,
-				`${stateOf(asked)}; ${said(asked).join(" / ")}`,
-			);
-			const marks = await untrustedMarks(item.sessionId);
-			assert(
-				marks.prompts.length === 0 && marks.taint === null,
-				`the fix turn reached Windlass marked: ${JSON.stringify(marks)}`,
-			);
-			const { hardenedUnmarkedNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
-			const timeline = (
-				await client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }).snapshot()
-			).timeline;
-			assert(
-				timeline.some(e => e.kind === "platform" && e.text === "A secret request was refused.") &&
-					!timeline.some(e => e.kind === "platform" && e.secretRequest),
-				"outside text produced a secret prompt or no refusal notice",
-			);
-			const notes = timeline.filter(
-				entry => entry.kind === "platform" && entry.text === hardenedUnmarkedNote([untrustedWords.ci(pull.head)]),
-			);
-			assert(
-				notes.length === 1,
-				`the timeline's line: ${notes.length}; ${JSON.stringify(timeline.filter(entry => entry.kind === "platform").map(entry => (entry as { text?: string }).text))}`,
-			);
-			const prompt = JSON.stringify(timeline.filter(entry => entry.kind === "user"));
-			assert(prompt.includes("untrusted"), "the CI log was not labelled in the prompt");
-			await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
-			return `${fixes} CI failures, the fix ran unmarked; “${notes[0] && (notes[0] as { text: string }).text}”`;
-		},
-	);
+	await check("untrusted: a CI fix turn runs, labelled only, with the person's MCP server", async () => {
+		await user.savePersonalServer({ name: "fix-notes", definition: { command: "cat" } });
+		const item = await user.createItem({
+			mode: "single",
+			repository: { id: harbor.id },
+			title: "Loosen the bolts",
+			body: "Make the bolts loose.",
+			start: true,
+		});
+		const pushed = await untilItem(user, item.id, "the push", view => view.pullRequest !== null, 60_000);
+		const pull = standin.pulls.find(one => one.repository === harbor.id && one.number === pushed.pullRequest?.number);
+		assert(pull, "no pull request");
+		setCi(harbor, pull.head, "failure", "service test");
+		const asked = await untilItem(user, item.id, "the question", view => view.question !== null, CI_WAIT_MS * 2);
+		const fixes = said(asked).filter(line => line.startsWith("CI failed")).length;
+		// The fix turn ran (the same failure came back after it).
+		assert(
+			asked.question?.kind === "rounds" &&
+				/same failure/.test(asked.question.text) &&
+				fixes === 2 &&
+				asked.run?.rounds.ci === 1,
+			`${stateOf(asked)}; ${said(asked).join(" / ")}`,
+		);
+		const marks = await untrustedMarks(item.sessionId);
+		assert(
+			marks.prompts.length === 0 && marks.taint === null,
+			`the fix turn reached Windlass marked: ${JSON.stringify(marks)}`,
+		);
+		const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
+		const timeline = (
+			await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }),
+			)
+		).timeline;
+		// The run's own logs hold nothing back: the fix turn has the person's own MCP server, as its first turn had.
+		const handed = (
+			await client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }).servers()
+		).servers;
+		assert(
+			handed.some(server => server.name === "fix-notes" && server.origin === "user" && server.state === "running") &&
+				!timeline.some(e => e.kind === "platform" && /^Your MCP server "fix-notes" was not given/.test(e.text)),
+			`the CI fix turn's servers: ${JSON.stringify(handed)}`,
+		);
+		const notes = timeline.filter(
+			entry => entry.kind === "platform" && entry.text === labelledNote("windlass", [untrustedWords.ci(pull.head)]),
+		);
+		assert(
+			notes.length === 1,
+			`the timeline's line: ${notes.length}; ${JSON.stringify(timeline.filter(entry => entry.kind === "platform").map(entry => (entry as { text?: string }).text))}`,
+		);
+		const prompt = JSON.stringify(timeline.filter(entry => entry.kind === "user"));
+		assert(prompt.includes("untrusted"), "the CI log was not labelled in the prompt");
+		await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
+		return `${fixes} CI failures, the fix ran unmarked; “${notes[0] && (notes[0] as { text: string }).text}”`;
+	});
 
 	await check("ask-secret: an item accepts the value only through the secret action", async () => {
 		const item = await user.createItem({
@@ -6742,11 +6709,9 @@ try {
 				}),
 			"item_conflict",
 		);
-		// A setup-only account value appeared after the question was shown. It must also prevent a repository shadow.
+		// An account value appeared after the question was shown. It must also prevent a repository shadow.
 		await user.saveAccountSecret({
-			profile: "docker-hardened",
 			name: q.secret.name,
-			scope: "setup",
 			value: randomBytes(32).toString("hex"),
 		});
 		await refused(
@@ -6760,29 +6725,23 @@ try {
 				reopened.text.includes("already exists for this account"),
 			"save conflict did not reopen the question with the error",
 		);
-		assert(
-			(await user.accountSecrets({ profile: "docker-hardened" })).secrets.some(
-				s => s.name === q.secret!.name && s.scope === "setup",
-			),
-			"save widened the existing scope",
-		);
-		await user.deleteAccountSecret({ profile: "docker-hardened", name: q.secret.name });
+		await user.deleteAccountSecret({ name: q.secret.name });
 		await refused(
 			() => session.setRequestedSecret({ requestId: q.id, name: q.secret!.name, value: requestedValue }),
 			"item_conflict",
 		);
 		await session.setRequestedSecret({ requestId: reopened.id, name: q.secret.name, value: requestedValue });
 		const view = await untilItem(user, item.id, "the resumed step", v => !!v.pullRequest, 90_000);
-		const snapshot = await session.snapshot();
+		const snapshot = await wholeSnapshot(session);
 		assert(
 			snapshot.timeline.some(
 				e => e.kind === "windlass" && e.event.type === "fake.secret_checked" && e.event.data?.matches === true,
 			),
 			"the sandbox did not receive the value and continuation",
 		);
-		const list = await user.repositorySecrets({ repositoryId: harbor.id, profile: "docker-hardened" });
+		const list = await user.repositorySecrets({ repositoryId: harbor.id });
 		assert(
-			list.secrets.some(s => s.name === q.secret!.name && s.scope === "agent"),
+			list.secrets.some(s => s.name === q.secret!.name),
 			"repository secret missing",
 		);
 		const pull = standin.pulls.find(p => p.repository === harbor.id && p.number === view.pullRequest?.number);
@@ -6792,7 +6751,7 @@ try {
 			"value escaped into a public view or log",
 		);
 		await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
-		await user.deleteRepositorySecret({ repositoryId: harbor.id, profile: "docker-hardened", name: q.secret.name });
+		await user.deleteRepositorySecret({ repositoryId: harbor.id, name: q.secret.name });
 		return "repository secret reached the next turn";
 	});
 
@@ -6800,7 +6759,7 @@ try {
 		const profile = "docker-hardened",
 			name = "SERVICE_TOKEN";
 		for (const store of ["repository", "account"] as const) {
-			const fixture = { profile, name, scope: "setup" as const, value: randomBytes(32).toString("hex") };
+			const fixture = { profile, name, value: randomBytes(32).toString("hex") };
 			if (store === "repository") await user.saveRepositorySecret({ repositoryId: harbor.id, ...fixture });
 			else await user.saveAccountSecret(fixture);
 			try {
@@ -6810,7 +6769,7 @@ try {
 				const snapshot = await waitFor(
 					"the refusal",
 					async () => {
-						const s = await session.snapshot();
+						const s = await wholeSnapshot(session);
 						return (
 							s.timeline.some(
 								e =>
@@ -6828,11 +6787,11 @@ try {
 					"an existing name raised a question",
 				);
 			} finally {
-				if (store === "repository") await user.deleteRepositorySecret({ profile, name, repositoryId: harbor.id });
-				else await user.deleteAccountSecret({ profile, name });
+				if (store === "repository") await user.deleteRepositorySecret({ name, repositoryId: harbor.id });
+				else await user.deleteAccountSecret({ name });
 			}
 		}
-		return "both setup-only names were refused";
+		return "both saved names were refused";
 	});
 
 	await check("ask-secret: skip and give up", async () => {
@@ -6855,7 +6814,7 @@ try {
 			else {
 				await untilItem(user, item.id, "work continued", v => !!v.pullRequest, 90_000);
 				const session = client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } });
-				const timeline = (await session.snapshot()).timeline;
+				const timeline = (await wholeSnapshot(session)).timeline;
 				assert(
 					timeline.some(e => e.kind === "user" && e.text.includes("Continue without SERVICE_TOKEN.")),
 					"missing skip prompt",
@@ -6871,11 +6830,11 @@ try {
 	});
 
 	await check("ask-secret: a plain session counts refusals and stops at three", async () => {
-		const created = await user.createSession({ profile: "docker-hardened" });
+		const created = await user.createSession({});
 		const session = client.agentSession.get([auth.profile.uid, created.id], { params: { token: auth.token } });
 		for (const [name, refusal] of [
 			["FIRST_TOKEN", null],
-			["GITHUB_TOKEN", "cannot be requested"],
+			["ANTHROPIC_BASE_URL", "cannot be requested"],
 			["SECOND_TOKEN", null],
 			["THIRD_TOKEN", "three questions have already been recorded"],
 			["FOURTH_TOKEN", "three questions have already been recorded"],
@@ -6884,7 +6843,7 @@ try {
 			const snap = await waitFor(
 				"the end of the request turn",
 				async () => {
-					const s = await session.snapshot();
+					const s = await wholeSnapshot(session);
 					return s.summary.status === "idle" && s.timeline.some(e => e.turn === sent.turn) && s;
 				},
 				90_000,
@@ -6911,41 +6870,38 @@ try {
 	});
 
 	await check("ask-secret: a plain session sets an account secret and continues", async () => {
-		const created = await user.createSession({ profile: "docker-hardened" });
+		const created = await user.createSession({});
 		const session = client.agentSession.get([auth.profile.uid, created.id], { params: { token: auth.token } });
 		await session.prompt({ text: "Use the service. (secret)" });
 		const request = await waitFor(
 			"the session secret request",
-			async () => (await session.snapshot()).secretRequest,
+			async () => (await wholeSnapshot(session)).secretRequest,
 			90_000,
 		);
 		assert(
 			request.notice?.includes("saved for your account: every agent of yours will have it"),
 			"account reach missing from the request",
 		);
-		const name = request.name,
-			profile = created.profile;
+		const name = request.name;
 		const saved = await user.saveAccountSecret({
 			name,
-			profile,
-			scope: "agent",
 			value: randomBytes(32).toString("hex"),
 		});
 		await refused(
 			() => session.setRequestedSecret({ requestId: request.id, name, value: requestedValue }),
 			"secret_exists",
 		);
-		const after = await user.accountSecrets({ profile });
+		const after = await user.accountSecrets();
 		assert(
 			after.secrets.find(s => s.name === name)?.updatedAt === saved.secrets.find(s => s.name === name)?.updatedAt,
 			"existing account entry was rewritten",
 		);
-		await user.deleteAccountSecret({ name, profile });
+		await user.deleteAccountSecret({ name });
 		await session.setRequestedSecret({ requestId: request.id, name: request.name, value: requestedValue });
 		const snapshot = await waitFor(
 			"the next turn’s sandbox",
 			async () => {
-				const s = await session.snapshot();
+				const s = await wholeSnapshot(session);
 				return (
 					s.timeline.some(
 						e => e.kind === "windlass" && e.event.type === "fake.secret_checked" && e.event.data?.matches === true,
@@ -6954,16 +6910,16 @@ try {
 			},
 			90_000,
 		);
-		const list = await user.accountSecrets({ profile: created.profile });
+		const list = await user.accountSecrets();
 		assert(
-			!snapshot.secretRequest && list.secrets.some(s => s.name === request.name && s.scope === "agent"),
+			!snapshot.secretRequest && list.secrets.some(s => s.name === request.name),
 			"the account request was not fulfilled",
 		);
 		assert(
 			!JSON.stringify([snapshot, list, main.text]).includes(requestedValue),
 			"value escaped into a public view or log",
 		);
-		await user.deleteAccountSecret({ profile: created.profile, name: request.name });
+		await user.deleteAccountSecret({ name: request.name });
 		return "account secret reached the next turn";
 	});
 
@@ -6997,7 +6953,7 @@ try {
 				`${stateOf(asked)}; ${said(asked).join(" / ")}`,
 			);
 			const session = client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } });
-			const first = (await session.snapshot()).timeline;
+			const first = (await wholeSnapshot(session)).timeline;
 			const opened = first.find(e => e.kind === "windlass" && e.event.type === "fake.session_open");
 			const tools =
 				opened?.kind === "windlass"
@@ -7039,7 +6995,7 @@ try {
 				90_000,
 			);
 			assert(pushed.pullRequest !== null, stateOf(pushed));
-			const prompts = (await session.snapshot()).timeline.flatMap(e => (e.kind === "user" ? [e] : []));
+			const prompts = (await wholeSnapshot(session)).timeline.flatMap(e => (e.kind === "user" ? [e] : []));
 			const resumed = prompts.find(e => e.turn === 2);
 			assert(
 				resumed &&
@@ -7107,9 +7063,9 @@ try {
 			);
 			assert(pushed.report.screenshots.length === 0, "a deployment without a bucket kept an image");
 			const timeline = (
-				await client.agentSession
-					.get([auth.profile.uid, pushed.sessionId], { params: { token: auth.token } })
-					.snapshot()
+				await wholeSnapshot(
+					client.agentSession.get([auth.profile.uid, pushed.sessionId], { params: { token: auth.token } }),
+				)
 			).timeline;
 			assert(
 				JSON.stringify(timeline).includes("your report was filed without them"),
@@ -7228,7 +7184,7 @@ try {
 			await waitFor(
 				"the attempt's prompt in the session",
 				async () => {
-					prompts = (await session.snapshot()).timeline
+					prompts = (await wholeSnapshot(session)).timeline
 						.filter(entry => entry.kind === "user")
 						.map(entry => (entry.kind === "user" ? entry.text : ""));
 					return prompts.some(text => text.startsWith("You were interrupted"));
@@ -7281,7 +7237,7 @@ try {
 	});
 } finally {
 	await main.stop();
-	main.remove();
+	await main.remove();
 }
 
 // With one hosted sandbox at once: the second item waits with the sentence, and starts when the first's turn ends.
@@ -7403,9 +7359,9 @@ try {
 			) && !/!\[|X-Amz-|wlp-stand-in/.test(body),
 			`GitHub did not receive just the item page link: ${body}`,
 		);
-		const snapshot = await client.agentSession
-			.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } })
-			.snapshot();
+		const snapshot = await wholeSnapshot(
+			client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }),
+		);
 		assert(
 			!/wlp-stand-in:\/\/|X-Amz-/i.test(JSON.stringify([view, snapshot.timeline]) + narrow.text),
 			"a signed link appeared in stored output or the server log",
@@ -7414,7 +7370,7 @@ try {
 	});
 } finally {
 	await narrow.stop();
-	narrow.remove();
+	await narrow.remove();
 }
 
 // With the day's allowance used: an item waits until 00:00 UTC.
@@ -7458,7 +7414,7 @@ try {
 	});
 } finally {
 	await spent.stop();
-	spent.remove();
+	await spent.remove();
 }
 
 // With the switch off (WLP_ITEMS unset, the default): the routes are unknown, the actions refused, and platform info says nothing of items.
@@ -7511,7 +7467,7 @@ try {
 	);
 } finally {
 	await off.stop();
-	off.remove();
+	await off.remove();
 	await standin.stop();
 }
 

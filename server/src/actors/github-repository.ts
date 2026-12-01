@@ -1,4 +1,5 @@
 /** githubRepository[repositoryId]. Every action requires the platform service credential. */
+import { config } from "../config.js";
 import type { GithubId } from "../contract.js";
 import type { IssueFiling } from "../factory/intake.js";
 import type { GithubUser } from "../github/app.js";
@@ -10,6 +11,10 @@ import { internalConnection, requireServiceFor } from "../auth.js";
 import { postGuideCheck } from "../repo-setup/freshness.js";
 import type { GuideCheckStatus } from "../repo-setup/types.js";
 import { githubApp } from "../github/app.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { githubRepositorySpec } from "../export/specs/integrations.js";
 
 type Item = {
 	itemId: string;
@@ -84,6 +89,14 @@ export const githubRepository = actor({
 		},
 	}),
 	actions: {
+		internalExportSchema: c => exportSchema(c, githubRepositorySpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, githubRepositorySpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, githubRepositorySpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, githubRepositorySpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, githubRepositorySpec, exportId),
 		internalGuideSettings: async (c, head?: string): Promise<GuideCheckStatus> => {
 			requireServiceFor(c, "call");
 			const [row] = await c.db.execute<{ enabled: number }>("SELECT enabled FROM guide_settings");
@@ -107,6 +120,8 @@ export const githubRepository = actor({
 		},
 		internalGuideCheck: async (c, installation: GithubId, base: string, head: string, pull: boolean) => {
 			requireServiceFor(c, "call");
+			// Without Repo setup on this deployment there is no guide check to post.
+			if (!config.repoSetup) return;
 			const enabled = async () =>
 				!!(await c.db.execute("SELECT 1 FROM guide_settings WHERE enabled=1 AND installation=?", String(installation)))
 					.length;

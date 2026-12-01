@@ -14,7 +14,6 @@ import type {
 	LoginProvider,
 	ModelList,
 	SandboxProfile,
-	SandboxProfileId,
 	SessionSummary,
 	UserProfile,
 } from "../contract.js";
@@ -58,6 +57,8 @@ import type {
 	ItemListPage,
 	ItemSummary,
 	ItemView,
+	OthersTextChoice,
+	OthersTextQuestion,
 	SecretRequest,
 	SetRequestedSecretInput,
 } from "./items.js";
@@ -77,9 +78,8 @@ import type {
 	RepositorySetup,
 	RepositoryView,
 	SavedRepository,
-	SecretScope,
 } from "./repository.js";
-import type { LiveDelta, NetworkBlockedItem, TimelineItem } from "./timeline.js";
+import type { AcpContext, LiveDelta, ModelKeySpend, NetworkBlockedItem, TimelineItem, TurnUsage } from "./timeline.js";
 import type { BillingPeriod, BillingView, UsageNumbers, UsageView } from "./usage.js";
 
 export interface UserActions extends SlackSettingsActions, LinkedAccountsActions, ScheduleActions {
@@ -178,28 +178,18 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	dismissNetworkRequest(input: { repositoryId: GithubId; host: string }): Promise<RepositoryNetwork>;
 	/** Static scan of the default branch and the saved setup command. It executes nothing and persists nothing. */
 	scanRepositoryNetwork(repositoryId: GithubId): Promise<NetworkScan>;
-	/** Return metadata and profile-dependent reach. Secret values stay on the server. */
-	repositorySecrets(input: { repositoryId: GithubId; profile: SandboxProfileId }): Promise<RepositorySecrets>;
+	/** Return metadata. Secret values stay on the server. */
+	repositorySecrets(input: { repositoryId: GithubId }): Promise<RepositorySecrets>;
 	/**
-	 * Saves a secret of a repository. With `value`: a new secret, or a new value for the one of that
-	 * name. Without: only the scope of the one of that name is changed. It reaches a setup command in
-	 * sandboxes made from then on, and Windlass from each session's next turn. Throws a UserError with
-	 * code `bad_secret` for a name or value that cannot be saved, `too_many_secrets` at
-	 * MAX_SECRETS_PER_REPOSITORY, and `secret_not_found` for a scope change of a name that is not saved.
+	 * Saves a secret of a repository: a new one, or a new value for the one of that name. It reaches a setup
+	 * command in sandboxes made from then on, and agents from each session's next turn. Throws a UserError with
+	 * code `bad_secret` for a name or value that cannot be saved and `too_many_secrets` at
+	 * MAX_SECRETS_PER_REPOSITORY. A call with no value changes nothing, and a `scope` is ignored: secrets had two
+	 * scopes once, and an older client may still send either.
 	 */
-	saveRepositorySecret(input: {
-		repositoryId: GithubId;
-		profile: SandboxProfileId;
-		name: string;
-		value?: string;
-		scope: SecretScope;
-	}): Promise<RepositorySecrets>;
+	saveRepositorySecret(input: { repositoryId: GithubId; name: string; value: string }): Promise<RepositorySecrets>;
 	/** Deletes a secret of a repository. A sandbox whose setup command already had it keeps what that command made of it. */
-	deleteRepositorySecret(input: {
-		repositoryId: GithubId;
-		profile: SandboxProfileId;
-		name: string;
-	}): Promise<RepositorySecrets>;
+	deleteRepositorySecret(input: { repositoryId: GithubId; name: string }): Promise<RepositorySecrets>;
 	/** Local settings survive loss of GitHub access. */
 	repository(repositoryId: GithubId): Promise<RepositoryView>;
 	setGuideCheck(repositoryId: GithubId, enabled: boolean): Promise<RepositoryView>;
@@ -269,22 +259,15 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	savePayWith(input: PayWithPatch): Promise<PayWithChoice[]>;
 	/** An item waiting for its plan (`Wait.plan.keyNow`) pays its next turn with the saved key instead, once. Throws `bad_input` when no key can. */
 	useKeyNow(itemId: string): Promise<void>;
-	/** The names and times of the account's secrets, and what each reaches in a sandbox of `profile` made now. No value. */
-	accountSecrets(input: { profile: SandboxProfileId }): Promise<AccountSecrets>;
+	/** The names and times of the account's secrets. No value. */
+	accountSecrets(): Promise<AccountSecrets>;
 	/**
-	 * Saves a secret of the account, as `saveRepositorySecret` saves a repository's. With `value`: a
-	 * new one, or a new value for the one of that name. Without: only the scope of the one of that
-	 * name is changed. It holds from each session's next turn. Throws a UserError with code
-	 * `bad_secret` for a name or value that cannot be saved, `too_many_secrets` at
-	 * `AccountSettings.limits.secrets`, and `secret_not_found` for a scope change of a name that is not saved.
+	 * Saves a secret of the account, as `saveRepositorySecret` saves a repository's. It holds from each session's
+	 * next turn. Throws a UserError with code `bad_secret` for a name or value that cannot be saved and
+	 * `too_many_secrets` at `AccountSettings.limits.secrets`.
 	 */
-	saveAccountSecret(input: {
-		profile: SandboxProfileId;
-		name: string;
-		value?: string;
-		scope: SecretScope;
-	}): Promise<AccountSecrets>;
-	deleteAccountSecret(input: { profile: SandboxProfileId; name: string }): Promise<AccountSecrets>;
+	saveAccountSecret(input: { name: string; value: string }): Promise<AccountSecrets>;
+	deleteAccountSecret(input: { name: string }): Promise<AccountSecrets>;
 	listSessions(): Promise<SessionSummary[]>;
 	createSession(input: CreateSessionInput): Promise<SessionSummary>;
 	/**
@@ -411,15 +394,63 @@ export interface UserEvents {
 	items: ItemFeed;
 }
 
+/** A model call that reported its tokens (`step.ended`, `step.failed`, `step.refused`). */
+export interface EarlierCall extends TurnUsage {
+	turn: number;
+	messageId: string;
+	/** The call ended without completing. */
+	failed: boolean;
+}
+
+/** One turn's part of `EarlierUsage`. */
+export interface EarlierTurn {
+	turn: number;
+	/** How many of its model calls reported their tokens there, and those tokens added up. */
+	calls: number;
+	usage: TurnUsage;
+	/** Its ending, when that is there too: the tokens it reported for the whole turn (null: none), what paid, an ACP agent's context. */
+	end?: { usage: TurnUsage | null; modelKey?: ModelKeySpend; context?: AcpContext | null };
+}
+
+/**
+ * What the stored items before a page add up to. A client holds only part of a long timeline; with this, what
+ * it shows of the whole session (its tokens, how many model calls it made, the latest calls' cache use) stays whole.
+ * A subagent's tokens are counted with its turn's ending, so a turn still running does not include those that ended before the page.
+ */
+export interface EarlierUsage {
+	/** The turns with a model call or an ending there, oldest first. */
+	turns: EarlierTurn[];
+	/** The newest model calls there, oldest first: at most EARLIER_CALLS. */
+	calls: EarlierCall[];
+}
+
+/** A part of a session's stored timeline, oldest first. */
+export interface TimelinePage {
+	items: TimelineItem[];
+	/** The `seq` before which older items are stored; null when `items` starts at the first item. */
+	olderBefore: number | null;
+	/** What the items before `olderBefore` add up to; absent when there are none. */
+	earlier?: EarlierUsage;
+}
+
 export interface SessionSnapshot {
 	/** The open request in a person’s session. Item requests live on the item question. */
 	secretRequest?: SecretRequest & { id: string };
+	/** The session's open question about text from someone else. A person's own session only: an item asks on the item. */
+	othersText?: OthersTextQuestion;
 	summary: SessionSummary;
 	profile: SandboxProfile;
 	/** The harness's conversation id, once the first turn created it. */
 	windlassSessionId: string | null;
-	/** The whole stored timeline, oldest first. */
+	/**
+	 * The newest part of the stored timeline, oldest first: as many of the newest items as fit a page
+	 * (server/src/actors/agent-session/pages.ts), then the items not stored yet. `timelineBefore` gives the rest.
+	 */
 	timeline: TimelineItem[];
+	/** The `seq` before which older items are stored: ask `timelineBefore` with it. Null when `timeline` starts at the first item. */
+	olderBefore: number | null;
+	/** What the items before `olderBefore` add up to; absent when there are none. */
+	earlier?: EarlierUsage;
 	/**
 	 * The streaming state of the turn in progress, so that a client that connects in the middle of a
 	 * turn sees the text written before it connected: the deltas, in order, whose durable event has
@@ -471,10 +502,18 @@ export interface WorkspaceFile {
 export interface AgentSessionActions {
 	/** Select the mode for the next prompt. An unavailable choice or item session returns bad_input. */
 	setMode(input: { mode: string }): Promise<SessionSummary>;
+	/** The session as it is now, with the newest part of its timeline (`SessionSnapshot.timeline`). */
 	snapshot(): Promise<SessionSnapshot>;
-	/** Create the missing secret at agent scope and continue. A name saved since the request returns secret_exists.
+	/**
+	 * The stored items before `before` (a page's `olderBefore`), newest first up to a page's size, returned oldest
+	 * first. `limit` asks for fewer items. Throws a UserError with code `bad_input` for a `before` or `limit` that is no positive whole number.
+	 */
+	timelineBefore(input: { before: number; limit?: number }): Promise<TimelinePage>;
+	/** Save the missing secret and continue. A name saved since the request returns secret_exists.
 	 * A failed item save reopens the question with its error and a new id. */
 	setRequestedSecret(input: SetRequestedSecretInput): Promise<void>;
+	/** Answers the session's open question about text from someone else (`SessionSnapshot.othersText`). */
+	answerOthersText(input: { id: string; choice: OthersTextChoice }): Promise<void>;
 	/**
 	 * Starts a turn and returns as soon as it is accepted; the work arrives as events. While a turn is
 	 * running it steers that turn instead: the message is stored as a `user` item with `steer: true`,
@@ -523,8 +562,7 @@ export interface AgentSessionActions {
 	 * Sets `SessionSummary.publishUnasked`: whether the agent may have the platform publish the session's
 	 * work without the user being asked each time. Takes effect at once, also for a request that is
 	 * being asked about (turning it on allows that one). Throws a UserError with code `publish_blocked`
-	 * for a session that does not work on a repository of the user's GitHub connection, and for turning
-	 * it on in a profile whose commands are not held in Windlass's sandbox, with the sentence that says why.
+	 * for a session that does not work on a repository of the user's GitHub connection, or whose agent has no publish tool.
 	 */
 	setPublishUnasked(input: { unasked: boolean }): Promise<SessionSummary>;
 	/** Reads retained session state and remembered approvals without starting a sandbox. */

@@ -92,12 +92,12 @@ async function decisions(): Promise<void> {
 	}> = [
 		{ what: "Claude Code (hardened)", harness: "claude", profile: "docker-hardened", copy: true },
 		{ what: "Codex (hardened)", harness: "codex", profile: "docker-hardened", copy: true },
-		{ what: "Codex (Windlass sandbox profile)", harness: "codex", profile: "docker-windlass-sandbox", copy: true },
+		{ what: "Codex (Windlass sandbox profile)", harness: "codex", profile: "docker-hardened", copy: true },
 		{ what: "OpenCode (hardened)", harness: "opencode", profile: "docker-hardened", copy: true },
 		{
 			what: "Windlass on the machine's shared volume",
 			harness: "windlass",
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 			copy: false,
 		},
 		{
@@ -117,7 +117,7 @@ async function decisions(): Promise<void> {
 		{
 			what: "a Windlass reviewer (its data is always its own)",
 			harness: "windlass",
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 			reviewer: true,
 			copy: true,
 		},

@@ -193,7 +193,7 @@ export function hostedCell(
 	);
 	const okKeys = inputs.keys.filter(key => key.ok && ownKeys.includes(key.provider));
 	if (harness === "windlass") {
-		const paying = windlassCredentials(connectionsOf(inputs, [], []), onMachine, inputs.machinesOffered ?? true);
+		const paying = windlassCredentials(connectionsOf(inputs, [], null), onMachine, inputs.machinesOffered ?? true);
 		if (paying.chatgpt)
 			return withHealth(
 				{

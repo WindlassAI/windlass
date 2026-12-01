@@ -11,7 +11,7 @@ import { bindingTo, filingNote, issueBindingOf, originBinding, originOf, schedul
 import type { SourceBinding } from "../sources/types.js";
 import { slackMayAnswer, slackMayAnswerPlan } from "../slack/blocks.js";
 import type { ScheduleBinding, SlackBinding, WebhookBinding } from "../factory/intake.js";
-import { finishedItem, mergeKindAllowed, type TaskKind } from "../factory/readiness-track.js";
+import { finishedItem, type TaskKind } from "../factory/readiness-track.js";
 import { environmentFailure } from "../factory/check-environment.js";
 import { plannerReadiness } from "../factory/readiness.js";
 import { newAgent } from "../factory/budget.js";
@@ -34,16 +34,10 @@ import {
 	MOST_MS,
 } from "../factory/feedback.js";
 import { isAddressed } from "../codehost/address.js";
-import type { FeedbackBatch, FeedbackEntry, HostedSplit } from "../contract.js";
+import { readStored, type FeedbackBatch, type FeedbackEntry, type HostedSplit } from "../contract.js";
 import { GithubProblem } from "../github/repos.js";
-import { mergeCandidate, requiredCiBranches } from "../factory/autonomy.js";
-import {
-	APPROVALS,
-	editablePartAgents,
-	openPlanQuestions,
-	PlanError,
-	unattendedKeys,
-} from "../factory/feature-plan.js";
+import { requiredCiBranches } from "../factory/autonomy.js";
+import { APPROVALS, editablePartAgents, openPlanQuestions, PlanError } from "../factory/feature-plan.js";
 import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { plannerFinished } from "../factory/change.js";
 import { contextAtPlace, partRun, plainRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
@@ -59,7 +53,6 @@ import {
 	compareBranches,
 	mergeIntoFeature,
 	readyFeature,
-	mergeReviewedPull,
 } from "../github/feature.js";
 import {
 	crossRepo,
@@ -101,7 +94,7 @@ import {
 import { CHECK_DENIED, checkConclusion, checkSummary, checkTitle, evidenceLine } from "../factory/verified-check.js";
 import type { CheckRunUpdate } from "../github/checks.js";
 import type { GithubUser } from "../github/app.js";
-import { SUBTASK_HARNESSES, hostedCatalog, worksWithoutAsking } from "../sandbox/harnesses.js";
+import { SUBTASK_HARNESSES, hostedCatalog } from "../sandbox/harnesses.js";
 import {
 	hostedSizeFor,
 	type ItemReview,
@@ -192,6 +185,21 @@ import {
 } from "./internal.js";
 import type { DefaultBuilder, ItemFacts } from "./user-items.js";
 import { isLaunchRefusal } from "../sandbox/availability.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { workItemSpec } from "../export/specs/work-item.js";
+import {
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	type ImportHold,
+	readHold,
+	refuseWhileHeld,
+	releaseActor,
+} from "../import/hold.js";
+import { isRestoreInput, jsonColumn, type RestoreInput, restoreSingleton } from "../import/restore.js";
 
 /** What the item knows around the blueprint's `FactoryItem`. */
 export interface ItemMeta {
@@ -265,6 +273,8 @@ export interface ItemCreateInput {
 	meta: ItemMeta;
 	/** The person who filed it, when it is started at once: the `start` fact is decided with the creation. */
 	startedBy: string | null;
+	/** How the person asked for someone else's issue themselves (sources/bindings.ts `askedBy`): their choice to run its text. */
+	chose?: string;
 }
 
 /** What a session answers about a turn of the item, as facts (session-inbox.ts). */
@@ -294,6 +304,9 @@ interface ItemVars {
 	due: { id: string; at: number } | null;
 	reporting: Promise<void> | null;
 	reportAgain: boolean;
+	/** Set while the item is held after an import (import/hold.ts): no effect is performed. */
+	importHold: ImportHold | null;
+	importReleased?: boolean;
 }
 
 interface Ctx {
@@ -607,7 +620,7 @@ async function feedbackView(db: RawAccess): Promise<ItemView["feedback"]> {
 					reason: r.reason,
 					run: r.run,
 					plan: r.plan,
-					...(r.saved_plan && { savedPlan: JSON.parse(r.saved_plan) }),
+					...(r.saved_plan && { savedPlan: readStored(r.saved_plan) }),
 				}),
 			);
 		batch.entries.push(JSON.parse(r.data));
@@ -665,7 +678,6 @@ async function pageOf(c: Ctx, stored: Stored): Promise<ItemView> {
 				run?.step.kind,
 				(stored.item.jobs ?? []).map(j => j.task.key),
 			),
-			unattended: unattendedKeys(plan, completed),
 			completedSubtasks: [...completed],
 		}),
 		...(stored.item.replanWhy && { replanWhy: stored.item.replanWhy }),
@@ -764,7 +776,7 @@ async function repositoryAutonomy(c: Ctx, meta: ItemMeta, repositoryId = meta.re
 	try {
 		return await userActor(c, meta.uid).internalRepositoryAutonomy(keyIn(meta, repositoryId));
 	} catch {
-		return { autoApprovePlans: false, autoMergeSingles: false, waitForCiOnEachPart: false, mergeKinds: undefined };
+		return { autoApprovePlans: false, waitForCiOnEachPart: false };
 	}
 }
 
@@ -1076,7 +1088,7 @@ async function take(
 					for (const old of await tx.execute<{ id: string; effect: string }>("SELECT id, effect FROM effects")) {
 						if (
 							(issue?.subject === "gone" && old.id === "issue_comment:link") ||
-							!live(next, JSON.parse(old.effect) as Effect)
+							!live(next, readStored<Effect>(old.effect))
 						)
 							await tx.execute("DELETE FROM effects WHERE id = ? AND effect = ?", old.id, old.effect);
 					}
@@ -1270,7 +1282,7 @@ function saveClaimedSecret(c: Ctx, input: RequestedSecretSave, recover = false):
 async function load(db: RawAccess): Promise<Stored | null> {
 	const [row] = await db.execute<{ data: string }>("SELECT data FROM item WHERE id = 1");
 	if (!row) return null;
-	const stored = JSON.parse(row.data) as Stored;
+	const stored = readStored<Stored>(row.data);
 	// Older rows stamped every poll. Recover their last activity from the event log and recorded transitions.
 	if (stored.meta.activityAt === undefined) {
 		const [last] = await db.execute<{ at: number | null }>("SELECT MAX(at) AS at FROM events");
@@ -1301,7 +1313,6 @@ type OldBuilder = Omit<DefaultBuilder, "context" | "role"> & {
 	effort: string | null;
 	machineModel?: string;
 	machineEffort?: string;
-	hostedProfile: RunSettings["profile"];
 	hostedSize?: RunSettings["hostedSize"];
 };
 
@@ -1319,15 +1330,14 @@ async function loadOnWake(c: Pick<Ctx, "db" | "client">) {
 	const settings: RunSettings = { ...defaultPlace };
 	if (old) {
 		Object.assign(settings, old.policy, {
-			profile: old.hostedProfile,
 			hostedSize: old.hostedSize,
 			model: old.model,
 			effort: old.effort,
 			machineModel: old.machineModel,
 			machineEffort: old.machineEffort,
 		});
-		// Old Plan-first jobs always selected Windlass and its first machine profile.
-		if (old.mode === "orchestrate") Object.assign(settings, { harness: "windlass", machineProfile: null });
+		// Old Plan-first jobs always selected Windlass.
+		if (old.mode === "orchestrate") settings.harness = "windlass";
 	} else {
 		// A bound session wins over the filing policy, which may have overflowed to Hosted.
 		const session: SessionSummary | null = await sessionActor(c, meta.uid, meta.sessionId)
@@ -1344,13 +1354,7 @@ async function loadOnWake(c: Pick<Ctx, "db" | "client">) {
 		settings.placeFallback = "wait";
 		if (settings.harness === "windlass") Object.assign(settings, { model, effort: agent.effort });
 		else Object.assign(settings, { machineModel: model, machineEffort: agent.effort });
-		if (place.kind === "machine")
-			settings.machineProfile = session?.profile ?? item.placement?.profile ?? settings.machineProfile;
-		else
-			Object.assign(settings, {
-				profile: session?.profile ?? item.placement?.profile,
-				hostedSize: session?.hostedSize ?? item.placement?.hostedSize,
-			});
+		if (place.kind === "hosted") settings.hostedSize = session?.hostedSize ?? item.placement?.hostedSize;
 	}
 	// A proposal already refreshed on a newer server can have repository layers but no filed item layer.
 	const context = (item.context = { ...item.context, item: { ...settings, ...item.context?.item } });
@@ -1389,6 +1393,8 @@ const RUNNABLE_EFFECT = `(id NOT GLOB 'slack_write:*' OR rowid = (SELECT MIN(row
  * later. Never throws.
  */
 async function performDue(c: Ctx): Promise<void> {
+	// Held after an import: the outbox waits for the operator's release, which wakes the item to perform it.
+	if (c.vars.importHold) return;
 	try {
 		const now = Date.now();
 		const rows = (
@@ -1418,7 +1424,7 @@ async function performRow(c: Ctx, row: EffectRow): Promise<void> {
 			// is queued before this one, so it has gone through or failed by now.
 			if (!done) {
 				const durable = await load(c.db);
-				if (durable && live(durable.item, JSON.parse(row.effect) as Effect)) return;
+				if (durable && live(durable.item, readStored<Effect>(row.effect))) return;
 			}
 			await c.db.execute("DELETE FROM effects WHERE id = ? AND effect = ?", row.id, row.effect);
 		});
@@ -1728,7 +1734,7 @@ async function nudge(c: Ctx, input: GithubNudge, provider: SessionRepository["pr
 			: `poll_${input.kind}:${input.kind === "pr" ? prPollKey(item) : (ciKey ?? currentKey(item))}`;
 	const [row] = await c.db.execute<EffectRow>("SELECT * FROM effects WHERE id = ?", id);
 	if (!row || c.vars.performing.has(row.id)) return false;
-	const poll: Effect = JSON.parse(row.effect);
+	const poll = readStored<Effect>(row.effect);
 	const matches =
 		input.kind === "ci"
 			? poll.kind === "poll_ci" &&
@@ -2196,18 +2202,9 @@ async function prepareCompletedCheck(
 			};
 	}
 	const unfinished = handoff.unfinished === true;
-	const merging = handoff.merging === true;
-	effect.title = checkTitle(handoff.verdict, assessment, unfinished, merging);
+	effect.title = checkTitle(handoff.verdict, assessment, unfinished);
 	effect.conclusion = checkConclusion(handoff.verdict, assessment, unfinished);
-	effect.summary = checkSummary(
-		handoff.verdict,
-		assessment,
-		item.spent,
-		itemUrl(item.id),
-		itemAgent(item),
-		unfinished,
-		merging,
-	);
+	effect.summary = checkSummary(handoff.verdict, assessment, item.spent, itemUrl(item.id), itemAgent(item), unfinished);
 }
 
 /** Only the token request and the write treat a permission refusal as a finished effect. */
@@ -2373,7 +2370,6 @@ async function handoffOnGithub(c: Ctx, meta: ItemMeta, number: number, effect: H
 					filed: reviewRow ? (JSON.parse(reviewRow.data) as ItemReview) : null,
 					reason: effect.reviewNone,
 					unfinished: effect.unfinished,
-					merging: effect.merging,
 					owner,
 					name,
 					webUrl: hub.webUrl,
@@ -2671,10 +2667,13 @@ async function checkIssue(c: Ctx, meta: ItemMeta, changes: IssueChanges) {
 			(state === "review" && (seen.cancel === "before_review" || seen.subject === "stranger-close"))
 		)
 			continue;
-		const cancel = seen.cancel === "draft" ? state === "draft" : seen.cancel === "before_review";
-		await take(c, cancel ? { kind: "cancel", at: Date.now(), by: seen.by } : { kind: "issue_note", at: Date.now() }, {
-			issue: seen,
-		});
+		await take(
+			c,
+			seen.cancel ? { kind: "cancel", at: Date.now(), by: seen.by } : { kind: "issue_note", at: Date.now() },
+			{
+				issue: seen,
+			},
+		);
 	}
 }
 
@@ -3180,16 +3179,9 @@ async function pollCi(
 	const repo = effect.repo ? repoOf(item, effect.repo) : undefined;
 	const branch = repo ?? item;
 	const number = branch.pr?.number ?? 0;
-	const settings =
-		item.run?.step.kind === "handoff" &&
-		item.mode !== "orchestrate" &&
-		!item.parent &&
-		(await repositoryAutonomy(c, meta));
-	const autoMergeSingles =
-		!!settings && !!settings.autoMergeSingles && mergeKindAllowed(settings.mergeKinds, meta.taskKind);
 	if (meta.repository.provider === "gitlab") {
 		const snapshot = await hostOf(c, meta)
-			.then(hub => gitlabCi(gitlabOf(hub), effect.head, number, item.task.base, autoMergeSingles))
+			.then(hub => gitlabCi(gitlabOf(hub), effect.head, number, item.task.base))
 			.catch(() => ({
 				reading: { kind: "failed" as const, said: "GitLab did not answer" },
 				mergeable: null,
@@ -3206,7 +3198,6 @@ async function pollCi(
 				key: effect.key,
 				head: effect.head,
 				...result,
-				autoMergeSingles,
 				openItems,
 				webhooks: true,
 			},
@@ -3268,8 +3259,6 @@ async function pollCi(
 		const head = reading.kind === "read" && !/^[0-9a-f]{40}$/.test(effect.head) ? reading.head : effect.head;
 		const itemCi =
 			item.run?.step.kind === "ci" && item.mode !== "orchestrate" && (!pull?.headSha || pull.headSha === head);
-		const mergeCheck =
-			autoMergeSingles && pull?.state === "open" && pull.base === item.task.base && pull.headSha === effect.head;
 		const progress = branch.featureCi ?? ci;
 		const baseRef = repo?.baseRef ?? item.task.base;
 		const needsPaths =
@@ -3279,7 +3268,6 @@ async function pollCi(
 			!item.jobs?.some(j => j.ciFix && activeJob(j));
 		const compare =
 			needsPaths ||
-			mergeCheck ||
 			!!(item.parent && progress?.waitForBase) ||
 			(itemCi && /^[0-9a-f]{40}$/.test(head) && (state === "failed" || state === "cancelled" || timedOut || noChildCi));
 		const comparison = compare
@@ -3367,7 +3355,6 @@ async function pollCi(
 			paths,
 			reading,
 			basePassed,
-			autoMergeSingles,
 			baseAhead,
 			baseTip,
 			featureTarget,
@@ -3393,7 +3380,7 @@ const pullTitle = (c: Ctx, meta: ItemMeta, n: number): Promise<string | null> =>
 
 // A throw retries the effect. False rechecks the durable item before dropping a stale effect.
 async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
-	const effect: Effect = JSON.parse(row.effect);
+	const effect = readStored<Effect>(row.effect);
 	const stored = c.vars.stored;
 	// Checked in the step that sends it: a cancel stored since the row was read leaves it undone.
 	if (!stored || !live(stored.item, effect)) return false;
@@ -4108,7 +4095,6 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						prefer,
 						selection: selected === "any-machine" ? "any compatible machine" : undefined,
 						harness: run.agent,
-						profile: run.profile,
 						model: run.model ?? undefined,
 						effort: run.effort ?? undefined,
 					});
@@ -4125,9 +4111,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						hostedAgentScreenshots: inventory.hostedAgentScreenshots,
 						hostedCredentials: inventory.hostedCredentials?.map(k => (k.plan ? `${k.provider} plan` : k.provider)),
 						hostedModels,
-						keyProfiles: inventory.keyProfiles,
+						hosted: inventory.hosted !== null,
+						hostedKeys: inventory.hosted?.platformKeys === true,
 						hostedEgress: inventory.hostedEgress,
-						hostedProfiles: inventory.hostedProfiles,
 						...(inventory.hostedSizes && { hostedSizes: inventory.hostedSizes }),
 						// Windlass's at the feature's place, where its parts run unless placed elsewhere (`windlassListAt`).
 						windlassModels: listed(windlassListAt(inventory.models, item.place.kind === "machine")),
@@ -4261,113 +4247,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			return true;
 		}
 		case "auto_merge": {
-			if (meta.repository.provider === "gitlab") {
-				let reason: string | null = null;
-				try {
-					const refused = () => new Error("Automatic merge is not authorized for this merge request.");
-					const hub = gitlabOf(await hostOf(c, meta));
-					const policy = await repositoryAutonomy(c, meta);
-					if (!policy.autoMergeSingles) throw refused();
-					// GitLab is read outside the write queue; only the recheck and the merge hold it.
-					const merge = await prepareGitlabMerge(
-						hub,
-						effect.pr,
-						effect.head,
-						item.task.base,
-						effect.baseTip,
-						item.id,
-						policy.mergeKinds,
-					);
-					await queued(c, async () => {
-						const latest = c.vars.stored!.item,
-							review = latest.run?.ci?.secondReview;
-						const now = await repositoryAutonomy(c, meta);
-						if (
-							!live(latest, effect) ||
-							!review ||
-							!mergeCandidate(latest, review) ||
-							!now.autoMergeSingles ||
-							JSON.stringify(now.mergeKinds) !== JSON.stringify(policy.mergeKinds)
-						)
-							throw refused();
-						await merge();
-					});
-				} catch (error) {
-					reason = describeError(error);
-				}
-				await take(c, {
-					kind: "auto_merge_result",
-					key: effect.key,
-					head: effect.head,
-					at: Date.now(),
-					reason,
-					behind: false,
-				});
-				return true;
-			}
-			// Give our own completed check a chance to reach branch protection before requesting the merge.
-			const posting = await c.db.execute(
-				"SELECT 1 FROM effects WHERE id=? AND attempts=0",
-				"verified_check:" + effect.head,
-			);
-			if (posting.length && !row.attempts) {
-				await queued(c, () =>
-					c.db.execute(
-						"UPDATE effects SET due_at=?, attempts=1 WHERE id=? AND effect=?",
-						Date.now() + EFFECT_RETRY_FIRST_MS,
-						row.id,
-						row.effect,
-					),
-				);
-				return "deferred";
-			}
-			let behind = false;
-			let reason: string | null = null;
-			try {
-				const hub = await appHost(c, meta, "write");
-				await reconcileFeedback(c, meta, hub, effect.pr);
-				await hub.app.withToken(
-					hub.installationId,
-					{ repositoryId: meta.repository.id, permissions: { metadata: "read", contents: "write" } },
-					async token => {
-						const pull = await hub.pull(effect.pr);
-						if (pull.mergedByApp && pull.headSha === effect.head && pull.base === item.task.base) return; // Replayed after GitHub accepted the merge.
-						if (
-							pull.state !== "open" ||
-							!pull.mergeable ||
-							pull.base !== item.task.base ||
-							pull.headSha !== effect.head ||
-							!pull.title
-						)
-							throw new Error("The pull request is no longer open and mergeable at the reviewed head and base.");
-						await queued(c, async () => {
-							const pending = await c.db.execute(
-								"SELECT 1 FROM feedback WHERE state IN ('pending','held','question') LIMIT 1",
-							);
-							const latest = c.vars.stored!.item,
-								review = latest.run?.ci?.secondReview;
-							if (pending.length || !live(latest, effect) || !review || !mergeCandidate(latest, review))
-								throw new Error("Feedback or a change to this item requires handover.");
-							const settings = await userActor(c, meta.uid).internalRepositoryAutonomy(meta.repository.id);
-							if (!settings.autoMergeSingles) throw new Error("Automatic merge is off.");
-							const target = {
-								installationId: hub.installationId,
-								repositoryId: meta.repository.id,
-								owner: hub.owner,
-								name: hub.name,
-								head: effect.head,
-							};
-							behind =
-								(await mergeReviewedPull(hub.app, token, target, pull, effect.baseTip, settings.mergeKinds)) ===
-								"behind";
-							if (behind) reason = "The base branch advanced before merge.";
-						});
-					},
-				);
-			} catch (error) {
-				reason = describeError(error);
-			}
-			await take(c, { kind: "auto_merge_result", key: effect.key, head: effect.head, at: Date.now(), reason, behind });
+			// Left by a server from when a review could merge by itself. Nothing merges by itself: the item is
+			// handed to its person, who merges (review-flow.ts `autoMergeHandedOver`).
+			await take(c, { kind: "auto_merge_result", key: effect.key, head: effect.head, at: Date.now(), reason: null });
 			return true;
 		}
 		case "rerun_ci": {
@@ -4490,7 +4372,6 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						filed: filed ? JSON.parse(filed.data) : null,
 						reason: effect.reviewNone,
 						unfinished: effect.unfinished,
-						merging: effect.merging,
 						owner: hub.owner,
 						name: hub.name,
 						webUrl: hub.webUrl,
@@ -4585,13 +4466,6 @@ function factOf(action: ItemAction, by: string, at: number): Fact {
 			throw bad(`A note is text of at most ${MAX_NOTE_CHARS} characters.`);
 		return value;
 	};
-	// The subtasks whose agent works without asking that the person confirmed on the approval card.
-	const agentsOf = (value: unknown): { agents?: string[] } => {
-		if (value === undefined || value === null) return {};
-		if (!Array.isArray(value) || value.length > 6 || !value.every(key => typeof key === "string" && key.length <= 32))
-			throw bad("Confirm the subtasks by their keys.");
-		return { agents: value as string[] };
-	};
 	switch (action?.kind) {
 		case "cancel_subtask":
 			return { kind: action.kind, key: action.key, by, at };
@@ -4616,7 +4490,6 @@ function factOf(action: ItemAction, by: string, at: number): Fact {
 				version: action.version,
 				by,
 				at,
-				...agentsOf(action.agents),
 				...(bases ? { bases: bases as Record<string, string> } : {}),
 			};
 		}
@@ -4663,7 +4536,6 @@ function factOf(action: ItemAction, by: string, at: number): Fact {
 				choice: action.choice,
 				note: note(answerNote, false),
 				budget,
-				...agentsOf(action.agents),
 			};
 		}
 		default:
@@ -4782,12 +4654,24 @@ export const workItem = actor({
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS verdicts (id TEXT PRIMARY KEY, run INTEGER NOT NULL, head TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)",
 			);
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
 
 	// Only `user` creates an item. An actor made any other way stays without a row and removes itself on wake.
-	onCreate: async (c, input: ItemCreateInput | undefined) => {
+	onCreate: async (c, input: ItemCreateInput | RestoreInput | undefined) => {
 		try {
+			// An import: the item's own row, without its schedule id, and the hold (import/restore.ts). No effects are
+			// decided, no Jira issue activated, no source told.
+			if (isRestoreInput(input)) {
+				if (grantIsValid(input.grant, c.key, "workItem"))
+					await restoreSingleton(c, "workItem", "item", input, row => {
+						const data = jsonColumn(row, "data") as { item?: { id?: unknown }; meta?: { uid?: unknown } } | null;
+						if (row.id !== 1 || data?.item?.id !== c.key[1] || data.meta?.uid !== c.key[0]) return null;
+						return { ...row, due: null };
+					});
+				return;
+			}
 			if (!input || !grantIsValid(input.grant, c.key, "workItem") || input.item?.id !== c.key[1]) return;
 			let item = input.item;
 			const events: ItemEvent[] = [];
@@ -4795,7 +4679,12 @@ export const workItem = actor({
 			if (input.placeNote && !(input.startedBy && item.awaitingPlace))
 				events.push({ at: input.meta.createdAt, by: "platform", step: null, said: input.placeNote });
 			if (input.startedBy !== null) {
-				const started = advance(item, { kind: "start", at: input.meta.createdAt, by: input.startedBy });
+				const started = advance(item, {
+					kind: "start",
+					at: input.meta.createdAt,
+					by: input.startedBy,
+					...(input.chose && { chose: input.chose }),
+				});
 				({ item } = started);
 				events.push(...started.events);
 				effects = started.effects;
@@ -4851,6 +4740,7 @@ export const workItem = actor({
 			due: row?.due ? (JSON.parse(row.due) as ItemVars["due"]) : null,
 			reporting: null,
 			reportAgain: false,
+			importHold: await readHold(c.db),
 		};
 	},
 
@@ -4868,6 +4758,8 @@ export const workItem = actor({
 			c.destroy();
 			return;
 		}
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("workItem", c.key, c.vars.importHold);
 		// A claimed answer resumes with the same sealed input and request id.
 		const pending = c.vars.stored.meta.pendingSecret;
 		if (pending) void c.keepAwake(saveClaimedSecret(c, pending, true).catch(() => {}));
@@ -4876,6 +4768,19 @@ export const workItem = actor({
 	},
 
 	actions: {
+		// Behind the write queue and in one transaction: the item row, its effects and the events bound agree.
+		internalExportSchema: c => exportSchema(c, workItemSpec, read => queued(c, () => c.db.transaction(tx => read(tx)))),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, workItemSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, workItemSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, workItemSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, workItemSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the item, and its wake performs the due effects and arms the schedule for the rest.
+		internalImportRelease: (c, exportId: string) => releaseActor(c, "workItem", exportId),
 		// --- called by `user` only ---------------------------------------------------------------
 
 		internalFeatureTarget: async (c): Promise<TargetStatus | null> => {
@@ -4891,6 +4796,7 @@ export const workItem = actor({
 			automatic?: true,
 		): Promise<"pending" | "finished"> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await c.vars.writing;
 			const item = c.vars.stored!.item;
 			const job = item.jobs?.find(j => j.id === child);
@@ -4916,6 +4822,7 @@ export const workItem = actor({
 		},
 		internalJoinStarted: async (c, child: string, key: string): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await c.vars.writing;
 			const item = c.vars.stored!.item;
 			return (
@@ -4926,6 +4833,7 @@ export const workItem = actor({
 		// The durable grant survives a restart between GitHub’s ref update and its receipt.
 		internalClaimJoin: async (c, child: string, key: string): Promise<"busy" | "claimed" | JoinResult> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await take(c, { kind: "claim_join", at: Date.now(), child, key });
 			await c.vars.writing;
 			const item = c.vars.stored!.item,
@@ -4943,6 +4851,7 @@ export const workItem = actor({
 		},
 		internalFinishJoin: async (c, child: string, result: JoinResult) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await take(c, { kind: "finish_join", at: Date.now(), child, result });
 		},
 		internalChildNotice: async (
@@ -4950,6 +4859,7 @@ export const workItem = actor({
 			child: Pick<ItemSummary, "id" | "spent" | "state"> & { budget?: ItemSummary["budget"]; integratedHead?: string },
 		) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await take(c, {
 				kind: "child_notice",
 				at: Date.now(),
@@ -5024,6 +4934,7 @@ export const workItem = actor({
 		},
 		internalChildRequest: (c, id: string) => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const s = c.vars.stored,
 				job = s?.item.jobs?.find(j => j.id === id);
 			const paused =
@@ -5033,19 +4944,11 @@ export const workItem = actor({
 			if (
 				!s ||
 				!job ||
-				job.repairOffer ||
 				!activeJob(job) ||
 				s.item.run?.step.kind !== "subtasks" ||
 				s.item.featurePlan?.status !== "approved" ||
 				(s.item.question && !paused) ||
 				ENDED.has(s.item.state)
-			)
-				return null;
-			if (
-				!job.placement &&
-				(job.ciFix || job.conflictFix || job.reviewFix) &&
-				job.task.resolved &&
-				worksWithoutAsking(job.task.resolved.agent)
 			)
 				return null;
 			const completed = s.item.jobs?.filter(j => j.state === "done") ?? [];
@@ -5077,10 +4980,12 @@ export const workItem = actor({
 				),
 				// What the feature's person chose to run anyway on "Docker, hardened": the subtask's task carries the same text.
 				...(s.item.unsandboxed?.length && { unsandboxed: s.item.unsandboxed }),
+				...(s.item.runsOthers?.length && { runsOthers: s.item.runsOthers }),
 			};
 		},
-		internalFilePlan: async (c, input: { key: string; plan: unknown; via?: "mcp" }): Promise<string> => {
+		internalFilePlan: async (c, input: { key: string; plan: unknown }): Promise<string> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			try {
 				const { meta } = c.vars.stored!;
 				const inventory = await placementInventory(c, meta.uid);
@@ -5097,6 +5002,7 @@ export const workItem = actor({
 		 */
 		internalHookRepeat: async (c, times: number): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const hook = c.vars.stored?.meta.webhook;
 			if (!hook || !Number.isSafeInteger(times) || times < 1) return;
 			const said = `The webhook “${hook.hookName}” reported this again: ${times === 1 ? "once" : `${times} times`} since this item was filed.`;
@@ -5174,6 +5080,7 @@ export const workItem = actor({
 
 		internalSetRequestedSecret: async (c, input: RequestedSecretSave): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			if (!c.vars.stored) throw new UserError("That item does not exist.", { code: "item_not_found" });
 			await saveClaimedSecret(c, input);
 		},
@@ -5181,13 +5088,16 @@ export const workItem = actor({
 		/** A person's action (`UserActions.actOnItem`), by `by` ("person:<uid>"). Refused with `item_conflict` when it changes nothing. */
 		internalAct: async (
 			c,
-			input: { action: ItemAction; by: string; slack?: { user: string; question: string } },
+			input: { action: ItemAction; by: string; slack?: { user: string; question: string }; person?: true },
 		): Promise<ItemView> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const stored = c.vars.stored;
 			if (!stored) throw new UserError("That item does not exist.", { code: "item_not_found" });
 			if (c.vars.savingSecret) throw new UserError("The secret is being saved.", { code: "item_conflict" });
 			const fact = factOf(input?.action, String(input?.by), Date.now());
+			// The signed-in person's own act, which alone can choose to run text from someone else (`Fact.person`).
+			if (input.person === true && (fact.kind === "answer" || fact.kind === "start")) fact.person = true;
 			if (input.slack) slackRefusal(stored.item, fact, input.slack.question);
 			let changed: boolean;
 			try {
@@ -5256,6 +5166,7 @@ export const workItem = actor({
 
 		internalGithubRetry: async (c, input: { installationId: GithubId; subject: string; by: GithubUser }) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const binding = c.vars.stored?.meta.github;
 			if (!binding || binding.installationId !== input.installationId || binding.senderId !== input.by.id) return;
 			if ((await c.db.execute("SELECT 1 FROM issue_actions WHERE subject=?", input.subject)).length) return;
@@ -5264,6 +5175,7 @@ export const workItem = actor({
 		},
 		internalGithubIssue: async (c, input: IssueNotice) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const meta = c.vars.stored?.meta,
 				binding = meta?.github;
 			if (
@@ -5281,6 +5193,7 @@ export const workItem = actor({
 
 		internalGithubFeedback: async (c, input: FeedbackNotice) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return receiveFeedback(c, input);
 		},
 
@@ -5289,6 +5202,7 @@ export const workItem = actor({
 			input: { installationId: GithubId; repositoryId: GithubId; head: string },
 		): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			if (
 				hostCaps(c.vars.stored?.meta.repository.provider).verdict !== "check-run" ||
 				input.repositoryId !== c.vars.stored?.meta.repository.id ||
@@ -5300,6 +5214,7 @@ export const workItem = actor({
 
 		internalMachineAvailable: async c => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await queued(c, async () => {
 				const item = c.vars.stored?.item;
 				if (!item?.awaitingPlace || item.question || item.state !== "waiting") return;
@@ -5310,6 +5225,7 @@ export const workItem = actor({
 
 		internalProviderChanged: async (c, revision: number): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await queued(c, async () => {
 				const item = c.vars.stored?.item;
 				if (item?.revision !== revision || item.question) return;
@@ -5336,6 +5252,7 @@ export const workItem = actor({
 
 		internalMergeGitlab: async (c, reviewedHead: string): Promise<ItemView> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const refused = (message: string) => new UserError(message, { code: "gitlab_merge_refused" });
 			/** What a merge of the reviewed head needs of the item, or null once it is done. */
 			const mergeable = () => {
@@ -5419,6 +5336,7 @@ export const workItem = actor({
 			input: { projectId: string } & ({ kind: "ci"; head: string; pr?: number } | { kind: "pr"; pr: number }),
 		): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const repositoryId = c.vars.stored?.meta.repository.id;
 			if (!repositoryId || String(repositoryId) !== input.projectId) return false;
 			return queued(c, () => nudge(c, { ...input, repositoryId, installationId: repositoryId }, "gitlab"));
@@ -5426,6 +5344,7 @@ export const workItem = actor({
 
 		internalGithubNudge: async (c, input: GithubNudge): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return queued(c, () => nudge(c, input));
 		},
 
@@ -5434,6 +5353,7 @@ export const workItem = actor({
 		/** A fact about the item's turn, from its session's outbox or from the user's turn queue. Resolves once it is stored. */
 		internalFact: async (c, fact: Fact): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const stored = c.vars.stored;
 			if (!stored || typeof fact?.kind !== "string" || typeof fact.at !== "number") return;
 			if (fact.kind === "placement_wait") {

@@ -22,12 +22,12 @@ import { LoadError, Loading, Skeleton, SkeletonButton } from "../components/ui";
 import { AgentGlyph } from "../components/ui/Pill";
 import { HARNESS_NAMES } from "../lib/acp";
 import { windlassModelsAt } from "../lib/availability";
+import { anyAgentConnected } from "../lib/connections";
 import {
 	type ConnectionInputs,
 	type CredentialRowId,
 	connectionsOf,
 	hostedCredentialsFrom,
-	pageAnythingConnected,
 	runLine,
 	pageInputsOf,
 	runPayer,
@@ -218,7 +218,7 @@ function useRunNow(
 		return { state: "problem", problem: `Your defaults could not be read: ${account.error}`, retry: account.reload };
 	const list = machines ? machines.list : [];
 	if (reads.pending || !inputs || !list || !payWith.choices) return { state: "loading" };
-	if (!pageAnythingConnected(inputs, list)) {
+	if (!anyAgentConnected(inputs, list)) {
 		const failed = inputs.plans.allowed ? inputs.plans.plans.find(plan => !plan.ok) : undefined;
 		return { state: "none", failed: failed?.provider ?? null };
 	}
@@ -235,7 +235,7 @@ function useRunNow(
 		account: defaults,
 		sizes: platform.info.hostedSizes,
 		// As everywhere else (`useConnections`): the demo user starts on the deployment's agent.
-		connections: auth.profile.demo ? undefined : connectionsOf(inputs, list, platform.info.profiles),
+		connections: auth.profile.demo ? undefined : connectionsOf(inputs, list, platform.info.profile),
 	};
 	const placed = runOf(layers);
 	// Windlass's models as the server lists them at the run's place (`windlassModelsAt`), and the run held to them.
@@ -341,10 +341,10 @@ export function Connections() {
 	const machinesKnown =
 		platform.info !== null && (!machinesOffered || machines.list !== null || machines.error !== null);
 	const payWith = usePayWith();
-	// The page's own inputs (lib/connections-page.ts): the shared read, with the hosted profiles and the Pay with choices.
+	// The page's own inputs (lib/connections-page.ts): the shared read, with the hosted profile and the Pay with choices.
 	const inputs = pageInputsOf(read, {
 		demo: auth.profile.demo,
-		hostedProfiles: platform.info?.profiles ?? null,
+		hostedProfile: platform.info?.profile ?? null,
 		payWith: payWith.choices,
 	});
 	const models = useModels();

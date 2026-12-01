@@ -23,9 +23,13 @@ export const images = {
 export const kitFiles = [
 	"init-env.sh",
 	"backup.sh",
+	"data-disk.sh",
+	"export.sh",
 	"restore.sh",
 	"offsite.sh",
 	"drill.sh",
+	"import-drill.sh",
+	"fetch-export.sh",
 	"archive-common.sh",
 	"stack-wait.sh",
 	"engine-ready.sh",
@@ -87,15 +91,18 @@ export function releaseCompose(source, version, server, engine) {
 	);
 	// The image carries engine-ready.sh.
 	edit(
-		"      - engine-data:/var/lib/rivet\n      - ./engine-ready.sh:/usr/local/lib/windlass/engine-ready.sh:ro\n",
-		"      - engine-data:/var/lib/rivet\n",
+		"      - ${SELFHOST_DATA_DIR:-${SELFHOST_VOLUME:+engine-data}}:/var/lib/rivet\n" +
+			"      - ./engine-ready.sh:/usr/local/lib/windlass/engine-ready.sh:ro\n",
+		"      - ${SELFHOST_DATA_DIR:-${SELFHOST_VOLUME:+engine-data}}:/var/lib/rivet\n",
 	);
 	edit(
 		"    image: ${COMPOSE_PROJECT_NAME}-server:${SELFHOST_RELEASE:-local}\n" +
 			"    build:\n" +
 			"      context: ../..\n" +
 			"      dockerfile: server/Dockerfile\n" +
-			"      target: ${SELFHOST_SERVER_TARGET:-demo}\n",
+			"      target: ${SELFHOST_SERVER_TARGET:-demo}\n" +
+			"      args:\n" +
+			"        WLP_COMMIT: ${WLP_COMMIT:-}\n",
 		`    image: \${WLP_SERVER_IMAGE:-${images.server}@${server}}\n`,
 	);
 	// The optional sealing key comes from the stack env file as before, without the file that named it.

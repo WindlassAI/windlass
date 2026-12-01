@@ -5,7 +5,7 @@ import { costWords, lineWords, payerAmount, payerLabel, payerName, sandboxRows, 
 import { compact, plural } from "../lib/format";
 import { modelWords } from "../lib/models";
 import { linkProps } from "../lib/router";
-import { itemCost } from "../../../server/src/factory/cost.js";
+import { itemCost, onPlan } from "../../../server/src/factory/cost.js";
 
 const modelName = (model: string) => (model === "default" ? "agent's default" : modelWords(model));
 
@@ -21,7 +21,11 @@ export function ItemCost({ view, rates }: { view: ItemView; rates: CostRates | n
 	const parts: ItemSummary[] = view.children ?? [];
 	const rows = [
 		...(total.payers.length
-			? total.payers.map(payer => ({ label: payerLabel(payer), value: payerAmount(payer) }))
+			? total.payers.map(payer => ({
+					label: payerLabel(payer),
+					// A plan's value at API prices is said once, under the card (lib/cost.ts `planValue`).
+					value: onPlan(payer) ? plural(payer.turns, "turn") : payerAmount(payer),
+				}))
 			: [{ label: "Models", value: "None yet" }]),
 		...sandboxRows(total, view.place.kind, rates),
 	];

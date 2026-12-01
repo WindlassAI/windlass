@@ -7,7 +7,7 @@ import { tokenFilePath } from "../../server/src/sandbox/token-file.js";
 import { containerName } from "../../server/src/sandbox/sandboxes.js";
 import type { KeyTurnRelay } from "../../server/src/sandbox/provider.js";
 import type { ModelProvider, RelaySeen } from "../../server/src/contract.js";
-import { MAX_PLAN_SEEN } from "../../server/src/runner/protocol.js";
+import { MACHINE_PROFILE, MAX_PLAN_SEEN } from "../../server/src/runner/protocol.js";
 import type { DockerPlanRelay } from "../../server/src/sandbox/model-relay.js";
 import { randomBytes } from "node:crypto";
 import { audit, safeSentence } from "./audit.js";
@@ -26,7 +26,7 @@ class Handle extends DockerSandboxHandle {
 		uid: string,
 		private readonly track: (p: DockerProcess) => void,
 	) {
-		super(box.raw, box.profile, uid);
+		super(box.raw, MACHINE_PROFILE, uid);
 	}
 	override start(argv: string[], options?: StartOptions, tag?: string) {
 		// Scrub before DockerSandboxHandle accumulates or truncates a run result and before
@@ -125,19 +125,19 @@ class Conversation {
 		const o = this.owner;
 		switch (op.name) {
 			case "create": {
-				const { harness, profile, prepared } = op.args;
+				const { harness, prepared } = op.args;
 				if (prepared && harness) throw new Refusal("This harness cannot use snapshots.");
-				if (harness) o.requireHarness(profile, harness);
+				if (harness) o.requireHarness(harness);
 				const existing = await o.serial(() => {
 					this.requireActive();
-					return o.existing(this.session, profile, harness);
+					return o.existing(this.session, harness);
 				});
 				if (existing) return existing;
 				const screenshots = o.agentScreenshots(harness, op.args.screenshots === true);
 				// What making it takes, for the first connect to tell a server that named `start-times` (docs/architecture.md, "Start times").
 				const began = Date.now();
 				let pulled = await o.ensureImage(); // The disk-space helper always uses the base pin.
-				if (harness) pulled = (await o.prepareHarness(profile, harness)) === true || pulled;
+				if (harness) pulled = (await o.prepareHarness(harness)) === true || pulled;
 				if (screenshots) pulled = (await o.ensureImage(harness ? harnessShotsImage(harness)! : shotsImage)) || pulled;
 				const imaged = Date.now();
 				return o.serial(async () => {
@@ -145,7 +145,6 @@ class Conversation {
 					const creating = Date.now();
 					const made = await o.create(
 						this.session,
-						profile,
 						screenshots,
 						harness,
 						op.args.size,
@@ -215,6 +214,7 @@ class Conversation {
 		if (
 			op.name === "start" ||
 			op.name === "writeSecretFile" ||
+			op.name === "writePolicyFile" ||
 			(op.name === "run" && Object.keys(op.args.options?.secretEnv ?? {}).length)
 		)
 			box.snapshotCandidate = false;
@@ -277,13 +277,6 @@ class Conversation {
 							this.requireActive();
 							options.secretEnv = { ...secrets, ...credentials.env };
 							if (box.harness === "opencode") argv = ["env", "-u", "WLP_SESSION_BEARER", ...argv];
-							if (box.harness === "claude")
-								argv = [
-									"env",
-									"-u",
-									keys.anthropic && !plan ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY",
-									...argv,
-								];
 						}
 						p = h.start(argv, options, op.args.tag);
 					} catch (error) {
@@ -336,6 +329,13 @@ class Conversation {
 				case "writeTextFile":
 				case "writeSecretFile":
 					await h[op.name](op.args.path, op.args.content);
+					return null;
+				case "writePolicyFile":
+					await h.writePolicyFile({
+						path: op.args.path,
+						content: op.args.content,
+						...(op.args.afterImage && { afterImage: true }),
+					});
 					return null;
 				case "removeFiles":
 					await h.removeFiles(op.args.paths);

@@ -109,13 +109,13 @@ describe("the mock's models", () => {
 		const list = await user.models();
 		const none = list.models.find(model => model.efforts.length === 0)!;
 		const some = list.models.find(model => model.efforts.length > 0 && !model.efforts.includes("max"))!;
-		const unknown = await refusal(user.createSession({ profile: "docker-windlass-sandbox", model: "gpt-nope" }));
+		const unknown = await refusal(user.createSession({ model: "gpt-nope" }));
 		expect({ code: unknown.reason, message: unknown.message }).toEqual(
 			serverRefusal(() => chosenModel(list, "gpt-nope")),
 		);
-		const session = await user.createSession({ profile: "docker-windlass-sandbox", model: some.id });
+		const session = await user.createSession({ model: some.id });
 		expect(session.model).toBe(some.id);
-		expect((await user.createSession({ profile: "docker-windlass-sandbox" })).model).toBe(list.defaultModel);
+		expect((await user.createSession({})).model).toBe(list.defaultModel);
 		const api = mock.session(ada, session.id);
 		const tooMuch = await refusal(api.prompt({ text: "hello", effort: "max" }));
 		expect({ code: tooMuch.reason, message: tooMuch.message }).toEqual(

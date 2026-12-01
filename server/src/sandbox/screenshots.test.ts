@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { machineScreenshots, reportsScreenshots } from "./harnesses.js";
+import { machineScreenshots } from "./harnesses.js";
 import { hostedAgentScreenshots, readAgentScreenshots } from "./hosted-settings.js";
 
 test("hosted, only the agents WLP_HOSTED_AGENT_SCREENSHOTS lists have their screenshots image; Windlass always", () => {
@@ -39,10 +39,4 @@ test("on a machine, an agent has screenshots only where its runner says it has t
 	assert.equal(machineScreenshots({ screenshots: true, harnesses: [agent] }, "claude"), true);
 	assert.equal(machineScreenshots({ screenshots: false, harnesses: [agent] }, "claude"), false);
 	assert.equal(machineScreenshots(undefined, "windlass"), false);
-});
-
-test("an agent whose commands run in its own sandbox takes no screenshots there", () => {
-	assert.equal(reportsScreenshots("codex", "docker-hardened"), true);
-	assert.equal(reportsScreenshots("codex", "docker-windlass-sandbox"), false);
-	assert.equal(reportsScreenshots("windlass", "docker-windlass-sandbox"), true);
 });

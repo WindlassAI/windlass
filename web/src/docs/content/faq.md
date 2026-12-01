@@ -28,7 +28,7 @@ The OpenCode logins you give the runner stay there, in the machine's login volum
 
 ## Does the agent get my ChatGPT password or sign-in?
 
-No. Your ChatGPT sign-in is never in a sandbox. A Windlass sandbox gets a placeholder that can make model requests through a relay only during that turn. See [Sandboxes and security](/docs/security).
+No. Your ChatGPT sign-in is never in a sandbox. A sandbox gets a placeholder that can make model requests through a relay only during that turn. See [Sandboxes and security](/docs/security).
 
 ## Does the agent get my GitHub access?
 
@@ -36,7 +36,7 @@ No. The platform does the clone and the push itself, with a token for that one r
 
 ## Does Windlass merge pull requests?
 
-You merge by default. If you enable **Auto-merge single items** for a repository, an eligible single item can squash-merge after its checks, CI and second review pass on the same commit. Features are handed to you. See [Automatic approvals and merges](/docs/factory#automatic-approvals-and-merges).
+No. Reviews do not merge by themselves: when checks, CI and the second review pass, the item is handed to you, and you merge.
 
 ## Can I run agents on a private repository?
 

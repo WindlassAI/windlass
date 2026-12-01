@@ -12,13 +12,34 @@ export interface SkillFiling {
 	refusedLines?: { path: string; line: number; text: string; reason: string }[];
 }
 
+/** The read-only wiring pass before the draft: what it found, or why it did not run. */
+export interface WiringDiagnosis {
+	outcome: "ran" | "skipped" | "failed" | "timed_out";
+	reason?: string;
+	/**
+	 * `tools`: Windlass ran it with only `ls` and `read`. `instruction`: an ACP agent ran it with its own tools, shell
+	 * included, and was only told to read (wiring.ts `wiringReadOnly`). Absent when the pass was skipped before a turn.
+	 */
+	readOnly?: "tools" | "instruction";
+	/** Notes the agent returned, kept with resolving evidence, and dropped. */
+	notes: { returned: number; kept: number; dropped: number };
+	ms: number;
+}
+
 export interface SetupDiagnosis {
 	skills: { filings: SkillFiling[]; kept: number; droppedByReview: { path: string; reason: string }[] };
+	wiring?: WiringDiagnosis;
 	leftOut?: string[];
 	phase: "draft" | "review" | "revision";
 	model: string;
 	toolOffered: boolean;
 	attempts: number;
+	/** Set when a phase reached its call limit (`SETUP_FILINGS`), saying so and who may have made the calls. */
+	callLimit?: string;
+	/** A draft or revision was filed over MCP, where any process in the sandbox may have filed it, not only the drafting agent. */
+	draftOverMcp?: true;
+	/** The review was filed over MCP, where any process in the sandbox may have filed it: it is not an independent check. */
+	reviewOverMcp?: true;
 	rejections: string[];
 	lastMessage: string | null;
 	outcome: string;
@@ -65,4 +86,6 @@ export interface DraftRequest {
 	noteIds: string[];
 	previous: SetupPublication | null;
 	answers?: Record<string, "keep" | "drop">;
+	/** False when this server drafts no skills (WLP_REPO_SETUP_SKILLS); absent means skills are drafted. */
+	skills?: boolean;
 }

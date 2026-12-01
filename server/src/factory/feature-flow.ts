@@ -13,15 +13,7 @@ import {
 } from "./placement.js";
 import { childItemId } from "./feature-ids.js";
 import { choice } from "./answered.js";
-import {
-	openPlanQuestions,
-	sharedPaths,
-	singleAfterPlanning,
-	PlanError,
-	subtaskHarness,
-	unsupportedParts,
-	unattendedKeys,
-} from "./feature-plan.js";
+import { openPlanQuestions, sharedPaths, singleAfterPlanning, PlanError, unsupportedParts } from "./feature-plan.js";
 import {
 	beginIntegration,
 	crossRepo,
@@ -35,7 +27,6 @@ import {
 import { noSpend, partShare } from "./budget.js";
 import type { CiProgress, Fact, FeatureJob, FactoryItem, ItemBudget } from "./types.js";
 import { untrustedWords } from "./untrusted.js";
-import { harnessName } from "../sandbox/harnesses.js";
 import { ciFingerprint } from "./verdict.js";
 import {
 	activeJob,
@@ -542,7 +533,7 @@ export function nextChild(c: Change) {
 	return crossRepo(item) ? beginIntegration(flow(c)) : closing(c);
 }
 
-/** A change to the offer needs a new plan version and fresh per-part confirmations. */
+/** A change to the offer needs a new plan version. */
 export function refreshPlan(c: Change, inventory: PlacementInventory) {
 	const plan = c.item.featurePlan!;
 	const context = { ...c.item.context, ...inventory.defaults };
@@ -562,11 +553,9 @@ export function refreshPlan(c: Change, inventory: PlacementInventory) {
 	return "version";
 }
 
-/** Planner input can be untrusted. The owner must confirm each unattended agent by subtask key. */
 export function approveFeature(
 	c: Change,
 	inventory?: PlacementInventory,
-	agents: readonly string[] = [],
 	bases: Readonly<Record<string, string>> = {},
 ): boolean {
 	const p = c.item.featurePlan;
@@ -588,14 +577,6 @@ export function approveFeature(
 		askPlan(c);
 		return true;
 	}
-	const unattended = unattendedKeys(p, completed);
-	const unconfirmed = p.subtasks.filter(s => unattended.includes(s.key) && !agents.includes(s.key));
-	if (unconfirmed.length)
-		throw new PlanError(
-			unconfirmed
-				.map(s => `${s.title}: confirm that it runs ${harnessName(subtaskHarness(s))}, which works without asking.`)
-				.join(" "),
-		);
 	if (inventory) c.item.routes = approveRoutes(p, c.item.place, { ...inventory, defaults: c.item.context }, completed);
 	p.status = "approved";
 	p.approvedAt = c.at;

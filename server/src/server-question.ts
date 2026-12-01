@@ -4,18 +4,12 @@
  *
  * Windlass has its own explanation for this question: the server "runs outside the sandbox, with your
  * permissions". On a machine of the user's that is the whole of it. Here it has to say what is true of
- * a session's sandbox, which depends on the profile (sandbox/profiles.ts):
+ * a session's sandbox:
  *
  *   - The server is a process Windlass starts beside itself, as the sandbox's own user, in the session's
- *     container or microVM. It is never inside Windlass's sandbox around commands (bubblewrap), in any
- *     profile and whatever approval mode Windlass runs with.
+ *     container or microVM, as the agent's commands are.
  *   - So it has the sandbox machine's network, and it can read Windlass's data directory: Windlass's
  *     record of the conversation. It can also read the session-private token file (sandbox/token-file.ts).
- *     On Docker the data volume contains the records of the user's other sessions. Where the profile promises that the agent's
- *     commands have neither (`commandNetwork`, `commandsCanReadAccessToken` both false), that is the
- *     difference the user has to know; where commands run directly in the container, there is none;
- *     and where nothing is promised of commands (E2B until its check has passed), the server's reach
- *     is certain all the same.
  *   - A demo session is handed no access token, so there is none to read.
  *
  * An approval is remembered twice. Windlass keeps one in its data directory, for the project
@@ -40,16 +34,12 @@
  * A definition can read variables (`${NAME}` in its `env` or `headers`), which Windlass fills from its
  * own environment. The platform puts a repository's saved secrets there (repo-secrets.ts), so the
  * question says which of them approving hands to the server, or sends to its address; and for a
- * variable that is not set it says what would set it: saving a secret of that name, or, where one is
- * saved and this sandbox keeps it from MCP servers, why. That is so where the agent's commands are
- * not held in Windlass's sandbox, for a secret that is not for them.
+ * variable that is not set it says what would set it: saving a secret of that name.
  *
  * web/src/api/mock.ts repeats these texts for the web app's mock.
  */
 
-import type { EgressMode, PersonalServerReach, QuestionChoice, SandboxProfile, SecretScope } from "./contract.js";
-import { accountSecretsNote } from "./account-secrets.js";
-import { withheldFromServers } from "./repo-secrets.js";
+import type { EgressMode, PersonalServerReach, QuestionChoice, SandboxProfile } from "./contract.js";
 import type { TurnServerOutcome, TurnServerQuestion } from "./sandbox/api.js";
 import type { ApprovalProject } from "./server-approvals.js";
 
@@ -71,7 +61,7 @@ export interface ServerQuestionContext {
 	 * variable a definition reads. Null for a session that is not on a repository of the GitHub
 	 * connection, which can have none. Absent where it is not known (the panel's words need none).
 	 */
-	secrets?: Array<{ name: string; scope: SecretScope }> | null;
+	secrets?: Array<{ name: string }> | null;
 	/**
 	 * The names of the account's secrets this session's turn is handed (account-secrets.ts): those no
 	 * secret of the repository has the name of. Absent where there are none, or it is not known.
@@ -126,26 +116,15 @@ function reach(
 				: hosted === "none"
 					? " This deployment's hosted sandboxes reach no host but the model API, so the address cannot be reached."
 					: "";
-		return `Nothing is started: Windlass reaches it at that address from ${where}, outside its sandbox around commands, and what the agent sends it leaves ${context.machine ? "your machine" : `the ${machine(profile)}`}.${limit}`;
+		return `Nothing is started: Windlass reaches it at that address from ${where}, and what the agent sends it leaves ${context.machine ? "your machine" : `the ${machine(profile)}`}.${limit}`;
 	}
 	// A locally started server has the same filesystem access as Windlass.
 	const data =
 		"Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue";
-	if (profile.approval === "full") {
-		// Commands run directly in the machine: the server has what they have.
-		return demo
-			? `It runs in ${where}, as the agent's commands do here: like them, it has ${net} and can read Windlass's own data. A demo session has no access token there.`
-			: `It runs in ${where}, as the agent's commands do here: like them, it has ${net} and can read ${data}.`;
-	}
-	if (!profile.commandNetwork && !profile.commandsCanReadAccessToken) {
-		return demo
-			? `It runs in ${where}, but outside Windlass's sandbox around commands: unlike the agent's commands, it has ${net} and can read Windlass's own data. A demo session has no access token there.`
-			: `It runs in ${where}, but outside Windlass's sandbox around commands: unlike the agent's commands, it has ${net} and can read ${data}.`;
-	}
-	// Nothing is promised of commands here; of the server it is certain.
+	// Commands run directly in the machine: the server has what they have.
 	return demo
-		? `It runs in ${where} and is never inside Windlass's sandbox around commands, whether or not that sandbox works here: it has ${net} and can read Windlass's own data. A demo session has no access token there.`
-		: `It runs in ${where} and is never inside Windlass's sandbox around commands, whether or not that sandbox works here: it has ${net} and can read ${data}.`;
+		? `It runs in ${where}, as the agent's commands do here: like them, it has ${net} and can read Windlass's own data. A demo session has no access token there.`
+		: `It runs in ${where}, as the agent's commands do here: like them, it has ${net} and can read ${data}.`;
 }
 
 /**
@@ -177,25 +156,18 @@ function approving(
 }
 
 /**
- * What a server of the user's own can reach where it runs (personal-servers.ts), for each sandbox
- * this deployment can run: the first sentence of the question about a project's server, said of a
+ * What a server of the user's own can reach where it runs (personal-servers.ts), in this deployment's
+ * Hosted sandbox: the first sentence of the question about a project's server, said of a
  * session's sandbox instead of this session's, so that the settings page and the question say the
  * same. Windlass starts such a server without asking, in every session, so there is no question to
  * say it in: the page says it before a server is saved. Said for a session on a ChatGPT sign-in,
  * which is handed an access token; a demo session is handed none.
  */
-export function personalServerReach(
-	profiles: readonly SandboxProfile[],
-	hostedEgress?: EgressMode,
-): PersonalServerReach[] {
-	return profiles
-		.filter(profile => profile.available)
-		.map(profile => ({
-			profile: profile.id,
-			name: profile.name,
-			command: reach({ argv: [] }, { profile, demo: false, hostedEgress }, "a session's"),
-			address: reach({ argv: null }, { profile, demo: false, hostedEgress }, "a session's"),
-		}));
+export function personalServerReach(profile: SandboxProfile, hostedEgress?: EgressMode): PersonalServerReach {
+	return {
+		command: reach({ argv: [] }, { profile, demo: false, hostedEgress }, "a session's"),
+		address: reach({ argv: null }, { profile, demo: false, hostedEgress }, "a session's"),
+	};
 }
 
 /** What an approval is of, and so what it does not cover. One sentence. */
@@ -215,45 +187,24 @@ function remembered(context: ServerQuestionContext): string {
 
 /**
  * What would set the variables a definition reads and Windlass does not have. A variable is set by
- * saving a secret of its name for the repository; one that is saved and still not set is one this
- * sandbox keeps from MCP servers, and the sentence of `secretReach` says why. A session with no
- * repository has none to save one for: there a secret of the user's account sets the variable, any
- * of them where the session's sandbox hands those to MCP servers, and elsewhere one that is also
- * for the agent's commands (account-secrets.ts).
+ * saving a secret of its name for the repository. A session with no repository has none to save one
+ * for: there a secret of the user's account sets the variable (account-secrets.ts).
  */
-/** Said of a session with no repository to save a secret for: where its sandbox hands every secret of the account to MCP servers, and where only some. */
 const ACCOUNT_SECRET_SETS_IT =
 	"A secret of your account under that name, saved in your settings, sets it for MCP servers too.";
-const WIDE_ACCOUNT_SECRET_SETS_IT =
-	"A secret of your account under that name, saved in your settings, sets it for MCP servers in this sandbox if it is also for the agent's commands.";
 
 export function unsetRemedy(
 	unset: readonly string[],
-	context: Pick<ServerQuestionContext, "profile" | "project" | "secrets">,
+	context: Pick<ServerQuestionContext, "project" | "secrets">,
 ): string {
 	if (unset.length === 0) return "";
-	if (context.secrets === null) {
-		// One of the account's secrets sets the variable too: any, where this sandbox gives them all to MCP servers.
-		const account = accountSecretsNote(context.profile) === null ? ACCOUNT_SECRET_SETS_IT : WIDE_ACCOUNT_SECRET_SETS_IT;
-		return `A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. ${account}`;
-	}
+	if (context.secrets === null)
+		return `A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. ${ACCOUNT_SECRET_SETS_IT}`;
 	if (context.secrets === undefined)
 		return "A variable is set by saving a secret of that name for the repository, under Secrets in the session's panel.";
-	const kept = unset.flatMap(name => {
-		const why = withheldFromServers(name, context.secrets ?? [], context.profile);
-		return why === null ? [] : [{ name, why }];
-	});
-	const absent = unset.filter(name => !kept.some(item => item.name === name));
-	const parts: string[] = [];
-	if (absent.length > 0) {
-		parts.push(
-			absent.length === 1
-				? `Save a secret named ${absent[0]} for ${context.project.label}, under Secrets in this session's panel: it is handed over from the next turn.`
-				: `Save secrets named ${list(absent)} for ${context.project.label}, under Secrets in this session's panel: they are handed over from the next turn.`,
-		);
-	}
-	for (const { name, why } of kept) parts.push(`A secret named ${name} is saved for ${context.project.label}. ${why}`);
-	return parts.join(" ");
+	return unset.length === 1
+		? `Save a secret named ${unset[0]} for ${context.project.label}, under Secrets in this session's panel: it is handed over from the next turn.`
+		: `Save secrets named ${list(unset)} for ${context.project.label}, under Secrets in this session's panel: they are handed over from the next turn.`;
 }
 
 /** Why it does not start whatever the answer: a variable its definition reads is not set, and what would set it. */

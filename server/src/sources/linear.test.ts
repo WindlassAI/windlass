@@ -115,6 +115,24 @@ test("the notices: the plan, the question in plain words with its choices, ready
 			`The code review has questions only you can answer. Read them in the review on [acme/web#42 Add rate limit to login](${pr.url}), then decide in Windlass.\n\n` +
 			"**In Windlass you can:**\n\n- Have the agent change it \\(recommended\\)\n- Give up",
 	});
+	// Once the agent had the reviewer's questions first, the place says so, in the page's own words.
+	const tried = linearWrite(
+		{ key: "notice", id: "question:q1", notice: "question", question: "q1" },
+		scene({
+			state: "waiting",
+			pr,
+			question: {
+				...question,
+				text: "The second agent reviewed abc1234 and still has questions after the agent tried to answer them. What is left is in its review below.",
+			} as unknown as FactoryItem["question"],
+		}),
+	);
+	assert.ok(
+		tried?.key === "comment" &&
+			tried.body.includes(
+				`The code review still has questions after the agent tried to answer them. Read what is left in the review on [acme/web#42 Add rate limit to login](${pr.url}), then decide in Windlass.`,
+			),
+	);
 	const featurePlan = {
 		subtasks: [{ title: "API" }, { title: "- UI" }, { title: "Tests" }],
 		budget: { tokens: 1, hostedSeconds: 1, usd: 5 },
@@ -127,7 +145,7 @@ test("the notices: the plan, the question in plain words with its choices, ready
 			"**Goal:** Rate-limit \\`login\\`\n\n" +
 			"**3 parts:**\n\n- API\n- UI\n- Tests\n\n" +
 			"**Checks:**\n\n- one\n- two\n- three\n- four\n- and 1 more\n\n" +
-			"**Budget:** up to about $5.\n\n" +
+			"**Budget:** up to about $5 on API keys. Work your plan pays for doesn't count.\n\n" +
 			"**Question to answer in Windlass:**\n\n" +
 			"- Per IP? Options: IP \\(recommended\\); account",
 	);
@@ -176,7 +194,7 @@ test("a secret request says a secret is needed, names it and asks for its value 
 	const question = {
 		id: "q1",
 		kind: "secret_needed",
-		text: "A secret was requested for STRIPE_KEY.\nIf supplied, this will be saved for this repository with agent scope.",
+		text: "A secret was requested for STRIPE_KEY.\nIf supplied, this will be saved for this repository: its agents will have it.",
 		secret: { name: "STRIPE_KEY", why: "tests" },
 		choices: [{ id: "add_secret", label: "Add it and continue" }],
 	};
@@ -191,7 +209,7 @@ test("a secret request says a secret is needed, names it and asks for its value 
 		/The agent needs a secret value to go on\. A secret's value is entered in Windlass only, never here\./,
 	);
 	assert.match(asked, /\*\*Secret:\*\* `STRIPE_KEY`/);
-	assert.ok(!asked.includes("agent scope"));
+	assert.ok(!asked.includes("its agents will have it"));
 });
 
 test("an agent's question and an answer's note are posted as plain text: no live link, image, HTML, list or heading", () => {

@@ -115,6 +115,14 @@ export interface ConnectOptions {
 	network?: readonly string[];
 	/** Whether this Docker sandbox has a private data volume (runner session-volumes capability). */
 	ownData?: boolean;
+	/**
+	 * Called before a sandbox is removed at connect because it was made in the isolation mode that no longer
+	 * exists (a machine's loosened container, or one on the user's shared data volume): the caller's one chance to
+	 * copy something out of it, where it can still be used (`sandbox`), and to say why it was replaced. What it
+	 * throws is logged and the sandbox is removed all the same.
+	 * Remove with `FORMER_MACHINE_PROFILE` (runner/protocol.ts): once no such sandbox can be left.
+	 */
+	replacing?: (sandbox?: SandboxHandle) => Promise<void>;
 }
 
 export const ENVIRONMENT_SLOT_WAIT = "Waiting for a free slot alongside the machine’s warm spare.";
@@ -201,9 +209,8 @@ export interface Sandboxes {
 	allowedHosts?(): readonly string[];
 	/** Apply hosts only to a sandbox this server holds, without starting it or extending its lease. False defers the change to connect. */
 	setNetwork?(id: string, hosts: readonly string[]): Promise<boolean>;
-	/** Every profile, available or not, in the order the picker shows them. */
-	profiles(): SandboxProfile[];
-	profile(id: SandboxProfileId): SandboxProfile;
+	/** The place's one profile, available or not. */
+	profile(): SandboxProfile;
 	/** Start an empty workspace or matching snapshot. An unavailable profile or the E2B running cap raises SandboxUserError. */
 	create(input: CreateSandboxInput): Promise<string>;
 	hasSnapshot?(uid: string, repo: string): Promise<boolean>;
@@ -310,10 +317,9 @@ export interface TurnUnaskedCall {
 }
 
 export interface TurnSecrets {
+	/** The turn's saved secrets: for the agent's commands, the MCP servers that read one as `${NAME}`, and the platform's checks. */
 	env: Record<string, string>;
-	/** Names in `env` that no command the agent runs is to be given (Windlass's `withholdEnv`). */
-	withholdEnv: string[];
-	/** Names in `env` that look like credentials and that sandboxed commands are to be given all the same (Windlass's `passEnv`). */
+	/** Names in `env` that Windlass is to give the commands it sandboxes although they look like credentials (its `passEnv`). */
 	passEnv: string[];
 	redactor: Redactor;
 }
@@ -379,16 +385,11 @@ export interface RunTurnInput {
 	/** The effective ACP mode and choices on open. fallbackFrom names a requested mode the agent no longer offers. */
 	onAcpModes?: (mode: string, offered: SessionMode[], fallbackFrom?: string) => void;
 	onAcpNote?: (text: string) => void;
-	/** Unattended turns require the requested mode and grant individual permissions once. Machine harnesses require hardened isolation. */
+	/** Unattended turns require the requested mode and grant individual permissions once. */
 	unattended?: boolean;
 	prompt: string;
-	/** Outside sources taint the session before the first step. Engines without marker support receive the prompt and trigger onUntrustedUnmarked. */
-	untrusted?: string[];
-	onUntrustedUnmarked?: () => void;
-	/** Full replacement task and its own outside sources if the saved conversation cannot resume. Then resumed is false. */
-	fresh?: { prompt: string; untrusted?: string[] };
-	/** Stop automatic personal-server tool approvals as soon as the session reports taint. */
-	unaskedUntilTainted?: boolean;
+	/** Full replacement task if the saved conversation cannot resume. Then resumed is false. */
+	fresh?: { prompt: string };
 	/** Windlass's own session to continue (`session/resume`); omitted for the first turn. */
 	windlassSessionId?: string;
 	model?: string;
@@ -396,10 +397,16 @@ export interface RunTurnInput {
 	/** Scripted responses bypass sign-in and the model. Tool calls still run in the sandbox. */
 	script?: ScriptedModel;
 	signal?: AbortSignal;
-	/** Inject scoped values via secretEnv. Redact all saved values, including setup-only secrets and values split across streamed chunks, before returning any output. */
+	/** Inject the values via secretEnv. Redact all saved values, also ones split across streamed chunks, before returning any output. */
 	secrets?: TurnSecrets;
 	/** Replace previously managed servers before opening the session and remove them at turn end. Preserve unrelated config; leave an unreadable file alone. */
 	servers?: TurnPersonalServer[];
+	/** The names in `secrets.env` the agent was not handed: it reads them as its own sign-in (`HarnessCapabilities.ownSignIn`). */
+	onOwnSignIn?: (names: string[]) => void;
+	/** For such an agent: each of `servers` left out, with why (acp-servers.ts); without it, each goes to `onAcpNote`. */
+	onServerLeft?: (left: import("./acp-servers.js").LeftServer) => void;
+	/** For such an agent on a hosted sandbox whose network is limited by host: what it reaches (acp-servers.ts). */
+	serverNetwork?: import("./acp-servers.js").ServerNetwork;
 	/** Required repository checks for this session. The platform runs them at prompt end for agents using platform checks. */
 	checks?: RepositoryCheck[];
 	/** A checks-only builder turn runs all saved platform checks, even on an unchanged tree. */
@@ -424,7 +431,7 @@ export interface RunTurnInput {
 	onControl?: (control: TurnControl) => void;
 	/** Platform tool callbacks own authorization. The call waits for the result; settlement or turn end aborts the signal and discards late results. */
 	onPublish?: (request: TurnPublishRequest, signal: AbortSignal) => Promise<string>;
-	/** Host declarations accepted when Windlass opened this session. */
+	/** The platform's tools the agent was given: the host declarations Windlass accepted, or those served over MCP. */
 	onHostTools?: (names: string[]) => void;
 	onSetup?: RunTurnInput["onReport"];
 	onSetupReview?: RunTurnInput["onReport"];

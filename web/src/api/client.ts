@@ -63,11 +63,11 @@ import type {
 	RepositorySecrets,
 	RepositorySetup,
 	RepositoryView,
-	SandboxProfileId,
 	SavedRepository,
-	SecretScope,
 	SessionServers,
 	SessionSnapshot,
+	TimelinePage,
+	OthersTextChoice,
 	SessionSummary,
 	TimelineItem,
 	UsageNumbers,
@@ -163,7 +163,7 @@ export interface UserFeed {
 }
 
 export interface SessionFeed {
-	/** The whole session: once when the feed opens and again after every reconnect. Rebuild from it. */
+	/** The session with the newest part of its timeline: once when the feed opens and again after every reconnect. Rebuild from it. */
 	onSnapshot(snapshot: SessionSnapshot): void;
 	/** A stored timeline entry, and a newer revision of a `network.blocked` row (the `networkBlocked` event), which keeps its `seq`. */
 	onItem(item: TimelineItem): void;
@@ -254,18 +254,13 @@ export interface UserApi
 	/** Reads the repository's manifests, lockfiles, install scripts and CI files at GitHub and proposes the hosts they name. Saves nothing. */
 	scanRepositoryNetwork(repositoryId: GithubId): Promise<NetworkScan>;
 	/**
-	 * The secrets saved for a repository, without their values, and what each reaches in a sandbox of
-	 * `profile`: the sandbox of the session `sessionId` names, whose Windlass may be an older one, or
-	 * without it a sandbox made now. A value is sent to the server when it is saved and never comes back.
+	 * The secrets saved for a repository, without their values. A value is sent to the server when it is
+	 * saved and never comes back.
 	 */
-	repositorySecrets(repositoryId: GithubId, profile: SandboxProfileId): Promise<RepositorySecrets>;
-	/** Saves a secret: with `value` a new one or a new value, without it only the scope. Throws with reason `bad_secret`, `too_many_secrets` or `secret_not_found`. */
-	saveRepositorySecret(
-		repositoryId: GithubId,
-		profile: SandboxProfileId,
-		secret: { name: string; value?: string; scope: SecretScope },
-	): Promise<RepositorySecrets>;
-	deleteRepositorySecret(repositoryId: GithubId, profile: SandboxProfileId, name: string): Promise<RepositorySecrets>;
+	repositorySecrets(repositoryId: GithubId): Promise<RepositorySecrets>;
+	/** Saves a secret: a new one, or a new value for the one of that name. Throws with reason `bad_secret` or `too_many_secrets`. */
+	saveRepositorySecret(repositoryId: GithubId, secret: { name: string; value: string }): Promise<RepositorySecrets>;
+	deleteRepositorySecret(repositoryId: GithubId, name: string): Promise<RepositorySecrets>;
 	repository(repositoryId: GithubId): Promise<RepositoryView>;
 	setSetupWeekly(repositoryId: GithubId, enabled: boolean): Promise<void>;
 	/**
@@ -297,14 +292,11 @@ export interface UserApi
 		existing?: boolean;
 	}): Promise<AccountSettings>;
 	deletePersonalServer(name: string): Promise<AccountSettings>;
-	/** The account's secrets, without their values, and what each reaches in a sandbox of `profile` made now. */
-	accountSecrets(profile: SandboxProfileId): Promise<AccountSecrets>;
+	/** The account's secrets, without their values. */
+	accountSecrets(): Promise<AccountSecrets>;
 	/** Saves a secret of the account: a new one, or a new value for the one of that name. Throws with reason `bad_secret` or `too_many_secrets`. */
-	saveAccountSecret(
-		profile: SandboxProfileId,
-		secret: { name: string; value?: string; scope: SecretScope },
-	): Promise<AccountSecrets>;
-	deleteAccountSecret(profile: SandboxProfileId, name: string): Promise<AccountSecrets>;
+	saveAccountSecret(secret: { name: string; value: string }): Promise<AccountSecrets>;
+	deleteAccountSecret(name: string): Promise<AccountSecrets>;
 	/** Today's sandbox time against the allowance, and how many sandboxes the user keeps of how many they may. */
 	allowance(): Promise<UsageNumbers>;
 	/** The usage page: the numbers, today by agent, the kept sandboxes, the last two weeks and what a second is estimated to cost. */
@@ -388,6 +380,8 @@ export interface SessionApi {
 	open(feed: SessionFeed): () => void;
 	/** Asks for a fresh `onSnapshot` on every open feed (after a gap in the item numbering). */
 	resync(): void;
+	/** The stored items before `before`, a snapshot's or a page's `olderBefore`: the page before the part held. */
+	timelineBefore(before: number): Promise<TimelinePage>;
 	/**
 	 * Starts a turn, or steers the running one (`steered: true`). With `idempotencyKey`, the key of this
 	 * submission (lib/submission.ts), a message the server took before under that key is not taken again:
@@ -405,8 +399,8 @@ export interface SessionApi {
 	publishState(): Promise<PublishState>;
 	/** Commits, pushes, and opens the pull request when none is open. It can take a minute. */
 	publish(message: PublishMessage): Promise<PublishResult>;
-	/** Sets whether the agent may have the platform publish without the user being asked each time (`SessionSummary.publishUnasked`). */
 	setMode(mode: string): Promise<SessionSummary>;
+	/** Sets whether the agent may have the platform publish without the user being asked each time (`SessionSummary.publishUnasked`). */
 	setPublishUnasked(unasked: boolean): Promise<SessionSummary>;
 	/** The MCP servers the session's project names, each as the session last heard of it, with the remembered approval where there is one. */
 	servers(): Promise<SessionServers>;
@@ -421,6 +415,8 @@ export interface SessionApi {
 	 * saved for the session's repository, or for the account, and the requesting work goes on. The value goes only here.
 	 */
 	setRequestedSecret(input: SetRequestedSecretInput): Promise<void>;
+	/** Answers the session's open question about text from someone else (`SessionSnapshot.othersText`): run it anyway, which covers the session, or leave it. */
+	answerOthersText(input: { id: string; choice: OthersTextChoice }): Promise<void>;
 }
 
 export interface PlatformClient {

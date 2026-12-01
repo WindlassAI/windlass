@@ -13,7 +13,6 @@ import { LinkNotice, LinksProvider } from "../components/LinkedAccounts";
 import { LoginMethods } from "../components/LoginMethods";
 import { PersonalServers } from "../components/PersonalServers";
 import { PlanSection } from "../components/Plan";
-import { runOf } from "../lib/run";
 import { linkProps } from "../lib/router";
 import { useApp, useAuth } from "../state/app";
 import { useAccount } from "../state/hooks";
@@ -37,11 +36,6 @@ export function Settings() {
 			history.replaceState(history.state, "", location.pathname + location.search);
 		}
 	}, [info]);
-	const hostedProfile = runOf({
-		account: settings?.defaults,
-		item: { place: "hosted" },
-	}).profile;
-	const secretsProfile = info?.profiles.some(p => p.id === hostedProfile && p.available) ? hostedProfile : null;
 
 	return (
 		<main className="home usage repo settings">
@@ -84,8 +78,8 @@ export function Settings() {
 					title="Models"
 					lede={
 						<>
-							The agent and model your work uses, unless a repository or an item says otherwise. Plans and API keys that
-							pay for the agents are on{" "}
+							The model your work uses, unless a repository or an item says otherwise. The agent follows from what you
+							connect. Plans and API keys are on{" "}
 							<a className="link" {...linkProps({ name: "connections" })}>
 								Connections →
 							</a>
@@ -113,7 +107,7 @@ export function Settings() {
 					{settings !== null ? (
 						<>
 							<PersonalServers settings={settings} onChanged={account.replace} />
-							<SettingsSecrets profile={secretsProfile} onChanged={account.reload} />
+							<SettingsSecrets onChanged={account.reload} />
 						</>
 					) : (
 						<section className="usage-section" aria-label="Tools">

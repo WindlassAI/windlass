@@ -11,10 +11,9 @@ Docker, or macOS or Windows (in a WSL terminal) with Docker Desktop or OrbStack,
 in Docker's Linux VM with the images of its architecture (a Mac with Apple silicon takes the arm64 images; Windlass and
 Claude Code turns have passed on Docker Desktop, runner 0.3.3). The runner's default name is the host name it sees,
 which under Docker Desktop is the VM's, `docker-desktop`: setup asks for a name and says so, and the Docker commands
-tell users to pass `--name`. A pairing made with `pair` or a bare `run` allows only `docker-hardened`;
-`--allow-profile docker-windlass-sandbox` adds the two-wall profile, recommended for Windlass and Codex
-([runner reference](../web/src/docs/content/runner.md#allowed-profiles)). Setup and the dialog's commands allow it by
-default.
+tell users to pass `--name`. A machine makes one kind of sandbox,
+`docker-hardened`: a container in which every agent's commands run directly. A runner started with
+`--allow-profile`, from when a machine could offer a second profile, still starts and says the flag is no longer used.
 A small program on that machine, the runner, connects out to the platform, and makes and runs the
 sessions' containers on the machine's own Docker. Everything else stays with the platform: the session's
 actor, the turn's conversation with Windlass, questions, secrets, the GitHub App, the checks' record and the
@@ -133,15 +132,13 @@ platform's token-signing, sealing and backup keys. [Self-hosted cutover and rota
 
 ### Per-session data volumes
 
-Commands in a `docker-hardened` sandbox run directly in the container, so whatever its Windlass data
-directory holds is theirs to read and change. A runner of this release therefore gives each new hardened
+Commands run directly in the container, so whatever its Windlass data
+directory holds is theirs to read and change. A runner of this release therefore gives each new
 Windlass sandbox a volume of its own, `wlp-machine-<machine id>-<raw id>`, when its server's welcome names
 the `session-volumes` capability. The volume carries the machine and pairing labels plus
 `dev.windlass-platform.sandbox=<raw id>`. The runner makes it right before `docker run` and removes it with
 the container on destroy, also when the container was already gone. `prune` removes it with every other
-volume of the pairing. A warm Windlass spare on either Docker profile gets its own data volume before
-setup and keeps it after claim. A cold `docker-windlass-sandbox` session keeps the shared volume: bubblewrap hides the data
-directory from its commands, and the user's sessions there keep sharing Windlass's project-wide MCP approvals.
+volume of the pairing. A warm Windlass spare gets its own data volume before setup and keeps it after claim.
 The reviewer and the Claude Code, OpenCode and Codex harnesses mount no Windlass data volume at all, as before.
 The hosted Docker provider does the same with `wlp-session-data-<uid>-<id>`, labelled with the user and the
 sandbox. Its prefix is not `wlp-user-`, since a user id may contain `-`. It reuses or removes a volume only
@@ -183,11 +180,13 @@ removed when the runner is next connected; removing the machine with "remove san
 removes the volume. The design and its checks are in
 [architecture.md](architecture.md#on-a-machine-the-copy-stays-on-the-machine).
 
-### Profiles allowed on this machine
+### A container made with the former profile
 
-The `--allow-profile` rules are in the [runner reference](../web/src/docs/content/runner.md#allowed-profiles).
-When the owner withdraws the Windlass profile, its existing workspaces stay on disk and can be used again
-once the owner restores the flag.
+A runner once made a second kind of container, `docker-windlass-sandbox`, loosened (user namespaces and mounts
+allowed, no AppArmor profile) so that a command sandbox could start inside it. Commands now run directly in the
+container, which is not what that one was made to hold. The runner still finds such a container and names its
+profile when the server connects to it; the server has it removed, and the session goes on in a new
+`docker-hardened` sandbox as from one that was lost (`RunnerSandboxes.connect`).
 
 ### Network access on this machine
 
@@ -219,7 +218,6 @@ What each `--egress` mode allows is in the in-app docs
   `scripts/public-suffix-update.mjs`). Chrome's GREASE Encrypted Client Hello cannot be turned off any more,
   so the sandbox's browser cannot reach listed HTTPS hosts; `scripts/browser-hello-check.ts` holds that.
   The report carries only the list's size (`egressDomains`, behind the `egress-domains` server capability).
-- Windlass's inner command sandbox has its own loopback and cannot use the proxy.
 
 In `open` mode sessions use a machine bridge with inter-container communication disabled. In `none` mode a
 repository session is refused at launch and again when a turn starts. Claude sessions can still send
@@ -232,9 +230,8 @@ resumes it.
 The launch form lists the user's machines beside the platform's own sandboxes, each
 with its state. A machine whose runner has not reported yet cannot be chosen ("“nas” has not connected
 yet. Start its runner, and once the Machines page shows it online, start the agent again."), nor one
-whose runner is below the deployment’s minimum. The form names the required release. A machine offers the two Docker profiles,
-`docker-windlass-sandbox` and `docker-hardened`, as its runner last reported them: the first only where
-the owner allows it and bubblewrap starts in a container there.
+whose runner is below the deployment’s minimum. The form names the required release. A machine offers its one profile,
+`docker-hardened`, where its runner last reported that Docker answers.
 
 ### Claude Code sessions
 
@@ -255,9 +252,9 @@ personal sessions as in work items (`agent-session.ts`, `usage`; `promptUsage` i
 across turns and sleeps. Removing the sandbox removes that conversation.
 
 In a person's session with a repository the adapter receives `publish`, `push` and `fetch_base` over
-MCP, and a publish is put to the person every time; a work item's builder gets `report`, `ask_person`,
+MCP, and a publish is put to the person unless they allowed the session; a work item's builder gets `report`, `ask_person`,
 `push` and `fetch_base` ([The platform's tools for every agent](work-items.md#the-platforms-tools-for-every-agent)).
-Neither gets saved secrets or user MCP servers. The tools need the harness images of this version (Claude Code's managed policy allows the platform's endpoint,
+Both get the saved secrets ([A repository's secrets](github-and-repositories.md#a-repositorys-secrets)) while the machine's switch sends them; neither gets user MCP servers. The tools need the harness images of this version (Claude Code's managed policy allows the platform's endpoint,
 and OpenCode's image runs `wlp-acp-mcp`). The platform's notes about the workspace (a prepared image, a
 new sandbox, a setup that did not finish) go before the next prompt in either. Individual tool-call cancellation is unavailable for Claude Code. A runner
 whose server names `session-backups` keeps a copy of the conversation on the machine
@@ -280,8 +277,7 @@ waits when it would evict a spare. Spares expire after six hours. A runner that 
 ### What the platform keeps
 
 The machine's public key, what it said of itself when it was paired, when
-its runner was last heard from, and the runner's last report: whether Docker answers, whether bubblewrap
-starts in a sandbox there, the free disk space, its sandboxes, and the caps its owner set, where any is
+its runner was last heard from, and the runner's last report: whether Docker answers, the free disk space, its sandboxes, and the caps its owner set, where any is
 set. The private key never leaves the machine. The runner's request for a connection is signed with it,
 its control socket proves it by signing a challenge, and a session's socket carries a ticket the session
 made for it, through the machine's control socket, which is good once and for one minute and is signed
@@ -625,6 +621,25 @@ the runner answers holds the delete back.
 A machine whose runner has not been heard from for 90 days is removed with its
 key (`MACHINE_EXPIRY_MS`); its agents keep their timelines, and its sandboxes are left where they are.
 
+### What is left of a removed machine
+
+Either removal leaves the machine's actor as a record that the key was removed, so a runner that was offline is
+still told "removed" (and whether to remove its sandboxes) when it connects. The actor is destroyed 30 days after
+the removal (`REMOVED_MACHINE_KEEP_MS`); a runner that connects after that is refused as unknown, and its agents read
+the machine as removed. Pairing again from the same computer makes a new machine, and the old one stays listed
+until it is removed or expires.
+
+Machine actors left without an index row (for example removed before the 30-day destruction existed) are found by an
+operator script, run from `server/` in the server's environment. It only reports unless given `--remove`, and never
+touches a machine the user's index names, offline or not:
+
+```sh
+node --import tsx src/machine-orphans.ts            # report
+node --import tsx src/machine-orphans.ts --remove   # destroy the orphans it reports
+```
+
+`--uid u_example` narrows either to one user.
+
 ### Forgetting the ChatGPT sign-in
 
 Nothing is sent to the machines: none of them holds a ChatGPT token. A plan relay running a turn is closed at the
@@ -698,6 +713,5 @@ argument after `--screenshots` and the screenshots digest as the second. An unfl
 uses the base image even when a repository enables screenshots. Its builder can file a text report.
 
 Give it a sandbox image pinned by id, so that a rebuild of
-`windlass-platform-sandbox:latest` does not change what an existing runner runs. `docker-windlass-sandbox` is offered on a machine only where the
-owner allows it and the runner’s bubblewrap probe passes. Work items can use either available profile ([work-items.md](work-items.md#where-an-item-runs)).
+`windlass-platform-sandbox:latest` does not change what an existing runner runs.
 

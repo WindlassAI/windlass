@@ -126,14 +126,13 @@ export function RepositorySetupSection({
 				</summary>
 				<div className="repo-setup-body">
 					<SetupSection summary={summary} egress={egress} hosted={hosted} domains={domains} />
-					{summary.capabilities.envLists ? <SecretsSection summary={summary} /> : null}
+					<SecretsSection summary={summary} />
 					<ServersSection sessionId={sessionId} summary={summary} question={question} onServers={heard} />
 				</div>
 			</details>
 			{adding ? (
 				<AddSecretDialog
 					repository={adding.account || !repository ? null : { id: repository.id, name: name ?? "" }}
-					profile={summary.profile}
 					name={adding.name}
 					onClose={() => setAdding(null)}
 				/>

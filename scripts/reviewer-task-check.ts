@@ -223,6 +223,30 @@ test("a later round names each earlier blocking finding outside the fence, asks 
 	assert.deepEqual(rules(text), rules(reviewerTask(first)));
 });
 
+test("a later round quotes the reviewer's earlier questions and asks which the agent settled", () => {
+	const asked = "Should the theme follow the system when it changes?\nOr only at sign-in?";
+	const text = reviewerTask({ ...later, earlier: [], questions: [asked, "Is dark the default?"] });
+	const round = section(text, "Round 2");
+	assert.ok(round.includes('In round 1 you asked the 2 questions quoted below under "Your questions of round 1"'));
+	assert.ok(round.includes("say in your summary whether the agent's change or its report settled it"));
+	assert.ok(round.includes("File `needs_person` again only for what is still open and only the person can answer"));
+	assert.ok(
+		text.includes(
+			"----- BEGIN YOUR QUESTIONS OF ROUND 1 (as you filed them; say of each whether it is settled) -----\n- Should the theme follow the system when it changes?\n  Or only at sign-in?\n- Is dark the default?",
+		),
+	);
+	assert.ok(
+		!platformWords(text).includes("Is dark the default?"),
+		"the questions are quoted, not the platform's words",
+	);
+	// Beside earlier blocking findings, and absent without questions or in round 1.
+	const both = reviewerTask({ ...later, questions: [asked] });
+	assert.ok(both.includes("YOUR BLOCKING FINDINGS OF ROUND 1") && both.includes("YOUR QUESTIONS OF ROUND 1"));
+	assert.ok(section(both, "Round 2").includes("In round 1 you asked the 1 question quoted below"));
+	assert.ok(!reviewerTask(later).includes("YOUR QUESTIONS"));
+	assert.ok(!reviewerTask({ ...first, questions: [asked] }).includes("YOUR QUESTIONS"));
+});
+
 test("a later round without blocking findings asks for no earlier blocks", () => {
 	const text = reviewerTask({ ...later, earlier: [] });
 	assert.ok(section(text, "Round 2").includes("You had no blocking findings in round 1: file no `earlier` blocks."));

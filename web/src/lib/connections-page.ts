@@ -40,7 +40,6 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import type { ReportedHarness } from "./acp";
 import {
-	anyAgentConnected,
 	type ConnectionInputs as SharedInputs,
 	cellId,
 	chatgptPlanUsable,
@@ -56,25 +55,25 @@ import { SOURCE_NAMES } from "./models";
 
 /**
  * What the Connections page reads once and every cell is decided from: the shared inputs (lib/connections.ts), with
- * the deployment's hosted profiles, so that Hosted's launch check is said in its words.
+ * the deployment's hosted profile, so that Hosted's launch check is said in its words.
  */
 export interface ConnectionInputs extends SharedInputs {
-	hostedProfiles?: readonly ListedProfile[];
+	hostedProfile?: ListedProfile;
 }
 
 /**
- * The page's inputs from the shared read (`connectionInputsOf`): the deployment's hosted profiles, and the saved Pay
+ * The page's inputs from the shared read (`connectionInputsOf`): the deployment's hosted profile, and the saved Pay
  * with choices once they are read. The demo user connects no plans, only keys.
  */
 export function pageInputsOf(
 	shared: SharedInputs | null,
-	extra: { demo: boolean; hostedProfiles: readonly ListedProfile[] | null; payWith: readonly PayWithChoice[] | null },
+	extra: { demo: boolean; hostedProfile: ListedProfile | null; payWith: readonly PayWithChoice[] | null },
 ): ConnectionInputs | null {
 	if (!shared) return null;
 	const unpriced = extra.demo ? { ...shared, plans: { allowed: false, plans: [] } } : shared;
 	return {
 		...unpriced,
-		...(extra.hostedProfiles && { hostedProfiles: extra.hostedProfiles }),
+		...(extra.hostedProfile && { hostedProfile: extra.hostedProfile }),
 		...(extra.payWith && { payWith: extra.payWith }),
 	};
 }
@@ -136,7 +135,7 @@ export function payingAccount(inputs: ConnectionInputs): PayingAccount {
 		plansAllowed: inputs.plans.allowed,
 		payWith: inputs.payWith ?? [],
 		machinesOffered: inputs.machinesOffered ?? true,
-		...(inputs.hostedProfiles && { hostedProfiles: inputs.hostedProfiles }),
+		...(inputs.hostedProfile && { hostedProfile: inputs.hostedProfile }),
 	};
 }
 
@@ -473,12 +472,6 @@ export function pagePaidByWords(
 			return null;
 	}
 }
-
-/**
- * Whether anything connected can run an agent anywhere: the shared helper the home screen and the account menu read
- * (lib/connections.ts `anyAgentConnected`), under the name this page has used.
- */
-export const pageAnythingConnected = anyAgentConnected;
 
 // ---- the run line: what runs work with nothing chosen, and what pays for it ----------------------------------------
 

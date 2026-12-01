@@ -62,7 +62,7 @@ Before first live boot, run `SELFHOST_ENV_DIR=<private directory> deploy/selfhos
 
 The gateway URL clients dial (`WLP_PUBLIC_ENDPOINT`) and the engine's canonical leader URL (`SELFHOST_ENGINE_ORIGIN`) are separate settings. The latter determines the JWT issuer persisted in the signing ring. Keep it stable for the life of the data, including restores. For an existing loopback staging volume, keep its original canonical URL when assigning it a client-facing hostname. Changing the issuer of an existing ring can produce `503 auth.issuance_unavailable` even with correct admin credentials.
 
-The live preset selects the production image, disables demo login and runs real Windlass sign-in commands locally. Choose paired-machine sessions for workloads on a separate machine. The preset's hosted provider is fake. Configure a supported real provider separately if hosted sessions are required. Additional application settings, including the user allowlist, go in the mode-600 server env file the stack env file selects. Set `WLP_PLAN_USERS` there too (user ids, or `*`) for users to run hosted turns on a connected plan, hosted Windlass's own ChatGPT models included. The server warns at startup while it is unset. Configure and pair a runner for the intended stack independently. A runner paired to another deployment has its own identity and session data.
+The live preset selects the production image, disables demo login and runs real Windlass sign-in commands locally. Choose paired-machine sessions for workloads on a separate machine. The preset's hosted provider is fake. Configure a supported real provider separately if hosted sessions are required. Additional application settings, including the user allowlist, go in the mode-600 server env file the stack env file selects. Set `WLP_PLAN_USERS` there too (user ids, or `*`) for users to run hosted turns on a connected plan, hosted Windlass's own ChatGPT models included. The server warns at startup while it is unset. Repo setup (contributor guides drafted into a pull request, the `windlass/guides` check, weekly setup runs) is off unless the server env file sets `WLP_REPO_SETUP=1`; a stack that used it before must add that line and recreate the server to keep it ([configuration.md, "Repo setup"](../../docs/configuration.md#repo-setup)). Configure and pair a runner for the intended stack independently. A runner paired to another deployment has its own identity and session data.
 
 For platform login with the existing GitHub App, keep its repository connection callback first and add `<web-origin>/signin` as a second callback URL. Enable the App's **Email addresses** read-only permission only when admitting GitHub users through `WLP_ALLOWED_EMAILS`. For Google, register a **Web application** OAuth client with the exact authorized redirect URI `<web-origin>/signin`. Set `WLP_GOOGLE_CLIENT_ID` and `WLP_GOOGLE_CLIENT_SECRET` in the protected server env file and recreate the server. Google login is disabled and its button is hidden unless both are set. Register each web origin where people sign in.
 
@@ -205,8 +205,10 @@ Use a Linux amd64 or arm64 host with Docker, curl, GNU tar and coreutils, `flock
 
 | Script | What it does |
 |---|---|
-| [`backup.sh`](backup.sh) | Stops the stack, copies the engine volume, starts the stack again and publishes an encrypted archive with a `.sha256` file to `SELFHOST_BACKUP_DIR/<project>/`. |
-| [`offsite.sh`](offsite.sh) | Uploads every local archive not yet off the host to the bucket, verifies it, applies remote retention and prunes local copies. |
+| [`backup.sh`](backup.sh) | Copies the engine's data, from an LVM snapshot with the engine running when the data is on its own disk, otherwise by stopping and restarting the stack, and publishes an encrypted archive with a `.sha256` file to `SELFHOST_BACKUP_DIR/<project>/`. |
+| [`data-disk.sh`](data-disk.sh) | Prepares a disk of its own for the engine's data (see [Engine data on its own disk](#engine-data-on-its-own-disk)). |
+| [`export.sh`](export.sh) | Reads every actor's state through the running server into the platform's own export format, encrypts it and publishes it beside the engine archives. Nothing is stopped. |
+| [`offsite.sh`](offsite.sh) | Uploads every local archive (engine backups and exports) not yet off the host to the bucket, verifies it, applies remote retention and prunes local copies. |
 | [`restore.sh`](restore.sh) | Loads one archive into a newly generated volume and prints its name. |
 | [`drill.sh`](drill.sh) | Restores an archive into a throwaway loopback stack, checks it and removes it. |
 
@@ -218,6 +220,8 @@ Use a Linux amd64 or arm64 host with Docker, curl, GNU tar and coreutils, `flock
 | Remote retention | `SELFHOST_BACKUP_REMOTE_KEEP_HOURS` (48), `_DAILY` (14), `_WEEKLY` (8), `_MIN` (7) |
 | Local retention | `SELFHOST_BACKUP_LOCAL_KEEP` (2) with a bucket; `SELFHOST_BACKUP_KEEP` (7 daily), `SELFHOST_BACKUP_KEEP_HOURS` (48), `SELFHOST_BACKUP_KEEP_WEEKLY` (0), `SELFHOST_BACKUP_KEEP_MIN` (2) without one |
 | Settings file and status | `SELFHOST_BACKUP_ENV` (path of the settings file), `SELFHOST_BACKUP_STATUS_DIR` (default: beside the stack env file) |
+| Export pacing | `SELFHOST_BACKUP_EXPORT_MAX_MINUTES` (60), `SELFHOST_BACKUP_EXPORT_CONCURRENCY` (1, at most 2), `SELFHOST_BACKUP_EXPORT_PAUSE_MS` (50) |
+| Snapshot mode | `SELFHOST_BACKUP_MODE` (`auto`, `snapshot` or `stop`; default `auto`), `SELFHOST_BACKUP_SNAPSHOT_RESERVE` (100: the percentage of the LV's size that must be free in the thin pool) |
 | Restart pacing | `SELFHOST_ENGINE_SETTLE_TIMEOUT` (1,500 s; `SELFHOST_ENGINE_READY_TIMEOUT` is read when it is unset), `SELFHOST_ENGINE_SETTLE_SECONDS` (120 s, the readiness window when the clean-up is not seen to finish), `SELFHOST_SERVER_HEALTH_TIMEOUT` (300 s); `backup.sh` waits `SELFHOST_BACKUP_ENGINE_WAIT` (300 s) for engine readiness, then starts the server anyway |
 
 ### Owner setup: bucket, token and keys
@@ -247,11 +251,57 @@ deploy/selfhost/backup.sh "$stack" && deploy/selfhost/offsite.sh "$stack"
 
 ### Backup
 
-Both services must be running before a backup. `backup.sh` stops the server first so actors can finish shutdown, stops the engine, checks both exit statuses and archives the whole mounted volume. The engine CLI exposes storage operations but no whole-engine online snapshot command. Stopping all writers gives the log and object store a common point in time. Right after the local tar copy the script starts the engine alone with `docker start`, waits until it reports ready (see [Engine readiness](#engine-readiness), up to `SELFHOST_ENGINE_SETTLE_TIMEOUT`, default 1,500 s), then starts the server and waits for its health check. An engine created before it had a healthcheck gets the same probe through `docker exec`. If the engine does not become ready, the server stays stopped. A stack that does not come back healthy fails the run after the archive is published. An interrupted copy triggers the same restart. The lock, the tool cache and the uncompressed tar go in the stack env file's directory, so allow space there for the tar and archive. Downtime depends on graceful shutdown, data size, disk throughput and how long the engine takes to become ready. Check `dc ps` after recovery.
+This describes stop mode, used for a stack on a Docker volume; for a stack whose data is on its own disk see [snapshot mode](#snapshot-mode). Both services must be running before a backup. `backup.sh` stops the server first so actors can finish shutdown, stops the engine, checks both exit statuses and archives the whole mounted volume. The engine CLI exposes storage operations but no whole-engine online snapshot command. Stopping all writers gives the log and object store a common point in time. Right after the local tar copy the script starts the engine alone with `docker start`, waits until it reports ready (see [Engine readiness](#engine-readiness), up to `SELFHOST_ENGINE_SETTLE_TIMEOUT`, default 1,500 s), then starts the server and waits for its health check. An engine created before it had a healthcheck gets the same probe through `docker exec`. If the engine does not become ready, the server stays stopped. A stack that does not come back healthy fails the run after the archive is published. An interrupted copy triggers the same restart. The lock, the tool cache and the uncompressed tar go in the stack env file's directory, so allow space there for the tar and archive. Downtime depends on graceful shutdown, data size, disk throughput and how long the engine takes to become ready. Check `dc ps` after recovery.
 
 The archive is encrypted to every configured recipient before it is written to `SELFHOST_BACKUP_DIR`. A plaintext local copy needs an explicit `SELFHOST_BACKUP_PLAINTEXT=1` with no recipient; `offsite.sh` then encrypts it on the way out, so plaintext never leaves the host either way. A recipient that looks like a private key, or a recipients file that contains one, is refused.
 
 Without a bucket, `backup.sh` applies local retention: everything from the last `SELFHOST_BACKUP_KEEP_HOURS`, the newest archive of each of the last `SELFHOST_BACKUP_KEEP` days that have one, optionally `SELFHOST_BACKUP_KEEP_WEEKLY` weeks, and never fewer than `SELFHOST_BACKUP_KEEP_MIN`. Pre-deploy and reboot backups share their day's slot instead of pushing older days out. With `SELFHOST_BACKUP_BUCKET` set, `offsite.sh` prunes local copies instead.
+
+### Engine data on its own disk
+
+With the engine's data on a disk of its own, `backup.sh` copies it from an LVM snapshot while the engine keeps running: no container is stopped, paused or restarted, so a backup causes no downtime. The archive is the same as a stop-mode backup's, so `offsite.sh`, `restore.sh` and `drill.sh` treat both alike.
+
+**Disk setup.** Attach a blank disk of at least 17 GiB and install `lvm2`, `thin-provisioning-tools` (without `thin_check` the pool does not activate at boot) and `xfsprogs`. [`data-disk.sh`](data-disk.sh) turns the whole disk into one LVM thin pool holding one thin LV, formats it XFS, mounts it and adds an fstab entry by LV path with `nofail` and `x-systemd.before=docker.service`:
+
+```sh
+sudo deploy/selfhost/data-disk.sh --dry-run /dev/nvme1n1 /srv/windlass-engine
+sudo deploy/selfhost/data-disk.sh /dev/nvme1n1 /srv/windlass-engine
+```
+
+The LV is half the pool by default; a third argument sets another size (`300G`). The other half is room for snapshots: a snapshot takes pool space only as the engine overwrites or adds data during a backup, at most the LV's size, so with the default size even a full rewrite during a backup cannot fill the pool. A full pool would stop the engine's writes. The pool's metadata is 1% of the disk. The LV must be at least 8 GiB: Rivet keeps 10% or 4 GiB of its filesystem free, whichever is more, and does not start without room beyond that. To grow it later, `sudo lvextend -L <size> windlass/engine && sudo xfs_growfs /srv/windlass-engine`; beyond half the pool, lower `SELFHOST_BACKUP_SNAPSHOT_RESERVE` to match. The script is safe to run again: it completes a partial layout and changes nothing on a finished one. It refuses a device with partitions, a filesystem or other LVM data. The engine's directory is `/srv/windlass-engine/data`, owned by uid 1000. The empty mountpoint is made immutable, so if the disk is ever missing the engine fails to start instead of starting on an empty directory of the root disk.
+
+**Using it.** The stack env file sets either `SELFHOST_VOLUME` (a Docker volume) or `SELFHOST_DATA_DIR` (a host directory), never both; the scripts refuse both. With `SELFHOST_VOLUME` the Compose file resolves exactly as before. Switching between the two changes the engine's Compose definition, so recreate the engine when you switch, as below: otherwise the next `release.sh` replaces the engine (with the server stopped while it starts). `restore.sh` and `drill.sh` restore into a new Docker volume whichever the source uses.
+
+**Moving an existing volume onto the disk.** In a maintenance window, after a fresh backup:
+
+```sh
+img=$(docker inspect -f '{{.Image}}' "$(dc ps -q engine)")
+vol=$(sed -n 's/^SELFHOST_VOLUME=//p' "$stack")
+dc stop server && dc stop engine
+docker run --rm --network none --user 0 --entrypoint cp -v "$vol:/from:ro" -v /srv/windlass-engine/data:/to "$img" -a /from/. /to/
+# In the stack env file, replace the SELFHOST_VOLUME line with:
+#   SELFHOST_DATA_DIR=/srv/windlass-engine/data
+# and keep the old volume's name in a comment for rollback.
+dc up -d --no-build --wait --wait-timeout 1500
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Source}} {{end}}' "$(dc ps -q engine)"
+```
+
+The old volume stays as it was. Check a known user's session, then take a backup: it should print `Backup mode: snapshot`.
+
+**Rollback.** Stop the server and the engine, put the `SELFHOST_VOLUME` line back in place of `SELFHOST_DATA_DIR` and run the same `dc up`. The old volume holds the data as of the move. To keep later writes, copy the directory into a new, empty volume instead (`docker volume create`, then the command above with source and target swapped) and name that volume, or restore the newest backup with `restore.sh` and point `SELFHOST_VOLUME` at the printed volume. Never copy into a volume that already holds data: files the engine deleted since would come back. To restore an archive onto the disk, stop both services, move the directory's contents aside and copy the restored volume into the empty directory the same way.
+
+#### Snapshot mode
+
+`SELFHOST_BACKUP_MODE=auto` (the default) picks snapshot mode when `SELFHOST_DATA_DIR` is on LVM, and stop mode otherwise. `snapshot` requires it, and `stop` forces stop mode on either kind of stack. In snapshot mode `backup.sh`:
+
+1. Checks that a running engine mounts `SELFHOST_DATA_DIR`, that the directory is on an XFS thin LV, and that the pool has room: at least `SELFHOST_BACKUP_SNAPSHOT_RESERVE` percent (100) of the LV's size free, and metadata below half. Otherwise it refuses and changes nothing.
+2. Removes any snapshot an earlier, interrupted run left (tag `wlp_backup`), then takes a thin snapshot of the LV. LVM holds the LV's writes only for that instant. The snapshot is crash-consistent: the same data the engine would find on its disk after a power cut.
+3. Mounts the snapshot read-only at `/run/windlass-backup/<project>` with `ro,nouuid`. The snapshot's XFS log normally needs replaying, and XFS replays it into the snapshot (copy-on-write, so the engine's LV is untouched) before serving it read-only. `nouuid` is needed because the snapshot has the mounted LV's UUID. `norecovery` is never used: it would skip the replay and could archive a torn copy.
+4. Archives the engine's directory inside the snapshot with the engine image's tar, exactly as stop mode archives the volume, then unmounts and removes the snapshot before compressing, encrypting and publishing as usual.
+
+Every exit, including failure and interruption, unmounts and removes the snapshot. The status file's `last_success_detail` names the mode, for example `engine-….tar.gz.age (snapshot mode)`. LVM and mount need root: run `backup.sh` as root or as a user with passwordless sudo for `lvs`, `lvcreate`, `lvchange`, `lvremove`, `mount`, `umount`, `findmnt`, `mkdir`, `rmdir` and `test`.
+
+`deploy/selfhost/check-snapshot-backup.sh` checks all of this locally on a loop device over a sparse file: the disk layout and its refusals, a backup with a throwaway engine running (which must not be stopped, paused or restarted), the room check, the removal of a stale snapshot, the archive's age header, checksum and tar layout, and an engine that becomes healthy on the restored archive. It needs passwordless sudo, LVM, xfsprogs, Docker, an engine image (`SELFHOST_CHECK_ENGINE_IMAGE`) and an expendable age keypair (`SELFHOST_BACKUP_AGE_RECIPIENT`, `SELFHOST_BACKUP_AGE_IDENTITY`).
 
 ### Off-site copies
 
@@ -265,6 +315,69 @@ To check a copy on the owner's machine, download the object and its checksum fil
 sha256sum -c engine-….tar.gz.age.sha256
 age -d -i windlass-backup.agekey engine-….tar.gz.age | tar -tz | wc -l
 ```
+
+### Application export
+
+`export.sh stack.env` is a second backup layer, independent of the engine's files: the platform's own versioned export of every actor's SQLite tables (`server/src/export/`), and a future migration path. It runs `server/src/export.ts` in the running server container with `docker exec`. The script lists the actors through the engine's admin API and reads each one through service-only export actions, one actor at a time (`SELFHOST_BACKUP_EXPORT_CONCURRENCY`), pausing between pages. It is niced. It streams a tar back to the host, which compresses it, encrypts it to the same age recipients (always: an export holds prompts, timelines and emails in clear) and publishes `export-<time>-<uuid>.tar.gz.age` with its `.sha256` file to `SELFHOST_BACKUP_DIR/<project>/`. It takes its own lock, so it never holds up `backup.sh`, and takes the archive lock only while it publishes. `offsite.sh` uploads exports with the engine archives and keeps them by the same tiers, counted separately, so neither kind takes the other's slots. Without a bucket, `export.sh` applies the local retention settings to exports. It writes `<project>.export.status` like the other jobs.
+
+Inside the archive: `manifest.json`, then one JSON-lines file per actor under `actors/<type>/<key parts>.jsonl`, starting with the actor's schema as SQLite reports it and ending with per-table counts and SHA-256s. It also holds `bucket.jsonl`, the bucket objects rows point at (listed, not copied), and `errors.jsonl`, with actors that could not be read, tables that changed while they were read, and index rows with no actor or the reverse. The manifest names the platform commit, the engine version, per-type counts and every file's hash. It also lists the sealing key ids in use: a restore needs a sealing ring holding all of them. Sealed values stay ciphertext; the keys are never in an export. Live, transient and derived tables (running turns, nonces, caches) are left out. Each actor is consistent on its own: a session up to the timeline position recorded when its read began, an item's row, effects and events from one transaction. Different actors are read minutes apart. The engine archive remains the consistent copy.
+
+Reading an asleep actor wakes it, and a wake does its usual recovery work (due effects, webhook re-sync, timers). Measure a run on a drill stack before scheduling one nightly. A run stops starting new actors after `SELFHOST_BACKUP_EXPORT_MAX_MINUTES`, and its manifest then says `"complete": false` and where it stopped. An export is imported with `server/src/import.ts` ([Application import](#application-import)).
+
+```sh
+export SELFHOST_BACKUP_ENV=/home/ops/.config/windlass-platform/live/backup.env
+deploy/selfhost/export.sh "$stack" && deploy/selfhost/offsite.sh "$stack"
+```
+
+### Application import
+
+`server/src/import.ts` loads an export into a stack, run in its server container like the export. It is the way back from an export alone, when the engine archives are unusable, or onto a different engine. By default it goes only into an empty stack: a fresh engine volume with no actor of an exported type.
+
+What the stack needs beyond the export:
+
+- The sealing ring. It must hold every key id that `manifest.json` lists under `sealing.keyIds`, in `WLP_SIGNIN_KEYS`, `WLP_SIGNIN_KEY`, or `WLP_SECRET`/`WLP_SECRET_KEYS` when no separate sealing key was set. The import checks this before writing anything and names the missing ids. Uids never change, since sealed values are bound to them.
+- The same GitHub App, OAuth clients and bucket as the source, or the restored connections and session backups are of no use.
+
+For every actor in the export, the import:
+
+1. creates it with its own key and holds it (`import_hold`);
+2. writes its rows by its export rule;
+3. reads every table back and compares counts and SHA-256s with what it wrote.
+
+A held actor does nothing on its own:
+
+- its wake stops before any outbound work: no item effects, webhook drains, schedule timers, turn take-up or GitHub sync;
+- reads work;
+- actions that would start work answer `restoring`.
+
+What a restore changes on purpose:
+
+- **Token generation** goes up by one, so every user signs in again.
+- **Sessions** come back idle, with no sandbox. The next turn restores the workspace from the bucket copy.
+- **Billing usage** is marked as already reported.
+- **Machines** come back removed, so their owners pair them again. `--keep-pairings` keeps them for a restore on the same domain.
+- **API tokens** are kept.
+- **Schedule handles** are written empty, and each actor sets its timers again on release.
+- **Index rows** that name an actor the export lacks are left out and reported.
+
+Running the same import again changes nothing. `--resume` goes on with one that stopped.
+
+```sh
+server=$(dc ps -q server)
+age --decrypt -i /secure/windlass-backup.agekey export-….tar.gz.age | gzip -dc |
+  docker exec -i -w /app/server "$server" node --import tsx src/import.ts --tar --report /tmp/import-report.json
+# Look at what came back (a held actor answers reads), then let it act:
+docker exec -w /app/server "$server" node --import tsx src/import.ts --release-only x_…
+```
+
+The report, the last line on stdout, gives counts per type, any mismatch, failed actor or orphan index row, and partial-restore conflicts. Exit 0 and `IMPORT PASS` mean every actor was read back as written. `--release` releases straight after a fully matching import. Release before pointing users at the stack, after checking what came back: for example a restored work item's pending effects, such as an auto-merge decided against the world as it was at export time.
+
+A partial restore takes only part of an export:
+
+- `--uid U[,U2]` restores those users' own actors and merges their rows into the shared directories (sign-in identities, billing customers, linked accounts, GitHub, Linear, Jira and Slack links) by key. It leaves their API tokens out.
+- `--session U/S` restores one session into its account; repeat it for more. The account must be in the target.
+
+By default a partial restore also goes only into an empty stack. `--into-live` lets it into a live one, for support (bringing back a deleted session, for example). There it never overwrites an actor that exists, keeps the target's directory rows where keys collide (reported as conflicts), and holds what it restores until `--release-only X --uid U` or `--session U/S` releases just those actors.
 
 ### Restore
 
@@ -281,6 +394,40 @@ It tags the source's engine and server images as `wlp-drill-engine:drill` and `w
 ```sh
 SELFHOST_BACKUP_AGE_IDENTITY=/secure/windlass-backup.agekey \
   deploy/selfhost/drill.sh "$live_stack" /path/to/engine-….tar.gz.age
+```
+
+### Import drill
+
+`import-drill.sh source-stack.env <export>` proves an application export imports, without touching the source stack. The export is a path or a basename under `SELFHOST_BACKUP_DIR`, or in the bucket, for the source's project (`SELFHOST_RESTORE_SOURCE_PROJECT` selects another). It needs `SELFHOST_BACKUP_AGE_IDENTITY`. `fetch-export.sh` fetches it, checks its `.sha256`, decrypts it and decompresses it into the drill's private directory.
+
+The drill reads the source env file the way `drill.sh` does and keeps only what must match:
+
+- the engine origin, issuer generation and admin token;
+- `WLP_SECRET`, the sign-in key and any older key rings.
+
+It writes a separate stack env file and server env file. The server has no outside credentials, uses fake sandboxes and has demo sign-in off, and the stack is checked before it starts.
+
+How it differs from `drill.sh`:
+
+- **Engine:** an empty `wlp-drill-import_import-<uuid>` volume, not a restored one.
+- **Project:** `wlp-drill-import` (`SELFHOST_DRILL_PROJECT`).
+- **Ports:** 36441 and 36421 (`SELFHOST_DRILL_HTTP_PORT`, `SELFHOST_DRILL_GATEWAY_PORT`).
+- **Engine CPU cap:** 1 by default (`SELFHOST_DRILL_ENGINE_CPUS`), since an empty engine has no start-up clean-up.
+
+Once the stack is up, the drill:
+
+1. pipes the export into `src/import.ts --tar` in the drill server, niced;
+2. requires `IMPORT PASS`;
+3. requires the engine's actor count for every exported type to equal the manifest's;
+4. reads one account (`SELFHOST_DRILL_UID`, default the first user) through the server's service credentials and checks it is still held.
+
+It never releases: restored actors hold sealed Slack, Linear, Jira and GitLab tokens, which the drill's ring opens, and a released actor could act with them. It always removes its containers, volume, image tags and files, and prints `IMPORT DRILL PASS` or `IMPORT DRILL FAIL`.
+
+A partial export (`"complete": false`) is refused unless `SELFHOST_IMPORT_DRILL_ALLOW_INCOMPLETE=1`. The load guard (`SELFHOST_DRILL_MAX_LOAD`) and wait timeouts are the same as `drill.sh`'s. Run it when the host is idle.
+
+```sh
+SELFHOST_BACKUP_AGE_IDENTITY=/secure/windlass-backup.agekey \
+  deploy/selfhost/import-drill.sh "$live_stack" export-….tar.gz.age
 ```
 
 `deploy/selfhost/check-offsite.sh [archive-copy]` checks `offsite.sh` and the download side of `restore.sh` offline, against a loopback S3 stand-in and throwaway keys.
@@ -322,7 +469,7 @@ The platform and the runner name the log driver of every container they start, w
 
 ### Releasing to a running stack
 
-`release.sh <stack env file>` releases the checked-out commit. It builds the server image, then backs up first only when the newest backup is older than `SELFHOST_RELEASE_BACKUP_MAX_AGE_HOURS` (default 6; a backup restarts the engine). Then it replaces only the server. The engine is replaced only when its image or its Compose definition differs from the running container. In that case the server is stopped first, and it starts once the engine reports ready (see Engine readiness). On failure the previous env file is put back and the previous release started again. `SELFHOST_RELEASE_DRY_RUN=1` prints the plan and changes nothing. The script's header lists the other settings: history and log directories, minimum free disk, backup command and wait times.
+`release.sh <stack env file>` releases the checked-out commit. It builds the server image, then backs up first only when the newest backup is older than `SELFHOST_RELEASE_BACKUP_MAX_AGE_HOURS` (default 6; a stop-mode backup restarts the engine). Then it replaces only the server. The engine is replaced only when its image or its Compose definition differs from the running container. In that case the server is stopped first, and it starts once the engine reports ready (see Engine readiness). On failure the previous env file is put back and the previous release started again. `SELFHOST_RELEASE_DRY_RUN=1` prints the plan and changes nothing. The script's header lists the other settings: history and log directories, minimum free disk, backup command and wait times.
 
 ```sh
 SELFHOST_RELEASE_DRY_RUN=1 deploy/selfhost/release.sh "$ENV"

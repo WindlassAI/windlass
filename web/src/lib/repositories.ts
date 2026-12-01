@@ -11,20 +11,20 @@ import {
 	MAX_TITLE_CHARS,
 	type AccountDefaults,
 	type GithubId,
+	type HarnessId,
 	type ItemFeed,
 	type ItemSummary,
 	type ModelList,
-	type PlatformInfo,
 	type PullRequestInfo,
 	type RepoAddress,
-	type SandboxProfileId,
 	type SessionRepository,
 	type SessionSummary,
 } from "@contract";
 import { keyOf } from "../../../server/src/codehost/ref.js";
-import { windlassProvider } from "../../../server/src/sandbox/harnesses.js";
+import { usesAccountModels, windlassProvider } from "../../../server/src/sandbox/harnesses.js";
 import { uncheckedProviderModel } from "../../../server/src/account-models.js";
 import { cleanModelName } from "./models";
+import { HARNESS_NAMES } from "./acp";
 
 // ---- the user's own agents, and the sessions of their work items -------------------------------------
 
@@ -240,44 +240,28 @@ export function openPulls(sessions: readonly SessionSummary[], repositoryId: Git
 // ---- what a new agent starts with --------------------------------------------------------------------
 
 export interface StartingChoices {
-	/** The default sandbox, when one is saved and this deployment can run it. */
-	profile: SandboxProfileId | null;
 	/** The default model, when one is saved and it is among the user's models. */
 	model: string | null;
 	/** What is saved and is not used, each with a sentence that says why; null where nothing is left out. */
-	ignored: { profile: string | null; model: string | null };
+	ignored: { model: string | null };
 }
 
 /**
  * Saved defaults held against what can be chosen now: a repository's, or with `whose` "account" the
- * account's. The sandbox is held against the deployment's (`info`), the model against the user's own
- * (`models`), and neither is judged while what it is held against is not known. A default that names
- * a sandbox the deployment no longer lists, or cannot run, or a model that is not in the user's list,
+ * account's. The model is held against the user's own
+ * (`models`), and is not judged while that list is not known. A default that names
+ * a model that is not in the user's list
  * is left out, and `ignored` says so in words: of a list that only stands in for the plan's, that the
  * model is left out for now.
  */
 export function startingChoices(
 	defaults: AccountDefaults | null,
-	info: Pick<PlatformInfo, "profiles"> | null,
 	models: ModelList | null,
 	whose: "repository" | "account" = "repository",
 ): StartingChoices {
-	const choices: StartingChoices = { profile: null, model: null, ignored: { profile: null, model: null } };
+	const choices: StartingChoices = { model: null, ignored: { model: null } };
 	if (defaults === null) return choices;
 	const the = whose === "account" ? "Your account's default" : "The default";
-	if (defaults.profile !== null && info !== null) {
-		const saved = info.profiles.find(profile => profile.id === defaults.profile);
-		if (saved?.available) choices.profile = saved.id;
-		else {
-			// Which one, and what is used in its place: the account's default under a repository's, the deployment's first under the account's.
-			const what = saved ? `${saved.name} isolation isn't available here` : "Your saved isolation is no longer offered";
-			const first = info.profiles.find(profile => profile.available)?.name;
-			choices.ignored.profile =
-				whose === "account"
-					? `${what}. New agents use ${first ?? "the default"} instead.`
-					: `${what}. Agents here use your account's default instead.`;
-		}
-	}
 	if (defaults.model !== null && models !== null) {
 		const name = cleanModelName(defaults.model);
 		const provider = windlassProvider(defaults.model);
@@ -309,44 +293,25 @@ export type DefaultSource = "repository" | "account";
 
 /** The defaults a launch starts from, each field by itself, and whose each is; null where neither the repository nor the account has one that can be used. */
 export interface LayeredChoices {
-	profile: SandboxProfileId | null;
 	model: string | null;
-	from: { profile: DefaultSource | null; model: DefaultSource | null };
+	from: { model: DefaultSource | null };
 }
 
 /**
  * The chosen repository's defaults over the account's, field by field: a repository that saves only
- * a model leaves the sandbox to the account. Both were held against the deployment already
+ * no model leaves it to the account. Both were held against the deployment already
  * (`startingChoices`), so a default that cannot be used gives way to the next.
  */
 export function layerChoices(
-	repository: Pick<StartingChoices, "profile" | "model">,
-	account: Pick<StartingChoices, "profile" | "model">,
+	repository: Pick<StartingChoices, "model">,
+	account: Pick<StartingChoices, "model">,
 ): LayeredChoices {
 	return {
-		profile: repository.profile ?? account.profile,
 		model: repository.model ?? account.model,
 		from: {
-			profile: repository.profile !== null ? "repository" : account.profile !== null ? "account" : null,
 			model: repository.model !== null ? "repository" : account.model !== null ? "account" : null,
 		},
 	};
-}
-
-/**
- * What a launch starts on: the user's own choice when they made one, then the chosen repository's
- * default, then the account's, then the deployment's.
- */
-export function startingProfile(
-	chosen: SandboxProfileId | null,
-	choices: Pick<StartingChoices, "profile">,
-	info: Pick<PlatformInfo, "profiles"> | null,
-): SandboxProfileId | null {
-	const available = (id: SandboxProfileId | null) =>
-		id !== null && info !== null && info.profiles.some(profile => profile.id === id && profile.available);
-	if (available(chosen)) return chosen;
-	if (available(choices.profile)) return choices.profile;
-	return info?.profiles.find(profile => profile.available)?.id ?? null;
 }
 
 export function startingModel(
@@ -358,6 +323,35 @@ export function startingModel(
 	if (chosen !== "" && (models === null || unknown || models.models.some(model => model.id === chosen))) return chosen;
 	if (choices.model !== null) return choices.model;
 	return models?.defaultModel ?? "";
+}
+
+/**
+ * A model the person picked, kept whatever agent runs: the composer and the New item dialog judge it with this. It is
+ * used while the list of the agent that runs here offers it (a stand-in list takes any model of no key's provider, as
+ * `startingModel` judges it); while it does not, no model is used, the agent runs its default, and `note` says so and
+ * why. Nothing is sent that launch would refuse, and nothing picked is forgotten unsaid: back where it is offered, it
+ * applies again. A list not read yet judges nothing. `pickedFor` is the agent it was picked under, where known; `name`
+ * the model's name as that agent's list gave it.
+ */
+export function keptModel(
+	picked: string,
+	agent: HarnessId,
+	list: ModelList | null,
+	pickedFor: HarnessId | null = null,
+	name?: string | null,
+): { model: string; note: string | null } {
+	if (picked === "" || list === null) return { model: picked, note: null };
+	const standIn = usesAccountModels(agent) && list.standIn && !windlassProvider(picked);
+	if (standIn || list.models.some(model => model.id === picked)) return { model: picked, note: null };
+	const shown = name || cleanModelName(picked);
+	const here = `${HARNESS_NAMES[agent]} here runs its default. Pick a model or switch back.`;
+	return {
+		model: "",
+		note:
+			pickedFor && pickedFor !== agent
+				? `${shown} is ${HARNESS_NAMES[pickedFor]}'s model; ${here}`
+				: `${shown} is not one of ${HARNESS_NAMES[agent]}'s models here; it runs its default. Pick a model or switch back.`,
+	};
 }
 
 /** Keep the repository selected when opening the composer from the agents home. */

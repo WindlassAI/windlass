@@ -5,10 +5,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HarnessId, MachineSummary } from "../contract.js";
-import { resolveRun, withConnectedDefault } from "../factory/resolve-run.js";
-import { machineProfiles } from "../machines/profiles.js";
-import { reportedCodexModes } from "./codex-modes.js";
+import { drafterRefusal, resolveRun, setupContext, withConnectedDefault } from "../factory/resolve-run.js";
+import { machineProfile } from "../machines/profiles.js";
 import { type Connections, connectedDefault } from "./connected-default.js";
+import { windlassCredentials, windlassLaunchRefusal } from "./availability.js";
 import { type HostedCredential, listedHarness } from "./harnesses.js";
 
 const claudePlan: HostedCredential = { provider: "anthropic", plan: true, checkedAt: 2 };
@@ -28,8 +28,6 @@ function machine(
 	more: { status?: MachineSummary["status"]; warnings?: MachineSummary["warnings"]; codexMethod?: boolean } = {},
 ): MachineSummary {
 	const { status = "online", warnings = [], codexMethod = true } = more;
-	const allowedProfiles: MachineSummary["allowedProfiles"] = ["docker-hardened", "docker-windlass-sandbox"];
-	const sandbox = { ok: true as const };
 	const signIn = (id: HarnessId) => (signedIn.includes(id as never) ? ("token" as const) : ("none" as const));
 	const base = { adapter: "a", image: "i", keyRelay: true as const };
 	return {
@@ -42,17 +40,13 @@ function machine(
 		since: 0,
 		agents: 0,
 		sandboxes: [],
-		commandSandbox: sandbox,
 		freeDiskBytes: 100 * 2 ** 30,
 		slots: { max: 4, unit: { cpus: 2, memoryBytes: 4 * 2 ** 30, pids: 512 }, busy: 0, queued: 0 },
 		sendSecrets: true,
 		egress: "open",
-		allowedProfiles,
 		warnings,
-		profiles: machineProfiles(name, {
+		profile: machineProfile(name, {
 			docker: { ok: true },
-			commandSandbox: sandbox,
-			allowedProfiles,
 			egress: "open",
 		} as never),
 		harnesses: [
@@ -63,7 +57,7 @@ function machine(
 					id: "codex",
 					signIn: signIn("codex"),
 					...(signIn("codex") === "token" && codexMethod && { method: "chatgpt" as const }),
-					modes: reportedCodexModes(true),
+					modes: ["agent-full-access"],
 				},
 				[],
 				[],
@@ -72,11 +66,8 @@ function machine(
 	};
 }
 
-/** A deployment's hosted profiles: one without the model relay, one with it. */
-const HOSTED: Connections["hosted"] = [
-	{ id: "e2b", available: true },
-	{ id: "e2b-open", available: true, platformKeys: true },
-];
+/** A deployment's hosted profile, with the model relay. */
+const HOSTED: Connections["hosted"] = { id: "e2b-open", available: true, platformKeys: true };
 const connections = (
 	credentials: HostedCredential[],
 	machines: MachineSummary[] = [],
@@ -204,30 +195,29 @@ test("an item's lowest layer is worked out from the connections of the moment un
 });
 
 test("the default can do the work asked of it: a Plan-first item's planning and parts, not only a Quick build", () => {
-	// Codex here may only run in its own sandbox (Strict). The platform runs its saved checks there, so it plans and
-	// builds Plan-first parts on that machine as well as Quick items.
-	const strictOnly: MachineSummary = { ...machine("nas", ["codex"]), allowedProfiles: ["docker-windlass-sandbox"] };
+	// Codex plans and builds Plan-first parts on its machine as well as Quick items.
+	const nas = machine("nas", ["codex"]);
 	const mac = machine("mac", ["claude"]);
-	assert.deepEqual(connectedDefault(connections([], [strictOnly]), {}, "quick").place, { machine: "m_nas" });
-	assert.deepEqual(connectedDefault(connections([], [strictOnly]), {}, ["planner", "part"]), {
+	assert.deepEqual(connectedDefault(connections([], [nas]), {}, "quick").place, { machine: "m_nas" });
+	assert.deepEqual(connectedDefault(connections([], [nas]), {}, ["planner", "part"]), {
 		harness: "codex",
 		place: { machine: "m_nas" },
 	});
-	assert.deepEqual(connectedDefault(connections([], [strictOnly, mac]), {}, ["planner", "part"]), {
+	assert.deepEqual(connectedDefault(connections([], [nas, mac]), {}, ["planner", "part"]), {
 		harness: "claude",
 		place: { machine: "m_mac" },
 	});
 	// Through the item's layers: a Plan-first item's default is one its planner and its parts can run.
 	const saved = { deployment: {}, account: {}, repository: {} };
-	const planned = withConnectedDefault(saved, connections([], [strictOnly, mac]), "planner");
+	const planned = withConnectedDefault(saved, connections([], [nas, mac]), "planner");
 	assert.deepEqual([planned.deployment?.harness, planned.deployment?.place], ["claude", { machine: "m_mac" }]);
-	const quick = withConnectedDefault(saved, connections([], [strictOnly, mac]), "builder");
+	const quick = withConnectedDefault(saved, connections([], [nas, mac]), "builder");
 	assert.deepEqual(quick.deployment?.place, { machine: "m_mac" });
 });
 
 test("on Hosted, the agent something pays for must also have a hosted profile it can run in", () => {
 	// A Claude plan pays for Claude Code, which runs on Hosted only through the model relay.
-	const noRelay: Connections["hosted"] = [{ id: "e2b", available: true }];
+	const noRelay: Connections["hosted"] = { id: "e2b-open", available: true };
 	const mac = machine("mac", ["claude"]);
 	assert.deepEqual(connectedDefault(connections([claudePlan], [mac])), { harness: "claude" });
 	assert.deepEqual(connectedDefault(connections([claudePlan], [mac], {}, noRelay)), {
@@ -235,7 +225,7 @@ test("on Hosted, the agent something pays for must also have a hosted profile it
 		place: { machine: "m_mac" },
 	});
 	// No hosted profile available at all: Windlass's sign-in pays on Hosted, and it runs on a machine instead.
-	const none: Connections["hosted"] = [{ id: "e2b", available: false }];
+	const none: Connections["hosted"] = { id: "e2b-open", available: false };
 	assert.deepEqual(connectedDefault(connections([], [mac], signedInChatgpt, none)), {
 		harness: "windlass",
 		place: { machine: "m_mac" },
@@ -316,6 +306,68 @@ test("a model chosen with no agent is filed under the agent the default resolves
 	assert.deepEqual([again.agent, again.model, again.effort], ["claude", "opus", "high"]);
 	// Nothing chosen pins nothing: the default is worked out again.
 	assert.deepEqual(filedAgentSettings(current, null, null), { machineModel: null, machineEffort: null });
+});
+
+test("repository setup runs the connected agent at the saved place or Hosted, never a saved agent, never a machine the default picks", async () => {
+	const setupRun = (saved: Parameters<typeof setupContext>[0], given: Connections | null) =>
+		resolveRun(setupContext(saved, given), "setup");
+	const run = (given: Connections | null, saved: Parameters<typeof setupContext>[0] = {}) => {
+		const found = setupRun(saved, given);
+		return [found.agent, found.place];
+	};
+	// A ChatGPT plan, with plans on: Windlass on Hosted.
+	assert.deepEqual(run(connections([], [], signedInChatgpt)), ["windlass", "hosted"]);
+	// Plans off and one Anthropic key: the key pays for Windlass.
+	assert.deepEqual(run(connections([key("anthropic")], [], { connected: true, plansAllowed: false })), [
+		"windlass",
+		"hosted",
+	]);
+	// A Claude plan only: Claude Code.
+	assert.deepEqual(run(connections([claudePlan])), ["claude", "hosted"]);
+	// One key per provider: each pays for Windlass.
+	for (const provider of ["anthropic", "openai", "google", "openrouter"] as const)
+		assert.deepEqual(run(connections([key(provider)])), ["windlass", "hosted"]);
+	// A Gemini key that gives Windlass no model pays for another agent (the shared default's rule): OpenCode.
+	const gemini = connections([{ ...key("google"), windlassModels: [] }]);
+	assert.deepEqual(run(gemini), ["opencode", "hosted"]);
+	// Nothing paying on Hosted, an agent signed in on a machine: setup stays on Hosted with Windlass, which nothing
+	// pays for there, so its launch is refused with what to connect (`windlassLaunchRefusal`, as `makeSession` judges
+	// it); it does not start on the machine.
+	const mac = machine("mac", ["claude"]);
+	const refused = async (given: Connections) => {
+		const { standInModels } = await import("../account-models.js");
+		const { windlassModels } = await import("./harnesses.js");
+		const found = setupRun({}, given);
+		const list = windlassModels(standInModels("signed-out"), [...given.credentials]);
+		return [found.agent, found.place, windlassLaunchRefusal(windlassCredentials(given, false, true), list, undefined)];
+	};
+	const unpaid = await refused(connections([], [mac]));
+	assert.deepEqual(unpaid.slice(0, 2), ["windlass", "hosted"]);
+	assert.match(String(unpaid[2]), /Connections/);
+	// Nothing connected: the same.
+	assert.deepEqual(await refused(connections([])), unpaid);
+	// A saved machine place is kept (as before), with the agent signed in there.
+	assert.deepEqual(run(connections([], [mac]), { repository: { place: { machine: "m_mac" } } }), [
+		"claude",
+		{ machine: "m_mac" },
+	]);
+	// A saved agent never steers setup.
+	assert.deepEqual(run(connections([claudePlan]), { account: { harness: "codex" } }), ["claude", "hosted"]);
+	// The demo (no connections): Windlass, at the saved place.
+	assert.deepEqual(run(null), ["windlass", "hosted"]);
+});
+
+test("an answer to a setup question runs in the drafter's session only while setup would run the same agent at the same place", () => {
+	const drafter = { harness: "claude" as const, place: { kind: "hosted" as const } };
+	assert.equal(drafterRefusal(drafter, { harness: "claude", place: { kind: "hosted" } }), null);
+	assert.equal(
+		drafterRefusal(drafter, { harness: "windlass", place: { kind: "hosted" } }),
+		"Setup now runs on another agent. Run setup again.",
+	);
+	assert.equal(
+		drafterRefusal(drafter, { harness: "claude", place: { kind: "machine", machineId: "m_mac" } }),
+		"Setup now runs at another place. Run setup again.",
+	);
 });
 
 test("Windlass is the default only where its launch can pay for a model: a key that gives Windlass none leaves it out", async () => {

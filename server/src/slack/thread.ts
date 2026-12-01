@@ -164,7 +164,6 @@ const EMOJI: Record<Status["kind"], string> = {
 	question_waiting: "🟡",
 	pull_request: "🔵",
 	ready: "🟡",
-	merging: "🔵",
 	done: "🟢",
 	failed: "🔴",
 	cancelled: "⚪",

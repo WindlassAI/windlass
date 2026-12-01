@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { GithubStandin } from "./github-standin.js";
 import { pollUntil } from "./issue-intake-fixture.js";
 import { loginHttp } from "./login-http.js";
 import { SlackStandin } from "./slack-standin.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 const until = pollUntil(60_000);
 const origin = "http://127.0.0.1:5173";
@@ -55,7 +56,6 @@ async function run() {
 		cwd: fileURLToPath(new URL("../server", import.meta.url)),
 		stdio: "ignore",
 	});
-	const stopped = new Promise(resolve => child.once("exit", resolve));
 	try {
 		await until(
 			"platform HTTP",
@@ -202,12 +202,19 @@ async function run() {
 			const text = (lead?.text as { text: string } | undefined)?.text ?? "";
 			return text.startsWith("*") ? text.slice(text.indexOf("\n") + 1) : text;
 		};
+		/** A request from the linked member is their own text: its item's turns start without the stop for someone else's. */
+		const ownText = async (id: string) => {
+			const item = await member.item(id);
+			assert.equal(item.fromOthers, undefined, "the linked member's request is their own text");
+			assert.notEqual(item.state, "draft");
+		};
 		const plan = await until("mention item", async () => (await items())[0]);
 		assert.equal(plan.mode, "orchestrate");
 		assert.equal(plan.repository.id, repo.id);
 		const planStatus = await statusMessage(plan.id);
 		assert.equal(planStatus.thread, request.event.thread_ts);
 		assert.ok(planStatus.text.startsWith("Slow filing: "), "the status message names the item");
+		await ownText(plan.id);
 		const proposal = await receipt(plan.id, "waiting for approval here");
 		assert.equal(proposal.thread, request.event.thread_ts);
 		assert.ok(
@@ -295,6 +302,7 @@ async function run() {
 		);
 		await ack(send(singleAsk));
 		const single = await until("one-implementer item", async () => (await items()).find(i => i.id !== plan.id));
+		await ownText(single.id);
 		const plansIn = (thread: string, id: string) =>
 			about(id).filter(m => m.thread === thread && m.text.includes(", plan ready"));
 		const suggestion = await until(
@@ -476,6 +484,7 @@ async function run() {
 		const root = await statusMessage(quick.id);
 		assert.equal(root.thread, null);
 		assert.ok(root.text.startsWith("Fix café: "), "the channel sees what was asked");
+		await ownText(quick.id);
 		const opened = await receipt(quick.id, "is open;");
 		assert.equal(opened.thread, root.ts);
 		// The cancelled plan item may have opened its feature PR first: merge the quick item's own PR.
@@ -498,7 +507,6 @@ async function run() {
 			"status message merged",
 			async () => root.text.includes("Done: ") && JSON.stringify(root.blocks).includes("🟢"),
 		);
-		await member.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 		// Link-only mode: no question text in the channel, but the choice buttons stay.
 		assert.equal(
 			(
@@ -508,7 +516,8 @@ async function run() {
 			).mappings[0]!.details,
 			false,
 		);
-		// Each gate is answered once: one by a press in Slack, one on the web, after which its button is stale.
+		// Each gate is answered once: one by a press in Slack, one on the web, after which its button is stale. The
+		// member's own request is not stopped for its text, so the gate is a turn its provider refused to run.
 		const gated = async (text: string) => {
 			const mention = slack.mention(text);
 			await ack(send(mention));
@@ -521,7 +530,7 @@ async function run() {
 			assert.equal(question.kind, "turn_refused");
 			return { mention, item, message, question };
 		};
-		const pressed = await gated("quick Check a change");
+		const pressed = await gated("quick Check a change (auth-fail)");
 		const { question: gate, message: asking } = pressed;
 		assert.ok(!JSON.stringify(asking.blocks).includes(gate.text.slice(0, 30)), "link-only mode posts no question text");
 		assert.deepEqual(
@@ -540,7 +549,7 @@ async function run() {
 		assert.deepEqual(slack.buttons(asking), []);
 		assert.equal((await receipt(pressed.item.id, "Stopped")).thread, pressed.mention.event.thread_ts);
 
-		const answered = await gated("quick Check another change");
+		const answered = await gated("quick Check another change (auth-fail)");
 		const staleButtons = structuredClone(answered.message.blocks);
 		await member.actOnItem({
 			id: answered.item.id,
@@ -614,19 +623,11 @@ async function run() {
 			"PASS signed requests, named channel discovery, installer link, private links named before use, Sign in with Slack, member links and revocation, member access, asynchronous filing, retries, thread replies, plan approval and answers from Slack, a one-implementer plan whose questions are answered in Slack before its approval, help and replies for channels not connected, the hand-off, Retry, the status message, and disconnect",
 		);
 	} finally {
-		child.kill("SIGTERM");
-		const guard = setTimeout(() => child.kill("SIGKILL"), 15_000);
-		await stopped;
-		clearTimeout(guard);
-		try {
-			const { pid } = JSON.parse(readFileSync(join(storage, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			process.kill(pid, "SIGTERM");
-		} catch {
-			/* engine already stopped */
-		}
+		await stopChild(child);
+		await stopEngine(storage);
 		await slack.stop();
 		await github.stop();
-		rmSync(storage, { recursive: true, force: true });
+		await removeDir(storage);
 	}
 }
 

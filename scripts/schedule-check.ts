@@ -19,6 +19,7 @@ import { sleep } from "./check-wait.js";
 import { GithubStandin } from "./github-standin.js";
 import { pollUntil } from "./issue-intake-fixture.js";
 import { loginHttp } from "./login-http.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 /** How far apart the server under test makes every recurrence come due (see the `--node` branch). */
 const EVERY_MS = 3_000;
@@ -67,7 +68,6 @@ async function run() {
 		env: { ...process.env, RIVET_LOG_LEVEL: "warn" },
 		stdio: ["ignore", openSync(log, "w"), openSync(errors, "w")],
 	});
-	const stopped = new Promise(resolve => child.once("exit", resolve));
 	let stage = "starting the server";
 	const step = (name: string) => {
 		console.log("ok   " + stage);
@@ -357,18 +357,10 @@ async function run() {
 		console.error([...said.slice(-30), ...warned.slice(-20)].join("\n"));
 		throw error;
 	} finally {
-		child.kill("SIGTERM");
-		const guard = setTimeout(() => child.kill("SIGKILL"), 15_000);
-		await stopped;
-		clearTimeout(guard);
-		try {
-			const { pid } = JSON.parse(readFileSync(join(storage, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			process.kill(pid, "SIGTERM");
-		} catch {
-			/* engine already stopped */
-		}
+		await stopChild(child);
+		await stopEngine(storage);
 		await github.stop();
-		rmSync(storage, { recursive: true, force: true });
+		await removeDir(storage);
 	}
 }
 

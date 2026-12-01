@@ -1,5 +1,6 @@
 // From server: pnpm exec tsx ../scripts/runner-e2e.ts egress <base-image-id> <claude-image-id>
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -162,7 +163,6 @@ export async function sessionEgress(
 		for (const harness of ["windlass", "claude"] as const) {
 			const session = await user.createSession({
 				place: { kind: "machine", machineId },
-				profile: "docker-hardened",
 				repoUrl,
 				harness,
 			});
@@ -173,7 +173,7 @@ export async function sessionEgress(
 				const { turn } = await conn.prompt({ text: "plain" });
 				const end = await until("turn end", () => items.find(i => i.kind === "turn.ended" && i.turn === turn), 180_000);
 				assert(end.kind === "turn.ended" && end.outcome === "succeeded", JSON.stringify(items.slice(-5)));
-				const observations = (await conn.snapshot()).timeline.filter(
+				const observations = (await wholeSnapshot(conn)).timeline.filter(
 					i => i.kind === "network.blocked" && i.turn === turn,
 				);
 				assert.equal(observations.length, 1, "one final refusal snapshot for this sandbox's turn");

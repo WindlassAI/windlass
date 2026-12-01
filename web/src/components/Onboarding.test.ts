@@ -120,7 +120,7 @@ it("moves from the repository to the agents to a first item, filed through the e
 	)!;
 	await act(async () => harbor.click());
 	await click("Continue");
-	expect(heading()).toBe("Connect your agents");
+	expect(heading()).toBe("Connect a plan, key or machine");
 	const claude = host.querySelector<HTMLElement>('[data-agent="claude"]')!;
 	// The mock's account may connect plans: "Use my plan" is chosen, with its command.
 	expect(claude.querySelector('[aria-checked="true"]')?.textContent).toContain("Use my Claude plan");
@@ -203,7 +203,7 @@ it("is dismissed, stays shut on the next visit, and resumes where it was left", 
 	)!;
 	await act(async () => tide.click());
 	await click("Continue");
-	expect(heading()).toBe("Connect your agents");
+	expect(heading()).toBe("Connect a plan, key or machine");
 	await click("Set up later");
 	expect(setup()).toBeNull();
 	expect(host.textContent).toContain("No agents yet");
@@ -213,7 +213,7 @@ it("is dismissed, stays shut on the next visit, and resumes where it was left", 
 	await render();
 	expect(setup()).toBeNull();
 	await click("Resume setup");
-	expect(heading()).toBe("Connect your agents");
+	expect(heading()).toBe("Connect a plan, key or machine");
 	await click("Skip for now");
 	expect(heading()).toBe("File your first item");
 	// No open bugs there: the generic tasks, and words of the user's own.
@@ -254,7 +254,7 @@ it("opens the current step as the large panel under the cards, and a done card's
 	localStorage.setItem("wlp.mock.github.u_panel3", "1");
 	saveOnboarding("u_panel3", { step: 3, repository, dismissed: false });
 	await render(as("u_panel3"));
-	expect(panelTitle()).toBe("Connect your agents");
+	expect(panelTitle()).toBe("Connect a plan, key or machine");
 	expect(panel()?.querySelectorAll("[data-agent]").length).toBeGreaterThanOrEqual(2);
 	expect(panel()?.querySelector('[data-agent="claude"] [role="radiogroup"]')).not.toBeNull();
 	act(() => root!.unmount());

@@ -1,4 +1,4 @@
-// One prompt through wlp-codex-acp in mode WLP_MODE, for codex-sandbox-escape-check.mjs. Prints one JSON
+// One prompt through wlp-codex-acp in mode WLP_MODE, for codex-docker-check.mjs. Prints one JSON
 // line: the permission requests Codex sent (each answered allow_once, the most a user could do), the mode
 // the session opened in and the prompt's outcome. With WLP_MCP=1 the session is also handed the platform's
 // MCP server over ACP (`"type": "acp"`), answered here as server/src/platform-tools.ts answers it; each

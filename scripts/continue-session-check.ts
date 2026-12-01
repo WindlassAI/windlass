@@ -96,8 +96,6 @@ function meta(change: Partial<SessionMeta> = {}): SessionMeta {
 		verified: { checks: [] } as never,
 		backup: { windlassSessionId: "ses_abc", size: 10, sha256: "f".repeat(64), at: 5, turn: 2 },
 		memoryTurn: 2,
-		tainted: true,
-		secretRequestBlocked: true,
 		...change,
 	};
 }
@@ -168,10 +166,9 @@ await check(
 			`the settings are ${JSON.stringify(source)}`,
 		);
 		assert(source.pushedBranch === "windlass/fix-the-harbor-light" && source.pull === 12, "the branch or pull is lost");
-		assert(source.tainted && source.secretRequestBlocked, "the trust did not carry over");
 		assert(source.copy?.windlassSessionId === "ses_abc" && source.copy.backup.sha256 === "f".repeat(64), "no copy");
 		assert(source.handoff?.text.includes("> Make the parser strict."), "no handoff beside the copy");
-		return "claude-opus at high, auto, hosted medium, #12 on its branch, tainted, with a copy and a handoff";
+		return "claude-opus at high, auto, hosted medium, #12 on its branch, with a copy and a handoff";
 	},
 );
 
@@ -240,8 +237,6 @@ await check("the new meta takes the copy, the trust and the link, and nothing of
 		from: FROM,
 		copy: { windlassSessionId: "ses_abc", backup: { size: 10, sha256: "f".repeat(64), at: 5 } },
 		handoff: HANDOFF,
-		tainted: true,
-		secretRequestBlocked: true,
 	};
 	const added = continuationMeta(continuation);
 	assert(
@@ -251,19 +246,15 @@ await check("the new meta takes the copy, the trust and the link, and nothing of
 			added.copiedSession === true,
 		`the copy is ${JSON.stringify(added)}`,
 	);
-	assert(added.tainted === true && added.secretRequestBlocked === true, "the trust did not carry over");
 	assert(
 		added.continuedFrom?.id === "s_parent" && added.handoff?.text === "An account.",
 		"the link or handoff is lost",
 	);
 	const keys = Object.keys(added).sort().join(",");
+	assert(keys === "backup,continuedFrom,copiedSession,handoff,windlassSessionId", `it sets ${keys}`);
+	const plain = continuationMeta({ ...continuation, copy: null });
 	assert(
-		keys === "backup,continuedFrom,copiedSession,handoff,secretRequestBlocked,tainted,windlassSessionId",
-		`it sets ${keys}`,
-	);
-	const plain = continuationMeta({ ...continuation, copy: null, tainted: false, secretRequestBlocked: false });
-	assert(
-		plain.windlassSessionId === undefined && plain.backup === undefined && plain.tainted === undefined,
+		plain.windlassSessionId === undefined && plain.backup === undefined,
 		`without a copy it sets ${JSON.stringify(plain)}`,
 	);
 	return keys;
@@ -271,7 +262,7 @@ await check("the new meta takes the copy, the trust and the link, and nothing of
 
 await check("the first prompt is told once where the session came from and where its branch starts", () => {
 	const fresh = meta({
-		...continuationMeta({ from: FROM, copy: null, handoff: HANDOFF, tainted: false, secretRequestBlocked: false }),
+		...continuationMeta({ from: FROM, copy: null, handoff: HANDOFF }),
 		freshWorkspace: true,
 	});
 	const notes = platformNotes(fresh, false);
@@ -305,8 +296,6 @@ const SOURCE: ForkSource = {
 	repo: REPO,
 	pushedBranch: "windlass/fix",
 	pull: 12,
-	tainted: false,
-	secretRequestBlocked: false,
 	copy: { windlassSessionId: "ses_abc", backup: { size: 10, sha256: "f".repeat(64), at: 5 } },
 	handoff: HANDOFF,
 };
@@ -406,7 +395,7 @@ await check(
 	() => {
 		const saved = { size: 10, sha256: "f".repeat(64), at: 5 };
 		const machineCopy = { from: "s_parent", windlassSessionId: "ses_abc", backup: saved };
-		const base = { from: FROM, handoff: HANDOFF, tainted: false, secretRequestBlocked: false };
+		const base = { from: FROM, handoff: HANDOFF };
 		const pending = continuationMeta({ ...base, copy: null, machineCopy });
 		assert(
 			pending.pendingCopy?.from === "s_parent" && pending.pendingCopy.windlassSessionId === "ses_abc",

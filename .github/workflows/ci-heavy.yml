@@ -112,11 +112,6 @@ jobs:
           node-version: '22.22.2'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The platform's command sandbox for checks (server/src/sandbox/platform-checks.test.ts) runs bubblewrap here,
-      # which needs user namespaces; see the same setting for the Docker jobs below.
-      - run: |
-          command -v bwrap >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends bubblewrap; }
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: node scripts/ci-heavy.mjs run "$JOB"
         env:
           JOB: ${{ matrix.job }}
@@ -141,9 +136,6 @@ jobs:
           node-version: '22.22.2'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Ubuntu 24.04 keeps unconfined processes from using user namespaces, so bubblewrap cannot start in a
-      # container of the Windlass profile ("bwrap: loopback: Failed RTM_NEWADDR"). Platform hosts allow them.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - if: contains(matrix.images, 'base') || contains(matrix.images, 'harness')
         run: sandbox/build.sh --context "$RUNNER_TEMP/context-base"

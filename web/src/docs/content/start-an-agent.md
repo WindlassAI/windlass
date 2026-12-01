@@ -57,7 +57,7 @@ There are four agents, each shown by its own logo. The row of logos at the top o
 - **OpenCode** uses your saved OpenAI, Anthropic, Google or OpenRouter keys on hosted. On a machine it uses the providers signed in there, and your keys for the rest.
 - **Codex** uses your ChatGPT plan or your OpenAI Settings key, as **Connections → Pay with** says, hosted and on a machine.
 
-The agent menu explains what to connect for a disabled agent. Hosted agents run in hardened Docker or the E2B microVM-only profile. The platform runs the repository’s matching saved checks after either agent changes files. The **agent** menu groups the models under each agent's name, with its sign-in state. An agent offered only on another machine of yours says "choose that machine first". For OpenCode on a machine, **Sign-in command** shows the command that signs it in there.
+The agent menu explains what to connect for a disabled agent. The platform runs the repository’s matching saved checks after either agent changes files. The **agent** menu groups the models under each agent's name, with its sign-in state. An agent offered only on another machine of yours says "choose that machine first". For OpenCode on a machine, **Sign-in command** shows the command that signs it in there.
 
 On machines with the updated runner, Claude Code reads the repository’s `CLAUDE.md` and `.claude/` settings, skills and commands. New sandboxes start with bundled skills such as `/deep-research`, the plugin-authoring plugin, dynamic workflows and account skill and plugin sync turned off. The built-in tools for code-review findings and loop wakeups are disabled. Claude uses shorter tool descriptions and keeps the platform tools and their usual approvals.
 
@@ -77,13 +77,12 @@ The mode sets what the agent may do without asking you. **Options**, the sliders
 
 ### Windlass modes
 
-Windlass always has two modes. **Ask** is one. The other depends on the sandbox, and it is the default.
+Windlass has two modes. **Full** is the default.
 
-| Mode | What it does | Offered in |
-| --- | --- | --- |
-| **Ask** | Ask before writes, commands, network access and MCP calls. | Every sandbox |
-| **Auto** | Use Windlass’s command sandbox and ask when needed. | Docker + Windlass sandbox, E2B + Windlass sandbox, E2B |
-| **Full** | Allow commands to run directly in the sandbox machine. | Docker, hardened; E2B, microVM only |
+| Mode | What it does |
+| --- | --- |
+| **Ask** | Ask before writes, commands, network access and MCP calls. |
+| **Full** | Run commands directly in the sandbox, without asking. |
 
 ### Claude Code modes
 
@@ -103,7 +102,7 @@ OpenCode starts in **build**. Its modes are the ones OpenCode reports, for examp
 
 ### Codex modes
 
-Codex's modes depend on the sandbox: **Container access** on Docker, hardened or the hosted E2B microVM-only profile, and **Read-only** or **Workspace access** (the default) on Docker + Windlass sandbox. See [Codex](/docs/runner#codex) for what each allows.
+Codex has one mode, **Container access**: its commands run directly in the sandbox, and Codex asks for nothing. See [Codex](/docs/runner#codex).
 
 **Plan mode** is a separate choice in the session's composer, beside the effort and the model. With **Plan mode · on**, the next prompt asks Codex for a plan and it changes nothing. Set it back to **off** to have it do the work. It applies to a prompt that starts a turn, not to a message that steers a running one, and it can't be changed while a turn runs. It is not the work items' **Plan first**.
 
@@ -111,9 +110,8 @@ Codex's modes depend on the sandbox: **Container access** on Docker, hardened or
 
 ## Choose the sandbox
 
-The sandbox sets where the agent's files live and its commands run. Choose it in the **where** menu: each place's row opens its sandboxes. Each choice shows what isolates it, outermost first, and three facts:
+The sandbox sets where the agent's files live and its commands run. Choose the place in the **where** menu. Each place has one sandbox, where every agent's commands run directly. The menu says:
 
-- whether it runs what the sandbox contains and refuses the rest, or runs every call without asking;
 - whether commands can reach the network;
 - whether commands can read the session's access token. Your ChatGPT sign-in itself is never in the sandbox. Hosted Claude Code, Codex and OpenCode receive a per-turn relay placeholder. In an OpenCode session on your own machine, commands can use the machine's login through the session's model relay, but cannot read it. A plan's token stays in its turn's relay on the machine.
 
@@ -148,6 +146,6 @@ For the hosted sandbox and Windlass model, the platform takes the first availabl
 3. your account's default, in **Settings**;
 4. the platform's own default.
 
-For **where it runs**, a choice in the composer wins. Otherwise Windlass uses the repository default, then the account default, then Hosted. A saved machine includes its sandbox profile. If that machine is unpaired or its profile becomes unavailable, the composer explains which choice it skipped.
+For **where it runs**, a choice in the composer wins. Otherwise Windlass uses the repository default, then the account default, then Hosted. If that machine is unpaired or cannot make a sandbox, the composer explains which choice it skipped.
 
 See [Where each choice lives](/docs/settings#where-each-choice-lives) to save defaults.

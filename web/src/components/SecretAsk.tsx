@@ -21,8 +21,6 @@ export interface SecretAskProps {
 	request: SecretRequest;
 	/** "owner/name" of the session's connected repository, where it is saved; null saves it for the account. */
 	repository: string | null;
-	/** An agent other than Windlass (Claude Code, OpenCode, Codex): adding it also lets this session have it. */
-	shared?: boolean;
 	/** Saves the value and lets the agent go on. Throws an Error whose message is fit to show. */
 	onAdd(value: string): Promise<void>;
 	/** "Continue without it". Throws as `onAdd`. */
@@ -103,7 +101,6 @@ const messageOf = (failure: unknown) =>
 export function SecretAsk({
 	request,
 	repository,
-	shared = false,
 	onAdd,
 	onWithout,
 	onGiveUp,
@@ -210,8 +207,8 @@ export function SecretAsk({
 					<p className="callout callout-warn secret-ask-note secret-ask-account" id={ids.note}>
 						<WarnIcon size={14} />
 						<span>
-							<strong>Saved for your account, not one repository.</strong> Every agent of yours can read it in its
-							commands{shared ? ", this session too" : ""}. It is not shown again.
+							<strong>Saved for your account, not one repository.</strong> Every agent of yours gets it. It is not shown
+							again.
 						</span>
 					</p>
 				)}
@@ -248,13 +245,11 @@ export function SecretAsk({
 				</div>
 				{repository ? (
 					<p className="field-note secret-ask-note" id={ids.note}>
-						Saved for repository <span className="secret-ask-where">{repository}</span>, as a secret the agent's
-						commands read{shared ? "; this session may use it too" : ""}. It is not shown again.
+						Saved for repository <span className="secret-ask-where">{repository}</span>. It is not shown again.
 					</p>
 				) : warnAccount ? null : (
 					<p className="field-note secret-ask-note" id={ids.note}>
-						Saved for your account, as a secret every agent of yours can read in its commands
-						{shared ? ", this session too" : ""}. It is not shown again.
+						Saved for your account: every agent of yours gets it. It is not shown again.
 					</p>
 				)}
 				<div className="item-choices secret-ask-choices">

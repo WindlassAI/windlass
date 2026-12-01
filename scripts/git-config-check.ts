@@ -7,6 +7,10 @@
  * home and a workspace that name a program in every place git would start one, and that program never
  * runs. The scripts run as this user, not in a container: what they hold to is their own text.
  *
+ * Not among them: the snapshot the platform takes around a turn's checks (platform-checks.ts `snapshotScript`). It
+ * reads the workspace's repository as the agent's own commands do, in the same container, with no token in hand,
+ * so it is held to nothing here. Its screened form went with the command sandbox it stood outside of.
+ *
  *   cd server && npx tsx ../scripts/git-config-check.ts
  *
  * Needs bash, git and python3 on the host. No Docker, no network.
@@ -23,11 +27,13 @@ import {
 	WORKSPACE_HEAD_COMMAND,
 	WORKSPACE_RESET_COMMAND,
 	WORKSPACE_STATUS_COMMAND,
+	commitBuildBody,
+	commitBuildInput,
 	commitScript,
 	inputsGuard,
 	mergeBaseScript,
 	probeScript,
-	restorePathsScript,
+	readListing,
 	reviewCheckoutScript,
 	trackedFilesCommand,
 	unsafeWorkspace,
@@ -36,7 +42,6 @@ import {
 	workScript,
 } from "../server/src/github/git.js";
 import { DIFF_COMMAND } from "../server/src/actors/agent-session.js";
-import { snapshotScript } from "../server/src/sandbox/platform-checks.js";
 
 let failed = 0;
 function expect(what: string, ok: boolean, detail = ""): void {
@@ -200,8 +205,6 @@ try {
 		["the workspace's HEAD", WORKSPACE_HEAD_COMMAND],
 		["the session's status", WORKSPACE_STATUS_COMMAND],
 		["the session's diff", DIFF_COMMAND],
-		["the snapshot before a turn's checks", snapshotScript()],
-		["the snapshot after a turn, against its start", snapshotScript(base)],
 		["whether the workspace has the base", workspaceHasCommit(".", base)],
 		["the files a critic is shown", trackedFilesCommand(".")],
 		["the probe before a push", probeScript(base, null)],
@@ -481,11 +484,10 @@ try {
 		);
 		clearMarks();
 	}
-	// What a check of a prepared environment changed goes back, and a repository setup's dropped draft file is restored.
+	// What a check of a prepared environment changed goes back.
 	writeFileSync(join(workspace, "a.txt"), "changed by a check\n");
 	for (const [what, script] of [
 		["putting back what an environment's checks changed", WORKSPACE_RESET_COMMAND],
-		["restoring a dropped draft file", restorePathsScript(base, '"a.txt"')],
 	] as const) {
 		writeFileSync(join(workspace, "a.txt"), "changed\n");
 		const result = await bash(script, workspace);
@@ -493,6 +495,33 @@ try {
 			`${what} runs, puts a.txt back, and runs nothing configured`,
 			result.code === 0 && readFileSync(join(workspace, "a.txt"), "utf8") === "one\n" && ran() === "",
 			`exit ${result.code}: ${(result.stdout + result.stderr).slice(-600)} ${ran()}`,
+		);
+		clearMarks();
+	}
+	// Repository setup's commit, built in a transport directory of its own from the fetched commits (here a bare
+	// copy of the workspace's, whose .gitattributes sends every file through the evil filter), with the hostile home.
+	{
+		const transport = join(scratch, "wlp-setup-build");
+		mkdirSync(transport, { recursive: true });
+		fixtureGit(root, "clone", "-q", "--bare", "--no-local", workspace, join(transport, "repo"));
+		const build = {
+			parent: base,
+			scanned: base,
+			pushed: null,
+			edits: [
+				{ kind: "file" as const, path: "AGENTS.md", content: "# Guide\n" },
+				{ kind: "restore" as const, path: "a.txt" },
+			],
+			message: "docs: add repository guides",
+			author,
+		};
+		writeFileSync(join(transport, "input"), commitBuildInput(build));
+		// The transport directory is the script's own (`private`), named from there: the harness rewrites /tmp paths.
+		const built = await bash(`private="$(pwd -P)"\n${commitBuildBody(build)}`, transport);
+		expect(
+			"repository setup's commit is built and listed, and runs nothing configured",
+			built.code === 0 && readListing(built.stdout) !== null && ran() === "",
+			`exit ${built.code}: ${built.stderr.slice(-400)} ${ran()}`,
 		);
 		clearMarks();
 	}
@@ -518,7 +547,6 @@ try {
 	] as const) {
 		writeFileSync(join(workspace, ".git", "config"), workspaceConfig + text);
 		const status = await bash(WORKSPACE_STATUS_COMMAND, workspace);
-		const snapshot = await bash(snapshotScript(), workspace);
 		const commit = await bash(
 			commitScript({ sessionId: "s2", branch: "work", baseSha: base, pushed: null, author }),
 			workspace,
@@ -526,13 +554,8 @@ try {
 		);
 		expect(
 			`a workspace whose .git/config sets ${key} is refused, and nothing runs`,
-			status.code === 3 &&
-				status.stdout.includes(`wlp:unsafe ${key}`) &&
-				snapshot.code === 3 &&
-				snapshot.stdout.includes(`wlp:unsafe ${key}`) &&
-				commit.code === 3 &&
-				ran() === "",
-			`${status.code} ${status.stdout} ${snapshot.code} ${commit.code} ${ran()}`,
+			status.code === 3 && status.stdout.includes(`wlp:unsafe ${key}`) && commit.code === 3 && ran() === "",
+			`${status.code} ${status.stdout} ${commit.code} ${ran()}`,
 		);
 		clearMarks();
 	}

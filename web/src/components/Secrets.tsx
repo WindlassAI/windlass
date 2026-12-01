@@ -1,18 +1,14 @@
 /**
  * A repository's secrets, where their user manages them: a section of a session's side panel and of
  * the repository's own page, beside the setup command (`SecretsBlock`, the same in both), and a field
- * of the start composer's repository picker once a repository of the GitHub connection is chosen. All open the same dialog, in which a secret is added, its value replaced, its scope
- * changed, or it is deleted.
+ * of the start composer's repository picker once a repository of the GitHub connection is chosen. All open the same dialog, in which a secret is added, its value replaced, or it is deleted.
  *
  * A secret is a named value the platform hands to the repository's agents as an environment
  * variable. Its value goes to the server when it is saved and is never sent back: the list has
- * names, scopes and dates, and the value's field is empty whenever it is shown. What a secret reaches
- * depends on the sandbox profile and the secret's scope. Each list carries the server's explanation.
+ * names and dates, and the value's field is empty whenever it is shown.
  *
  * The account's secrets are managed with the same list and the same dialog, on the account's settings
- * page. They are for MCP servers, the user's own and a project's that reads
- * one, and have a repository's two scopes without the setup command: MCP servers only, or the
- * agent's commands as well. Where a repository has a secret of the same name, its agents are handed
+ * page. They go to MCP servers and the agent's commands, never to a setup command. Where a repository has a secret of the same name, its agents are handed
  * the repository's; both lists say so.
  */
 import {
@@ -22,9 +18,6 @@ import {
 	MAX_SECRET_VALUE_BYTES,
 	MAX_SECRETS_PER_REPOSITORY,
 	MIN_SECRET_VALUE_CHARS,
-	type SandboxProfileId,
-	type SecretReach,
-	type SecretScope,
 	type SessionSummary,
 } from "@contract";
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
@@ -40,9 +33,8 @@ import { LoadError, Loading, SkeletonLines } from "./ui";
 interface ListedSecret {
 	name: string;
 	updatedAt: number;
-	reach: SecretReach;
-	/** Who gets it. */
-	scope: SecretScope;
+	/** Saved before its name was reserved: it is handed to nothing. */
+	reserved?: true;
 	/** A repository's secret: the account has one of this name too, which this one stands in for. */
 	account?: boolean;
 	/** The account's secret: the repositories that have one of their own under this name. */
@@ -51,12 +43,10 @@ interface ListedSecret {
 
 interface SecretList {
 	secrets: ListedSecret[];
-	profile: SandboxProfileId;
 }
 
 /**
- * Whose secrets a list is, and how they are read and changed: a repository's, as a sandbox of the
- * profile gets them, or the account's.
+ * Whose secrets a list is, and how they are read and changed: a repository's or the account's.
  */
 interface SecretsOwner {
 	kind: "repository" | "account";
@@ -64,13 +54,9 @@ interface SecretsOwner {
 	name: string;
 	/** How many it may keep. */
 	limit: number;
-	read(api: UserApi, profile: SandboxProfileId): Promise<SecretList>;
-	save(
-		api: UserApi,
-		profile: SandboxProfileId,
-		secret: { name: string; value?: string; scope: SecretScope },
-	): Promise<SecretList>;
-	remove(api: UserApi, profile: SandboxProfileId, name: string): Promise<SecretList>;
+	read(api: UserApi): Promise<SecretList>;
+	save(api: UserApi, secret: { name: string; value: string }): Promise<SecretList>;
+	remove(api: UserApi, name: string): Promise<SecretList>;
 }
 
 function repositoryOwner(repositoryId: GithubId, name: string): SecretsOwner {
@@ -78,9 +64,9 @@ function repositoryOwner(repositoryId: GithubId, name: string): SecretsOwner {
 		kind: "repository",
 		name,
 		limit: MAX_SECRETS_PER_REPOSITORY,
-		read: (api, profile) => api.repositorySecrets(repositoryId, profile),
-		save: (api, profile, secret) => api.saveRepositorySecret(repositoryId, profile, secret),
-		remove: (api, profile, secretName) => api.deleteRepositorySecret(repositoryId, profile, secretName),
+		read: api => api.repositorySecrets(repositoryId),
+		save: (api, secret) => api.saveRepositorySecret(repositoryId, secret),
+		remove: (api, secretName) => api.deleteRepositorySecret(repositoryId, secretName),
 	};
 }
 
@@ -88,24 +74,15 @@ const ACCOUNT_OWNER: SecretsOwner = {
 	kind: "account",
 	name: "your account",
 	limit: MAX_ACCOUNT_SECRETS,
-	read: (api, profile) => api.accountSecrets(profile),
-	save: (api, profile, secret) => api.saveAccountSecret(profile, secret),
-	remove: (api, profile, name) => api.deleteAccountSecret(profile, name),
+	read: api => api.accountSecrets(),
+	save: (api, secret) => api.saveAccountSecret(secret),
+	remove: (api, name) => api.deleteAccountSecret(name),
 };
-
-/** The narrow scope includes setup only for repository secrets. */
-const SCOPES = [
-	{ scope: "setup", means: "the agent's commands never see it." },
-	{ scope: "agent", means: "they can read it and, with network access, send it out." },
-] as const;
-
-const scopeName = (scope: SecretScope, owner: SecretsOwner["kind"]) =>
-	scope === "agent" ? "also the agent's commands" : owner === "account" ? "MCP servers only" : "setup and MCP servers";
 
 /** When a change reaches whom. `workspace` is what the agent the panel is about has: none yet, or one that was set up already; null in the start composer. */
 function applies(workspace: "none" | "made" | null, owner: SecretsOwner["kind"] = "repository"): string {
 	if (owner === "account")
-		return "A change reaches MCP servers, and the agent's commands where a secret is also for them, from each agent's next turn, also in a sandbox that exists already. A turn that is running keeps what it started with.";
+		return "A change reaches MCP servers and the agent's commands from each agent's next turn, also in a sandbox that exists already. A turn that is running keeps what it started with.";
 	if (workspace === "none")
 		return "A change reaches the setup command when this agent's workspace is created, with its next prompt, and MCP servers and the agent's commands from its next turn.";
 	if (workspace === "made")
@@ -114,7 +91,7 @@ function applies(workspace: "none" | "made" | null, owner: SecretsOwner["kind"] 
 }
 
 const REMOVED =
-	"The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands, error messages. A value that a program changes before printing it, into base64 say, is not recognised.";
+	"The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands, error messages. A value that a program changes before printing it may not be recognised.";
 
 interface SecretsState {
 	list: SecretList | null;
@@ -123,7 +100,7 @@ interface SecretsState {
 	reload(): void;
 }
 
-function useSecrets(owner: SecretsOwner | null, profile: SandboxProfileId | null): SecretsState {
+function useSecrets(owner: SecretsOwner | null): SecretsState {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const [list, setList] = useState<SecretList | null>(null);
@@ -133,9 +110,9 @@ function useSecrets(owner: SecretsOwner | null, profile: SandboxProfileId | null
 	useEffect(() => {
 		setList(null);
 		setError(null);
-		if (owner === null || profile === null) return;
+		if (owner === null) return;
 		let current = true;
-		owner.read(client.user(auth), profile).then(
+		owner.read(client.user(auth)).then(
 			next => {
 				if (current) setList(next);
 			},
@@ -146,7 +123,7 @@ function useSecrets(owner: SecretsOwner | null, profile: SandboxProfileId | null
 		return () => {
 			current = false;
 		};
-	}, [client, auth, explain, owner, profile, round]);
+	}, [client, auth, explain, owner, round]);
 
 	const set = useCallback((next: SecretList) => {
 		setList(next);
@@ -159,7 +136,7 @@ function useSecrets(owner: SecretsOwner | null, profile: SandboxProfileId | null
 /** Under a secret: where another one of its name is used in its place, or it is used in another's. */
 function sharedName(secret: ListedSecret, owner: SecretsOwner): string | null {
 	if (secret.account)
-		return `Your account has a secret of this name too. ${owner.name}'s agents are handed this one, with its scope, and not the account's.`;
+		return `Your account has a secret of this name too. ${owner.name}'s agents are handed this one, not the account's.`;
 	const repositories = secret.repositories ?? [];
 	if (repositories.length === 0) return null;
 	const named =
@@ -174,7 +151,6 @@ function Secret({ secret, owner, onChange }: { secret: ListedSecret; owner: Secr
 		<li className="secret">
 			<p className="secret-head">
 				<span className="secret-name">{secret.name}</span>
-				<span className="secret-scope">{scopeName(secret.scope, owner.kind)}</span>
 			</p>
 			<p className="secret-foot">
 				<span className="secret-when">
@@ -192,15 +168,11 @@ function Secret({ secret, owner, onChange }: { secret: ListedSecret; owner: Secr
 					Change…
 				</button>
 			</p>
-			{secret.reach.note &&
-				(owner.kind === "account" ? (
-					<details className="secret-note">
-						<summary>Details</summary>
-						{secret.reach.note}
-					</details>
-				) : (
-					<p className="secret-note">{secret.reach.note}</p>
-				))}
+			{secret.reserved ? (
+				<p className="secret-note tone-warn">
+					Not given to agents: this name is no longer allowed. Delete it, or save it under another name.
+				</p>
+			) : null}
 			{shared ? <p className="secret-note">{shared}</p> : null}
 		</li>
 	);
@@ -231,7 +203,6 @@ type DialogView = "list" | "add" | { name: string };
 interface SecretsDialogProps {
 	/** Whose they are: a repository's, said for a session's sandbox where the panel is that session's, or the account's. */
 	owner: SecretsOwner;
-	profile: SandboxProfileId;
 	secrets: ListedSecret[];
 	/** Where it starts. From the list, a finished form goes back to the list; otherwise it closes the dialog. */
 	start: DialogView;
@@ -242,25 +213,15 @@ interface SecretsDialogProps {
 	onClose(): void;
 }
 
-function SecretsDialog({
-	owner,
-	profile,
-	secrets,
-	start,
-	workspace,
-	initialName,
-	onSaved,
-	onClose,
-}: SecretsDialogProps) {
+function SecretsDialog({ owner, secrets, start, workspace, initialName, onSaved, onClose }: SecretsDialogProps) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const account = owner.kind === "account";
-	const ids = { name: useId(), value: useId(), nameNote: useId(), valueNote: useId(), scope: useId() };
+	const ids = { name: useId(), value: useId(), nameNote: useId(), valueNote: useId() };
 	const [view, setView] = useState<DialogView>(start);
 	const editing = typeof view === "object" ? (secrets.find(secret => secret.name === view.name) ?? null) : null;
 	const [name, setName] = useState("");
 	const [value, setValue] = useState("");
-	const [scope, setScope] = useState<SecretScope>("setup");
 	/** The value's field takes several lines: a key, a certificate. */
 	const [lines, setLines] = useState(false);
 	const [busy, setBusy] = useState<"saving" | "deleting" | null>(null);
@@ -274,7 +235,6 @@ function SecretsDialog({
 		setName(viewKey === "add" ? (initialName ?? "") : "");
 		setValue("");
 		setLines(false);
-		setScope(editing?.scope ?? "setup");
 		setConfirming(false);
 		setError(null);
 	}, [viewKey]);
@@ -305,24 +265,15 @@ function SecretsDialog({
 					? `At most ${count(MAX_SECRET_VALUE_BYTES)} bytes; this is ${count(bytes)}.`
 					: null;
 	const full = !editing && secrets.length >= owner.limit;
-	const ready = editing
-		? value !== ""
-			? valueProblem === null
-			: scope !== editing.scope
-		: name !== "" && nameProblem === null && value !== "" && valueProblem === null && !full;
+	const ready =
+		value !== "" && valueProblem === null && (editing !== null || (name !== "" && nameProblem === null && !full));
 
 	const save = async () => {
 		if (busy !== null || !ready) return;
 		setBusy("saving");
 		setError(null);
 		try {
-			done(
-				await owner.save(client.user(auth), profile, {
-					name: editing ? editing.name : name,
-					scope,
-					...(value === "" ? {} : { value }),
-				}),
-			);
+			done(await owner.save(client.user(auth), { name: editing ? editing.name : name, value }));
 		} catch (failure) {
 			setError(explain(failure));
 		} finally {
@@ -334,7 +285,7 @@ function SecretsDialog({
 		setBusy("deleting");
 		setError(null);
 		try {
-			done(await owner.remove(client.user(auth), profile, editing.name));
+			done(await owner.remove(client.user(auth), editing.name));
 		} catch (failure) {
 			setError(explain(failure));
 			setConfirming(false);
@@ -349,7 +300,7 @@ function SecretsDialog({
 				title="Secrets"
 				lede={
 					account
-						? "Saved for your account · handed to MCP servers as environment variables"
+						? "Saved for your account · handed to your agents as environment variables"
 						: `Saved for ${owner.name} · handed to its agents as environment variables`
 				}
 				onClose={onClose}
@@ -473,7 +424,7 @@ function SecretsDialog({
 				)}
 				<div className="field">
 					<label className="label" htmlFor={ids.value}>
-						{editing ? "New value" : "Value"} {editing ? <span className="label-optional">optional</span> : null}
+						{editing ? "New value" : "Value"}
 					</label>
 					{lines ? (
 						<textarea
@@ -499,7 +450,7 @@ function SecretsDialog({
 						/>
 					)}
 					<p className={`field-note${valueProblem ? " tone-warn" : ""}`} id={ids.valueNote}>
-						{valueProblem ?? (editing ? "Leave empty to keep the saved value." : "Not shown again after saving.")}{" "}
+						{valueProblem ?? "Not shown again after saving."}{" "}
 						{lines ? null : (
 							<button type="button" className="link" onClick={() => setLines(true)} disabled={busy !== null}>
 								Several lines
@@ -507,43 +458,9 @@ function SecretsDialog({
 						)}
 					</p>
 				</div>
-				<fieldset className="secret-scopes">
-					<legend className="label">Who gets it</legend>
-					{SCOPES.map(choice => (
-						<label
-							key={choice.scope}
-							className={`secret-choice${scope === choice.scope ? " secret-choice-chosen" : ""}`}
-						>
-							<input
-								className="secret-radio"
-								type="radio"
-								name={ids.scope}
-								value={choice.scope}
-								checked={scope === choice.scope}
-								onChange={() => setScope(choice.scope)}
-								disabled={busy !== null}
-							/>
-							<span className="secret-pick" aria-hidden="true" />
-							<span className="secret-choice-text">
-								<span className="secret-choice-name">
-									{choice.scope === "agent"
-										? "Also the agent's commands"
-										: account
-											? "MCP servers only"
-											: "Setup and MCP servers"}
-								</span>
-								<span className="secret-choice-means"> — {choice.means}</span>
-							</span>
-						</label>
-					))}
-				</fieldset>
 				<details className="field-note">
 					<summary>Details</summary>
-					<p>
-						The sandbox can limit which tools receive a secret. The saved list shows any limits.
-						{account &&
-							" A repository secret with the same name takes precedence. Setup commands never receive account secrets."}
-					</p>
+					{account ? <p>A repository secret with the same name takes precedence.</p> : null}
 					<p>{REMOVED}</p>
 				</details>
 				{full ? (
@@ -564,7 +481,7 @@ function SecretsDialog({
 }
 
 /**
- * The secrets of one repository, listed and changed in place, as a sandbox of `profile` gets them.
+ * The secrets of one repository, listed and changed in place.
  * With `session`, one of the user's on that repository, the list is said for that session's own
  * sandbox and the sentences about when a change applies are about that agent; without, for a sandbox
  * made now. `title` draws the heading the list stands under, around the control that adds a secret.
@@ -573,7 +490,6 @@ function SecretsDialog({
 export function SecretsBlock({
 	repositoryId,
 	name,
-	profile,
 	session,
 	title,
 	onChanged,
@@ -581,28 +497,21 @@ export function SecretsBlock({
 	repositoryId: GithubId;
 	/** The repository in words. */
 	name: string;
-	profile: SandboxProfileId | null;
 	session?: SessionSummary;
 	title(add: ReactNode): ReactNode;
 	onChanged?(): void;
 }) {
 	const owner = useMemo(() => repositoryOwner(repositoryId, name), [repositoryId, name]);
-	return <OwnedSecrets owner={owner} profile={profile} session={session} title={title} onChanged={onChanged} />;
+	return <OwnedSecrets owner={owner} session={session} title={title} onChanged={onChanged} />;
 }
 
 export function SettingsSecrets({
 	repository,
-	profile,
 	onChanged,
 }: {
 	repository?: { id: GithubId; name: string; count: number };
-	profile: SandboxProfileId | null;
 	onChanged(): void;
 }) {
-	// A secret's reach depends on the sandbox an agent will start in.
-	const { platform } = useApp();
-	const profiles = platform.info?.profiles;
-	const reach = profiles?.find(one => one.id === profile) ?? profiles?.find(one => one.available) ?? profiles?.[0];
 	const id = repository ? "repo-secrets" : "settings-secrets";
 	const title = (add: ReactNode) => (
 		<h3 className="usage-title" id={id}>
@@ -613,15 +522,9 @@ export function SettingsSecrets({
 	return (
 		<section className="usage-section repo-saved" aria-labelledby={id}>
 			{repository ? (
-				<SecretsBlock
-					repositoryId={repository.id}
-					name={repository.name}
-					profile={reach?.id ?? null}
-					title={title}
-					onChanged={onChanged}
-				/>
+				<SecretsBlock repositoryId={repository.id} name={repository.name} title={title} onChanged={onChanged} />
 			) : (
-				<OwnedSecrets owner={ACCOUNT_OWNER} profile={reach?.id ?? null} title={title} onChanged={onChanged} />
+				<OwnedSecrets owner={ACCOUNT_OWNER} title={title} onChanged={onChanged} />
 			)}
 		</section>
 	);
@@ -629,18 +532,16 @@ export function SettingsSecrets({
 
 function OwnedSecrets({
 	owner,
-	profile,
 	session,
 	title,
 	onChanged,
 }: {
 	owner: SecretsOwner;
-	profile: SandboxProfileId | null;
 	session?: SessionSummary;
 	title(add: ReactNode): ReactNode;
 	onChanged?(): void;
 }) {
-	const secrets = useSecrets(owner, profile);
+	const secrets = useSecrets(owner);
 	const { list, error } = secrets;
 	const [open, setOpen] = useState<DialogView | null>(null);
 	const workspace = session === undefined ? null : session.sandbox === "none" ? "none" : "made";
@@ -679,31 +580,25 @@ function OwnedSecrets({
 				<>
 					{account || list.secrets.length > 0 ? (
 						<p className="panel-empty secret-lede">
-							{account
-								? "Values for MCP servers and, if you allow it, the agent's commands."
-								: `Environment variables for ${owner.name}'s agents. A saved value is not shown again.`}
+							Environment variables for {account ? "every agent of yours" : `${owner.name}'s agents`}. A saved value is
+							not shown again.
 						</p>
 					) : null}
 					<SecretList secrets={list.secrets} owner={owner} onChange={chosen => setOpen({ name: chosen })} />
 					{account ? (
-						<details className="panel-empty secret-applies">
-							<summary>Who gets which secret</summary>
-							<p>
-								A repository secret with the same name takes precedence. Changes apply from the next turn. Setup
-								commands never receive account secrets.
-							</p>
-						</details>
+						<p className="panel-empty secret-applies">
+							A repository secret with the same name takes precedence. Changes apply from the next turn.
+						</p>
 					) : (
 						<p className="panel-empty secret-applies">{applies(workspace, owner.kind)}</p>
 					)}
 				</>
 			)}
 			{error ? <LoadError inline error={error} reload={secrets.reload} /> : null}
-			{open !== null && list !== null && profile !== null
+			{open !== null && list !== null
 				? createPortal(
 						<SecretsDialog
 							owner={owner}
-							profile={profile}
 							secrets={list.secrets}
 							start={open}
 							workspace={workspace}
@@ -724,12 +619,10 @@ function OwnedSecrets({
  */
 export function AddSecretDialog({
 	repository,
-	profile,
 	name,
 	onClose,
 }: {
 	repository: { id: GithubId; name: string } | null;
-	profile: SandboxProfileId;
 	name: string;
 	onClose(): void;
 }) {
@@ -737,12 +630,11 @@ export function AddSecretDialog({
 		() => (repository ? repositoryOwner(repository.id, repository.name) : ACCOUNT_OWNER),
 		[repository?.id, repository?.name],
 	);
-	const { list } = useSecrets(owner, profile);
+	const { list } = useSecrets(owner);
 	if (list === null) return null;
 	return createPortal(
 		<SecretsDialog
 			owner={owner}
-			profile={profile}
 			secrets={list.secrets}
 			start="add"
 			workspace={null}
@@ -763,7 +655,6 @@ export function SecretsSection({ summary }: { summary: SessionSummary }) {
 			<SecretsBlock
 				repositoryId={repository.id}
 				name={`${repository.owner}/${repository.name}`}
-				profile={summary.profile}
 				session={summary}
 				title={add => (
 					<h2 className="panel-title" id="panel-secrets">
@@ -780,42 +671,37 @@ export function SecretsSection({ summary }: { summary: SessionSummary }) {
 export function SecretsField({
 	repositoryId,
 	repository,
-	profile,
 	disabled,
 }: {
 	repositoryId: GithubId;
 	repository: string;
-	profile: SandboxProfileId | null;
 	disabled: boolean;
 }) {
 	const owner = useMemo(() => repositoryOwner(repositoryId, repository), [repositoryId, repository]);
-	const { list, error, set } = useSecrets(owner, profile);
+	const { list, error, set } = useSecrets(owner);
 	const [open, setOpen] = useState(false);
 	const note = useId();
 	const names = list?.secrets.map(secret => secret.name) ?? [];
-	const narrowed = list?.secrets.filter(secret => secret.reach.note !== null).length ?? 0;
 	return (
 		<div className="field field-wide">
 			<span className="label">
 				Secrets <span className="label-optional">optional</span>
 			</span>
 			<div className="secret-field">
-				<p className="secret-field-names" aria-busy={profile !== null && list === null && error === null}>
-					{profile === null
-						? "Choose a sandbox first: what a secret reaches depends on it."
-						: list === null
-							? error
-								? "Not read."
-								: "Reading…"
-							: names.length === 0
-								? `None saved for ${repository}.`
-								: names.join(", ")}
+				<p className="secret-field-names" aria-busy={list === null && error === null}>
+					{list === null
+						? error
+							? "Not read."
+							: "Reading…"
+						: names.length === 0
+							? `None saved for ${repository}.`
+							: names.join(", ")}
 				</p>
 				<button
 					type="button"
 					className="button button-outline button-small"
 					onClick={() => setOpen(true)}
-					disabled={disabled || list === null || profile === null}
+					disabled={disabled || list === null}
 					aria-describedby={note}
 				>
 					Manage…
@@ -824,21 +710,17 @@ export function SecretsField({
 			<p className="field-note" id={note}>
 				Environment variables for {repository}'s setup command, its MCP servers and, where you choose so, the agent's
 				commands. They are saved for the repository at once, not with this launch.
-				{narrowed > 0
-					? ` In the sandbox chosen above, ${narrowed === 1 ? "one of them reaches" : `${narrowed} of them reach`} less than its scope says: the list says which, and why.`
-					: ""}
 			</p>
 			{error ? (
 				<p className="field-note tone-warn" role="status">
 					The secrets saved for {repository} could not be read: {error}
 				</p>
 			) : null}
-			{open && list !== null && profile !== null
+			{open && list !== null
 				? // Outside the start composer: Enter in one of its fields must not launch an agent.
 					createPortal(
 						<SecretsDialog
 							owner={owner}
-							profile={profile}
 							secrets={list.secrets}
 							start="list"
 							workspace={null}

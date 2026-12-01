@@ -24,8 +24,8 @@ export interface Connections {
 	credentials: readonly HostedCredential[];
 	chatgpt: ChatgptSignIn;
 	machines: readonly MachineSummary[];
-	/** The deployment's hosted profiles, as listed (`sandboxes.profiles()`): an agent runs on Hosted only in one of them. */
-	hosted: readonly HostedProfile[];
+	/** The deployment's hosted profile, as listed (`sandboxes.profile()`); null where it runs no hosted sandboxes. */
+	hosted: HostedProfile | null;
 	/** Connections → Pay with: an agent its choice leaves nothing to pay for is not the default. Absent: the defaults. */
 	payWith?: readonly PayWithChoice[];
 }
@@ -88,7 +88,7 @@ export function connectedDefault(
 				availability({
 					agent,
 					role,
-					place: { kind: "hosted", profiles: hosted },
+					place: { kind: "hosted", profile: hosted },
 					credentials: credentialsOf(credentials, choices),
 					repo: false,
 				}).ok,

@@ -19,6 +19,9 @@ RUN install -d -m 0755 /opt/wlp-codex/home \
  && chown agent:agent /opt/wlp-codex/home/installation_id /opt/wlp-codex/home/.sandbox_migration
 COPY LICENSE NOTICE /usr/local/share/doc/wlp-codex/
 COPY config.toml requirements.toml /etc/codex/
+# A session's own MCP servers are named after this image's requirements, every turn, by the platform as root
+# (server/src/sandbox/provider.ts, POLICY_FILE_SCRIPT): the image's own text is kept beside it to start from.
+RUN cp /etc/codex/requirements.toml /etc/codex/requirements.toml.image
 COPY --chmod=0755 wlp-codex-acp wlp-codex-app-server /usr/local/bin/
 # Serves Codex the MCP server the platform declares over ACP (the platform's report and ask_person) on the
 # fixed loopback URL requirements.toml allows (wlp-codex-acp sets the port).

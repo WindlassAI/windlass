@@ -16,7 +16,7 @@ import { type StoredConnection, GithubProblem } from "../../github/repos.js";
 import { type SandboxHandle, type SandboxLayer, sandboxConnectionLost } from "../../sandbox/api.js";
 import { runSetupCommand } from "../../sandbox/setup.js";
 import { hostedAgentScreenshots } from "../../sandbox/hosted-settings.js";
-import { setupEnvironment } from "../../repo-secrets.js";
+import { secretEnvironment } from "../../repo-secrets.js";
 import { setupProjectOf, OutputTail, lastLines } from "../../setup-command.js";
 import { judgeChecks } from "../../environments.js";
 import { outputExcerpt } from "../../factory/check-environment.js";
@@ -257,7 +257,7 @@ export async function runSetup(
 		return;
 	}
 
-	const handed = (secrets?.opened ?? []).filter(secret => meta.origin?.role !== "reviewer" || secret.scope === "setup");
+	const handed = secrets?.opened ?? [];
 	if (handed.length > 0)
 		note(
 			c,
@@ -312,7 +312,7 @@ export async function runSetup(
 		cwd: directory === "." ? sandbox.cwd : `${sandbox.cwd}/${directory}`,
 		timeoutMs: limitMs,
 		signal,
-		secretEnv: setupEnvironment(handed),
+		secretEnv: secretEnvironment(handed),
 		redactor: secrets?.redactor,
 		onOutput: text => {
 			tail.push(text);

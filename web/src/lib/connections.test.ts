@@ -3,10 +3,10 @@
  * for, the row an agent's link lands on, the line saying what runs work, and the plans whose limit has a choice.
  */
 import type { MachineSummary, ModelPlanStatus, ModelProviderStatus } from "@contract";
-import { listedHarness, planAllowedAt } from "../../../server/src/sandbox/harnesses.js";
+import { listedPaying } from "../../../server/src/pay-with.js";
+import { planAllowedAt } from "../../../server/src/sandbox/harnesses.js";
 import { describe, expect, it } from "vitest";
 import {
-	pageAnythingConnected,
 	cellId,
 	chatgptPlanUsable,
 	type ConnectionInputs,
@@ -50,8 +50,8 @@ const inputs = (over: Partial<ConnectionInputs> = {}): ConnectionInputs => ({
 	plans: { allowed: true, plans: [] },
 	chatgpt: false,
 	canConnectChatgpt: true,
-	// As the page has them: the deployment's hosted profiles, so that Hosted's launch check is said in its words.
-	hostedProfiles: [{ id: "e2b-open", available: true, platformKeys: true }],
+	// As the page has it: the deployment's hosted profile, so that Hosted's launch check is said in its words.
+	hostedProfile: { id: "e2b-open", available: true, platformKeys: true },
 	...over,
 });
 /** The ChatGPT sign-in, which the server keeps as the ChatGPT plan's row; `allowed`: plans on for the account. */
@@ -138,23 +138,22 @@ const machine = (harnesses: NonNullable<MachineSummary["harnesses"]>): MachineSu
 		status: "online",
 		egress: "open",
 		warnings: [],
-		allowedProfiles: ["docker-hardened"],
-		profiles: [{ id: "docker-hardened", available: true }],
+		profile: { id: "docker-hardened", available: true },
 		harnesses,
 	}) as unknown as MachineSummary;
 
 type RawAgent = Omit<NonNullable<MachineSummary["harnesses"]>[number], "paysWith">;
 /**
- * A machine as the server lists it for `given` (harnesses.ts `listedHarness`): from the runner's report of each agent,
+ * A machine as the server lists it for `given` (pay-with.ts `listedPaying`): from the runner's report of each agent,
  * with the account's saved keys and the plans usable on a machine applied, as the Machines page receives it.
  */
 const listedFor = (given: ConnectionInputs, raw: RawAgent[], name = "mac"): MachineSummary => {
 	const saved = given.keys.filter(one => one.ok).map(one => one.provider);
 	const usable = given.plans.plans
-		.filter(one => one.ok && planAllowedAt(one.provider, given.plans.allowed, true))
+		.filter(one => one.ok && one.health !== "invalid" && planAllowedAt(one.provider, given.plans.allowed, true))
 		.filter(one => one.provider !== "openai" || given.chatgpt)
 		.map(one => one.provider);
-	return { ...machine(raw.map(entry => listedHarness(entry, saved, usable))), name };
+	return { ...machine(raw.map(entry => listedPaying(entry, saved, usable, given.payWith ?? []))), name };
 };
 
 describe("a machine's cell", () => {
@@ -235,18 +234,18 @@ describe("a machine's cell", () => {
 });
 
 it("counts any plan, key, ChatGPT sign-in or signed-in machine agent as an agent connected", () => {
-	expect(pageAnythingConnected(inputs(), [])).toBe(false);
-	expect(pageAnythingConnected(inputs(signedIn()), [])).toBe(true);
-	expect(pageAnythingConnected(inputs({ keys: [key("openrouter")] }), [])).toBe(true);
-	expect(pageAnythingConnected(inputs({ keys: [key("openrouter", false)] }), [])).toBe(false);
-	expect(pageAnythingConnected(inputs(), [machine([{ id: "codex", adapter: "a", image: "i", signIn: "token" }])])).toBe(
+	expect(anyAgentConnected(inputs(), [])).toBe(false);
+	expect(anyAgentConnected(inputs(signedIn()), [])).toBe(true);
+	expect(anyAgentConnected(inputs({ keys: [key("openrouter")] }), [])).toBe(true);
+	expect(anyAgentConnected(inputs({ keys: [key("openrouter", false)] }), [])).toBe(false);
+	expect(anyAgentConnected(inputs(), [machine([{ id: "codex", adapter: "a", image: "i", signIn: "token" }])])).toBe(
 		true,
 	);
 	expect(cellId("codex", "hosted")).toBe("codex-hosted");
 });
 
 describe("whether the default agent launches anywhere", () => {
-	const hosted = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
+	const hosted = { id: "e2b-open" as const, available: true, platformKeys: true as const };
 	const refusal = (given: ConnectionInputs, machines: MachineSummary[] = [], offered = true) =>
 		defaultRefusal(connectionsOf(given, machines, hosted), offered);
 	const signedIn = {
@@ -254,7 +253,7 @@ describe("whether the default agent launches anywhere", () => {
 		status: "online",
 		egress: "open",
 		warnings: [],
-		profiles: [{ id: "docker-hardened", available: true }],
+		profile: { id: "docker-hardened", available: true },
 	} as unknown as MachineSummary;
 
 	it("launches on a ChatGPT plan that may pay, a key Windlass has models for, or a machine's signed-in agent", () => {

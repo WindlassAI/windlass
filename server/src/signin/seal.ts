@@ -69,10 +69,22 @@ const derive = (secret: Buffer, info: string, length: number) =>
 const bound = (purpose: SealPurpose, subject: string) =>
 	Buffer.from(JSON.stringify([VERSION, purpose, subject]), "utf8");
 
-export function createSealer(source: Buffer | string | Keyring): Sealer {
+const legacyId = (secret: Buffer) => derive(secret, "key id", 6).toString("base64url");
+const rootsOf = (source: Buffer | string | Keyring) => {
 	const singleton = typeof source === "string" ? Buffer.from(source) : source;
-	const legacyId = (secret: Buffer) => derive(secret, "key id", 6).toString("base64url");
-	const roots = Buffer.isBuffer(singleton) ? [{ id: legacyId(singleton), secret: singleton }] : singleton;
+	return Buffer.isBuffer(singleton) ? [{ id: legacyId(singleton), secret: singleton }] : singleton;
+};
+
+/** Every key id a sealer made from `source` opens: each root's id and its pre-keyring fingerprint. */
+export function sealingKeyIds(source: Buffer | string | Keyring): Set<string> {
+	return new Set(rootsOf(source).flatMap(({ id, secret }) => [id, legacyId(secret)]));
+}
+
+/** The key ids this server's sealing ring opens (an import checks an export's against them before writing). */
+export const serverSealingKeyIds = () => sealingKeyIds(signInKeys());
+
+export function createSealer(source: Buffer | string | Keyring): Sealer {
+	const roots = rootsOf(source);
 	const byId = new Map<string, Map<SealPurpose, Buffer>>();
 	for (const { id, secret } of roots) {
 		if (secret.length < 16) throw new Error("the secret a sign-in key is derived from must be at least 16 bytes long");

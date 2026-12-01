@@ -63,6 +63,10 @@
 	gap: 0;
 	margin-top: 14px;
 }
+/* Each agent's name on one line: the choices fit the dialog's width without wrapping. */
+.harness-pick .segment {
+	white-space: nowrap;
+}
 .harness-pick > .label {
 	margin-bottom: 6px;
 }
@@ -83,7 +87,22 @@
 	gap: 10px;
 	min-width: 0;
 }
-/* Hosted agents nothing pays for, each with the way to its Connections cell. */
+/* The agents under the agent row, shown while it is open. */
+.ui-menu-footer .picker-agents {
+	padding: 4px 8px 6px;
+}
+.picker-agents[hidden] {
+	display: none;
+}
+/* "Change" or "Close" at the agent row's end: the way to open it, and the way to put it away. */
+.picker-agent-action {
+	flex: none;
+	font-size: 12px;
+	color: var(--ink-dim);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+/* Agents nothing pays for yet: one quiet line to Connections, never a list of things to connect. */
 .picker-connect {
 	flex-basis: 100%;
 	margin: 0;
@@ -110,6 +129,11 @@
 .agent-switch-button:hover {
 	background: var(--bg-hover);
 }
+/* The agent ←→ reached from the agent row: the focus stays on the list, so this is its ring. */
+.agent-switch-focus {
+	outline: var(--focus-width) solid var(--accent);
+	outline-offset: 1px;
+}
 .agent-switch-chosen {
 	border-color: var(--ink-faint);
 	background: var(--bg-active);
@@ -120,22 +144,6 @@
 }
 .agent-switch-button[aria-disabled="true"]:hover {
 	background: none;
-}
-.picker-agent-name {
-	display: grid;
-	min-width: 0;
-	font-size: var(--text-13);
-	font-weight: var(--weight-medium);
-	line-height: 1.25;
-	color: var(--ink);
-}
-.picker-agent-where {
-	overflow: hidden;
-	font-size: 11.5px;
-	font-weight: var(--weight-regular);
-	color: var(--ink-faint);
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 .ui-menu-header > .picker-providers {
 	display: flex;
@@ -537,14 +545,14 @@
 	}
 }
 /* Until the tray's choices have come in: quiet bars where they will stand, nothing to press. */
-.tray-settling :is(.tray-agent, .tray-effort, .tray-where, .tray-isolation) {
+.tray-settling :is(.tray-agent, .tray-effort, .tray-where) {
 	position: relative;
 	pointer-events: none;
 }
-.tray-settling :is(.tray-agent, .tray-effort, .tray-where, .tray-isolation) > * {
+.tray-settling :is(.tray-agent, .tray-effort, .tray-where) > * {
 	opacity: 0;
 }
-.tray-settling :is(.tray-agent, .tray-effort, .tray-where, .tray-isolation)::after {
+.tray-settling :is(.tray-agent, .tray-effort, .tray-where)::after {
 	content: "";
 	position: absolute;
 	inset: 10px 8px;
@@ -552,20 +560,11 @@
 	background: var(--bg-active);
 	animation: tray-reading 1.4s var(--ease) infinite alternate;
 }
-.tray-settling .tray-isolation {
-	border-color: transparent;
-}
-.tray-settling .tray-isolation::after {
-	inset: 8px 6px;
-}
-.tray-isolation-pending {
-	width: 64px;
-}
-.tray :is(.tray-agent, .tray-effort, .tray-where, .tray-isolation) > * {
+.tray :is(.tray-agent, .tray-effort, .tray-where) > * {
 	transition: opacity var(--dur-menu-in) var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
-	.tray-settling :is(.tray-agent, .tray-effort, .tray-where, .tray-isolation)::after {
+	.tray-settling :is(.tray-agent, .tray-effort, .tray-where)::after {
 		animation: none;
 	}
 }
@@ -638,34 +637,7 @@
 .start-plus {
 	margin-right: 2px;
 }
-/* The isolation word at rest ("Strict" / "Open"): a quiet chip in plain ink, never amber. */
-.tray-isolation {
-	flex: none;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 64px;
-	gap: 5px;
-	height: 26px;
-	padding: 0 9px 0 7px;
-	border: 1px solid var(--line);
-	border-radius: 999px;
-	background: none;
-	color: var(--ink-dim);
-	font-size: var(--text-12);
-	letter-spacing: 0.01em;
-	transition: background-color var(--dur-hover) var(--ease), color var(--dur-hover) var(--ease);
-}
-.tray-isolation:hover,
-.tray-isolation:focus-visible {
-	background: var(--bg-active);
-	color: var(--ink);
-}
-.tray-isolation > svg {
-	flex: none;
-	opacity: 0.8;
-}
-.start-isolation-link {
+.start-security-link {
 	text-decoration: none;
 }
 .start-launch .ui-split-main {
@@ -918,3 +890,12 @@
 	min-width: 0;
 }
 
+
+/* The agent pill: the model gives way, never the agent's name. */
+.tray-agent .ui-pill-value {
+	flex: 0 1 auto;
+}
+.tray-agent .ui-pill-secondary {
+	flex: none;
+	max-width: none;
+}

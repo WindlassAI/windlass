@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -21,6 +21,7 @@ import {
 	RUNNER_PAIR_PATH,
 } from "../server/src/runner/control.js";
 import { FakeRunner, controlProxy, post } from "./runner-fake.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const refused = (p: Promise<unknown>, code: string) => assert.rejects(p, e => (e as { code?: string }).code === code);
 async function eventually(test: () => boolean | Promise<boolean>, ms = 90_000) {
@@ -53,7 +54,7 @@ async function server() {
 	const create = machine.config.onCreate!;
 	machine.config.onCreate = async (c, input) => {
 		await create(c, input);
-		if (input?.details.name === "Old machine fixture") {
+		if (input && "details" in input && input.details.name === "Old machine fixture") {
 			// Age a private test database. Fire the production schedule with no clock argument.
 			await c.db.execute("UPDATE machine SET created = ?", Date.now() - 91 * 86_400_000);
 			await c.schedule.after(15_000, "expire");
@@ -242,7 +243,7 @@ async function check() {
 		]);
 		const machineId = first.machineId;
 		const id = { uid, machineId };
-		assert.deepEqual(first.profiles, []);
+		assert.equal(first.profile, null);
 		assert.equal(first.status, "waiting");
 		assert.equal(repeat.machineId, machineId);
 		assert.deepEqual(await runner.poll(origin, pair), { state: "approved", ...id, githubLogin: "machine-check" });
@@ -275,12 +276,9 @@ async function check() {
 		console.log("ok   session creation grant, kind isolation and one redacted refusal");
 		await refused(other.confirmMachine({ ...code, keyConfirmed: true }), "pairing_not_found");
 		await refused(other.setMachineSecrets({ machineId, send: false }), "machine_not_found");
-		await refused(
-			other.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } }),
-			"machine_not_found",
-		);
+		await refused(other.createSession({ place: { kind: "machine", machineId } }), "machine_not_found");
 		// Paired, but its runner has not reported yet: told so, not that the sandbox does not exist.
-		await assert.rejects(user.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } }), {
+		await assert.rejects(user.createSession({ place: { kind: "machine", machineId } }), {
 			code: "machine_not_connected",
 			message: /Linux arm64 machine \(012345\)/,
 		});
@@ -315,7 +313,7 @@ async function check() {
 		);
 		await eventually(async () => (await row()).warnings.some(w => w.kind === "outdated"));
 		assert.equal((await row()).runnerVersion, "0.3.12");
-		await assert.rejects(user.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } }), {
+		await assert.rejects(user.createSession({ place: { kind: "machine", machineId } }), {
 			code: "runner_outdated",
 			message: /^Update your runner on “Linux arm64 machine \(012345\)” to 0\.3\.13 or later/,
 		});
@@ -338,12 +336,9 @@ async function check() {
 		);
 		loginSocket.send({ ...runner.report, name: "F892B469D6C5" });
 		await eventually(async () => (await row()).name === "F892B469D6C5");
-		const renamedProfiles = (await row()).profiles;
-		assert.deepEqual(
-			renamedProfiles.map(p => p.name),
-			["Strict", "Open"],
-		);
-		assert(renamedProfiles.every(p => p.details?.includes('your machine "Linux arm64 machine (f892b4)"')));
+		const renamed = (await row()).profile;
+		assert.equal(renamed?.id, "docker-hardened");
+		assert(renamed?.details?.includes('your machine "Linux arm64 machine (f892b4)"'));
 		assert.equal((await service().internalFacts()).name, "Linux arm64 machine (f892b4)");
 		loginSocket.send({ ...runner.report, freeDiskBytes: 123 });
 		await eventually(async () => (await row()).freeDiskBytes === 123);
@@ -395,17 +390,12 @@ async function check() {
 		loginSocket.send({ ...runner.report, claudeLogin: true, harnesses: [harness] });
 		await eventually(async () => (await service().internalFacts()).report?.claudeLogin === true);
 		const listed = await row();
-		assert.deepEqual(
-			listed.profiles.map(p => p.id),
-			["docker-windlass-sandbox", "docker-hardened"],
-		);
-		assert(listed.profiles.every(p => p.available && p.details?.includes('your machine "Workshop"')));
-		const launched = await user.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } });
+		assert.equal(listed.profile?.id, "docker-hardened");
+		assert(listed.profile?.available && listed.profile.details?.includes('your machine "Workshop"'));
+		const launched = await user.createSession({ place: { kind: "machine", machineId } });
 		await user.saveAccountSecret({
 			name: "EXAMPLE_SETTING",
 			value: "fixture value",
-			scope: "setup",
-			profile: "docker-hardened",
 		});
 		const readSecrets = () =>
 			secretsActor({ client: () => client }, uid, launched.id).internalSessionSecrets(launched.id);
@@ -749,13 +739,8 @@ async function check() {
 	} finally {
 		proxy?.close();
 		for (const node of [...nodes].reverse()) await stop(node);
-		try {
-			const runtime = JSON.parse(await readFile(join(dir, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			if (Number.isInteger(runtime.pid) && runtime.pid > 1) process.kill(runtime.pid, "SIGTERM");
-		} catch {
-			/* The local engine normally exits with its node. */
-		}
-		await rm(dir, { recursive: true, force: true });
+		await stopEngine(dir);
+		await removeDir(dir);
 	}
 }
 

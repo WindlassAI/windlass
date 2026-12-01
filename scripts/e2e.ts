@@ -21,6 +21,7 @@
  */
 
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { connectChatgpt } from "./chatgpt-connect.js";
 import { imageId } from "./check-image.js";
 import { localListeners, portFree } from "./check-listeners.js";
@@ -58,6 +59,7 @@ import {
 	type SessionSummary,
 	type TimelineItem,
 } from "../server/src/contract.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 // ---------------------------------------------------------------------------------------------
 // Setup
@@ -266,7 +268,7 @@ class Server {
 		child.kill("SIGTERM");
 		await waitFor("the server to exit", () => this.child === null, 40_000, 100).catch(() => child.kill("SIGKILL"));
 		await sleep(300);
-		this.reapEngine();
+		await this.reapEngine();
 	}
 
 	/** Kills the server with no chance to shut down, as a crash would. */
@@ -277,24 +279,16 @@ class Server {
 		await waitFor("the server to die", () => this.child === null, 10_000, 50);
 		// The engine is a child of the server; make sure it does not outlive it and keep the port.
 		await sleep(500);
-		this.reapEngine();
+		await this.reapEngine();
 		await waitFor(`ports ${ENGINE_PORT} and ${HTTP_PORT} to be free`, portsFree, 20_000, 200);
 	}
 
-	private reapEngine(): void {
-		try {
-			const runtime = JSON.parse(
-				readFileSync(join(this.storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-			) as { pid?: number };
-			if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-		} catch {
-			// No engine left, which is the point.
-		}
+	private async reapEngine(): Promise<void> {
+		await stopEngine(this.storage, { sig: "SIGKILL" });
 	}
 
-	remove(): void {
-		if (tally.failures === 0 && process.env.WLP_E2E_KEEP !== "1")
-			rmSync(this.storage, { recursive: true, force: true });
+	async remove(): Promise<void> {
+		if (tally.failures === 0 && process.env.WLP_E2E_KEEP !== "1") await removeDir(this.storage);
 		else console.log(`\nserver log and state kept in ${this.storage}`);
 	}
 }
@@ -584,9 +578,7 @@ async function runningSlotRace(server: Server, client: Client, auth: AuthResult,
 			const user = client.user.getOrCreate([uid], { params });
 			const service = await serviceUser(server, uid);
 			const sessions = await Promise.all(
-				Array.from({ length: RUNNING_CEILING + 1 }, (_, i) =>
-					user.createSession({ profile: profile as SessionSummary["profile"], title: `Racing launch ${i}` }),
-				),
+				Array.from({ length: RUNNING_CEILING + 1 }, (_, i) => user.createSession({ title: `Racing launch ${i}` })),
 			);
 			const handles = sessions.map(one => client.agentSession.get([uid, one.id], { params }));
 			const last = RUNNING_CEILING - 1;
@@ -601,14 +593,14 @@ async function runningSlotRace(server: Server, client: Client, auth: AuthResult,
 						10_000,
 						25,
 					);
-					const stale = (await handles[last].snapshot()).summary;
+					const stale = (await wholeSnapshot(handles[last])).summary;
 					assert(stale.status === "idle" && stale.turns === 0, "the meter had already answered");
 					await service.internalSessionChanged(stale);
 					await refused(() => handles[last + 1].prompt({ text: "One too many" }), "too_many_running");
 				} finally {
 					await launch;
 				}
-				assert((await handles[last + 1].snapshot()).summary.turns === 0, "the fourth session started a turn");
+				assert((await wholeSnapshot(handles[last + 1])).summary.turns === 0, "the fourth session started a turn");
 				return "three launches admitted, the fourth refused before its first turn";
 			} finally {
 				await Promise.all(sessions.map(one => user.deleteSession(one.id)));
@@ -730,7 +722,7 @@ async function identityChecks(client: Client, server: Server, github: GithubStan
 		// A session of Windlass needs something that pays for it before it is made.
 		const { fakeSignInFiles } = await import("../server/src/sandbox-fake.js");
 		await connectChatgpt(API, userOf(first), { files: fakeSignInFiles("plan") });
-		const session = await userOf(first).createSession({ profile: "docker-windlass-sandbox" });
+		const session = await userOf(first).createSession({});
 		const direct = client.agentSession.get([first.profile.uid, session.id], { params: { token: first.token } });
 		const userSocket = userOf(first).connect();
 		const sessionSocket = direct.connect();
@@ -741,7 +733,7 @@ async function identityChecks(client: Client, server: Server, github: GithubStan
 			sessionSocket.on("summary", () => {});
 			await withTimeout(
 				"open the user and session subscriptions",
-				Promise.all([userSocket.me(), sessionSocket.snapshot()]),
+				Promise.all([userSocket.me(), wholeSnapshot(sessionSocket)]),
 				10_000,
 			);
 			// Stop each subscription on its first server disconnect, before the client reconnects with the revoked token.
@@ -766,7 +758,7 @@ async function identityChecks(client: Client, server: Server, github: GithubStan
 		}
 		await refused(() => userOf(first).me(), "invalid_token");
 		await refused(() => userOf(second).me(), "invalid_token");
-		await refused(() => direct.snapshot(), "invalid_token");
+		await refused(() => wholeSnapshot(direct), "invalid_token");
 		await userOf(other).me();
 		const fresh = await signIn("my-sub");
 		await userOf(fresh).deleteSession(session.id);
@@ -906,7 +898,7 @@ async function main(server: Server | null): Promise<void> {
 	if (server && (githubOnly || section === "usage" || section === "resume")) {
 		try {
 			const info = (await (await platformInfo()).json()) as import("../server/src/contract.js").PlatformInfo;
-			const profile = info.profiles.find(p => p.available)!.id;
+			const profile = info.profile.id;
 			if (githubOnly) {
 				await githubChecks(server, client, demoSignIn, profile);
 			} else {
@@ -924,9 +916,7 @@ async function main(server: Server | null): Promise<void> {
 
 	// --- platform ---------------------------------------------------------------------------------
 
-	let availableProfile = "docker-windlass-sandbox";
-	/** Whether that profile holds every command of the agent in Windlass's sandbox: there the account's secrets are given to MCP servers. */
-	let commandsSandboxed = true;
+	let availableProfile = "docker-hardened";
 	let models: string[] = [];
 	await check("platform info over HTTP, from any server, with no actor", async () => {
 		const response = await platformInfo();
@@ -937,11 +927,10 @@ async function main(server: Server | null): Promise<void> {
 		);
 		const info = (await response.json()) as import("../server/src/contract.js").PlatformInfo;
 		assert(info.demoEnabled === true, "demoEnabled is not true: start the server with WLP_DEMO=1");
-		const [first] = info.profiles;
-		assert(first, "no available profile");
+		const first = info.profile;
 		assert(
-			info.profiles.every(profile => profile.available && profile.unavailableReason === undefined),
-			`unavailable profile in platform info: ${plain(info.profiles)}`,
+			first.available && first.unavailableReason === undefined,
+			`the hosted profile in platform info: ${plain(first)}`,
 		);
 		// The models are each user's own (`user.models`): the deployment names none.
 		assert(
@@ -954,7 +943,6 @@ async function main(server: Server | null): Promise<void> {
 				"windlassVersion is null: is the sandbox image built?",
 			);
 		availableProfile = first.id;
-		commandsSandboxed = first.approval === "auto" && !first.commandNetwork && !first.commandsCanReadAccessToken;
 		if (OWN_SERVER) {
 			// The information is no actor's: none named "platform" exists, whoever asked.
 			const listed = (await (await controlPlane("/actors?namespace=default&name=platform")).json()) as {
@@ -965,7 +953,7 @@ async function main(server: Server | null): Promise<void> {
 		const health = await fetch(`${API}/health`);
 		assert(health.ok, `GET /health answered ${health.status}`);
 		assert((await fetch(`${API}/nothing-here`)).status === 404, "an unknown path did not answer 404");
-		return `windlass ${info.windlassVersion}, ${info.profiles.length} available profiles; /health ${health.status}`;
+		return `windlass ${info.windlassVersion}, profile ${info.profile.id}; /health ${health.status}`;
 	});
 
 	await check("platform info: only the web app's origin may read it", async () => {
@@ -1102,10 +1090,7 @@ async function main(server: Server | null): Promise<void> {
 			"forbidden",
 		);
 		await refused(
-			() =>
-				client.user
-					.getOrCreate([userB.profile.uid], { params: { token } })
-					.createSession({ profile: availableProfile as never }),
+			() => client.user.getOrCreate([userB.profile.uid], { params: { token } }).createSession({}),
 			"forbidden",
 		);
 		return "user actor";
@@ -1190,7 +1175,7 @@ async function main(server: Server | null): Promise<void> {
 		};
 		try {
 			const handle = await client.agentSession.create([uid, forged], { input: input as never, params: { token } });
-			await handle.snapshot();
+			await wholeSnapshot(handle);
 			throw new Error("the forged session answered a snapshot");
 		} catch (error) {
 			const code = (error as { code?: string }).code;
@@ -1203,7 +1188,7 @@ async function main(server: Server | null): Promise<void> {
 			"the forged session actor to be removed",
 			async () => {
 				try {
-					await client.agentSession.get([uid, forged], { params: { token } }).snapshot();
+					await wholeSnapshot(client.agentSession.get([uid, forged], { params: { token } }));
 					return false;
 				} catch (error) {
 					return (error as { code?: string }).code === "not_found";
@@ -1258,11 +1243,12 @@ async function main(server: Server | null): Promise<void> {
 	await userConn.me();
 
 	await check("createSession refuses bad input", async () => {
-		await refused(() => userConn.createSession({ place: null as never, profile: "docker-hardened" }), "bad_input");
-		await refused(() => userConn.createSession({ profile: "nope" as never }), "bad_profile");
-		await refused(() => userConn.createSession({ profile: "e2b" }), "profile_unavailable");
-		await refused(() => userConn.createSession({ profile: "e2b-open" }), "profile_unavailable");
-		await refused(() => userConn.createSession({ profile: availableProfile as never, model: "gpt-nope" }), "bad_model");
+		await refused(() => userConn.createSession({ place: null as never }), "bad_input");
+		// A sandbox a client still names is not read: the session runs in its place's one profile.
+		const named = await userConn.createSession({ profile: "nope" as never });
+		assert(named.profile === availableProfile, `a named sandbox was read: ${named.profile}`);
+		await userConn.deleteSession(named.id);
+		await refused(() => userConn.createSession({ model: "gpt-nope" }), "bad_model");
 		for (const repoUrl of [
 			"https://user:secret@github.com/a/b.git",
 			"https://token@github.com/a/b.git",
@@ -1271,47 +1257,36 @@ async function main(server: Server | null): Promise<void> {
 			"https://github.com/a/b.git; rm -rf /",
 			"--upload-pack=x",
 		]) {
-			await refused(() => userConn.createSession({ profile: availableProfile as never, repoUrl }), "bad_repo_url");
+			await refused(() => userConn.createSession({ repoUrl }), "bad_repo_url");
 		}
 		assert((await userConn.listSessions()).length === 0, "a refused createSession left a session behind");
 		return "profile, model, repository address";
 	});
 
-	await check("Windlass refuses full on a command-sandbox profile at creation", async () => {
-		return await refused(
-			() => userConn.createSession({ profile: "docker-windlass-sandbox", mode: "full" }),
-			"bad_input",
-		);
+	await check("Windlass refuses a mode it does not offer at creation", async () => {
+		return await refused(() => userConn.createSession({ mode: "auto" }), "bad_input");
 	});
 
-	for (const [profile, expected] of [
-		["docker-windlass-sandbox", "auto"],
-		["docker-hardened", "full"],
-	] as const) {
-		await check(`Windlass offers ask and ${expected} on ${profile} and validates changes`, async () => {
-			const made = await userConn.createSession({ profile });
-			try {
-				assert(
-					made.mode === expected && plain(made.availableModes.map(m => m.id)) === plain(["ask", expected]),
-					plain(made),
-				);
-				const agent = client.agentSession.get([uid, made.id], { params: { token } });
-				await refused(() => agent.setMode({ mode: expected === "auto" ? "full" : "auto" }), "bad_input");
-				assert(
-					(await agent.setMode({ mode: "ask" })).mode === "ask" && (await agent.snapshot()).summary.mode === "ask",
-					"mode was not saved",
-				);
-				return `default ${expected}, saved ask`;
-			} finally {
-				await userConn.deleteSession(made.id);
-			}
-		});
-	}
+	await check("Windlass offers ask and full, starts on full, and validates changes", async () => {
+		const made = await userConn.createSession({});
+		try {
+			assert(made.mode === "full" && plain(made.availableModes.map(m => m.id)) === plain(["ask", "full"]), plain(made));
+			const agent = client.agentSession.get([uid, made.id], { params: { token } });
+			await refused(() => agent.setMode({ mode: "auto" }), "bad_input");
+			assert(
+				(await agent.setMode({ mode: "ask" })).mode === "ask" && (await wholeSnapshot(agent)).summary.mode === "ask",
+				"mode was not saved",
+			);
+			return "default full, saved ask";
+		} finally {
+			await userConn.deleteSession(made.id);
+		}
+	});
 
 	let session: SessionSummary | null = null;
 	await check("createSession", async () => {
 		const before = sessionLists.length;
-		const created = await userConn.createSession({ profile: availableProfile as never });
+		const created = await userConn.createSession({});
 		assert(/^s_[0-9a-f]{16}$/.test(created.id), `id is ${created.id}`);
 		assert(
 			created.title === "New agent" && created.status === "idle" && created.turns === 0 && created.sandbox === "none",
@@ -1337,10 +1312,10 @@ async function main(server: Server | null): Promise<void> {
 
 	await check("auth: user B cannot reach user A's session", async () => {
 		await refused(
-			() => client.agentSession.get([uid, sid], { params: { token: userB.token } }).snapshot(),
+			() => wholeSnapshot(client.agentSession.get([uid, sid], { params: { token: userB.token } })),
 			"forbidden",
 		);
-		await refused(() => client.agentSession.get([uid, sid]).snapshot(), "unauthorized");
+		await refused(() => wholeSnapshot(client.agentSession.get([uid, sid])), "unauthorized");
 		await refused(() => client.agentSession.get([uid, sid], { params: { token } }).internalDestroy(), "forbidden");
 		await refused(
 			() => client.agentSession.get([uid, sid], { params: { token } }).internalRename("hijacked"),
@@ -1353,7 +1328,7 @@ async function main(server: Server | null): Promise<void> {
 	const sessionHandle = client.agentSession.get([uid, sid], { params: { token } });
 
 	await check("snapshot of a new session", async () => {
-		const snapshot = await watch.conn.snapshot();
+		const snapshot = await wholeSnapshot(watch.conn);
 		assert(snapshot.timeline.length === 0 && snapshot.pending.length === 0, "a new session has a timeline");
 		assert(snapshot.question === null, "a new session has a pending question");
 		assert(
@@ -1479,7 +1454,7 @@ async function main(server: Server | null): Promise<void> {
 
 	let afterOne: SessionSnapshot | null = null;
 	await check("snapshot returns the same timeline", async () => {
-		const snapshot = await sessionHandle.snapshot();
+		const snapshot = await wholeSnapshot(sessionHandle);
 		assert(
 			plain(snapshot.timeline) === plain(watch.items),
 			`snapshot has ${snapshot.timeline.length} items, the events gave ${watch.items.length}`,
@@ -1529,7 +1504,7 @@ async function main(server: Server | null): Promise<void> {
 			!second.some(item => item.kind === "platform" && item.text.startsWith("Starting a hosted sandbox")),
 			"turn 2 created a sandbox again",
 		);
-		const snapshot = await sessionHandle.snapshot();
+		const snapshot = await wholeSnapshot(sessionHandle);
 		assert(
 			snapshot.windlassSessionId === afterOne?.windlassSessionId,
 			`Windlass session changed from ${afterOne?.windlassSessionId} to ${snapshot.windlassSessionId}`,
@@ -1567,7 +1542,7 @@ async function main(server: Server | null): Promise<void> {
 		// Texts arrive whole in the demo, so what stays pending for a while is a running command's output:
 		// keep looking until one shows, for as long as the turn runs.
 		for (let tries = 0; tries < 400 && sawPending === 0; tries += 1) {
-			const live = await sessionHandle.snapshot();
+			const live = await wholeSnapshot(sessionHandle);
 			assert(
 				live.pending.every(delta => delta.turn === 3),
 				"pending holds deltas of another turn",
@@ -1589,7 +1564,7 @@ async function main(server: Server | null): Promise<void> {
 		assert(userItems.length === 1, "turn 3 has more than its one user item");
 		const [thirdPrompt] = userItems;
 		assert(thirdPrompt?.kind === "user" && thirdPrompt.effort === null, "turn 3 did not run at the default effort");
-		const after = await sessionHandle.snapshot();
+		const after = await wholeSnapshot(sessionHandle);
 		assert(
 			after.pending.length === 0 &&
 				after.question === null &&
@@ -1642,7 +1617,7 @@ async function main(server: Server | null): Promise<void> {
 		await watch.conn.dispose();
 		await forceSleep(sid);
 		await sleep(2_500);
-		const woken = await sessionHandle.snapshot();
+		const woken = await wholeSnapshot(sessionHandle);
 		assert(
 			plain(woken.timeline) === plain(beforeSleep),
 			`after waking the timeline has ${woken.timeline.length} items, before ${beforeSleep.length}`,
@@ -1679,7 +1654,7 @@ async function main(server: Server | null): Promise<void> {
 			'no "Resuming sandbox" item',
 		);
 		assert(watchTwo.summaries.at(-1)?.sandbox === "running", "the sandbox is not running after the turn");
-		const snapshot = await sessionHandle.snapshot();
+		const snapshot = await wholeSnapshot(sessionHandle);
 		assert(
 			plain(snapshot.timeline) === plain([...beforeSleep, ...watchTwo.items]),
 			"snapshot differs from what was seen before and after the sleep",
@@ -1695,7 +1670,7 @@ async function main(server: Server | null): Promise<void> {
 		const snapshot = await waitFor(
 			"the turn to be closed",
 			async () => {
-				const now = await sessionHandle.snapshot().catch(() => undefined);
+				const now = await wholeSnapshot(sessionHandle).catch(() => undefined);
 				return now &&
 					now.summary.status === "idle" &&
 					now.timeline.at(-1)?.turn === turn &&
@@ -1759,7 +1734,6 @@ async function main(server: Server | null): Promise<void> {
 			if (FAKE) {
 				try {
 					const made = await userConn.createSession({
-						profile: availableProfile as never,
 						title: "Counted before the crash",
 					});
 					const handle = client.agentSession.get([uid, made.id], { params: { token } });
@@ -1768,7 +1742,7 @@ async function main(server: Server | null): Promise<void> {
 					const ended = await waitFor(
 						"its turn to end",
 						async () => {
-							const now = await handle.snapshot();
+							const now = await wholeSnapshot(handle);
 							const last = now.timeline.at(-1);
 							return now.summary.status === "idle" && last?.kind === "turn.ended" && last.turn === turn
 								? last
@@ -1785,7 +1759,6 @@ async function main(server: Server | null): Promise<void> {
 				}
 				try {
 					const made = await userConn.createSession({
-						profile: availableProfile as never,
 						title: "Woken by a prompt after the crash",
 					});
 					const handle = client.agentSession.get([uid, made.id], { params: { token } });
@@ -1794,7 +1767,7 @@ async function main(server: Server | null): Promise<void> {
 					const ended = await waitFor(
 						"its turn to end",
 						async () => {
-							const now = await handle.snapshot();
+							const now = await wholeSnapshot(handle);
 							const last = now.timeline.at(-1);
 							return now.summary.status === "idle" && last?.kind === "turn.ended" && last.turn === turn
 								? last
@@ -1817,14 +1790,20 @@ async function main(server: Server | null): Promise<void> {
 			// A second session, waiting on a question when the server dies: see the check after this one.
 			try {
 				const created = await userConn.createSession({
-					profile: availableProfile as never,
 					title: "Asked before the crash",
 				});
 				askedBeforeCrash.id = created.id;
 				const handle = client.agentSession.get([uid, created.id], { params: { token } });
+				// Windlass asks before a command only in Ask: in Full, the mode a session starts in, nothing is asked.
+				await handle.setMode({ mode: "ask" });
 				askedBeforeCrash.turn = (await handle.prompt({ text: ASK })).turn;
 				askedBeforeCrash.questionId = (
-					await waitFor("the question before the crash", async () => (await handle.snapshot()).question, TURN_MS, 100)
+					await waitFor(
+						"the question before the crash",
+						async () => (await wholeSnapshot(handle)).question,
+						TURN_MS,
+						100,
+					)
 				).id;
 				askedBeforeCrash.problem = null;
 			} catch (error) {
@@ -1849,7 +1828,7 @@ async function main(server: Server | null): Promise<void> {
 			loginTtlMs = SHORT_LOGIN_TTL_MS;
 			// Woken before any other session: nothing in the new server has asked the layer for its idle stop yet.
 			if (counted.problem === null) {
-				await client.agentSession.get([uid, counted.id], { params: { token } }).snapshot();
+				await wholeSnapshot(client.agentSession.get([uid, counted.id], { params: { token } }));
 				counted.wokeAt = Date.now();
 				counted.found = (
 					await waitFor(
@@ -1864,7 +1843,7 @@ async function main(server: Server | null): Promise<void> {
 				).seconds;
 			}
 
-			const snapshot = await withTimeout("the first snapshot after the restart", sessionHandle.snapshot(), 90_000);
+			const snapshot = await withTimeout("the first snapshot after the restart", wholeSnapshot(sessionHandle), 90_000);
 			const last = snapshot.timeline.at(-1);
 			assert(
 				last?.kind === "turn.ended" && last.turn === turn && last.outcome === "interrupted",
@@ -1898,7 +1877,7 @@ async function main(server: Server | null): Promise<void> {
 				const lost = askedBeforeCrash;
 				assert(lost.problem === null, `no session was waiting on a question before the crash: ${lost.problem}`);
 				const handle = client.agentSession.get([uid, lost.id], { params: { token } });
-				const snapshot = await withTimeout("the first snapshot after the restart", handle.snapshot(), 90_000);
+				const snapshot = await withTimeout("the first snapshot after the restart", wholeSnapshot(handle), 90_000);
 				assert(snapshot.question === null, `a question survived the restart: ${plain(snapshot.question)}`);
 				const last = snapshot.timeline.at(-1);
 				assert(
@@ -1991,7 +1970,7 @@ async function main(server: Server | null): Promise<void> {
 					await waitFor(
 						"its turn to end",
 						async () => {
-							const now = await handle.snapshot();
+							const now = await wholeSnapshot(handle);
 							return now.summary.status === "idle" &&
 								now.timeline.some(item => item.kind === "turn.ended" && item.turn === turn)
 								? true
@@ -2094,7 +2073,7 @@ async function main(server: Server | null): Promise<void> {
 		const list = await waitFor("the sessions event", () => listsTwo.at(-1), 5_000);
 		assert(!list.some(entry => entry.id === sid), "the sessions event still lists the session");
 		assert(!(await userConnTwo.listSessions()).some(entry => entry.id === sid), "listSessions still lists the session");
-		await refused(() => sessionHandle.snapshot(), ["not_found", "session_not_found", "destroying", "destroyed"]);
+		await refused(() => wholeSnapshot(sessionHandle), ["not_found", "session_not_found", "destroying", "destroyed"]);
 		await refused(() => userConnTwo.deleteSession(sid), "session_not_found");
 
 		if (!server) return "session and actor gone (sandbox not checked: needs the server's output)";
@@ -2115,10 +2094,10 @@ async function main(server: Server | null): Promise<void> {
 	const repo = process.env.WLP_E2E_REPO;
 	if (!FAKE && repo) {
 		await check("a repository is cloned into the workspace", async () => {
-			const cloned = await userConnTwo.createSession({ profile: availableProfile as never, repoUrl: repo });
+			const cloned = await userConnTwo.createSession({ repoUrl: repo });
 			const clonedWatch = new Watch(client, uid, cloned.id, token);
 			try {
-				await clonedWatch.conn.snapshot();
+				await wholeSnapshot(clonedWatch.conn);
 				const { turn } = await clonedWatch.conn.prompt({ text: "Explore the workspace and write notes" });
 				const ended = await clonedWatch.untilEnded(turn);
 				assert(ended.outcome === "succeeded", `outcome is ${ended.outcome}: ${ended.message ?? ""}`);
@@ -2148,10 +2127,11 @@ async function main(server: Server | null): Promise<void> {
 
 	// --- questions --------------------------------------------------------------------------------
 
-	const asking = await userConnTwo.createSession({ profile: availableProfile as never, title: "Questions" });
+	// Windlass asks before a command only in Ask: in Full, the mode a session starts in, nothing is asked.
+	const asking = await userConnTwo.createSession({ title: "Questions", mode: "ask" });
 	const askWatch = new Watch(client, uid, asking.id, token);
 	const askHandle = client.agentSession.get([uid, asking.id], { params: { token } });
-	await askWatch.conn.snapshot();
+	await wholeSnapshot(askWatch.conn);
 	/** The question of the first turn, which the next few checks look at before one of them answers it. */
 	const first_: { question: PendingQuestion | null } = { question: null };
 	const pendingQuestion = (): PendingQuestion => {
@@ -2224,7 +2204,7 @@ async function main(server: Server | null): Promise<void> {
 			askWatch.ofCall(asked.turn, "tool.called", asked).length === 1,
 			"the question's call is not the one tool.called names",
 		);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			plain(snapshot.question) === plain(asked),
 			`snapshot().question is ${plain(snapshot.question).slice(0, 200)}`,
@@ -2248,7 +2228,7 @@ async function main(server: Server | null): Promise<void> {
 		const asked = pendingQuestion();
 		const late = new Watch(client, uid, asking.id, token);
 		try {
-			const snapshot = await late.conn.snapshot();
+			const snapshot = await wholeSnapshot(late.conn);
 			assert(
 				plain(snapshot.question) === plain(asked),
 				`the late client's snapshot has question ${plain(snapshot.question).slice(0, 200)}`,
@@ -2301,7 +2281,7 @@ async function main(server: Server | null): Promise<void> {
 				),
 			"forbidden",
 		);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			snapshot.question?.id === asked.id && snapshot.summary.status === "waiting",
 			"the question did not stay pending",
@@ -2326,7 +2306,7 @@ async function main(server: Server | null): Promise<void> {
 			() => askWatch.conn.answer({ questionId: asked.id, choice: "deny", note: "x".repeat(MAX_PROMPT_CHARS + 1) }),
 			"note_too_long",
 		);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			snapshot.question?.id === asked.id && snapshot.summary.status === "waiting",
 			"a refused answer settled the question",
@@ -2359,7 +2339,7 @@ async function main(server: Server | null): Promise<void> {
 			`statuses were ${askWatch.statuses()}`,
 		);
 		assert(askWatch.questions.length === 2, `${askWatch.questions.length} question events arrived for one question`);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			snapshot.question === null && snapshot.summary.status === "idle" && snapshot.summary.turns === 1,
 			`after the turn: ${plain(snapshot.summary)}`,
@@ -2412,7 +2392,7 @@ async function main(server: Server | null): Promise<void> {
 			`the call settled as ${plain(settled?.event.data).slice(0, 300)}`,
 		);
 		assert(
-			askWatch.questions.at(-1) === null && (await askHandle.snapshot()).question === null,
+			askWatch.questions.at(-1) === null && (await wholeSnapshot(askHandle)).question === null,
 			"the question is still pending",
 		);
 		return `the model was told: "${String(settled.event.data.output)}"`;
@@ -2504,7 +2484,7 @@ async function main(server: Server | null): Promise<void> {
 			askWatch.ofCall(asked.turn, "tool.started", asked).length === 0,
 			"the call was started although the turn was stopped",
 		);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			snapshot.question === null &&
 				snapshot.summary.status === "idle" &&
@@ -2525,7 +2505,7 @@ async function main(server: Server | null): Promise<void> {
 		const snapshot = await waitFor(
 			"the turn to be closed",
 			async () => {
-				const now = await askHandle.snapshot().catch(() => undefined);
+				const now = await wholeSnapshot(askHandle).catch(() => undefined);
 				return now &&
 					now.summary.status === "idle" &&
 					now.timeline.at(-1)?.turn === asked.turn &&
@@ -2558,7 +2538,7 @@ async function main(server: Server | null): Promise<void> {
 	// --- the project's MCP servers (fake layer's switches) -------------------------------------------
 
 	if (FAKE) {
-		const harbor = await userConnTwo.createSession({ profile: availableProfile as never, title: "Servers" });
+		const harbor = await userConnTwo.createSession({ title: "Servers" });
 		let harborWatch!: Watch;
 		const harborHandle = client.agentSession.get([uid, harbor.id], { params: { token } });
 		// Subscribe for the next turn on a fresh socket. A gateway reconnect between cases can
@@ -2568,7 +2548,7 @@ async function main(server: Server | null): Promise<void> {
 			harborWatch = new Watch(client, uid, harbor.id, token);
 			await waitFor(
 				"the session to be idle",
-				async () => (await harborWatch.conn.snapshot()).summary.status === "idle",
+				async () => (await wholeSnapshot(harborWatch.conn)).summary.status === "idle",
 				TURN_MS,
 				200,
 			);
@@ -2627,12 +2607,10 @@ async function main(server: Server | null): Promise<void> {
 					asked.choices[0].remembers?.includes("30 days") && asked.choices[1].remembers === null,
 					`remembers: ${plain(asked.choices.map(choice => choice.remembers))}`,
 				);
-				// The fake profile is the one whose commands Windlass sandboxes: the question says what the server can do that they cannot.
+				// The server runs where the agent's commands run, and the question says it has what they have.
 				assert(
 					asked.details.length === 3 &&
-						/outside Windlass's sandbox around commands: unlike the agent's commands, it has the network/.test(
-							asked.details[0],
-						),
+						/as the agent's commands do here: like them, it has the network/.test(asked.details[0]),
 					`details: ${plain(asked.details)}`,
 				);
 				assert(
@@ -2653,7 +2631,7 @@ async function main(server: Server | null): Promise<void> {
 					harborWatch.items.every(item => item.turn !== asked.turn || item.kind !== "windlass"),
 					"Windlass had events of the turn before the question was answered",
 				);
-				const snapshot = await harborHandle.snapshot();
+				const snapshot = await wholeSnapshot(harborHandle);
 				assert(
 					plain(snapshot.question) === plain(asked) && snapshot.summary.status === "waiting",
 					`snapshot: ${plain(snapshot.question).slice(0, 200)}, ${snapshot.summary.status}`,
@@ -2664,7 +2642,7 @@ async function main(server: Server | null): Promise<void> {
 		);
 
 		await check('"not now" leaves the server stopped: one line, and the turn runs', async () => {
-			const asked = await harborHandle.snapshot().then(snapshot => snapshot.question);
+			const asked = await wholeSnapshot(harborHandle).then(snapshot => snapshot.question);
 			assert(asked?.id === firstId, "the first question is not pending any more");
 			const from = harborWatch.summaries.length - 1;
 			await harborWatch.conn.answer({ questionId: asked.id, choice: "not_now", note: "ignored" });
@@ -2744,7 +2722,8 @@ async function main(server: Server | null): Promise<void> {
 				const asked = await askAbout("try (mcp-env)");
 				assert(plain(asked.server?.unset) === plain(["HARBOR_TOKEN"]), `unset: ${plain(asked.server?.unset)}`);
 				// The session has no repository to save a secret for; a secret of the account would set the variable: any, where its sandbox gives them all to MCP servers.
-				const remedy = `A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. ${commandsSandboxed ? "A secret of your account under that name, saved in your settings, sets it for MCP servers too." : "A secret of your account under that name, saved in your settings, sets it for MCP servers in this sandbox if it is also for the agent's commands."}`;
+				const remedy =
+					"A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. A secret of your account under that name, saved in your settings, sets it for MCP servers too.";
 				assert(
 					asked.details.length === 4 &&
 						asked.details[3] ===
@@ -2914,7 +2893,7 @@ async function main(server: Server | null): Promise<void> {
 					"the question put while the turn runs came before the turn's first model call",
 				);
 				// Only the call's question is shown, and only it makes the session wait.
-				const during = await harborHandle.snapshot();
+				const during = await wholeSnapshot(harborHandle);
 				assert(
 					during.question?.id === call.id && during.summary.status === "waiting",
 					`while both are open the snapshot shows ${plain(during.question).slice(0, 120)}, ${during.summary.status}`,
@@ -2963,7 +2942,7 @@ async function main(server: Server | null): Promise<void> {
 				const { server, call, from } = await askBoth();
 				await harborWatch.conn.answer({ questionId: server.id, choice: "start" });
 				await waitFor("the line about the server", () => linesOf(server.turn).length > 0, 10_000);
-				const during = await harborHandle.snapshot();
+				const during = await wholeSnapshot(harborHandle);
 				assert(
 					during.question?.id === call.id && during.summary.status === "waiting",
 					`after the server's answer the snapshot shows ${plain(during.question).slice(0, 120)}, ${during.summary.status}`,
@@ -3001,11 +2980,10 @@ async function main(server: Server | null): Promise<void> {
 	// A new session is `starting` for a while: the fake layer's clone of this address takes a second
 	// and a half, and the Docker layer creates a container.
 	const steering = await userConnTwo.createSession({
-		profile: availableProfile as never,
 		repoUrl: FAKE ? "https://example.com/org/slow-clone.git" : undefined,
 	});
 	const steerWatch = new Watch(client, uid, steering.id, token);
-	await steerWatch.conn.snapshot();
+	await wholeSnapshot(steerWatch.conn);
 	const STEER = "Also, keep the report short.";
 	const longCall = { messageId: "", callId: "" };
 
@@ -3015,7 +2993,7 @@ async function main(server: Server | null): Promise<void> {
 		const early = await refused(() => steerWatch.conn.prompt({ text: "Too early" }), "steer_unavailable");
 		assert(/try again in a moment/i.test(early), `the refusal does not say to try again: "${early}"`);
 		assert(
-			(await steerWatch.conn.snapshot()).summary.status === "starting",
+			(await wholeSnapshot(steerWatch.conn)).summary.status === "starting",
 			"the turn was not starting when the message was refused",
 		);
 
@@ -3113,7 +3091,7 @@ async function main(server: Server | null): Promise<void> {
 		assert(steerWatch.summaries.at(-1)?.turns === 1, `the session counts ${steerWatch.summaries.at(-1)?.turns} turns`);
 		const idle = await refused(() => steerWatch.conn.stopCall(longCall), "no_turn");
 		dense(steerWatch.items);
-		const snapshot = await steerWatch.conn.snapshot();
+		const snapshot = await wholeSnapshot(steerWatch.conn);
 		assert(plain(snapshot.timeline) === plain(steerWatch.items), "the snapshot differs from the events");
 		return `an unknown call: "${other.message}"; the command was stopped after ${ran} ms and settled "${String(settled.event.data.output).split("\n").at(-1)}"; the steer was delivered next; with no turn: "${idle}"`;
 	});
@@ -3152,15 +3130,16 @@ async function main(server: Server | null): Promise<void> {
 		await check(`at most ${RUNNING_CEILING} sessions of a user run at once`, async () => {
 			const created: SessionSummary[] = [];
 			for (let index = 0; index <= RUNNING_CEILING; index += 1)
-				created.push(await userConnTwo.createSession({ profile: availableProfile as never, title: `limit ${index}` }));
+				created.push(await userConnTwo.createSession({ title: `limit ${index}` }));
 			const handles = created.map(entry => client.agentSession.get([uid, entry.id], { params: { token } }));
 			// The first of them waits on a question: a waiting session holds its place like a running one.
+			await handles[0].setMode({ mode: "ask" });
 			await handles[0].prompt({ text: ASK });
 			for (const handle of handles.slice(1, RUNNING_CEILING))
 				await handle.prompt({ text: "Run the long build (slow)" });
 			await waitFor(
 				"the first session to wait on its question",
-				async () => (await handles[0].snapshot()).summary.status === "waiting",
+				async () => (await wholeSnapshot(handles[0])).summary.status === "waiting",
 				15_000,
 				50,
 			);
@@ -3172,18 +3151,21 @@ async function main(server: Server | null): Promise<void> {
 				(await userConnTwo.listSessions()).find(entry => entry.id === created[0].id)?.status === "waiting",
 				"the user's list does not show the first session as waiting",
 			);
-			assert((await handles[RUNNING_CEILING].snapshot()).timeline.length === 0, "the refused prompt left a timeline");
+			assert(
+				(await wholeSnapshot(handles[RUNNING_CEILING])).timeline.length === 0,
+				"the refused prompt left a timeline",
+			);
 			await handles[0].stop();
 			await waitFor(
 				"the stopped session to be idle",
-				async () => (await handles[0].snapshot()).summary.status === "idle",
+				async () => (await wholeSnapshot(handles[0])).summary.status === "idle",
 				15_000,
 				100,
 			);
 			const { turn } = await handles[RUNNING_CEILING].prompt({ text: "Now there is room" });
 			assert(turn === 1, "the prompt was not accepted once a session had stopped");
 			assert(
-				created[0].title === "limit 0" && (await handles[0].snapshot()).summary.title === "limit 0",
+				created[0].title === "limit 0" && (await wholeSnapshot(handles[0])).summary.title === "limit 0",
 				"a given title was replaced by the prompt",
 			);
 			for (const entry of created) await userConnTwo.deleteSession(entry.id);
@@ -3201,12 +3183,11 @@ async function main(server: Server | null): Promise<void> {
 
 	if (FAKE) {
 		const scratch = await userConnTwo.createSession({
-			profile: availableProfile as never,
 			repoUrl: "https://example.com/org/project.git",
 			model: models.at(-1),
 		});
 		const scratchWatch = new Watch(client, uid, scratch.id, token);
-		await scratchWatch.conn.snapshot();
+		await wholeSnapshot(scratchWatch.conn);
 		await check("failures end the turn with a readable message and leave the session usable", async () => {
 			const run = async (text: string) => {
 				const { turn } = await scratchWatch.conn.prompt({ text });
@@ -3261,7 +3242,7 @@ async function main(server: Server | null): Promise<void> {
 				busy.outcome === "error" && busy.message?.includes("another Windlass process"),
 				`session-busy: ${plain(busy)}`,
 			);
-			const kept = (await scratchWatch.conn.snapshot()).windlassSessionId;
+			const kept = (await wholeSnapshot(scratchWatch.conn)).windlassSessionId;
 			assert(
 				typeof kept === "string" && kept.startsWith("ses_"),
 				`the Windlass session after the failures so far is ${kept}`,
@@ -3276,7 +3257,7 @@ async function main(server: Server | null): Promise<void> {
 				`session-unread: ${plain(unread)}`,
 			);
 			assert(
-				(await scratchWatch.conn.snapshot()).windlassSessionId === kept,
+				(await wholeSnapshot(scratchWatch.conn)).windlassSessionId === kept,
 				"a session Windlass could not read was given up",
 			);
 			const gone = await run("please (session-gone)");
@@ -3287,12 +3268,12 @@ async function main(server: Server | null): Promise<void> {
 				`session-gone: ${plain(gone)}`,
 			);
 			assert(
-				(await scratchWatch.conn.snapshot()).windlassSessionId === null,
+				(await wholeSnapshot(scratchWatch.conn)).windlassSessionId === null,
 				"the lost Windlass session is still stored",
 			);
 			const fine = await run("and now a normal one");
 			assert(fine.outcome === "succeeded", `after the failures: ${plain(fine)}`);
-			const renewed = (await scratchWatch.conn.snapshot()).windlassSessionId;
+			const renewed = (await wholeSnapshot(scratchWatch.conn)).windlassSessionId;
 			assert(typeof renewed === "string" && renewed !== kept, `the prompt after a lost session continued ${renewed}`);
 			assert(
 				scratchWatch.windlass(fine.turn, "session.created").length === 1,
@@ -3314,11 +3295,10 @@ async function main(server: Server | null): Promise<void> {
 
 		await check("a clone that fails ends the turn as an error", async () => {
 			const broken = await userConnTwo.createSession({
-				profile: availableProfile as never,
 				repoUrl: "https://example.com/org/fail-clone.git",
 			});
 			const brokenWatch = new Watch(client, uid, broken.id, token);
-			await brokenWatch.conn.snapshot();
+			await wholeSnapshot(brokenWatch.conn);
 			await brokenWatch.conn.prompt({ text: "hello" });
 			const ended = await brokenWatch.untilEnded(1);
 			assert(
@@ -3473,7 +3453,7 @@ async function main(server: Server | null): Promise<void> {
 					plain(some.efforts) === plain(["low", "medium", "high"]) && none.id === "gpt-6-luna",
 					`the efforts are ${plain(list!.models)}`,
 				);
-				const session = await user.createSession({ profile: availableProfile as never, model: some.id });
+				const session = await user.createSession({ model: some.id });
 				const conn = client.agentSession.get([mona.profile.uid, session.id], { params: { token: mona.token } });
 				const tooMuch = await refused(() => conn.prompt({ text: "hello", effort: "max" }), "bad_effort");
 				const noEffort = await refused(
@@ -3481,9 +3461,9 @@ async function main(server: Server | null): Promise<void> {
 					"bad_effort",
 				);
 				await refused(() => conn.prompt({ text: "hello", model: "gpt-nope" }), "bad_model");
-				await refused(() => user.createSession({ profile: availableProfile as never, model: "gpt-nope" }), "bad_model");
+				await refused(() => user.createSession({ model: "gpt-nope" }), "bad_model");
 				await refused(() => user.saveAccountDefaults({ model: "gpt-nope" }), "bad_model");
-				assert((await conn.snapshot()).timeline.length === 0, "a refused prompt left items in the timeline");
+				assert((await wholeSnapshot(conn)).timeline.length === 0, "a refused prompt left items in the timeline");
 				await user.deleteSession(session.id);
 				// The list does not outlive the sign-in it was read with: forgotten, there is the stand-in, which says why.
 				await user.forgetChatgpt();
@@ -3513,15 +3493,12 @@ async function main(server: Server | null): Promise<void> {
 					"a user whose sign-in was forgotten is reported as connected",
 				);
 				// Nothing else is connected either: Windlass is refused when the session is asked for, not at its first turn.
-				const message = await refused(
-					() => withoutUser.createSession({ profile: availableProfile as never }),
-					"harness_signed_out",
-				);
+				const message = await refused(() => withoutUser.createSession({}), "harness_signed_out");
 				assert((await withoutUser.listSessions()).length === 0, "a session was made for a user nothing can pay for");
 
 				const bob = await connectPlan("bob");
 				const bobUser = client.user.getOrCreate([bob.profile.uid], { params: { token: bob.token } });
-				const session = await bobUser.createSession({ profile: availableProfile as never });
+				const session = await bobUser.createSession({});
 				const bobWatch = new Watch(client, bob.profile.uid, session.id, bob.token);
 				await bobWatch.conn.prompt({ text: "hello there" });
 				const ended = await bobWatch.untilEnded(1);
@@ -3583,9 +3560,7 @@ async function main(server: Server | null): Promise<void> {
 				await refused(() => stranger.internalAccessToken!("n".repeat(22)), "forbidden");
 
 				// Three turns at once, each of which asks for the user's token before it starts.
-				const sessions = await Promise.all(
-					[1, 2, 3].map(() => user.createSession({ profile: availableProfile as never })),
-				);
+				const sessions = await Promise.all([1, 2, 3].map(() => user.createSession({})));
 				const watches = sessions.map(session => new Watch(client, uidOfEve, session.id, eve.token));
 				try {
 					await Promise.all(watches.map(watch => watch.conn.prompt({ text: "hello" })));
@@ -3650,10 +3625,7 @@ async function main(server: Server | null): Promise<void> {
 					if (server)
 						assert(linesOf("token.handed").length === 4, "a turn was handed a token of a sign-in that was forgotten");
 					// A new session is refused when it is asked for: nothing else pays for Windlass.
-					const message = await refused(
-						() => user.createSession({ profile: availableProfile as never }),
-						"harness_signed_out",
-					);
+					const message = await refused(() => user.createSession({}), "harness_signed_out");
 					// One situation, one sentence: the running session's turn says what the launch check says.
 					assert(unsigned === message, `the turn said "${unsigned}", the launch "${message}"`);
 
@@ -3699,7 +3671,7 @@ async function main(server: Server | null): Promise<void> {
 					const user = client.user.getOrCreate([auth.profile.uid], { params: { token: auth.token } });
 					// The sign-in is there, so the prompt is taken: only asking for its token shows what state it is in.
 					assert((await user.chatgpt()).connected === true, `the ${code} user is not reported as connected`);
-					const session = await user.createSession({ profile: availableProfile as never });
+					const session = await user.createSession({});
 					const watch = new Watch(client, auth.profile.uid, session.id, auth.token);
 					try {
 						await watch.conn.prompt({ text: "hello" });
@@ -3715,7 +3687,10 @@ async function main(server: Server | null): Promise<void> {
 							second.outcome === first.outcome && second.message === first.message,
 							`the ${code} user's second turn ended differently: ${plain(second)}`,
 						);
-						assert((await watch.conn.snapshot()).summary.status === "idle", `the ${code} user's session is not idle`);
+						assert(
+							(await wholeSnapshot(watch.conn)).summary.status === "idle",
+							`the ${code} user's session is not idle`,
+						);
 						return first;
 					} finally {
 						await watch.conn.dispose().catch(() => undefined);
@@ -3816,9 +3791,10 @@ async function main(server: Server | null): Promise<void> {
 			await server.stop();
 			await waitFor(`ports ${ENGINE_PORT} and ${HTTP_PORT} to be free`, portsFree, 20_000, 200);
 			await server.start({ WLP_TURN_TIMEOUT_MS: String(limitMs), WLP_LOGIN_TTL_MS: String(loginTtlMs) });
-			const limited = await userHandle.createSession({ profile: availableProfile as never, title: "Limited" });
+			const limited = await userHandle.createSession({ title: "Limited" });
 			const limitedWatch = new Watch(client, uid, limited.id, token);
 			try {
+				await limitedWatch.conn.setMode({ mode: "ask" });
 				const { turn } = await limitedWatch.conn.prompt({ text: ASK });
 				const asked = await limitedWatch.untilQuestion(turn);
 				assert(
@@ -3842,7 +3818,7 @@ async function main(server: Server | null): Promise<void> {
 						limitedWatch.ofCall(turn, "tool.started", asked).length === 0,
 					"the question was answered, or its call run, by something",
 				);
-				const snapshot = await limitedWatch.conn.snapshot();
+				const snapshot = await wholeSnapshot(limitedWatch.conn);
 				assert(
 					snapshot.question === null && snapshot.summary.status === "idle",
 					`after the limit: ${plain(snapshot.summary)}`,
@@ -3897,7 +3873,7 @@ async function main(server: Server | null): Promise<void> {
 		const madeFor = (id: string) => lines(`\\[wlp\\] sandbox\\.created id=\\S+ session=${id}`);
 
 		await check(OWNER_CHECKS[0], async () => {
-			const orphaned = await theirs.createSession({ profile: availableProfile as never, title: "Its create is lost" });
+			const orphaned = await theirs.createSession({ title: "Its create is lost" });
 			// The first create of this server makes its sandbox and then fails, as a create whose answer was lost (WLP_FAKE_CREATE_FAILS).
 			const ended = await turnOf(orphaned.id, "Write a short program");
 			assert(
@@ -3913,8 +3889,8 @@ async function main(server: Server | null): Promise<void> {
 		});
 
 		await check(OWNER_CHECKS[1], async () => {
-			const gone = await theirs.createSession({ profile: availableProfile as never, title: "Its sandbox is removed" });
-			const other = await theirs.createSession({ profile: availableProfile as never, title: "Takes the one place" });
+			const gone = await theirs.createSession({ title: "Its sandbox is removed" });
+			const other = await theirs.createSession({ title: "Takes the one place" });
 			try {
 				// Its sandbox is removed as the turn ends, as a provider removes one; the session still names it.
 				assert(
@@ -3948,7 +3924,7 @@ async function main(server: Server | null): Promise<void> {
 		});
 
 		await check(OWNER_CHECKS[2], async () => {
-			const freed = await theirs.createSession({ profile: availableProfile as never, title: "Freed while prompted" });
+			const freed = await theirs.createSession({ title: "Freed while prompted" });
 			try {
 				assert((await turnOf(freed.id, "Write a short program")).outcome === "succeeded", "the first turn failed");
 				const watch = new Watch(client, someone.profile.uid, freed.id, someone.token);
@@ -3987,9 +3963,9 @@ async function main(server: Server | null): Promise<void> {
 					.at(-1)
 					?.match(/id=(\S+)/)?.[1];
 				const usage = await theirs.usage();
-				const snapshot = await client.agentSession
-					.get([someone.profile.uid, freed.id], { params: { token: someone.token } })
-					.snapshot();
+				const snapshot = await wholeSnapshot(
+					client.agentSession.get([someone.profile.uid, freed.id], { params: { token: someone.token } }),
+				);
 				assert(
 					madeFor(freed.id).length === 2 && snapshot.summary.sandbox !== "none",
 					`${madeFor(freed.id).length} sandboxes made; the session's is ${snapshot.summary.sandbox}`,
@@ -4009,8 +3985,8 @@ async function main(server: Server | null): Promise<void> {
 		});
 
 		await check(OWNER_CHECKS[3], async () => {
-			const holder = await theirs.createSession({ profile: availableProfile as never, title: "Holds the one place" });
-			const refusedOne = await theirs.createSession({ profile: availableProfile as never, title: "Refused a place" });
+			const holder = await theirs.createSession({ title: "Holds the one place" });
+			const refusedOne = await theirs.createSession({ title: "Refused a place" });
 			try {
 				assert((await turnOf(holder.id, "Write a short program")).outcome === "succeeded", "the first turn failed");
 				// No sandbox yet, and the one place is taken: the slot is claimed, then the place is refused (holdSandbox).
@@ -4045,7 +4021,7 @@ async function main(server: Server | null): Promise<void> {
 						second.claim > first.claim,
 					`claims ${plain(first)} then ${plain(second)}`,
 				);
-				const summary = (await session.snapshot()).summary;
+				const summary = (await wholeSnapshot(session)).summary;
 				const late = await service.internalReleaseRun({ sessionId: refusedOne.id, claim: first.claim, summary });
 				assert(
 					!late.released && (await listed()) === "starting",
@@ -4079,7 +4055,7 @@ async function main(server: Server | null): Promise<void> {
 
 		await check(OWNER_CHECKS[4], async () => {
 			// Keep the marked sandbox through every removal attempt made while deleting its session.
-			const orphaned = await theirs.createSession({ profile: availableProfile as never, title: "Outlives its delete" });
+			const orphaned = await theirs.createSession({ title: "Outlives its delete" });
 			assert(
 				(await turnOf(orphaned.id, "Write a short program (outlive-delete)")).outcome === "succeeded",
 				"the turn failed",
@@ -4092,7 +4068,7 @@ async function main(server: Server | null): Promise<void> {
 				5_000,
 			);
 			// With the cap at 1, the orphan would hold the one place: another agent starts all the same.
-			const next = await theirs.createSession({ profile: availableProfile as never, title: "After the orphan" });
+			const next = await theirs.createSession({ title: "After the orphan" });
 			try {
 				const ended = await turnOf(next.id, "Write a short program");
 				assert(ended.outcome === "succeeded", `the next agent's turn ended ${ended.outcome}: ${ended.message}`);
@@ -4171,7 +4147,7 @@ async function usageAndIdleChecks(
 		});
 		const someone = await demoSignIn();
 		const theirs = client.user.getOrCreate([someone.profile.uid], { params: { token: someone.token } });
-		const faulted = await theirs.createSession({ profile: availableProfile as never, title: "Its replies are lost" });
+		const faulted = await theirs.createSession({ title: "Its replies are lost" });
 		let ran = 0;
 		try {
 			await check(FAULT_CHECKS[0], async () => {
@@ -4246,11 +4222,11 @@ async function usageAndIdleChecks(
 				WLP_QUESTION_TIMEOUT_MS: "600000",
 			});
 			const away = await theirs.createSession({
-				profile: availableProfile as never,
 				title: "Its user's actor is away",
 			});
 			const watch = new Watch(client, someone.profile.uid, away.id, someone.token);
 			try {
+				await watch.conn.setMode({ mode: "ask" });
 				const promptAt = Date.now();
 				const { turn } = await watch.conn.prompt({ text: ASK });
 				const deadline = holdDeadline(promptAt, HOLD_S);
@@ -4284,7 +4260,6 @@ async function usageAndIdleChecks(
 			// A first hold is answered after 5 s: the server dies while the session waits, once it has stored what it asked for.
 			await server.start({ WLP_LOGIN_TTL_MS: String(loginTtlMs), WLP_FAKE_RESERVE_FAULT: "delay:5000" });
 			const cut = await theirs.createSession({
-				profile: availableProfile as never,
 				title: "Its first hold was cut off",
 			});
 			const handle = client.agentSession.get([someone.profile.uid, cut.id], { params: { token: someone.token } });
@@ -4506,10 +4481,10 @@ async function submissionChecks(
 	const launched = key();
 	const once = key();
 	const steer = key();
-	const made = await user.createSession({ profile: profile as never, title: "Sent twice", idempotencyKey: launched });
+	const made = await user.createSession({ title: "Sent twice", idempotencyKey: launched });
 	const handle = client.agentSession.get([uid, made.id], { params: { token } });
 	const watch = new Watch(client, uid, made.id, token);
-	await watch.conn.snapshot();
+	await wholeSnapshot(watch.conn);
 	/** The timeline as it was when the turns had ended: what no repeat may add to. */
 	let settled: TimelineItem[] = [];
 
@@ -4530,7 +4505,7 @@ async function submissionChecks(
 				const afterwards = await handle.prompt({ text: LONG, idempotencyKey: once });
 				const lateSteer = await handle.prompt({ text: "Also, keep the report short.", idempotencyKey: steer });
 				await sleep(500);
-				const snapshot = await handle.snapshot();
+				const snapshot = await wholeSnapshot(handle);
 				assert(
 					plain(whileRunning) === plain(first) && plain(afterwards) === plain(first),
 					`the three answers: ${plain([first, whileRunning, afterwards])}`,
@@ -4579,14 +4554,17 @@ async function submissionChecks(
 					"idempotency_key_reused",
 				);
 				await refused(
-					() => user.createSession({ profile: profile as never, title: "Another one", idempotencyKey: launched }),
+					() => user.createSession({ title: "Another one", idempotencyKey: launched }),
 					"idempotency_key_reused",
 				);
 				await refused(
 					() => user.createSession({ profile: profile as never, idempotencyKey: "" }),
 					"bad_idempotency_key",
 				);
-				assert(plain((await handle.snapshot()).timeline) === plain(settled), "a refused prompt changed the timeline");
+				assert(
+					plain((await wholeSnapshot(handle)).timeline) === plain(settled),
+					"a refused prompt changed the timeline",
+				);
 				return message;
 			},
 		);
@@ -4599,11 +4577,10 @@ async function submissionChecks(
 				await sleep(2_500);
 				const answer = await handle.prompt({ text: LONG, idempotencyKey: once });
 				const again = await user.createSession({
-					profile: profile as never,
 					title: "Sent twice",
 					idempotencyKey: launched,
 				});
-				const snapshot = await handle.snapshot();
+				const snapshot = await wholeSnapshot(handle);
 				assert(
 					plain(answer) === plain({ turn: 1, steered: false }) &&
 						plain(snapshot.timeline) === plain(settled) &&
@@ -4627,11 +4604,10 @@ async function submissionChecks(
 				const answer = await handle.prompt({ text: LONG, idempotencyKey: once });
 				const steered = await handle.prompt({ text: "Also, keep the report short.", idempotencyKey: steer });
 				const again = await user.createSession({
-					profile: profile as never,
 					title: "Sent twice",
 					idempotencyKey: launched,
 				});
-				const snapshot = await handle.snapshot();
+				const snapshot = await wholeSnapshot(handle);
 				assert(
 					plain(answer) === plain({ turn: 1, steered: false }) && plain(steered) === plain({ turn: 1, steered: true }),
 					`after the restart: ${plain([answer, steered])}`,
@@ -4669,7 +4645,7 @@ async function submissionChecks(
 					await waitFor("the third turn to start", () => second.summaries.at(-1)?.status === "running", TURN_MS);
 					await handle.stop();
 					await second.untilEnded(3);
-					const messages = userItems((await handle.snapshot()).timeline).filter(item => item.turn > 1);
+					const messages = userItems((await wholeSnapshot(handle)).timeline).filter(item => item.turn > 1);
 					assert(messages.length === 3, `turns 2 and 3 have ${messages.length} user messages`);
 					return "answered {turn 2}, {turn 2, steered}, {turn 3}: three messages, two turns";
 				} finally {
@@ -4799,6 +4775,7 @@ async function idleChecks(
 				.split("\n")
 				.filter(line => line.includes(`sandbox.idle_kept session=${idle.id}`)).length;
 			const suspends = logged("idle_suspended").length;
+			await watch.conn.setMode({ mode: "ask" });
 			const { turn } = await watch.conn.prompt({ text: ASK });
 			const asked = await watch.untilQuestion(turn);
 			await waitFor(
@@ -4813,7 +4790,7 @@ async function idleChecks(
 				logged("idle_suspended").length === suspends && lines(SUSPENDED).length === 1,
 				"the sandbox was suspended while the turn waited on a question",
 			);
-			const waiting = await handle.snapshot();
+			const waiting = await wholeSnapshot(handle);
 			assert(
 				waiting.summary.status === "waiting" &&
 					waiting.summary.sandbox === "running" &&
@@ -4824,6 +4801,8 @@ async function idleChecks(
 			await watch.conn.answer({ questionId: asked.id, choice: "once" });
 			const ended = await watch.untilEnded(turn);
 			assert(ended.outcome === "succeeded", `outcome is ${ended.outcome}: ${ended.message ?? ""}`);
+			// Back to Full: the checks after this one prompt the same session and answer no question.
+			await watch.conn.setMode({ mode: "full" });
 			const line = await waitFor(
 				"the suspend after the answered turn",
 				() => lines(SUSPENDED)[1],
@@ -4860,7 +4839,7 @@ async function idleChecks(
 					await waitFor(
 						"the busy sessions to be idle",
 						async () =>
-							(await Promise.all(handles.slice(0, 2).map(one => one.snapshot()))).every(
+							(await Promise.all(handles.slice(0, 2).map(one => wholeSnapshot(one)))).every(
 								snap => snap.summary.status === "idle",
 							),
 						15_000,
@@ -4890,7 +4869,7 @@ async function idleChecks(
 			await waitFor("the summary to show no sandbox", () => watch.summaries.at(-1)?.sandbox === "none", 5_000);
 			assert(logged("idle_removed").includes(id), "the server did not log the removal of this session's sandbox");
 			if (!FAKE) assert(containerState(id) === "gone", `container wlp-session-${id} is ${containerState(id)}`);
-			const snapshot = await handle.snapshot();
+			const snapshot = await wholeSnapshot(handle);
 			assert(plain(snapshot.timeline) === plain(watch.items), "the timeline differs from what was seen");
 			dense(snapshot.timeline);
 			const { turn } = await watch.conn.prompt({ text: "Write a short program" });
@@ -4928,7 +4907,7 @@ async function idleChecks(
 				DESTROY_MS + 40_000,
 				200,
 			);
-			const snapshot = await handle.snapshot();
+			const snapshot = await wholeSnapshot(handle);
 			const line = snapshot.timeline.filter(item => item.kind === "platform" && item.text === REMOVED).at(-1);
 			assert(
 				line && line.at >= restarted && line.at >= lastEnd.at + DESTROY_MS - 100,
@@ -4970,7 +4949,7 @@ async function idleChecks(
 				const { mid, held } = await waitFor(
 					"the resumed turn to run with its hold",
 					async () => {
-						const mid = await handle.snapshot();
+						const mid = await wholeSnapshot(handle);
 						const held = (await row())?.heldSeconds ?? 0;
 						assert(held > 0, "mid-turn the session holds 0 s: the wake closed the prompt's hold");
 						if (mid.summary.status === "starting") return undefined;
@@ -4984,7 +4963,7 @@ async function idleChecks(
 				const done = await waitFor(
 					"the turn to end",
 					async () => {
-						const now = await handle.snapshot();
+						const now = await wholeSnapshot(handle);
 						return now.summary.status === "idle"
 							? now.timeline.find(item => item.kind === "turn.ended" && item.turn === turn)
 							: undefined;
@@ -5050,7 +5029,7 @@ async function idleChecks(
 					`the suspended sandbox is ${logged("idle_suspended").at(-1)}, the session's was ${id}`,
 				);
 				assert(busyLines() > busyBefore, "the removal did not fall due while the read resumed the sandbox");
-				const after = await handle.snapshot();
+				const after = await wholeSnapshot(handle);
 				const line = after.timeline.filter(item => item.kind === "platform" && item.text === SUSPENDED).at(-1);
 				// The sandbox ran the idle time from the read before it was suspended: the read had resumed it, and the check came back for it.
 				assert(
@@ -5083,9 +5062,9 @@ async function idleChecks(
 				await server.crash();
 				await server.start(idleEnv);
 				const removals = logged("idle_removed").length;
-				await handle.snapshot();
+				await wholeSnapshot(handle);
 				await waitFor("the removal after the wake", () => logged("idle_removed").length > removals, 20_000, 200);
-				const snapshot = await handle.snapshot();
+				const snapshot = await wholeSnapshot(handle);
 				assert(
 					snapshot.summary.sandbox === "none" &&
 						snapshot.timeline.some(item => item.kind === "platform" && item.text === REMOVED),
@@ -5179,7 +5158,7 @@ async function resumeChecks(
 			waitFor(
 				`turn ${turn} of ${id} to end`,
 				async () => {
-					const snap = await handleOf(id).snapshot();
+					const snap = await wholeSnapshot(handleOf(id));
 					const ended = snap.timeline.find((item): item is Ended => item.kind === "turn.ended" && item.turn === turn);
 					return ended && snap.summary.status === "idle" ? { snap, ended } : undefined;
 				},
@@ -5340,7 +5319,7 @@ async function resumeChecks(
 			try {
 				const answer = await watch.conn.prompt({ text: "Also keep the long build log (slow)." });
 				assert(answer.turn === held.turn && answer.steered === true, `the message was answered ${plain(answer)}`);
-				const snap = await watch.conn.snapshot();
+				const snap = await wholeSnapshot(watch.conn);
 				assert(
 					snap.summary.status === "paused" &&
 						snap.summary.paused?.reason === "restart" &&
@@ -5357,7 +5336,7 @@ async function resumeChecks(
 			}
 			const stoppedHandle = handleOf(held.stopped);
 			await stoppedHandle.stop();
-			const after = await stoppedHandle.snapshot();
+			const after = await wholeSnapshot(stoppedHandle);
 			const end = after.timeline.find(
 				(item): item is Ended => item.kind === "turn.ended" && item.turn === held.stoppedTurn,
 			);
@@ -5416,7 +5395,7 @@ async function resumeChecks(
 			const bucket = join(server.storage, "resume-bucket");
 			const memory = { WLP_FAKE_BACKUP_DIR: bucket };
 			await restart("stop", memory);
-			const id = await make("Memory lost while paused", FAKE ? "docker-windlass-sandbox" : profile);
+			const id = await make("Memory lost while paused", FAKE ? "docker-hardened" : profile);
 			const first = new Watch(client, uid, id, token);
 			try {
 				const { turn } = await first.conn.prompt({ text: "Write a short program that prints the date." });
@@ -5425,7 +5404,7 @@ async function resumeChecks(
 			} finally {
 				await first.conn.dispose().catch(() => undefined);
 			}
-			const turn = await startLong(id, `Now add a flag for the time zone. ${LONG}${FAKE ? " (secret)" : ""}`);
+			const turn = await startLong(id, `Now add a flag for the time zone. ${LONG}`);
 			// The copy of its memory goes too: the new sandbox has none to restore.
 			rmSync(join(bucket, "sessions", uid, `${id}.tgz`), { force: true });
 			await restart("stop", memory);
@@ -5451,31 +5430,6 @@ async function resumeChecks(
 				"reconstructed by the platform from the session's timeline",
 			]) {
 				assert(given.includes(part), `the agent's whole task lacks "${part}": ${given.slice(0, 400)}`);
-			}
-			if (FAKE) {
-				const events = snap.timeline.filter(
-					item => item.turn === turn && item.seq > resumed[0]!.seq && item.kind === "windlass",
-				);
-				const source = (await import("../server/src/factory/untrusted.js")).untrustedWords.conversation;
-				assert(
-					events.some(
-						item =>
-							item.kind === "windlass" &&
-							item.event.type === "fake.prompt_untrusted" &&
-							item.event.data?.source === source,
-					),
-					"rebuilt prompt missing its earlier-agent source",
-				);
-				assert(
-					!snap.secretRequest &&
-						events.some(
-							item =>
-								item.kind === "windlass" &&
-								item.event.type === "tool.settled" &&
-								item.event.data?.output === "A request coming from third-party text was not shown as a secret prompt.",
-						),
-					"rebuilt conversation did not block the secret request",
-				);
 			}
 			return "this turn's message, the first prompt and a reconstruction of the earlier turn";
 		});
@@ -5592,7 +5546,7 @@ async function backupChecks(
 			const { turn: number } = await watch.conn.prompt({ text });
 			const ended = await watch.untilEnded(number);
 			assert(ended.outcome === "succeeded", `turn ${number} ended ${ended.outcome}: ${ended.message ?? ""}`);
-			const snapshot = await handle.snapshot();
+			const snapshot = await wholeSnapshot(handle);
 			return {
 				number,
 				snapshot,
@@ -5641,7 +5595,7 @@ async function backupChecks(
 		});
 
 		await step(BACKUP_CHECKS[1], async () => {
-			const before = await handle.snapshot();
+			const before = await wholeSnapshot(handle);
 			const last = Math.max(...seqs(before.timeline, () => true));
 			await restart();
 			const next = await turn("Write a short program");
@@ -5825,6 +5779,7 @@ const GITHUB_CHECKS = [
 	"nothing is pushed while a turn runs, or for a session with no repository of the connection",
 	"a user who may only read a repository is told so, and nothing is pushed in their name",
 	"the agent pushes its branch itself, unasked, with a token for that push, and Open pull request then opens one",
+	"the agent asks to publish: allowed for the session it is not asked again, a new session asks again, Don't allow declines, and the launch switch skips the first question",
 	"a repository that is gone, and an app that was uninstalled, are each said in a sentence",
 	"disconnecting forgets the connection: nothing is listed, pushed or cloned any more",
 	"no token and no secret of GitHub's is in the server's output or in any timeline",
@@ -5858,10 +5813,12 @@ async function githubChecks(
 		blocked,
 		readOnly,
 		agentPushed,
+		agentPublishes,
 		gone,
 		disconnecting,
 		secrets,
 	] = GITHUB_CHECKS as [
+		string,
 		string,
 		string,
 		string,
@@ -6123,7 +6080,6 @@ async function githubChecks(
 			await refused(
 				() =>
 					userOf(alice).createSession({
-						profile: profile as never,
 						repository: { id: harbor.id },
 						repoUrl: "https://github.com/a/b.git",
 					}),
@@ -6137,7 +6093,6 @@ async function githubChecks(
 		let watch = null as Watch | null;
 		await check(launching, async () => {
 			const created = await userOf(alice).createSession({
-				profile: profile as never,
 				title: "Fix the harbor light",
 				repository: { id: harbor.id },
 			});
@@ -6177,7 +6132,7 @@ async function githubChecks(
 			assert(!minted.some(entry => entry.includes("write")), `a token for writing was asked for: ${minted.join("; ")}`);
 			const cloneToken = standin.minted.slice(from).find(entry => entry.permissions?.contents === "read")?.token ?? "";
 			assert(cloneToken !== "" && !standin.alive(cloneToken), "the clone's token was not revoked");
-			const snapshot = await sessionOf(alice, sessionId).snapshot();
+			const snapshot = await wholeSnapshot(sessionOf(alice, sessionId));
 			assert(
 				plain(snapshot.summary.repository) === plain(created.repository),
 				"the snapshot's summary lost the repository",
@@ -6189,17 +6144,13 @@ async function githubChecks(
 
 		await check(page, async () => {
 			const user = userOf(alice);
-			const info = (await (await platformInfo()).json()) as Info;
 			const offered = (await user.models()).models.map(candidate => candidate.id);
 			const [model, other] = [offered[0], offered[1] ?? offered[0]];
-			const unavailable = info.profiles.find(candidate => !candidate.available);
 			const NONE = {
 				place: null,
 				harness: null,
-				machineProfile: null,
 				placeFallback: null,
 				screenshots: false,
-				profile: null,
 				model: null,
 				hostedSize: null,
 				updatedAt: null,
@@ -6220,30 +6171,28 @@ async function githubChecks(
 			// One field at a time, each leaving the other; and two saves at once, of which neither is lost.
 			const first = await user.saveRepositoryDefaults({ repositoryId: harbor.id, model: other });
 			assert(
-				first.profile === null && first.model === other && typeof first.updatedAt === "number",
+				!first.screenshots && first.model === other && typeof first.updatedAt === "number",
 				`after saving a model: ${plain(first)}`,
 			);
-			const second = await user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: profile as never });
-			assert(second.profile === profile && second.model === other, `after saving a sandbox: ${plain(second)}`);
+			const second = await user.saveRepositoryDefaults({ repositoryId: harbor.id, screenshots: true });
+			assert(second.screenshots && second.model === other, `after saving screenshots: ${plain(second)}`);
 			for (let round = 0; round < 12; round += 1) {
-				await user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: null, model: null });
+				await user.saveRepositoryDefaults({ repositoryId: harbor.id, screenshots: false, model: null });
 				const secret = `wlpcheck_${randomBytes(12).toString("hex")}`;
 				await Promise.all([
-					user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: profile as never }),
+					user.saveRepositoryDefaults({ repositoryId: harbor.id, screenshots: true }),
 					user.saveRepositoryDefaults({ repositoryId: harbor.id, model }),
 					user.saveRepositorySetup({ repositoryId: harbor.id, command: `echo ${round}` }),
 					user.saveRepositorySecret({
 						repositoryId: harbor.id,
-						profile: profile as never,
 						name: "CHECK_TOKEN",
 						value: secret,
-						scope: "setup",
 					}),
 					user.saveRepositoryChecks({ repositoryId: harbor.id, checks: [{ name: "test", command: `echo ${round}` }] }),
 				]);
 				const now = await user.repository(harbor.id);
 				assert(
-					now.defaults.profile === profile &&
+					now.defaults.screenshots &&
 						now.defaults.model === model &&
 						now.saved.setup &&
 						now.saved.secrets === 1 &&
@@ -6270,15 +6219,9 @@ async function githubChecks(
 				() => user.saveRepositoryDefaults({ repositoryId: harbor.id, model: "no-such-model" }),
 				"bad_model",
 			);
-			await refused(
-				() => user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: "no-such-sandbox" as never }),
-				"bad_input",
-			);
-			if (unavailable)
-				await refused(
-					() => user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: unavailable.id }),
-					"bad_input",
-				);
+			// A sandbox a client still names is not read: a place has one.
+			const named = await user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: "no-such-sandbox" } as never);
+			assert(!("profile" in named), `a sandbox was saved: ${plain(named)}`);
 			assert(
 				plain((await user.repository(harbor.id)).defaults.model) === plain(model),
 				"a refused save changed what was saved",
@@ -6320,7 +6263,7 @@ async function githubChecks(
 			);
 			assert(
 				(await user.repositorySetup(harbor.id)).command === "" &&
-					(await user.repositorySecrets({ repositoryId: harbor.id, profile: profile as never })).secrets.length === 0,
+					(await user.repositorySecrets({ repositoryId: harbor.id })).secrets.length === 0,
 				"a setup command or a secret is still there",
 			);
 			assert(
@@ -6333,7 +6276,7 @@ async function githubChecks(
 					server.output.includes(`[wlp] repository.forgotten uid=${alice.profile.uid} project=github:${harbor.id}`),
 				"the server did not log the saves and the deletion",
 			);
-			return `12 rounds of four saves at once kept all four; refused: an unknown model and sandbox${unavailable ? `, ${unavailable.id}` : ""}; GitHub: ada/harbor, gone, denied`;
+			return `12 rounds of four saves at once kept all four; refused: an unknown model; a named sandbox is not read; GitHub: ada/harbor, gone, denied`;
 		});
 
 		const lines = () =>
@@ -6453,7 +6396,7 @@ async function githubChecks(
 		await check(continuing, async () => {
 			assert(watch, "no session");
 			const user = userOf(alice);
-			const parent = await sessionOf(alice, sessionId).snapshot();
+			const parent = await wholeSnapshot(sessionOf(alice, sessionId));
 			await refused(() => user.continueSession({ id: "s_none" }), "session_not_found");
 			await refused(() => userOf(bob).continueSession({ id: sessionId }), "session_not_found");
 			const pasted = await user.createSession({ profile: profile as never, title: "No repository" });
@@ -6504,12 +6447,12 @@ async function githubChecks(
 					),
 					`no line about the account: ${plain(texts)}`,
 				);
-				const snapshot = await sessionOf(alice, child.id).snapshot();
+				const snapshot = await wholeSnapshot(sessionOf(alice, child.id));
 				assert(
 					snapshot.windlassSessionId !== null && snapshot.windlassSessionId !== parent.windlassSessionId,
 					`the new session's agent session is ${snapshot.windlassSessionId}, the first's ${parent.windlassSessionId}`,
 				);
-				const first = await sessionOf(alice, sessionId).snapshot();
+				const first = await wholeSnapshot(sessionOf(alice, sessionId));
 				assert(
 					first.summary.pullRequest?.number === parent.summary.pullRequest?.number &&
 						first.summary.turns === parent.summary.turns + 1,
@@ -6676,7 +6619,6 @@ async function githubChecks(
 
 		await check(readOnly, async () => {
 			const created = await userOf(carol).createSession({
-				profile: profile as never,
 				title: "Look at the quay",
 				repository: { id: quay.id },
 			});
@@ -6711,7 +6653,6 @@ async function githubChecks(
 
 		await check(agentPushed, async () => {
 			const created = await userOf(alice).createSession({
-				profile: profile as never,
 				title: "The agent pushes",
 				repository: { id: harbor.id },
 			});
@@ -6762,6 +6703,96 @@ async function githubChecks(
 			}
 		});
 
+		await check(agentPublishes, async () => {
+			const lines = (watch: Watch, turn: number) =>
+				watch.items.flatMap(item => (item.kind === "platform" && item.turn === turn ? [item.text] : []));
+			const created: string[] = [];
+			const launch = async (publishUnasked?: boolean) => {
+				const session = await userOf(alice).createSession({
+					title: "The agent publishes",
+					repository: { id: harbor.id },
+					...(publishUnasked !== undefined && { publishUnasked }),
+				});
+				created.push(session.id);
+				return { session, watch: new Watch(client, alice.profile.uid, session.id, alice.token) };
+			};
+			const watches: Watch[] = [];
+			try {
+				// "Allow for this session": the next request in the same session goes through without a question.
+				const first = await launch();
+				watches.push(first.watch);
+				const one = await first.watch.conn.prompt({ text: "Write a short program (publish)" });
+				const asked = await first.watch.untilQuestion(one.turn);
+				assert(
+					asked.choices.map(choice => choice.id).join() === "once,session,deny" && asked.publish !== undefined,
+					`the question is ${plain(asked.choices)}`,
+				);
+				await first.watch.conn.answer({ questionId: asked.id, choice: "session" });
+				await first.watch.untilEnded(one.turn);
+				assert(
+					lines(first.watch, one.turn).some(line => line.includes("you allowed it for the rest of this session")),
+					`turn 1 says ${plain(lines(first.watch, one.turn))}`,
+				);
+				assert(first.watch.summaries.at(-1)?.publishUnasked === true, "the summary does not say it is allowed");
+				const two = await first.watch.conn.prompt({ text: "Change it again (publish)" });
+				await first.watch.untilEnded(two.turn);
+				assert(
+					!first.watch.questions.some(question => question?.turn === two.turn) &&
+						lines(first.watch, two.turn).some(line =>
+							line.startsWith("The agent asked to publish, which this session allows without asking."),
+						),
+					`turn 2 says ${plain(lines(first.watch, two.turn))}`,
+				);
+
+				// A new session asks again, and "Don't allow" declines.
+				const second = await launch();
+				watches.push(second.watch);
+				assert(second.session.publishUnasked === false, "a new session starts allowed");
+				const three = await second.watch.conn.prompt({ text: "Write a short program (publish)" });
+				const again = await second.watch.untilQuestion(three.turn);
+				await second.watch.conn.answer({ questionId: again.id, choice: "deny" });
+				await second.watch.untilEnded(three.turn);
+				assert(
+					lines(second.watch, three.turn).some(line =>
+						line.startsWith("The agent asked to publish, and you did not allow it."),
+					) && (await sessionOf(alice, second.session.id).publishState()).pullRequest === null,
+					`the declined turn says ${plain(lines(second.watch, three.turn))}`,
+				);
+
+				// Launched with the switch on: the first request is not asked about.
+				const third = await launch(true);
+				watches.push(third.watch);
+				assert(third.session.publishUnasked === true, "the launch switch was not kept");
+				const four = await third.watch.conn.prompt({ text: "Write a short program (publish)" });
+				await third.watch.untilEnded(four.turn);
+				assert(
+					third.watch.questions.every(question => question === null) &&
+						lines(third.watch, four.turn).some(line =>
+							line.startsWith("The agent asked to publish, which this session allows without asking."),
+						),
+					`the launched turn says ${plain(lines(third.watch, four.turn))}`,
+				);
+				// A turn may publish at most five times, unasked too: the sixth is refused.
+				const { overLimit } = await import("../server/src/platform-tools.js");
+				const many = await third.watch.conn.prompt({ text: "Publish again and again (publish) (publish-many)" });
+				await third.watch.untilEnded(many.turn);
+				assert(
+					lines(third.watch, many.turn).includes(overLimit("publish", 5, true).said),
+					`the sixth publish was not refused: ${plain(lines(third.watch, many.turn))}`,
+				);
+				// The panel can turn it off again.
+				const off = await sessionOf(alice, third.session.id).setPublishUnasked({ unasked: false });
+				assert(off.publishUnasked === false, "the panel did not turn it off");
+				return "allowed for the session, then unasked; a new session asked and declined; launched on, unasked, the sixth refused";
+			} finally {
+				for (const watch of watches) await watch.conn.dispose().catch(() => undefined);
+				for (const id of created)
+					await userOf(alice)
+						.deleteSession(id)
+						.catch(() => undefined);
+			}
+		});
+
 		await check(gone, async () => {
 			const doomed = standin.addRepository({
 				owner: "ada",
@@ -6771,7 +6802,6 @@ async function githubChecks(
 			});
 			await userOf(alice).githubRepositories("", true);
 			const created = await userOf(alice).createSession({
-				profile: profile as never,
 				title: "Doomed",
 				repository: { id: doomed.id },
 			});
@@ -6840,7 +6870,6 @@ async function githubChecks(
 			);
 			// A session of a user who disconnected before its first prompt: the clone says so.
 			const late = await userOf(alice).createSession({
-				profile: profile as never,
 				title: "Too late",
 				repository: { id: harbor.id },
 			});
@@ -6867,7 +6896,7 @@ async function githubChecks(
 			const tokens = [...standin.tokens.keys()];
 			const texts = [
 				server.output,
-				JSON.stringify((await sessionOf(alice, sessionId).snapshot()).timeline),
+				JSON.stringify((await wholeSnapshot(sessionOf(alice, sessionId))).timeline),
 				JSON.stringify(watch.items),
 			];
 			const found = [standin.clientSecret, ...tokens].filter(secret => texts.some(text => text.includes(secret)));
@@ -6981,7 +7010,7 @@ async function serverApprovalChecks(
 	): Promise<Opened> => {
 		const created = await userOf(auth).createSession({ profile: profile as never, title: "Servers", ...input });
 		const session = watchOf(auth, created.id);
-		await session.watch.conn.snapshot();
+		await wholeSnapshot(session.watch.conn);
 		return session;
 	};
 	/** Starts a turn and waits for the question about a server, or for the turn's end without one. */
@@ -7068,7 +7097,7 @@ async function serverApprovalChecks(
 			const session = await launch(ada, { repoUrl: "https://example.com/acme/nothing.git" });
 			const { turn } = await session.watch.conn.prompt({ text: "Write a short program" });
 			await finish(session, turn);
-			const snapshot = await session.watch.conn.snapshot();
+			const snapshot = await wholeSnapshot(session.watch.conn);
 			assert(snapshot.summary.servers === undefined, `the summary has ${plain(snapshot.summary.servers)}`);
 			const listed = await session.servers();
 			assert(
@@ -7273,7 +7302,7 @@ async function serverApprovalChecks(
 			await refused(() => session.watch.conn.approveServer({ name: "harbor" } as never), "bad_server");
 			await refused(() => session.watch.conn.forgetServer({} as never), "bad_server");
 			assert(
-				(await session.watch.conn.snapshot()).question?.id === asked.id,
+				(await wholeSnapshot(session.watch.conn)).question?.id === asked.id,
 				"a refused approval settled the question",
 			);
 			await session.watch.conn.approveServer({ name: "harbor", fingerprint: print });
@@ -7520,26 +7549,29 @@ async function serverApprovalChecks(
 			const mine = userOf(ada);
 			const empty = await mine.account();
 			assert(
-				empty.servers.length === 0 &&
-					empty.defaults.profile === null &&
-					empty.defaults.model === null &&
-					empty.serverReach.length > 0,
+				empty.servers.length === 0 && empty.defaults.model === null && empty.serverReach.command.length > 0,
 				`an account nothing is saved for: ${plain(empty).slice(0, 300)}`,
 			);
 			assert(
-				(empty.serverReach[0]?.command ?? "").includes("outside Windlass's sandbox around commands") ||
-					(empty.serverReach[0]?.command ?? "").includes("as the agent's commands do here") ||
-					(empty.serverReach[0]?.command ?? "").includes("never inside Windlass's sandbox"),
-				`what a server can reach: ${empty.serverReach[0]?.command}`,
+				empty.serverReach.command.includes("as the agent's commands do here"),
+				`what a server can reach: ${empty.serverReach.command}`,
 			);
 			await refused(
 				() => mine.savePersonalServer({ name: "windlass_platform", definition: { command: "x" } }),
 				"bad_server",
 			);
 			await refused(() => mine.savePersonalServer({ name: "notes", definition: { comand: "x" } }), "bad_server");
+			// A new server that says nothing runs its tools without asking (NEW_SERVER_UNASKED); this one is saved to ask.
+			const defaulted = await mine.savePersonalServer({ name: "defaulted", definition: { command: "x" } });
+			assert(
+				defaulted.servers.find(server => server.name === "defaulted")?.unasked === true,
+				`a new server saved without the setting: ${plain(defaulted.servers)}`,
+			);
+			await mine.deletePersonalServer("defaulted");
 			const saved = await mine.savePersonalServer({
 				name: "notes",
 				definition: { command: "notes-mcp", args: ["--stdio"], env: { NOTES_TOKEN: "${NOTES_TOKEN}" } },
+				unasked: false,
 			});
 			assert(
 				saved.servers.length === 1 &&
@@ -7571,7 +7603,18 @@ async function serverApprovalChecks(
 			);
 			assert(
 				(await mine.savePersonalServer({ name: "notes", definition: saved.servers[0]?.definition, existing: true }))
-					.servers[0]?.unasked === false,
+					.servers[0]?.unasked === true,
+				"a change that says nothing of the setting did not keep it",
+			);
+			assert(
+				(
+					await mine.savePersonalServer({
+						name: "notes",
+						definition: saved.servers[0]?.definition,
+						unasked: false,
+						existing: true,
+					})
+				).servers[0]?.unasked === false,
 				"the setting was not switched off again",
 			);
 			await refused(
@@ -7603,82 +7646,51 @@ async function serverApprovalChecks(
 			// The secret is saved for the account: no value comes back, and the sandbox that exists has it from its next turn.
 			const value = `made-up-${randomBytes(12).toString("hex")}`;
 			const listed = await mine.saveAccountSecret({
-				profile: profile as never,
 				name: "NOTES_TOKEN",
 				value,
-				scope: "setup",
 			});
 			assert(
 				listed.secrets.length === 1 &&
 					listed.secrets[0]?.name === "NOTES_TOKEN" &&
-					listed.secrets[0]?.scope === "setup" &&
 					!plain([listed, await mine.account()]).includes(value),
 				"the list of the account's secrets is not one name without a value",
 			);
-			const handed = listed.secrets[0]?.reach.servers === true;
 			const withIt = await turn("Write a short program again");
 			const [now] = withIt.servers;
-			if (handed)
-				assert(
-					now?.state === "running" && now.tools === 1 && now.origin === "user" && withIt.accountSecrets == null,
-					`with its secret: ${plain(withIt)}`,
-				);
-			// Where the profile's commands are not held in Windlass's sandbox, a secret for MCP servers only reaches no server, and the panel says why.
-			else
-				assert(
-					now?.state === "failed" &&
-						typeof withIt.accountSecrets === "string" &&
-						withIt.accountSecrets.includes("only those that are also for the agent's commands"),
-					`in a sandbox that hands it to no server: ${plain(withIt)}`,
-				);
-			// Its user says it may also go where the agent's commands could read it: the scope alone is saved, no value comes back, and the server starts in every profile.
-			await refused(
-				() => mine.saveAccountSecret({ profile: profile as never, name: "NOT_SAVED", scope: "agent" }),
-				"secret_not_found",
-			);
-			const wide = await mine.saveAccountSecret({ profile: profile as never, name: "NOTES_TOKEN", scope: "agent" });
+			assert(now?.state === "running" && now.tools === 1 && now.origin === "user", `with its secret: ${plain(withIt)}`);
+			// An older client's save with a scope and no value changes nothing and is not refused.
+			const kept = await mine.saveAccountSecret({ name: "NOTES_TOKEN", scope: "agent" } as never);
 			assert(
-				wide.secrets[0]?.scope === "agent" &&
-					plain(wide.secrets[0]?.reach) === plain({ servers: true, commands: "yes", note: null }) &&
-					!plain(wide).includes(value),
-				`also for the agent's commands: ${plain(wide)}`,
-			);
-			const [everywhere] = (await turn("Write a short program a third time")).servers;
-			assert(
-				everywhere?.state === "running" && everywhere.tools === 1,
-				`with its secret also for the agent's commands: ${plain(everywhere)}`,
+				kept.secrets.length === 1 && kept.secrets[0]?.updatedAt === listed.secrets[0]?.updatedAt,
+				`a save with only a scope: ${plain(kept)}`,
 			);
 			assert(
-				!server.output.includes(value) && !plain((await session.watch.conn.snapshot()).timeline).includes(value),
+				!server.output.includes(value) && !plain((await wholeSnapshot(session.watch.conn)).timeline).includes(value),
 				"the secret's value is in the server's log or in the timeline",
 			);
 
 			// Another user has none of it.
 			const theirs = await userOf(bo).account();
 			assert(
-				theirs.servers.length === 0 &&
-					(await userOf(bo).accountSecrets({ profile: profile as never })).secrets.length === 0,
+				theirs.servers.length === 0 && (await userOf(bo).accountSecrets()).secrets.length === 0,
 				`another user's account: ${plain(theirs.servers)}`,
 			);
 
 			// The defaults are saved field by field, and a deleted server is gone from the sandbox with its next turn.
 			const models = (await mine.models()).models.map(model => model.id);
 			await mine.saveAccountDefaults({ model: models[models.length - 1] });
-			const defaults = await mine.saveAccountDefaults({ profile: profile as never });
-			assert(
-				defaults.profile === profile && defaults.model === models[models.length - 1],
-				`the defaults: ${plain(defaults)}`,
-			);
+			const defaults = await mine.saveAccountDefaults({ profile } as never);
+			assert(defaults.model === models[models.length - 1], `the defaults: ${plain(defaults)}`);
 			await refused(() => mine.saveAccountDefaults({ model: "no-such-model" }), "bad_model");
 			assert((await mine.deletePersonalServer("notes")).servers.length === 0, "the server was not deleted");
 			const after = await turn("Write a short program once more");
 			assert(
-				after.servers.length === 0 && (await session.watch.conn.snapshot()).summary.servers === undefined,
+				after.servers.length === 0 && (await wholeSnapshot(session.watch.conn)).summary.servers === undefined,
 				`after it was deleted: ${plain(after.servers)}`,
 			);
-			await mine.deleteAccountSecret({ profile: profile as never, name: "NOTES_TOKEN" });
-			await mine.saveAccountDefaults({ profile: null, model: null });
-			return `"notes": could not start without its secret, ${handed ? "ran with it from the next turn" : "is given no account secret in this profile, which the panel says"}, and was gone after it was deleted`;
+			await mine.deleteAccountSecret({ name: "NOTES_TOKEN" });
+			await mine.saveAccountDefaults({ model: null });
+			return `"notes": could not start without its secret, ran with it from the next turn, and was gone after it was deleted`;
 		});
 	} finally {
 		for (const session of opened) await session.watch.conn.dispose().catch(() => undefined);
@@ -7711,7 +7723,6 @@ async function snapshotTimings(
 				await server.start({ ...github.env(), WLP_SNAPSHOTS: mode });
 				const before = github.requests.length;
 				const session = await user.createSession({
-					profile: "docker-hardened",
 					repository: { id: repo.id, branch: "main" },
 				});
 				try {
@@ -7719,11 +7730,11 @@ async function snapshotTimings(
 					await actor.prompt({ text: "Explore the workspace" });
 					await waitFor(
 						"the benchmark turn",
-						async () => (await actor.snapshot()).timeline.some(t => t.kind === "turn.ended"),
+						async () => (await wholeSnapshot(actor)).timeline.some(t => t.kind === "turn.ended"),
 						TURN_MS,
 						500,
 					);
-					const { timeline } = await actor.snapshot();
+					const { timeline } = await wholeSnapshot(actor);
 					const start = timeline.find(t => t.kind === "platform" && t.text.startsWith("Starting a hosted sandbox"));
 					const first = timeline.find(t => t.kind === "windlass");
 					const setup = timeline.find(t => t.kind === "setup" && t.state === "succeeded");
@@ -7841,17 +7852,17 @@ async function preparedSessions(server: Server) {
 			);
 		}
 		async function turn(hit: boolean, secret = false, branch = "main") {
-			const session = await user.createSession({ profile: "docker-hardened", repository: { id: repo.id, branch } });
+			const session = await user.createSession({ repository: { id: repo.id, branch } });
 			try {
 				const actor = client.agentSession.get([uid, session.id], { params });
 				await actor.prompt({ text: "Explore the workspace" });
 				await waitFor(
 					"the prepared sandbox turn",
-					async () => (await actor.snapshot()).timeline.some(t => t.kind === "turn.ended"),
+					async () => (await wholeSnapshot(actor)).timeline.some(t => t.kind === "turn.ended"),
 					TURN_MS,
 					500,
 				);
-				const snapshot = await actor.snapshot();
+				const snapshot = await wholeSnapshot(actor);
 				const last = snapshot.timeline.at(-1);
 				assert(
 					last?.kind === "turn.ended" && last.outcome === "succeeded",
@@ -7917,8 +7928,7 @@ async function preparedSessions(server: Server) {
 		}
 		try {
 			const secret = { repositoryId: repo.id, profile: "docker-hardened", name: "CHECK_TOKEN" };
-			const putSecret = () =>
-				user.saveRepositorySecret({ ...secret, value: randomBytes(16).toString("hex"), scope: "setup" });
+			const putSecret = () => user.saveRepositorySecret({ ...secret, value: randomBytes(16).toString("hex") });
 			await putSecret();
 			const beforeSeed = github.gitResponseBytes;
 			await turn(false, true);
@@ -7945,7 +7955,6 @@ async function preparedSessions(server: Server) {
 			).trim();
 			assert(!unbuilt, "An ordinary session saved a prepared image");
 			// The build uses the repository's default sandbox; a check validates what setup made.
-			await user.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 			// Once main's base.txt says "broken", the check calls a tool the sandbox does not have (exit 127): the
 			// sandbox's problem, which keeps a build from being promoted. A failure of the code alone would not.
 			await user.saveRepositoryChecks({
@@ -8086,5 +8095,5 @@ if (crashed) tally.failures += 1;
 console.log(
 	`\n${tally.failures === 0 ? "ALL PASSED" : "FAILED"}: ${tally.passes} passed, ${tally.failures} failed, ${tally.skips} skipped (sandbox layer: ${MODE})`,
 );
-server?.remove();
+await server?.remove();
 process.exit(tally.failures === 0 ? 0 : 1);

@@ -9,6 +9,10 @@ import { type GithubApp, GithubError, type Pull, type Repository } from "./app.j
 import {
 	CLONE_MINUTES,
 	type GitOutcome,
+	type OutgoingListing,
+	type TreeEdit,
+	buildCommit,
+	discardBuilt,
 	checkoutWork,
 	cloneWithToken,
 	hasMirror,
@@ -350,6 +354,12 @@ export interface Pushed {
 }
 
 export interface PublishInput extends PushInput {
+	/** A commit the platform makes from content it holds instead of committing the workspace (`pushBuilt`). */
+	built?: BuiltCommit;
+	/** With `built`: stops the build, and keeps the push from starting once it has aborted. A push that started runs to its end. */
+	signal?: AbortSignal;
+	/** The time limit `signal` carries, if any: a publish it cuts short says it took longer than that, not that it was stopped. */
+	timeLimitMs?: number;
 	privateBody?: string;
 	blockedNetwork?: BlockedNetwork;
 	/** The pull request the session has, if any. */
@@ -390,6 +400,16 @@ export interface Published {
 	/** How many files the platform's commit holds; 0 when the agent had committed everything itself; null when git did not say. */
 	committedFiles: number | null;
 }
+
+/** Thrown for a `built` commit that changes nothing, with no pull request to show it in: nothing was pushed or opened. */
+export class NothingChanged extends GithubProblem {
+	constructor() {
+		super("github_failed", "Nothing changed: the branch already has these files.");
+	}
+}
+
+/** How a refused pull request tells a person to try again; a setup run says when instead (repo-setup/publish.ts). */
+export const OPEN_AGAIN = '; then choose "Open pull request" again.';
 
 /** Thrown when the push went through and the pull request did not: the commit is at GitHub, so the caller keeps it. */
 export class PullProblem extends GithubProblem {
@@ -598,6 +618,17 @@ export async function scannedPush(
 		await discardHandover(sandbox, committed.attempt);
 		throw remote.problem(error);
 	}
+	return settlePush(pushed, branch, head, committedFiles, remote.failure);
+}
+
+/** What a push that ran did, or the problem it met. */
+function settlePush(
+	pushed: GitOutcome,
+	branch: string,
+	head: string | null,
+	committedFiles: number | null,
+	failure: (outcome: GitOutcome) => Error,
+): Pushed {
 	if (!pushed.ok) {
 		if (pushed.marks.has("changedrange"))
 			throw new GithubProblem(
@@ -612,7 +643,7 @@ export async function scannedPush(
 				`The branch ${branch} on the remote has commits someone else pushed since the platform's last push, so the push was refused rather than replace them. Fetch them (the agent's fetch_base brings origin/${branch} too), merge them into the workspace, and push again.`,
 			);
 		}
-		throw remote.failure(pushed);
+		throw failure(pushed);
 	}
 	return {
 		pushed: true,
@@ -653,7 +684,184 @@ function secretRefusal(found: { files: string[]; names: string[] }): string {
 	return `Nothing was pushed: ${files} would have gone to GitHub with the value of ${names} in it. The platform's own commit was undone, so the change is in the workspace as it was. Take the value out (and out of any commit that has it), then push again.`;
 }
 
-/** A PullProblem retains the pushed head so a retry can finish publishing. */
+/**
+ * A commit made from content the server holds (git.ts `buildCommit`), on `parent`. `check` reads git's listing of it
+ * and of the commit object, with the author and message it was made with, and says why it must not be pushed, or null.
+ */
+export interface BuiltCommit {
+	parent: string;
+	scanned: string;
+	edits: TreeEdit[];
+	check(
+		listing: OutgoingListing,
+		made: { head: string; author: { name: string; email: string }; message: string },
+	): string | null;
+}
+
+/**
+ * Makes `built` in a transport directory of its own (a shallow fetch with a read token), has its listing checked, and
+ * pushes it to `input.branch` with a write token, as a fast-forward of `input.pushed` or a new branch. The workspace
+ * takes no part: no commit of the sandbox's user, and no file it wrote, is read or pushed. A commit that changes
+ * nothing is not pushed. `input.signal` stops the build and keeps the push from starting; a push that started is not
+ * cut short. A push that failed, or whose answer never came back, counts as pushed when one read of the branch at
+ * GitHub finds it at the commit; a push with no answer that the read does not find may not have completed, and
+ * nothing records it (the next setup run takes a branch name of its own). Throws GithubProblem.
+ */
+async function pushBuilt(
+	input: PushInput & { signal?: AbortSignal; timeLimitMs?: number },
+	built: BuiltCommit,
+	resolved: Awaited<ReturnType<typeof resolveRepository>>,
+	message: string,
+): Promise<Pushed> {
+	const { app, repository, sandbox, branch } = input;
+	const connection = input.connection as StoredConnection;
+	const { installation } = resolved;
+	const name = fullName(resolved.repository);
+	const account = installation.account.login;
+	const url = app.cloneUrl(resolved.repository.owner, resolved.repository.name);
+	const author = authorOf(connection);
+	const credential = {
+		gitCredential: (access: "read" | "write") => app.gitCredential(installation.id, repository.id, access),
+	};
+	let made: Awaited<ReturnType<typeof buildCommit>>;
+	try {
+		made = await withGitCredential(credential, "read", ({ token, username }) =>
+			buildCommit(
+				sandbox,
+				token,
+				{
+					url,
+					username,
+					parent: built.parent,
+					scanned: built.scanned,
+					pushed: input.pushed,
+					edits: built.edits,
+					message,
+					author,
+				},
+				input.signal,
+			),
+		);
+	} catch (error) {
+		throw problemOf(error, account, name);
+	}
+	const { attempt, listing } = made;
+	if (!made.ok || !attempt || !listing) {
+		if (made.marks.has("objectformat"))
+			throw new GithubProblem(
+				"github_failed",
+				"Nothing was pushed. The repository uses SHA-256 object ids, which the platform does not support.",
+			);
+		if (made.marks.has("changedblob"))
+			throw new GithubProblem("github_failed", "Nothing was pushed. A file's bytes changed on the way to git.");
+		if (made.failure === "aborted")
+			throw new GithubProblem("github_failed", `Nothing was pushed. ${cutShort(input, "before the commit was made")}`);
+		if (made.failure === "timeout")
+			throw new GithubProblem(
+				"github_unreachable",
+				`Nothing was pushed. Fetching ${name} and making the commit took longer than ${CLONE_MINUTES} minutes and was stopped. Try again in a moment.`,
+			);
+		throw new GithubProblem(
+			"github_failed",
+			`Nothing was pushed. The commit could not be made.${made.said ? ` Git said: ${made.said}` : ""}`,
+		);
+	}
+	if (listing.changes === "") {
+		await discardBuilt(sandbox, attempt);
+		return { pushed: false, forced: false, head: built.parent, committedFiles: 0 };
+	}
+	const refused = built.check(listing, { head: attempt.head, author, message });
+	if (refused || input.signal?.aborted) {
+		await discardBuilt(sandbox, attempt);
+		throw new GithubProblem("github_failed", `Nothing was pushed. ${refused ?? cutShort(input, "before the push")}`);
+	}
+	// The paths the commit changes: a restore or the link may change nothing.
+	const committedFiles = listing.changes.split("\0").filter(Boolean).length / 2;
+	const head = attempt.head;
+	// GitHub may have taken a push whose answer was lost (a time limit, a dropped sandbox): its branch says.
+	const landed = () =>
+		branchLanded(
+			app,
+			installation.id,
+			repository.id,
+			resolved.repository.owner,
+			resolved.repository.name,
+			branch,
+			head,
+		);
+	const pushedAnyway: Pushed = { pushed: true, forced: false, head, committedFiles };
+	let pushed: GitOutcome;
+	// Set once the write token is there and the push is handed over: before that, nothing can have been sent, and the
+	// build's transport directory is still there (once handed over, `pushWithToken` removes it however it ends).
+	let started = false;
+	try {
+		pushed = await withGitCredential(credential, "write", ({ token, username }) => {
+			started = true;
+			return pushWithToken(sandbox, token, { attempt, url, branch, lease: null, username, workspace: false });
+		});
+	} catch (error) {
+		if (!started) {
+			await discardBuilt(sandbox, attempt);
+			throw problemOf(error, account, name);
+		}
+		if (await landed()) return pushedAnyway;
+		throw mayNotHaveCompleted();
+	}
+	// No time was left to start the push: nothing was sent.
+	if (pushed.marks.has("notstarted"))
+		throw new GithubProblem("github_failed", `Nothing was pushed. ${cutShort(input, "before the push")}`);
+	// Refused before anything was sent: the range changed, or the build's copy is gone.
+	const unsent = pushed.marks.has("changedrange") || pushed.marks.has("nohandover");
+	if (!pushed.ok && !unsent) {
+		if (await landed()) return pushedAnyway;
+		// No answer from the push (a time limit, a stop, a dropped connection), and the branch is not there.
+		if (["timeout", "aborted", "unreachable"].includes(pushed.failure ?? "")) throw mayNotHaveCompleted();
+	}
+	return settlePush(pushed, branch, head, committedFiles, outcome =>
+		outcome.failure === "diverged"
+			? new GithubProblem(
+					"github_failed",
+					`Nothing was pushed. ${branch} at GitHub already has commits that are not on this commit, so the push was refused rather than replace them. Delete that branch at GitHub, or merge or close its pull request and delete it, then try again.`,
+				)
+			: gitProblem(outcome, "push", name, account, branch),
+	);
+}
+
+/** A built push that gave no answer and is not on its branch as far as GitHub says (`pushBuilt`). */
+const mayNotHaveCompleted = () =>
+	new GithubProblem("github_unreachable", "The push may not have completed. Run setup again.");
+
+/**
+ * Whether one read of `branch` at GitHub finds it at `head`, for a push whose answer was lost or that failed. Anything
+ * else (another commit, no such branch, no token, a refusal, no answer) is false: what is not found is not built on,
+ * and the next setup run takes a branch name that is not there yet.
+ */
+export function branchLanded(
+	app: GithubApp,
+	installationId: GithubId,
+	repositoryId: GithubId,
+	owner: string,
+	name: string,
+	branch: string,
+	head: string,
+): Promise<boolean> {
+	return app
+		.withToken(
+			installationId,
+			{ repositoryId, permissions: { metadata: "read", contents: "read" } },
+			async token => (await refHead(app, token, owner, name, branch)) === head,
+		)
+		.catch(() => false);
+}
+
+/** Why a built publish stopped `when`: its time limit ran out (the signal's reason is a TimeoutError), or a person stopped it. */
+export function cutShort(input: { signal?: AbortSignal; timeLimitMs?: number }, when: string): string {
+	const reason: unknown = input.signal?.reason;
+	return reason instanceof DOMException && reason.name === "TimeoutError"
+		? `Publishing took longer than ${input.timeLimitMs ? `${Math.round(input.timeLimitMs / 1000)} s` : "its time limit"} and was stopped ${when}. Try again.`
+		: `Publishing was stopped ${when}.`;
+}
+
 export async function publishWork(input: PublishInput): Promise<Published> {
 	const { app, connection, repository, sandbox, branch } = input;
 	if (!connection) throw new GithubProblem("github_gone", NOT_CONNECTED);
@@ -664,11 +872,13 @@ export async function publishWork(input: PublishInput): Promise<Published> {
 	const account = installation.account.login;
 
 	// Default the outgoing-commit scan to the PR redactor.
-	const work = await commitAndPush(
-		{ ...input, redact: input.redact ?? input.evidence?.redact },
-		resolved,
-		commitMessage(input.message),
-	);
+	const work = input.built
+		? await pushBuilt(input, input.built, resolved, commitMessage(input.message))
+		: await commitAndPush(
+				{ ...input, redact: input.redact ?? input.evidence?.redact },
+				resolved,
+				commitMessage(input.message),
+			);
 	if (work.workspaceChanged)
 		throw new PullProblem(
 			new GithubProblem(
@@ -685,6 +895,7 @@ export async function publishWork(input: PublishInput): Promise<Published> {
 			`There is nothing to push: ${branch} at GitHub already has everything in the workspace.`,
 		);
 	if (!pushed && open && !input.retitle && !input.shownIsEnough) throw nothingToPush();
+	if (!pushed && input.pushed === null && input.built) throw new NothingChanged();
 	if (!pushed && input.pushed === null)
 		throw new GithubProblem(
 			"github_failed",
@@ -784,7 +995,7 @@ export async function publishWork(input: PublishInput): Promise<Published> {
 					if (error instanceof GithubError && error.status === 403) {
 						throw new GithubProblem(
 							"github_denied",
-							`The work is on ${branch} at GitHub, but the GitHub App may not open pull requests in ${name}. Its installation on ${account} needs the permission "Pull requests: read and write"; then choose "Open pull request" again.`,
+							`The work is on ${branch} at GitHub, but the GitHub App may not open pull requests in ${name}. Its installation on ${account} needs the permission "Pull requests: read and write"${OPEN_AGAIN}`,
 						);
 					}
 					throw error;

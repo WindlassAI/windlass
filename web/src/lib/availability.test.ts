@@ -9,27 +9,22 @@ const machine = (own: Partial<MachineSummary> = {}) =>
 		name: "Bench",
 		warnings: [],
 		egress: "open",
-		allowedProfiles: ["docker-hardened", "docker-windlass-sandbox"],
-		profiles: ["docker-windlass-sandbox", "docker-hardened"].map(id => ({ id, available: true })),
+		profile: { id: "docker-hardened", available: true },
 		harnesses: [
 			{ id: "claude", signIn: "token", method: "subscription" },
-			{ id: "codex", signIn: "token", method: "chatgpt", modes: ["agent-full-access", "workspace-write"] },
+			{ id: "codex", signIn: "token", method: "chatgpt", modes: ["agent-full-access"] },
 		],
 		...own,
 	}) as unknown as MachineSummary;
 
 describe("itemAgentProblem", () => {
-	it("is null where the agent can run a work item, in the isolation named or in any", () => {
+	it("is null where the agent can run a work item", () => {
 		expect(itemAgentProblem(machine(), "windlass")).toBeNull();
 		expect(itemAgentProblem(machine(), "claude")).toBeNull();
-		expect(itemAgentProblem(machine(), "claude", "docker-hardened")).toBeNull();
-		expect(itemAgentProblem(machine(), "codex", "docker-windlass-sandbox")).toBeNull();
+		expect(itemAgentProblem(machine(), "codex")).toBeNull();
 	});
 
 	it("names the rule and what to do about it", () => {
-		expect(itemAgentProblem(machine(), "claude", "docker-windlass-sandbox")).toBe(
-			"Claude Code runs only in Open isolation on “Bench”. Choose Open isolation.",
-		);
 		expect(itemAgentProblem(machine(), "opencode")).toBe(
 			"The runner on “Bench” was not started with OpenCode. Restart it with --harness opencode added.",
 		);
@@ -47,21 +42,14 @@ describe("itemAgentProblem", () => {
 });
 
 describe("hostedItemAgentProblem", () => {
-	const profiles = [
-		{ id: "e2b" as const, available: true },
-		{ id: "e2b-open" as const, available: true, platformKeys: true as const },
-	];
+	const profiles = { id: "e2b-open" as const, available: true, platformKeys: true as const };
 	const keys = [{ provider: "anthropic" as const, checkedAt: 1 }];
 
-	it("is null where a key or plan can pay in an isolation the agent runs in", () => {
+	it("is null where a key or plan can pay", () => {
 		expect(hostedItemAgentProblem(profiles, keys, "claude")).toBeNull();
-		expect(hostedItemAgentProblem(profiles, keys, "claude", "e2b-open")).toBeNull();
 	});
 
-	it("says so for a saved isolation the agent cannot use on Hosted, and when nothing connected can pay", () => {
-		expect(hostedItemAgentProblem(profiles, keys, "claude", "e2b")).toBe(
-			"Claude Code runs only in Open isolation on Hosted. Choose Open isolation.",
-		);
+	it("says so when nothing connected can pay", () => {
 		expect(hostedItemAgentProblem(profiles, [], "claude")).toBe(
 			"Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections.",
 		);
@@ -69,17 +57,14 @@ describe("hostedItemAgentProblem", () => {
 });
 
 describe("partAgentProblem", () => {
-	it("lets every agent build a part, Codex in its own sandbox too", () => {
+	it("lets every agent build a part", () => {
 		expect(partAgentProblem(machine(), "claude")).toBeNull();
 		expect(partAgentProblem(machine(), "codex")).toBeNull();
-		expect(partAgentProblem(machine(), "codex", "docker-hardened")).toBeNull();
-		// In Strict the platform runs the part's checks in its own command sandbox.
-		expect(partAgentProblem(machine(), "codex", "docker-windlass-sandbox")).toBeNull();
 	});
 });
 
 describe("a hosted agent in the pickers with keys and plans that cannot be read", () => {
-	it("holds nothing on what pays, and still says when Hosted has no isolation for it", async () => {
+	it("holds nothing on what pays, and still says when Hosted has no profile for it", async () => {
 		const { hostedPickerProblem } = await import("./availability");
 		const { NO_HOSTED_PROFILE } = await import("../../../server/src/sandbox/harnesses.js");
 		expect(hostedPickerProblem("claude", null, true, true, false)).toBeNull();

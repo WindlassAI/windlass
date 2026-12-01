@@ -136,6 +136,11 @@ export const scenarios = {
 		for (let n = 1; n <= 4; n++) yield message(`Fetch ${n}: ${said(yield tool("fetch_base"))}\n`);
 		yield message(`Publish: ${said(yield tool("publish", { title: "From the sandbox", description: "x" }))}\n`);
 	},
+	// One publish over MCP, whose description mentions someone: allowed for the session, nobody is asked and nobody is mentioned.
+	*platformpublish() {
+		const outcome = yield { mcp: { method: "tools/call", params: { name: "publish", arguments: { title: "From the sandbox", description: "cc @ada" } } } };
+		yield message(`Publish: ${outcome?.result?.content?.[0]?.text ?? JSON.stringify(outcome)}\n`);
+	},
 	*usage() {
 		yield { sessionUpdate: "usage_update", used: 41000, size: 200000, cost: { amount: 0.38, currency: "USD" } };
 	},
@@ -182,6 +187,11 @@ export const scenarios = {
 	*refuse() { return "refusal"; },
 	*maxtokens() { return "max_tokens"; },
 	*signedout() { return { error: { code: -32000, message: "Authentication required" } }; },
+	// A reply in words alone from a provider that reports no usage: a turn that worked, with no tokens and no step.
+	*wordsonly() {
+		yield message("Here is the answer.");
+		return { stopReason: "end_turn", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
+	},
 	*garbage() {
 		yield { line: "stray output from the fixture" };
 		yield message("Still connected.");

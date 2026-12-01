@@ -8,7 +8,7 @@
  * platform performs and nobody is asked about); the panel then says the branch is pushed, and opens a
  * pull request from it. The agent can also ask the platform to open or update the pull request (the
  * question about that is Question.tsx's). Whether that is asked about each time is the session's own
- * setting, which stands here under the button: one check box in one line, with what it means and what the agent's own push does
+ * setting (`SessionSummary.publishUnasked`), which stands here under the button: one check box in one line, with what it means and what the agent's own push does
  * on GitHub (`AGENT_PUSH_MEANS`: it runs the repository's CI, with its secrets) behind an ⓘ.
  *
  * A work item's agent files a `report` and never asks to publish: the item's own step pushes and
@@ -30,7 +30,6 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { BranchName } from "./BranchName";
 import { PROVIDER_NAMES, ProviderIcon } from "./ProviderIcon";
 import { hostWords, requestNumber } from "../lib/host";
-import { acpHarnessName } from "../lib/acp";
 import { relativeTime } from "../lib/format";
 import { useApp, useAuth } from "../state/app";
 import { useNow } from "../state/hooks";
@@ -39,13 +38,10 @@ import { setPanelHidden, setPublishFeedback, usePanelHidden, usePublishRequests 
 import { ContinueButton, stackChoice } from "./ContinueSession";
 import { Dialog } from "./Dialog";
 import { CrossIcon, ExternalIcon, InfoIcon, MergedIcon, PullRequestIcon, RefreshIcon, WarnIcon } from "./Icons";
-import { Check } from "./ui/Check";
 import { Tooltip } from "./ui/Tooltip";
+import { Check } from "./ui/Check";
+import { PUBLISH_FOR_SESSION_MEANS, PUBLISH_UNASKED_LABEL } from "../../../server/src/agent-publish.js";
 import { Loading, SkeletonLines } from "./ui";
-
-/** What letting the agent publish without asking means, in one sentence, as the panel says it. */
-export const PUBLISH_UNASKED_MEANS =
-	"The agent may have the platform open or update this session's pull request, with the agent's title and description, without you being asked each time.";
 
 /** In the place of the way out, on an item's second reviewer: the server takes no push or pull request from it. */
 export const REVIEWER_PUBLISHES_NOTHING =
@@ -56,28 +52,6 @@ export const REVIEWER_PUBLISHES_NOTHING =
  * the panel, whichever way it is, and where the setting cannot be on.
  */
 export const AGENT_PUSH_MEANS = "It can push its own branch at any time, which runs your CI with its secrets.";
-
-/**
- * Why the setting cannot be on in a sandbox of `profile`, or null where it can: only where Windlass
- * sandboxes every command the agent runs. Elsewhere a command could ask in the agent's name, so the
- * server asks about every request and refuses the setting (`publishUnaskedProblem` there).
- */
-export function publishAlwaysAsked(
-	profile: Pick<SandboxProfile, "approval" | "commandNetwork" | "commandsCanReadAccessToken">,
-): string | null {
-	if (profile.approval === "full")
-		return "In this sandbox the agent's commands run outside Windlass's sandbox, and one of them could ask in the agent's name.";
-	if (profile.commandNetwork || profile.commandsCanReadAccessToken)
-		return "In this sandbox it is not established that Windlass's sandbox holds the agent's commands, and one of them could then ask in the agent's name.";
-	return null;
-}
-
-/**
- * Why an agent that reaches the platform's tools over MCP (Claude Code, OpenCode, Codex) is asked about
- * every publish, whatever the profile: the server refuses the setting for it (`publishAsksEveryTime` there).
- */
-export const publishAskedOverMcp = (agent: string) =>
-	`${agent} reaches its publish tool from inside the sandbox, where any process could call it in the agent's name.`;
 
 /** "ⓘ": the longer sentences behind a short label, on hover and on focus. */
 function More({ children }: { children: string }) {
@@ -90,52 +64,34 @@ function More({ children }: { children: string }) {
 	);
 }
 
+/** Names the question's answer that turns the setting on, so the two are known for one. */
+export const PUBLISH_UNASKED_ALSO = '"Allow for this session", when the agent asks to publish, turns this on too.';
+
 /**
- * The setting itself: on or off, in one line, with what it means behind an ⓘ. Where it cannot be on, what
- * holds instead stands in its place, with why behind the ⓘ.
+ * The setting itself, in the launch form and the panel: on or off, in one line, with what it lets a
+ * program in the sandbox do, and what the agent's own push does, behind an ⓘ.
  */
 export function PublishUnaskedCheck({
 	checked,
 	disabled,
 	onChange,
-	profile,
-	agent = null,
 }: {
 	checked: boolean;
 	disabled: boolean;
 	onChange(checked: boolean): void;
-	profile: SandboxProfile | null;
-	agent?: string | null;
 }) {
-	const asked = agent !== null ? publishAskedOverMcp(agent) : profile === null ? null : publishAlwaysAsked(profile);
-	if (asked !== null) {
-		return (
-			<p className="check-text gh-asked">
-				<span className="check-name">
-					You're asked each time it publishes <More>{`${asked} ${AGENT_PUSH_MEANS}`}</More>
-				</span>
-			</p>
-		);
-	}
 	return (
 		<Check checked={checked} disabled={disabled} onChange={on => onChange(on)}>
 			<span className="check-name">
-				Let the agent open and update it <More>{`${PUBLISH_UNASKED_MEANS} ${AGENT_PUSH_MEANS}`}</More>
+				{PUBLISH_UNASKED_LABEL}{" "}
+				<More>{`${PUBLISH_UNASKED_ALSO} ${PUBLISH_FOR_SESSION_MEANS} ${AGENT_PUSH_MEANS}`}</More>
 			</span>
 		</Check>
 	);
 }
 
 /** The setting of a session that exists: changed at once, and the session's summary says what it is. */
-function AgentPublishing({
-	sessionId,
-	summary,
-	profile,
-}: {
-	sessionId: string;
-	summary: SessionSummary;
-	profile: SandboxProfile;
-}) {
+function AgentPublishing({ sessionId, summary }: { sessionId: string; summary: SessionSummary }) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const [busy, setBusy] = useState(false);
@@ -156,13 +112,7 @@ function AgentPublishing({
 	};
 	return (
 		<div className="gh-agent">
-			<PublishUnaskedCheck
-				checked={summary.publishUnasked === true}
-				disabled={busy}
-				onChange={set}
-				profile={profile}
-				agent={acpHarnessName(summary)}
-			/>
+			<PublishUnaskedCheck checked={summary.publishUnasked === true} disabled={busy} onChange={set} />
 			{error ? (
 				<p className="panel-empty tone-bad" role="alert">
 					<WarnIcon size={13} /> {error}
@@ -381,7 +331,6 @@ function PublishDialog({
 export function PullRequestSection({
 	sessionId,
 	summary,
-	profile,
 	turnsEnded,
 	files,
 	onPublished,
@@ -592,7 +541,7 @@ export function PullRequestSection({
 					The work item's steps push the work and open or update the pull request.
 				</p>
 			) : (
-				<AgentPublishing sessionId={sessionId} summary={summary} profile={profile} />
+				<AgentPublishing sessionId={sessionId} summary={summary} />
 			)}
 			{/* At the page's end, not in the panel: a hidden panel (display: none) would hide the dialog with it. */}
 			{dialog && state && !readOnly

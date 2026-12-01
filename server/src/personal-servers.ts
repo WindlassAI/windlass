@@ -40,9 +40,10 @@ export interface StoredServer {
 	updatedAt: number;
 }
 
-/** The setting as it is saved: on only when a client said exactly that. */
-export function cleanUnasked(raw: unknown): boolean {
-	if (raw === undefined || typeof raw === "boolean") return raw === true;
+/** The setting as it is saved: what a client said, or `fallback` where it said nothing (a new server's: `NEW_SERVER_UNASKED`). */
+export function cleanUnasked(raw: unknown, fallback = false): boolean {
+	if (raw === undefined) return fallback;
+	if (typeof raw === "boolean") return raw;
 	throw new ServerProblem("bad_server", "Whether a server's tools run without asking is true or false.");
 }
 
@@ -114,18 +115,21 @@ export async function addServer(
 	throw new Error("the server could not be saved");
 }
 
-/** Replaces the definition and the setting of the server of that name. Throws ServerProblem (`server_not_found`) when none is saved. */
+/**
+ * Replaces the definition and the setting of the server of that name; with `unasked` null, the saved setting stays.
+ * Throws ServerProblem (`server_not_found`) when none is saved.
+ */
 export async function changeServer(
 	db: DefaultsDb,
 	name: string,
 	definition: Record<string, unknown>,
-	unasked: boolean,
+	unasked: boolean | null,
 	now: number,
 ): Promise<void> {
 	await db.execute(
-		"UPDATE personal_server SET definition = ?, unasked = ?, updated_at = ? WHERE name = ?",
+		"UPDATE personal_server SET definition = ?, unasked = COALESCE(?, unasked), updated_at = ? WHERE name = ?",
 		JSON.stringify(definition),
-		unasked ? 1 : 0,
+		unasked === null ? null : unasked ? 1 : 0,
 		now,
 		name,
 	);

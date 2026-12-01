@@ -1,0 +1,3 @@
+{
+  "permission": { "bash": "ask", "edit": "ask", "external_directory": "ask" }
+}

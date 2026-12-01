@@ -21,7 +21,7 @@ In **Settings**, choose **Sign out everywhere** to end all browser sign-ins for 
 
 ## Where sandboxes run
 
-- **On this platform.** The platform makes and controls the sandbox. A platform runs its sandboxes on one provider: Docker, or E2B microVMs. The **where** menu lists the ones it offers, with the layers that isolate each.
+- **On this platform.** The platform makes and controls the sandbox. A platform runs its sandboxes on one provider: Docker, or E2B microVMs. The **where** menu says what a sandbox there reaches.
 - **On one of your machines.** The runner makes a Docker container there. The platform does not control the machine. See [On your machine](#on-your-machine).
 
 ## What every Docker sandbox gets
@@ -37,46 +37,26 @@ Every Docker sandbox, on the platform or on a machine, is a container with:
 
 On a machine, the runner uses only the images pinned in its own build. The platform cannot name another image.
 
-## The two Docker profiles
+## Commands run directly in the sandbox
 
-### Docker + Windlass sandbox
+Every agent's commands run directly in its sandbox: nothing inside the container or microVM confines them again. What holds them is the sandbox itself, with its network policy. In Windlass's **Ask** mode you are asked before a command; an approved command runs the same way.
 
-`docker-windlass-sandbox`. A container of its own, and every command the agent runs is sandboxed again by Windlass:
+The Docker profile is `docker-hardened`: a container under Docker's default seccomp and AppArmor profiles, with a data directory of the session's own. Commands have the container's network policy. They can read the turn's token file, which holds a placeholder when the model relay is in use.
 
-- commands have no network;
-- they can write only in the workspace and in a home of the session's own;
-- Windlass hides the session's access token from the agent's commands.
+- **Network for commands:** follows the container's network policy.
+- **The access token:** commands can read it without the model relay. With the relay they read only a placeholder.
+- **Setup:** cannot read the token. Setup ends before handoff.
+- **Approved local MCP servers:** can read the token during the turn without the model relay. With it, only the placeholder.
+- **Your ChatGPT sign-in:** never in the container.
+- **Windlass modes:** Ask and Full.
 
-An approved local MCP server runs outside this command sandbox and can read the turn’s token file. With the model relay, that file holds a placeholder. Repository setup also runs outside it, but setup finishes and its processes are cleared before the turn receives a token.
-
-So that Windlass's bubblewrap sandbox can work inside it, the container runs under a seccomp filter that is Docker's default plus the namespace and mount calls bubblewrap needs, without Docker's AppArmor profile, and with the system paths unmasked. The isolation of each command then comes from Windlass's sandbox. Its Windlass modes are **Ask** and **Auto**.
-
-### Docker, hardened
-
-`docker-hardened`. A container under Docker's default seccomp and AppArmor profiles. Commands run directly in it with the container’s network policy. In a Windlass session they can read the turn’s token file, which holds a placeholder when the model relay is in use. Its Windlass modes are **Ask** and **Full**. Claude Code and OpenCode run only in this profile.
-
-| | Docker + Windlass sandbox | Docker, hardened |
-| --- | --- | --- |
-| Commands sandboxed again | Yes, by Windlass | No |
-| Network for commands | No | Follows the container’s network policy |
-| Commands can read the access token | No | Without the model relay, yes. With it, they read only a placeholder |
-| Setup can read the token | No, setup ends before handoff | No, setup ends before handoff |
-| Approved local MCP servers can read the token during the turn | Without the model relay, yes. With it, only the placeholder | Without the model relay, yes. With it, only the placeholder |
-| Your ChatGPT sign-in in the container | Never | Never |
-| Windlass modes | Ask, Auto | Ask, Full |
-| Claude Code and OpenCode | No | Yes |
-
-> **Note** A repository’s setup command uses the container’s network policy in both profiles.
+See [Secrets](#secrets) for what a command can read of a saved secret.
 
 ## E2B sandboxes
 
-On a platform that runs on E2B, each sandbox is a microVM of its own, hosted by E2B, where commands run as a non-root user. Which E2B sandboxes are offered depends on the platform, and each one's description says what it promises:
+On a platform that runs on E2B, each sandbox is a microVM of its own, hosted by E2B, where commands run as a non-root user. There is no sandbox inside the microVM: commands follow the microVM's network policy, can write outside the workspace and can read the turn's token file, which holds a placeholder when the model relay is in use.
 
-- **E2B + Windlass sandbox**: every command is sandboxed again by Windlass, so the agent's commands have no network and cannot read the access token.
-- **E2B**: nothing is promised inside the microVM. A command may have network and may read the turn’s token file. Windlass asks before any command it cannot sandbox.
-- **E2B, microVM only**: no sandbox inside the microVM. Commands run without asking, follow the microVM’s network policy and can read the turn’s token file.
-
-E2B never lets a sandbox reach private or link-local addresses on its side, in any of them. The platform's operator can limit the microVMs' network further, for the whole platform. E2B enforces the limit outside the microVM, so nothing inside it can lift it, and it applies to everything there: the agent's commands, a setup command, MCP servers, and the platform's own clone, push and model calls.
+E2B never lets a sandbox reach private or link-local addresses on its side. The platform's operator can limit the microVMs' network further, for the whole platform. E2B enforces the limit outside the microVM, so nothing inside it can lift it, and it applies to everything there: the agent's commands, a setup command, MCP servers, and the platform's own clone, push and model calls.
 
 | Network | What the microVM can reach |
 | --- | --- |
@@ -84,13 +64,13 @@ E2B never lets a sandbox reach private or link-local addresses on its side, in a
 | Restricted | Only the model API, GitHub, the bucket that keeps the agent's memory, the hosts the operator lists, such as the npm and PyPI registries, and the hosts the repository's network list allows (repository settings, **Network**). Other names do not resolve, and the timeline names each host a command could not reach. |
 | None | Only the model API and that bucket. A session here cannot have a repository: "This deployment's hosted sandboxes have no network for repositories (WLP_E2B_NETWORK=none). Start the session without a repository, or on a machine of yours." |
 
-The sandbox rows of the **where** menu and each E2B sandbox's description say which applies. Every host that is allowed is still a way out: in **Restricted**, a command could push to a repository on GitHub with a credential of its own. Address `169.254.169.254` answers in every mode: it is the microVM's own Firecracker metadata service, not a cloud provider's, and holds nothing of other sandboxes.
+The **where** menu and the sandbox's description say which applies. Every host that is allowed is still a way out: in **Restricted**, a command could push to a repository on GitHub with a credential of its own. Address `169.254.169.254` answers in every mode: it is the microVM's own Firecracker metadata service, not a cloud provider's, and holds nothing of other sandboxes.
 
 ## On your machine
 
-A machine offers the same two Docker profiles: **Hardened Docker on your machine** always, and **Docker + Windlass sandbox on your machine** only if you allow it with `--allow-profile docker-windlass-sandbox`.
+A machine runs every agent in the same hardened Docker profile.
 
-Its network mode, set with `--egress`, decides what commands in the hardened profile can reach:
+Its network mode, set with `--egress`, decides what commands can reach:
 
 - `restricted`, the default for a new pairing: public sites through the runner's web proxy. Your private network, the machine itself, Docker's networks and metadata addresses are refused, except private hosts you name with `--egress-allow`.
 - `open`: the internet and your local network, directly. Agents cannot reach each other.
@@ -131,24 +111,24 @@ The runner makes an Ed25519 key pair when it pairs. The private key stays on the
 
 You can save secrets for a repository and for your account. A secret's value goes to the platform once and is never shown again. Values are stored encrypted.
 
-A secret reaches the sandbox as an environment variable, never on a command line. Who gets it depends on what you choose for it:
+A secret reaches the sandbox as an environment variable, never on a command line. It is given to:
 
-| Secret | Default | With **Also the agent's commands** |
-| --- | --- | --- |
-| Repository secret | The setup command, and the MCP servers the repository names that read it as `${NAME}` | The agent's commands too |
-| Account secret | MCP servers only: your own, and a repository's once you approve it | The agent's commands too |
+- the repository's setup command (a repository secret only, never an account secret);
+- MCP servers that read it as `${NAME}`: your own, the ones the repository names, and a repository's once you approve it;
+- the agent's commands, and the saved checks the platform runs.
 
-- A repository's setup command never gets an account secret.
-- Where a repository has a secret of the same name as an account secret, its agents get the repository's.
-- In a sandbox that does not sandbox the agent's commands, such as **Docker, hardened**, secrets meant only for MCP servers are not passed at all. A server that needs one does not start there.
+Where a repository has a secret of the same name as an account secret, its agents get the repository's.
+
 - On your machine, secrets go only while **Send saved secrets to this machine** is on.
-- Claude Code and OpenCode sessions get no saved secrets.
+- Every agent gets them the same way: Windlass, Claude Code, Codex and OpenCode. You are not asked again in each session.
+- Planning, review and repository setup turns get none.
+- A reviewer's sandbox still runs the repository's setup command with the repository's secrets.
 
-> **Careful** Whatever the agent's commands can read, a manipulated agent could send out once a command has network access. Give a secret to the agent's commands only when it needs it.
+> **Careful** A secret's value is hidden in the timeline, but what a command prints goes to the model, and a manipulated agent could send a secret out once a command has network access. Save only what the agent needs.
 
 ### Values are taken out of what you see
 
-The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands and error messages. It shows `[secret:NAME]` instead. A value that a program changes before printing it, into base64 say, is not recognised.
+The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands and error messages. It shows `[secret:NAME]` instead. A value is also found with `%` escapes, as in an address, and in base64. A value that a program changes in another way before printing it is not recognised. An agent's own session files, which the platform backs up (Claude Code's transcripts, Codex's rollouts, OpenCode's exports), can hold a value that a command printed.
 
 Before a push, the platform also looks for saved values in the changes. If it finds one, nothing is pushed.
 

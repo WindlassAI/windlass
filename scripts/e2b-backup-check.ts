@@ -148,7 +148,7 @@ async function main(): Promise<number> {
 	};
 	const open = async (session: string) => {
 		const began = Date.now();
-		const id = await layer.sandboxes.create({ uid: owner.uid, sessionId: session, profile: "e2b" });
+		const id = await layer.sandboxes.create({ uid: owner.uid, sessionId: session, profile: "e2b-open" });
 		runs();
 		const info = await client.info(id);
 		usage.cpuCount = info?.cpuCount ?? usage.cpuCount;

@@ -1,6 +1,6 @@
 /**
  * An agent's side panel, in six sections a user reads at a glance: the agent (its model, mode and
- * repository; its id and start times under "More"), where it runs (the place, Strict or Open and the
+ * repository; its id and start times under "More"), where it runs (the place and the
  * size, then three plain outcome lines, with the technical layers under "How it's isolated"), what it
  * used (cost first where its agent says it, every count and the cache per call under "Token details"),
  * the files it changed, the pull request, and the repository's setup (`RepositorySetupSection`).
@@ -12,6 +12,7 @@
  *
  * Amber is kept for what needs the user now, with the way to fix it: an open sandbox is said in plain ink.
  */
+import { EARLIER_CALLS } from "@contract";
 import type {
 	EgressMode,
 	HostedSizeOption,
@@ -34,6 +35,8 @@ import {
 	lastTurn,
 	openStep,
 	sessionUsage,
+	callCount,
+	turnCalls,
 	turnNetwork,
 	turnUsage,
 	type ModelCall,
@@ -52,11 +55,11 @@ import { RepositorySetupSection } from "./RepositorySetup";
 import { SandboxState, StatusBadge } from "./Status";
 import { AgentGlyph } from "./ui";
 
-function Facts({ summary, profile, view }: { summary: SessionSummary; profile: SandboxProfile; view: SessionView }) {
+function Facts({ summary, view }: { summary: SessionSummary; profile: SandboxProfile; view: SessionView }) {
 	const id = view.windlassSessionId;
 	const [showOptions, setShowOptions] = useState(false);
 	const harness = acpHarnessName(summary);
-	const mode = currentMode(summary, profile);
+	const mode = currentMode(summary);
 	const repository = summary.repository ?? null;
 	return (
 		<section className="panel-section" aria-labelledby="panel-session">
@@ -207,7 +210,7 @@ function WhereItRuns({
 	egress?: EgressMode;
 }) {
 	const { platform } = useApp();
-	const paid = view.turns.findLast(turn => turn.end?.modelKey)?.end?.modelKey;
+	const paid = view.turns.findLast(turn => turn.end?.modelKey)?.end?.modelKey ?? view.earlier.modelKey;
 	const claude =
 		summary.harness && summary.harness !== "windlass"
 			? {
@@ -215,7 +218,7 @@ function WhereItRuns({
 					...(paid && { paidBy: paid.plan ? ("plan" as const) : ("key" as const) }),
 					codex: summary.harness === "codex",
 					opencode: summary.harness === "opencode",
-					mode: currentMode(summary, profile),
+					mode: currentMode(summary),
 				}
 			: null;
 	const size = sizeWords(summary, platform.info?.hostedSizes);
@@ -230,7 +233,6 @@ function WhereItRuns({
 				<span className="panel-where-place" title={place}>
 					{place}
 				</span>
-				<span className="panel-where-profile">{profile.name}</span>
 				{size ? <span className="panel-where-size">{size}</span> : null}
 			</p>
 			<IsolationOutcomes
@@ -288,15 +290,16 @@ function StartTimesFacts({ summary }: { summary: SessionSummary }) {
 }
 
 /** Whether any turn reported its tokens: a turn of an agent that counts per call, or one that answered its prompt with them. */
-const reportsTokens = (view: SessionView) => view.calls.length > 0 || view.turns.some(one => one.end?.usage != null);
+const reportsTokens = (view: SessionView) =>
+	callCount(view) > 0 || view.earlier.reported || view.turns.some(one => one.end?.usage != null);
 
 /** Every token count, this agent's and its last turn's. `perCall`: counted per model call, with how many calls (`usage` "tokens"); else per turn only. */
 function TokenTable({ view, perCall }: { view: SessionView; perCall: boolean }) {
 	const session = sessionUsage(view);
 	const last = lastTurn(view);
 	const turn: TurnUsage | null = last ? turnUsage(last) : null;
-	const calls = view.calls.length;
-	const lastCalls = last ? view.calls.filter(call => call.turn === last.turn).length : 0;
+	const calls = callCount(view);
+	const lastCalls = last ? turnCalls(view, last.turn) : 0;
 	const unreported = tokensUnreported(view);
 	const lastUnreported = last !== null && last.end !== null && last.end.usage === null && lastCalls === 0;
 	const cell = (value: number | null) => (value === null ? "–" : count(value));
@@ -351,8 +354,9 @@ function TokenTable({ view, perCall }: { view: SessionView; perCall: boolean }) 
 
 /** A scripted model reports no usage at all: the panel says so rather than show zeros. */
 const tokensUnreported = (view: SessionView) =>
-	view.turns.some(one => one.end !== null) &&
-	view.calls.length === 0 &&
+	(view.earlier.ended || view.turns.some(one => one.end !== null)) &&
+	callCount(view) === 0 &&
+	!view.earlier.reported &&
 	view.turns.every(one => one.end === null || one.end.usage === null);
 
 /**
@@ -456,7 +460,9 @@ function Usage({ view, summary }: { view: SessionView; summary: SessionSummary }
 						Token details
 					</summary>
 					<TokenTable view={view} perCall={perCall} />
-					{perCall ? <CacheBars calls={view.calls} anyTurns={view.turns.length > 0} /> : null}
+					{perCall ? (
+						<CacheBars calls={view.calls} unlisted={view.earlier.calls} anyTurns={view.turns.length > 0} />
+					) : null}
 				</details>
 			) : null}
 		</section>
@@ -472,12 +478,14 @@ function Figure({ value, label }: { value: string; label: string }) {
 	);
 }
 
-/** How many of the latest calls the chart draws. */
-const MAX_BARS = 40;
+/** How many of the latest calls the chart draws: as many as a view lists of the calls before the part it holds. */
+const MAX_BARS = EARLIER_CALLS;
 
-function CacheBars({ calls, anyTurns }: { calls: ModelCall[]; anyTurns: boolean }) {
+/** `unlisted`: earlier calls that `calls` does not hold (`EarlierTotals.calls`); they count in the numbering. */
+function CacheBars({ calls, unlisted, anyTurns }: { calls: ModelCall[]; unlisted: number; anyTurns: boolean }) {
 	const shown = calls.slice(-MAX_BARS);
-	const offset = calls.length - shown.length;
+	const total = unlisted + calls.length;
+	const offset = total - shown.length;
 	const scale = Math.max(1, ...shown.map(call => call.inputTokens));
 	return (
 		<div className="cache-calls">
@@ -500,7 +508,7 @@ function CacheBars({ calls, anyTurns }: { calls: ModelCall[]; anyTurns: boolean 
 				<>
 					{offset > 0 ? (
 						<p className="panel-empty">
-							Showing the last {MAX_BARS} of {calls.length} calls.
+							Showing the last {MAX_BARS} of {total} calls.
 						</p>
 					) : null}
 					<ol

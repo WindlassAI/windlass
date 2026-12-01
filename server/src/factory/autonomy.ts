@@ -2,8 +2,7 @@ import type { FeaturePlan, ItemBudget } from "../contract.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { childItemId } from "./feature-ids.js";
 import { SMALL_PLAN_LIMIT, sharedPaths, validatePlan } from "./feature-plan.js";
-import type { FactoryItem, HandoffReview } from "./types.js";
-import { thirdParty } from "./untrusted.js";
+import type { FactoryItem } from "./types.js";
 
 export function requiredCiBranches(item: FactoryItem, waitForCiOnEachPart: boolean, repo?: string): string[] {
 	const plan = item.featurePlan!;
@@ -60,6 +59,24 @@ export function planReviewOf(value: unknown): PlanReview | null {
 	return { decision, findings: findings.map(s => s.trim()) };
 }
 
+/**
+ * The critic's filing as the platform takes it: only from an agent with the restricted reviewer, through its host tool
+ * (`via` absent), since its approval can start a plan's work unasked. A filing over MCP, which any process in the
+ * container can reach, or from an agent without that reviewer, is refused, as is one that is not a decision.
+ */
+export function takePlanReview(
+	args: unknown,
+	via: "mcp" | undefined,
+	restrictedReview: boolean,
+): { review: PlanReview } | { refused: string } {
+	if (via === "mcp" || !restrictedReview)
+		return { refused: "This agent cannot file a plan review here. The plan goes to its owner." };
+	const review = planReviewOf(args);
+	if (!review)
+		return { refused: "File approve or revise and up to twelve concise findings. Revision needs a concrete finding." };
+	return { review };
+}
+
 export function criticPrompt(item: FactoryItem, budget: string): string {
 	const pending = item
 		.featurePlan!.questions.filter(q => !q.answer)
@@ -83,31 +100,4 @@ export function criticPrompt(item: FactoryItem, budget: string): string {
 		budget,
 		"Proposed plan: " + JSON.stringify(item.featurePlan),
 	].join("\n\n");
-}
-
-export function mergeCandidate(item: FactoryItem, handoff: HandoffReview, mergeablePending = false): boolean {
-	const ci = item.run?.ci,
-		review = item.run?.review,
-		filed = review?.filed;
-	return (
-		(item.mode ?? "single") === "single" &&
-		!item.parent &&
-		!item.question &&
-		!item.foreignPush &&
-		!thirdParty(item.untrusted).length &&
-		!item.feedback?.othersRuns &&
-		!item.feedback?.held &&
-		!item.feedback?.awaiting &&
-		!!ci &&
-		ci.moved === null &&
-		ci.head === item.head &&
-		ci.last?.state === "passed" &&
-		(ci.mergeable === true || (mergeablePending && ci.mergeable === null)) &&
-		!!review &&
-		review.head === ci.head &&
-		filed?.trustedApproval === true &&
-		filed.id === handoff.review &&
-		filed.recommendation === "approve" &&
-		filed.blocking === 0
-	);
 }

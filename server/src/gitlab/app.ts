@@ -168,6 +168,10 @@ export function projectAccess(value: unknown) {
 	};
 }
 
+/** System notes of changes that leave an issue's title and description as they were (`writtenByAuthor`). */
+const NOT_AN_EDIT =
+	/^(?:added|removed|assigned to|unassigned|mentioned in|closed|reopened|locked|unlocked|marked (?:this|as)|moved (?:to|from)|created (?:branch|merge request)|changed (?:milestone|due date|time estimate|weight|the health status|iteration|epic)|removed (?:milestone|due date|time estimate|weight)|set (?:weight|health status)|made the issue|requested review)\b/;
+
 export class GitlabApp {
 	readonly settings: Readonly<GitlabAppSettings>;
 
@@ -304,6 +308,24 @@ export class GitlabApp {
 			if (next && next !== String(page + 1)) throw new GitlabError(502, "invalid pagination");
 		}
 		return { items, truncated: true };
+	}
+
+	/**
+	 * Whether nobody but `authorId` changed the issue's title or description. GitLab's API names no editor of an
+	 * issue's text (its REST issue has none, and GraphQL's work-item description widget names only the last one), so
+	 * this reads the issue's system notes, which record each change by who made it. The note's text is GitLab's own
+	 * English sentence: a system note by anyone else counts as an edit unless it is one of the changes known to leave
+	 * the text alone (`NOT_AN_EDIT`), so wording this does not recognise reads as someone else's edit. Call it after
+	 * reading the text, so an edit made in between shows. False when the notes cannot be read in full.
+	 */
+	async writtenByAuthor(token: string, issuePath: string, authorId: string): Promise<boolean> {
+		const { items, truncated } = await this.pages({ token, path: `${issuePath}/notes?sort=asc` });
+		if (truncated) return false;
+		return items.every(item => {
+			const note = record(item);
+			if (note.system !== true || String(record(note.author).id) === authorId) return true;
+			return NOT_AN_EDIT.test(text(note.body));
+		});
 	}
 
 	projects(token: string, query: string) {

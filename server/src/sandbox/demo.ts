@@ -2,9 +2,9 @@
  * Scripted models for demo turns (WINDLASS_ACP_SCRIPT): short scenarios of real tool calls that do
  * something visible in the workspace. No model is called; the tools really run in the sandbox.
  *
- * Every scenario works in a sandbox whose commands have no network (`docker-windlass-sandbox`) and in
- * an unsandboxed container alike, and does not depend on what earlier turns left in the workspace. One
- * of them asks for the network, which is a question to the user where commands are sandboxed.
+ * Every scenario works whether or not its commands have the network, and does not depend on what earlier
+ * turns left in the workspace. One of them asks for the network, which is a question to the user where
+ * Windlass asks first (its Ask mode).
  *
  * A scripted model cannot read what it is told: it plays its responses in order, one per model call.
  * So every text is worded to be right whatever the user did meanwhile (allowed a call or declined it,
@@ -354,12 +354,12 @@ function exploreWorkspace(turn: number): ScriptedModel {
 const EXAMPLE_URL = "https://example.com";
 
 /**
- * A command that needs the network. Where commands are sandboxed (approval `auto`) Windlass asks the
- * user first; where they are not (`full`) it runs at once. Nothing here knows the answer, so the
- * second command finds out from what the first left behind, and the closing text covers both.
+ * A command that needs the network. Where Windlass asks before a command (approval `ask`) it asks the
+ * user first; where it does not (`full`) the command runs at once. Nothing here knows the answer, so the
+ * next step reads what the command left behind, and the closing text covers both.
  */
 function askForNetwork(turn: number): ScriptedModel {
-	// A file name of this run's own: the second command tells from it whether the request ran, which a
+	// A file name of this run's own: the read after it tells whether the request ran, which a
 	// `headers.txt` left by an earlier turn could not say.
 	const file = `headers-${randomBytes(2).toString("hex")}.txt`;
 	return script(turn, b => {
@@ -377,9 +377,8 @@ function askForNetwork(turn: number): ScriptedModel {
 		b.step(s => {
 			s.pause(400);
 			s.say("Checking the result.");
-			s.call("shell", {
-				command: `if [ -s ${file} ]; then echo "The request ran: $(grep -c ":" ${file}) header lines saved to ${file}."; echo "Status: $(head -n 1 ${file} | tr -d "\\r")"; grep -i -E "^(content-type|server|date):" ${file} | tr -d "\\r"; else echo "The request did not run, or got no answer: no headers were saved."; fi`,
-			});
+			// Read, not another command: in a mode that asks before each command, the turn asks once.
+			s.call("read", { path: file });
 		});
 		b.step(s => {
 			s.think("Report the outcome and where the headers are kept.");

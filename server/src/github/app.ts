@@ -3,10 +3,11 @@ import { dependencyHash, SHA, type TreeEntry } from "../sandbox/snapshot-key.js"
 import type { GithubId } from "../contract.js";
 import type { GitAccess, GitCredential } from "../codehost/types.js";
 import { VERIFIED_NAME, type CheckRunUpdate } from "./checks.js";
-import { decimalId, githubId, githubJsonInteger, parseGithubJson } from "./ids.js";
+import { decimalId, githubId, githubJsonInteger, parseGithubJson, SETUP_BRANCH } from "./ids.js";
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { githubClientSecret, githubConfig, githubPrivateKey } from "../config.js";
 import { redact } from "./redact.js";
+import { currentDeadline, now, withoutDeadline } from "../deadline.js";
 
 /**
  * The GitHub App as the server uses it. Each installation token is requested for one repository and only the
@@ -15,7 +16,7 @@ import { redact } from "./redact.js";
 /** The REST API version every request names; the one GitHub's documentation showed when this was written. */
 export const GITHUB_API_VERSION = "2026-03-10";
 const USER_AGENT = "windlass-platform";
-const REQUEST_TIMEOUT_MS = 20_000;
+export const REQUEST_TIMEOUT_MS = 20_000;
 /** Listings are read a hundred a page (GitHub's most), up to this many pages. */
 const MAX_PAGES = 10;
 /** A kept read-only token is not used again within this long of its expiry (GitHub's tokens last an hour). */
@@ -188,6 +189,18 @@ export interface Pull {
 	requestedReviewers: string[];
 }
 
+/** A commit as `GithubApp.commitOf` reads it. */
+export interface CommitOf {
+	sha: string;
+	parents: string[];
+	author: { name: string; email: string };
+	committer: { name: string; email: string };
+	message: string;
+	signed: boolean;
+	files: { path: string; status: string; previous?: string }[];
+	filesComplete: boolean;
+}
+
 type Auth = { bearer: string } | { basic: string } | null;
 
 interface Call {
@@ -312,8 +325,9 @@ export class GithubApp {
 		}
 		if (call.body !== undefined) headers["content-type"] = "application/json";
 
-		const limit =
-			call.deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, call.deadline - Date.now());
+		// A call's own deadline, or the one the work it is part of is held to (deadline.ts).
+		const deadline = call.deadline ?? currentDeadline();
+		const limit = deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, deadline - now());
 		if (limit <= 0) throw new GithubError(0, "no time was left for it", `could not ${call.what}`);
 		try {
 			return await fetch(url, {
@@ -472,16 +486,22 @@ export class GithubApp {
 		};
 	}
 
-	/** Revokes an installation token. Never throws: a token that could not be revoked runs out within its hour. */
+	/**
+	 * Revokes an installation token. Never throws: a token that could not be revoked runs out within its hour. It is
+	 * cleanup: a deadline the work is held to does not cut it off (deadline.ts `withoutDeadline`).
+	 */
 	async revoke(token: InstallationToken | string): Promise<boolean> {
 		const secret = typeof token === "string" ? token : token.token;
 		try {
-			await this.call({
-				method: "DELETE",
-				path: "/installation/token",
-				auth: { bearer: secret },
-				what: "revoke an installation token",
-			});
+			await withoutDeadline(REQUEST_TIMEOUT_MS, limitMs =>
+				this.call({
+					method: "DELETE",
+					path: "/installation/token",
+					auth: { bearer: secret },
+					what: "revoke an installation token",
+					deadline: now() + limitMs,
+				}),
+			);
 			return true;
 		} catch (error) {
 			console.error(`[wlp] github.token.revoke_failed: ${error instanceof Error ? error.message : "unknown error"}`);
@@ -1134,7 +1154,7 @@ export class GithubApp {
 		name: string,
 		revision: string,
 		pick: (
-			tree: Array<{ path: string; type: string; mode?: string; size: number | null }>,
+			tree: Array<{ path: string; type: string; mode?: string; sha: string; size: number | null }>,
 			truncated: boolean,
 		) => { paths: string[]; more: boolean; maxBytes: number; maxFileBytes: number },
 	): Promise<{ commit: string; files: Array<{ path: string; text: string }>; incomplete: boolean }> {
@@ -1172,17 +1192,41 @@ export class GithubApp {
 			.filter(entry => entry.path !== "" && SHA.test(entry.sha));
 		const picked = pick(entries, tree.truncated === true);
 		const shaOf = new Map(entries.map(entry => [entry.path, entry.sha]));
-		const files: Array<{ path: string; text: string }> = [];
+		const { files, cut } = await this.readBlobs(
+			token,
+			owner,
+			name,
+			picked.paths.map(path => ({ path, sha: shaOf.get(path) ?? "" })),
+			picked,
+		);
+		return { commit, files, incomplete: tree.truncated === true || picked.more || cut };
+	}
+
+	/**
+	 * The blobs `files` name, as text, six at a time: one that is not UTF-8 is passed over, one larger than
+	 * `maxFileBytes` too, and reading stops once the files read come to `maxBytes` (`cut`).
+	 */
+	async readBlobs(
+		token: string,
+		owner: string,
+		name: string,
+		files: Array<{ path: string; sha: string }>,
+		limits: { maxBytes: number; maxFileBytes: number },
+	): Promise<{ files: Array<{ path: string; text: string }>; cut: boolean }> {
+		const prefix = `/repos/${owner}/${name}`;
+		const auth = { bearer: token };
+		const texts: Array<{ path: string; text: string }> = [];
 		let bytes = 0;
 		let cut = false;
-		for (let at = 0; at < picked.paths.length && !cut; at += 6) {
-			const batch = picked.paths.slice(at, at + 6);
+		for (let at = 0; at < files.length && !cut; at += 6) {
+			const batch = files.slice(at, at + 6);
 			const read = await Promise.all(
-				batch.map(async path => {
+				batch.map(async ({ path, sha }) => {
+					if (!SHA.test(sha)) return null;
 					const blob = record(
 						(
 							await this.call({
-								path: `${prefix}/git/blobs/${shaOf.get(path)}`,
+								path: `${prefix}/git/blobs/${sha}`,
 								auth,
 								what: "read a file of the repository",
 							})
@@ -1190,7 +1234,7 @@ export class GithubApp {
 					);
 					if (blob.encoding !== "base64" || typeof blob.content !== "string") return null;
 					const data = Buffer.from(blob.content, "base64");
-					if (data.length > picked.maxFileBytes) return { path, size: data.length, text: null };
+					if (data.length > limits.maxFileBytes) return { path, size: data.length, text: null };
 					try {
 						return { path, size: data.length, text: new TextDecoder("utf-8", { fatal: true }).decode(data) };
 					} catch {
@@ -1200,15 +1244,15 @@ export class GithubApp {
 			);
 			for (const file of read) {
 				if (!file) continue;
-				if (file.text === null || bytes + file.size > picked.maxBytes) {
+				if (file.text === null || bytes + file.size > limits.maxBytes) {
 					cut = true;
 					continue;
 				}
 				bytes += file.size;
-				files.push({ path: file.path, text: file.text });
+				texts.push({ path: file.path, text: file.text });
 			}
 		}
-		return { commit, files, incomplete: tree.truncated === true || picked.more || cut };
+		return { files: texts, cut };
 	}
 
 	async fileAt(token: string, owner: string, name: string, path: string, sha: string): Promise<string> {
@@ -1695,7 +1739,19 @@ export class GithubApp {
 		return pull;
 	}
 
-	async openSetupPull(token: string, owner: string, name: string, id: GithubId, base: string): Promise<Pull | null> {
+	/**
+	 * An open setup pull request into `base`. Setup's own comes first (the number of its last publication), so a
+	 * person's pull request from a similarly named branch does not hide it.
+	 */
+	async openSetupPull(
+		token: string,
+		owner: string,
+		name: string,
+		id: GithubId,
+		base: string,
+		own: { number?: number } = {},
+	): Promise<Pull | null> {
+		let first: Pull | null = null;
 		for (let page = 1; ; page++) {
 			const answer = await this.call({
 				path: `/repos/${owner}/${name}/pulls`,
@@ -1706,13 +1762,63 @@ export class GithubApp {
 			if (!Array.isArray(answer.body)) throw new Error("GitHub returned no pull request list.");
 			for (const raw of answer.body) {
 				const head = record(record(raw).head);
-				if (String(record(head.repo).id) !== String(id) || !/^windlass\/repo-setup-\d{8}$/.test(text(head.ref)))
-					continue;
+				if (String(record(head.repo).id) !== String(id) || !SETUP_BRANCH.test(text(head.ref))) continue;
 				const pull = this.pullOf(raw);
-				if (pull && pull.base === base) return pull;
+				if (!pull || pull.base !== base) continue;
+				if (pull.number === own.number) return pull;
+				first ??= pull;
 			}
-			if (!answer.next) return null;
+			if (!answer.next) return first;
 		}
+	}
+
+	/**
+	 * One commit as GitHub's API shows it: its parents, author and committer, message, whether it carries a signature
+	 * (any, verified or not), and the paths it changes against its first parent. `filesComplete` is false when GitHub
+	 * listed a full page of files, which may not be all of them.
+	 */
+	async commitOf(token: string, owner: string, name: string, sha: string): Promise<CommitOf> {
+		const answer = await this.call({
+			path: `/repos/${owner}/${name}/commits/${encodeURIComponent(sha)}`,
+			query: { per_page: 300 },
+			auth: { bearer: token },
+			what: `read commit ${sha.slice(0, 12)} of ${owner}/${name}`,
+		});
+		const body = record(answer.body),
+			data = record(body.commit),
+			verification = record(data.verification);
+		const person = (value: unknown) => ({ name: text(record(value).name), email: text(record(value).email) });
+		const files = Array.isArray(body.files) ? body.files.map(record) : null;
+		if (text(body.sha) !== sha || !Array.isArray(body.parents) || typeof data.message !== "string" || !files)
+			throw new GithubError(answer.status, "the answer describes no commit", `could not read commit ${sha}`);
+		return {
+			sha,
+			parents: body.parents.map(p => text(record(p).sha)),
+			author: person(data.author),
+			committer: person(data.committer),
+			message: data.message,
+			signed: verification.verified === true || (verification.signature ?? null) !== null,
+			files: files.map(f => ({
+				path: text(f.filename),
+				status: text(f.status),
+				...(typeof f.previous_filename === "string" && { previous: f.previous_filename }),
+			})),
+			filesComplete: files.length < 300,
+		};
+	}
+
+	/** The commit `head` and `base` share last (GitHub's compare of `base...head`). */
+	async mergeBase(token: string, owner: string, name: string, base: string, head: string): Promise<string> {
+		const answer = await this.call({
+			path: `/repos/${owner}/${name}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+			query: { per_page: 1 },
+			auth: { bearer: token },
+			what: `compare ${head.slice(0, 12)} with ${base} in ${owner}/${name}`,
+		});
+		const sha = text(record(record(answer.body).merge_base_commit).sha);
+		if (!/^[0-9a-f]{40}$/.test(sha))
+			throw new GithubError(answer.status, "the answer names no merge base", `could not compare with ${base}`);
+		return sha;
 	}
 
 	/** The open pull request from `head` into `base`, if there is one: GitHub allows one per pair of branches. */

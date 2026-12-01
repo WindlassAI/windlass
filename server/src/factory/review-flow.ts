@@ -1,7 +1,7 @@
 // After CI: the second agent's review, its fixes, the handoff verdict and reading the pull request.
 import { MAX_NOTE_CHARS, type ChoiceId, type ItemReview, type Verdict } from "../contract.js";
 import { CI_POLLING, ciState } from "../codehost/ci.js";
-import { choice } from "./answered.js";
+import { choice, REVIEW_ASKS } from "./answered.js";
 import { feedbackWords } from "./feedback.js";
 import { checkConclusion, checkTitle } from "./verified-check.js";
 import type {
@@ -17,7 +17,14 @@ import type {
 } from "./types.js";
 import { REVIEW_TOOL } from "./reviewer-task.js";
 import { untrustedWords } from "./untrusted.js";
-import { REVIEW_OFF_REASON, openFindings, openFingerprint, reviewAlsoText, reviewFixText } from "./review.js";
+import {
+	REVIEW_OFF_REASON,
+	openFindings,
+	openFingerprint,
+	reviewAlsoText,
+	reviewFixText,
+	reviewQuestionsText,
+} from "./review.js";
 import { gateResult } from "./verdict.js";
 import {
 	CHECK_TITLES,
@@ -238,6 +245,8 @@ export function startReview(c: Change, ci: CiProgress): void {
 		previousHead: before?.head ?? null,
 		earlier: before?.open ?? [],
 		lastOpen: before?.lastOpen ?? null,
+		...(before?.questions?.length && { earlierQuestions: before.questions }),
+		...(before?.questioned && { questioned: true as const }),
 		...(last && { before: last }),
 	};
 	const { verdict, words } = verdictAt(c, ci);
@@ -340,29 +349,46 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 
 	const open = openFindings(filed, pending.earlier);
 	const blocking = open.length;
+	const feature = c.item.mode === "orchestrate";
+	const fingerprint = openFingerprint(open);
+	const repeated = blocking > 0 && fingerprint === pending.lastOpen;
+	const needsPerson = filed.recommendation === "needs_person";
+	// A single item's builder gets the reviewer's questions first, once in a run: the person is asked what is left after it.
+	const builderFirst = needsPerson && !feature && !pending.questioned && !repeated;
 	const words = {
 		approve: "approves",
 		changes_requested: `asks for changes (${blocking} blocking)`,
-		needs_person: "needs you",
+		needs_person: builderFirst ? "has questions; the agent is answering them first" : "needs you",
 	};
 	c.say(`The second review of ${shortSha(pending.head)}: ${words[filed.recommendation]}.`);
 	const assessment = { recommendation: filed.recommendation, blocking };
 	c.tookReview = filed.id;
 	pending.filed = {
 		id: filed.id,
-		trustedApproval: filed.by.via === "host" && filed.by.commandSandbox === "windlass",
 		...assessment,
 	};
 	pending.open = open;
-	const feature = c.item.mode === "orchestrate";
+	pending.questions = filed.blocks.flatMap(block => (block.kind === "question" ? [block.text] : []));
 	if (filed.recommendation === "approve" || (feature && (filed.recommendation !== "changes_requested" || !blocking)))
 		return readForHandoff(c, ci, { review: filed.id, reviewNone: null, assessment });
 	// Someone pushed to the pull request during the review: a fix on the reviewed head could not be pushed over theirs. The handover says it moved.
 	if (ci.moved) return readForHandoff(c, ci, { review: filed.id, reviewNone: null, assessment });
-	if (!feature && personFirst(c, ci, filed)) return;
-	if (filed.recommendation === "needs_person") {
+	// The reviewer's own points go to the builder now unless a guard below stops them for the person.
+	const toBuilder = needsPerson ? builderFirst : !repeated;
+	if (!feature && personFirst(c, ci, filed, toBuilder)) return;
+	if (builderFirst) {
+		pending.questioned = true;
+		if (blocking) pending.lastOpen = fingerprint;
+		return fixAfterReview(c, {
+			...reviewFixPlan(filed, false, pending.earlier),
+			text: reviewQuestionsText(filed, pending.earlier),
+		});
+	}
+	if (needsPerson) {
 		pendingCheck(c, pending.head, CHECK_TITLES.question);
-		const text = `The second agent reviewed ${shortSha(pending.head)} and has questions only you can answer. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
+		const text = pending.questioned
+			? `The second agent reviewed ${shortSha(pending.head)} and ${REVIEW_ASKS.tried}. What is left is in its review below, and what the agent settled or could not is in the agent's report. Have the agent change the work, with your note, or hand it over as it is.`
+			: `The second agent reviewed ${shortSha(pending.head)} and ${REVIEW_ASKS.first}. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
 		return ask(
 			c,
 			"review_question",
@@ -373,8 +399,7 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 		);
 	}
 	const plan = reviewFixPlan(filed, false, pending.earlier);
-	const fingerprint = openFingerprint(open);
-	if (fingerprint === pending.lastOpen) return stop(c, "repeated", REVIEW_REPEATED, plan);
+	if (repeated) return stop(c, "repeated", REVIEW_REPEATED, plan);
 	pending.lastOpen = fingerprint;
 	if (feature && (c.run.rounds.review ?? 0) >= RULES.featureReviewFixes)
 		return stop(
@@ -418,8 +443,13 @@ function sendBackForReview(c: Change, round: number): void {
 	if (check) check.reviewRound = round;
 }
 
-/** Held feedback goes first and carries the reviewer's points into the next run. */
-function personFirst(c: Change, ci: CiProgress, filed: ItemReview): boolean {
+/**
+ * Feedback held during the review, when the review asks for more work. The item's person's own feedback goes first and
+ * carries the reviewer's points into the next run. Feedback with another writer is someone else's text, which can stop
+ * its turn until the person runs it anyway: while the reviewer's points go to the builder (`toBuilder`) it stays held, and
+ * is taken in a run of its own once that fix's CI has finished (`afterCi`) or the work is handed over (`handoff`).
+ */
+function personFirst(c: Change, ci: CiProgress, filed: ItemReview, toBuilder: boolean): boolean {
 	const { item, run } = c;
 	const f = item.feedback;
 	if (!f?.held || ci.moved) return false;
@@ -433,6 +463,10 @@ function personFirst(c: Change, ci: CiProgress, filed: ItemReview): boolean {
 	};
 	const refusal = feedbackRefusal(item, peek);
 	if (!refusal && peek.others && f.othersRuns >= RULES.feedbackRuns) return false;
+	if (!refusal && peek.others && toBuilder) {
+		c.say(feedbackWords.afterFix(authors(peek)));
+		return false;
+	}
 	const batch = popHeld(f)!;
 	if (refusal) {
 		decline(c, batch, refusal);
@@ -449,7 +483,7 @@ function personFirst(c: Change, ci: CiProgress, filed: ItemReview): boolean {
 	return true;
 }
 
-export function handoff(c: Change, review: HandoffReview, merging = false): void {
+export function handoff(c: Change, review: HandoffReview): void {
 	const { item, run } = c;
 	const ci = run.ci;
 	if (item.head === null || item.pr === null || ci === null || ci.head !== item.head)
@@ -459,7 +493,7 @@ export function handoff(c: Change, review: HandoffReview, merging = false): void
 	ci.handed ??= c.key;
 	ci.secondReview ??= review;
 	if (review.reviewNone) c.say(`No second review: ${review.reviewNone.replace(/\.$/, "")}.`);
-	handVerdict(c, ci, review, { reviewDone: merging || reviewDone, merging });
+	handVerdict(c, ci, review, { reviewDone });
 	run.endedAt ??= c.at;
 	c.state("review");
 	c.enter("merged");
@@ -473,15 +507,9 @@ export function handoff(c: Change, review: HandoffReview, merging = false): void
 }
 
 /**
- * `reviewDone`: no review is requested from the person (they reviewed it already, or it merges itself); `merging`: it was
- * handed over to merge itself (auto-merge), so its comment and check say it is being merged, not that it waits for review.
+ * `reviewDone`: no review is requested from the person: they reviewed it already.
  */
-function handVerdict(
-	c: Change,
-	ci: CiProgress,
-	review: HandoffReview,
-	{ reviewDone, merging }: { reviewDone: boolean; merging: boolean },
-): void {
+function handVerdict(c: Change, ci: CiProgress, review: HandoffReview, { reviewDone }: { reviewDone: boolean }): void {
 	const unfinished = unfinishedReview(c.run, review);
 	const record = verdictAt(c, ci, review, unfinished);
 	c.effects.push({
@@ -489,13 +517,12 @@ function handVerdict(
 		...record,
 		...review,
 		...(reviewDone ? { reviewDone: true as const } : {}),
-		...(merging ? { merging: true as const } : {}),
 		...(unfinished ? { unfinished: true as const } : {}),
 	});
 	const { verdict } = record;
 	const key = verdict.moved ?? verdict.head;
 	if (!c.item.parent && isSha(key)) {
-		pushCheck(c, verdict, review, unfinished, merging);
+		pushCheck(c, verdict, review, unfinished);
 		// A feedback fix, or a fix of a second review, may have a different SHA. Its evidence belongs to the new head.
 		for (const check of c.item.pendingChecks ?? [])
 			if ((check.feedback || check.reviewRound !== undefined) && check.sha !== key) {
@@ -520,9 +547,9 @@ function handVerdict(
 }
 
 /** The handed-over commit's windlass/verified, as the hand-off left it. */
-function pushCheck(c: Change, verdict: Verdict, review: HandoffReview, unfinished: boolean, merging: boolean): void {
+function pushCheck(c: Change, verdict: Verdict, review: HandoffReview, unfinished: boolean): void {
 	const assessment = review.review !== null ? (review.assessment ?? null) : null;
-	const title = checkTitle(verdict, assessment, unfinished, merging);
+	const title = checkTitle(verdict, assessment, unfinished);
 	c.effects.push({
 		kind: "verified_check",
 		key: verdict.moved ?? verdict.head,
@@ -535,15 +562,21 @@ function pushCheck(c: Change, verdict: Verdict, review: HandoffReview, unfinishe
 	});
 }
 
+/** What an item says when a merge an earlier server started for it is handed to its person instead. */
+export const AUTO_MERGE_REMOVED =
+	"Windlass no longer merges a pull request by itself. Checks and review passed: review it and merge it yourself.";
+
 /**
- * The automatic merge was handed over to the item's person: its comment and windlass/verified, which said it was being
- * merged, now ask for their review.
+ * A merge that a server from before reviews stopped merging by themselves had started for this item is handed over
+ * to the item's person: its comment and windlass/verified, which said it was being merged, now ask for their review.
+ * Remove with the `auto_merge` effect and the `auto_merge_result` fact, once no item filed before this release
+ * can still be waiting in review.
  */
 export function autoMergeHandedOver(c: Change, ci: CiProgress, review: HandoffReview): void {
 	const record = verdictAt(c, ci);
 	c.effects.push({ kind: "handoff", ...record, ...review });
 	const { verdict } = record;
-	if (!c.item.parent && isSha(verdict.moved ?? verdict.head)) pushCheck(c, verdict, review, false, false);
+	if (!c.item.parent && isSha(verdict.moved ?? verdict.head)) pushCheck(c, verdict, review, false);
 }
 
 /** A PR read during the pinned review has its own attempt, independent of reviewer deliveries and refilings. */
@@ -635,8 +668,6 @@ export function prRead(c: Change, fact: Extract<Fact, { kind: "pr_read" }>): voi
 			run.endedAt = c.at;
 			c.item.question = null;
 		}
-		if (fact.state === "merged" && run.ci?.autoMergeKey && fact.mergedByApp && fact.prHead === run.ci.head)
-			c.say("Merged automatically: verdict pass, CI green, review approved.");
 		c.sayOfItem(
 			fact.state === "merged" ? "The pull request was merged." : "The pull request was closed without merging.",
 		);

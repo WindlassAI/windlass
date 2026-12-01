@@ -1,6 +1,5 @@
 // What the runner does differently per machine harness, one record each, so callers read a field instead of comparing ids.
 import type { ModelProvider } from "../../server/src/contract.js";
-import { innerModesReason } from "../../server/src/sandbox/codex-modes.js";
 import { keyRelayUrl, openCodeCredentials, prepareRelay, type ProviderLogin } from "./claude-relay.js";
 import { changeClaudeLogin, claudeLoginFromStdin } from "./harness-login.js";
 import { changeProviderLogin, currentProvider } from "./opencode-login.js";
@@ -16,10 +15,6 @@ type Credentials = { env: Record<string, string>; close?: () => Promise<void> };
 export interface MachineHarnessRecord {
 	/** Refusal when the runner was started without this harness. */
 	notEnabled: string;
-	/** Whether it may also run on the Windlass sandbox profile once its inner sandbox probe passed (Codex); otherwise docker-hardened only. */
-	innerProfile: boolean;
-	/** Refusal for a profile it cannot run on. */
-	profileRefusal: string;
 	/** Refusal replacing a missing pinned image's error; without one, the image error is passed on. */
 	missingImage?: string;
 	/** Whether its sandbox names may lack the harness prefix: Claude's predate it (`migrateClaudeNames`). */
@@ -56,8 +51,6 @@ const relayCredentials = (m: MachineDocker, nonce: string) => prepareRelay(m, no
 export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	claude: {
 		notEnabled: "Claude Code is not turned on on this machine: start the runner with --harness claude.",
-		innerProfile: false,
-		profileRefusal: "Claude Code requires the docker-hardened profile.",
 		missingImage:
 			"The pinned Claude Code image is missing on this machine. Update the runner and start it with --harness claude.",
 		unprefixedNames: true,
@@ -75,8 +68,6 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	},
 	codex: {
 		notEnabled: "Start the runner with --harness codex.",
-		innerProfile: true,
-		profileRefusal: innerModesReason,
 		unprefixedNames: false,
 		deniedHosts: () => ["api.openai.com", "auth.openai.com", "chatgpt.com"],
 		keysOnRelayPort: true,
@@ -100,8 +91,6 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	},
 	opencode: {
 		notEnabled: "Start the runner with --harness opencode.",
-		innerProfile: false,
-		profileRefusal: "OpenCode requires the docker-hardened profile.",
 		unprefixedNames: false,
 		deniedHosts: () => providerHosts,
 		keysOnRelayPort: false,

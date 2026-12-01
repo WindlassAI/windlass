@@ -4,7 +4,8 @@
 import { errorText } from "../util.js";
 import { digest } from "../sandbox/snapshot-key.js";
 import { actor, event, UserError } from "rivetkit";
-import { PUBLISH_SESSION, publishUnaskedProblem, publishAsksEveryTime } from "../agent-publish.js";
+import { PUBLISH_SESSION, publishUnaskedNote, publishUnaskedProblem } from "../agent-publish.js";
+import { CODEX_MODE, readStored } from "../contract/profiles.js";
 import { db } from "rivetkit/db";
 import {
 	assertOrigin,
@@ -12,7 +13,6 @@ import {
 	clientError,
 	describeError,
 	isSandboxUserError,
-	checkGeneration,
 	disconnectRevoked,
 	requireService,
 	requireServiceFor,
@@ -34,9 +34,12 @@ import {
 	type HostAllowed,
 	type SessionServers,
 	type SessionSnapshot,
+	type OthersTextChoice,
 	type SetRequestedSecretInput,
 	type SessionSummary,
+	type EarlierUsage,
 	type TimelineItem,
+	type TimelinePage,
 	type TurnUsage,
 	type WindlassEvent,
 	type WorkspaceFile,
@@ -72,7 +75,6 @@ import {
 	validRequestedSecretName,
 	cleanSecretValue,
 	sealSecret,
-	commandSandbox,
 } from "../repo-secrets.js";
 import { SERVER_START, serverForgottenNote, serverPanelApprovedNote } from "../server-question.js";
 import { setupProjectOf } from "../setup-command.js";
@@ -97,13 +99,12 @@ import { attachmentStore } from "../sandbox/attach.js";
 import type { FeedbackNotice } from "./github-inbox.js";
 import { batchText, feedbackWords, fits, oversizedFeedback } from "../factory/feedback.js";
 import { recentSubject } from "../factory/intake.js";
-import { untrustedWords } from "../factory/untrusted.js";
+import { runAnywayWords, sessionWords, stopReason, untrustedWords } from "../factory/untrusted.js";
 import type { Fact } from "../factory/types.js";
 import { remoteLease, type RemoteLease } from "../sandbox/relay-leases.js";
 import { plansAllowed } from "../credentials/plans.js";
 import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
-import { codexModes, innerModesReason } from "../sandbox/codex-modes.js";
 import {
 	windlassProvider,
 	hostedKeyMessage,
@@ -156,6 +157,7 @@ import {
 	withdrawWaiting,
 } from "./session-inbox.js";
 import { persist, note, append, serial, writeItems, writeMeta } from "./agent-session/timeline.js";
+import { PAGE_ITEMS, earlierFacts, earlierUsage, readPage } from "./agent-session/pages.js";
 import {
 	takeQuestion,
 	duration,
@@ -165,7 +167,8 @@ import {
 	serversChanged,
 } from "./agent-session/questions.js";
 import type { Ctx, SessionMeta, ActiveTurn, PromptAnswer, FeedbackPrompt, SessionVars } from "./agent-session/state.js";
-import { runnerLink, layerOf, durableTurns, isRunnerSocket } from "./agent-session/runner.js";
+import { runnerLink, layerOf, durableTurns, isRunnerSocket, snapshotFacts } from "./agent-session/runner.js";
+import { TokenGenerations } from "./agent-session/generation.js";
 import { publish, summaryOf, report } from "./agent-session/summary.js";
 import { removeBackup } from "./agent-session/workspace.js";
 import { continuationMeta, forkSource } from "./agent-session/continuation.js";
@@ -266,12 +269,27 @@ export {
 	readyRecipe,
 	canSeedOnResume,
 } from "./agent-session/sandbox.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { agentSessionSpec } from "../export/specs/agent-session.js";
+import {
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	readHold,
+	refuseWhileHeld,
+	releaseActor,
+} from "../import/hold.js";
+import { isRestoreInput, jsonColumn, type RestoreInput, restoreSingleton } from "../import/restore.js";
+import { scrubSessionMeta } from "../import/scrub.js";
 export { recordPushHead } from "./agent-session/publish.js";
 export { noteTurnMemory } from "./agent-session/turn.js";
 
 /** How long shutdown waits for a stopped turn to wind down. */
 const STOP_WAIT_MS = 10_000;
-/** A slow machine actor may delay profile availability, but the session timeline must still open. */
+/** Before the session has heard its machine, a slow machine actor may delay the snapshot this long, and no longer. */
 const PROFILE_WAIT_MS = 2_000;
 
 // Reserve shutdown time for both SQLite saves after the bounded waits.
@@ -283,10 +301,18 @@ if (STOP_WAIT_MS + SUSPEND_WAIT_MS + SETTLE_WAIT_MS + SLEEP_MARGIN_MS > SHUTDOWN
 	throw new Error("The waits of going to sleep add up to more than the shutdown grace period.");
 }
 
-/** Agent-session sockets can outlive a browser login and can be served on a different host. */
-async function sessionCaller(c: { key: string[]; client(): unknown }, params: unknown) {
+/**
+ * Agent-session sockets can outlive a browser login and can be served on a different host.
+ *
+ * The token's generation is checked against the session's in-memory copy (`TokenGenerations`), so neither
+ * `onBeforeConnect` nor each action calls the user's actor while that copy is fresh: a stateless action, whose
+ * `onBeforeConnect` has just refreshed it, asks `user` at most once. A token from before a sign out everywhere is
+ * refused at once when its push (`internalDisconnectRevoked`) has arrived, and otherwise within
+ * `GENERATION_TTL_MS` of the sign-out. The token itself (signature, expiry, owner, access) is checked every time.
+ */
+async function sessionCaller(c: { key: string[]; vars: SessionVars; client(): unknown }, params: unknown) {
 	const caller = authenticate(c.key, params);
-	if (caller.kind === "user") checkGeneration(caller, await userActor(c, c.key[0]).internalTokenGeneration());
+	await c.vars.generations.check(caller, () => userActor(c, c.key[0]).internalTokenGeneration());
 	return caller;
 }
 
@@ -464,10 +490,15 @@ export async function turnCredential(
 			keyOnce,
 			machine: true,
 		});
-		if (answer) return payerCredential(meta, answer, model);
-		throw new UserError(machineLoginMessage(machineHarnesses[harness as keyof typeof machineHarnesses], machineName), {
-			code: "harness_signed_out",
-		});
+		// The runner could not check for a login of the agent's own there: where nothing connected pays, an item's turn
+		// starts on that login, and the agent says so if it has none.
+		const unchecked = offered?.signIn === "unknown" && meta.origin?.kind === "item";
+		if (answer && !(unchecked && "refuse" in answer.decision)) return payerCredential(meta, answer, model);
+		if (!unchecked)
+			throw new UserError(
+				machineLoginMessage(machineHarnesses[harness as keyof typeof machineHarnesses], machineName),
+				{ code: "harness_signed_out" },
+			);
 	}
 	// Its own login on the machine pays; OpenCode's Settings keys pay for the providers it has no login for there.
 	const keys = offered?.keyRelay ? await modelKeyActor(c, meta.uid).internalModelKeys() : [];
@@ -1195,11 +1226,44 @@ async function takePrompt(
 	return startPrompt(c, meta, input, text, submission);
 }
 
+/** The prompt a session's pending GitHub feedback becomes. */
+const feedbackText = (meta: SessionMeta, pr: number, entries: FeedbackPrompt["entries"]) =>
+	"Address the feedback that fits this change on the same branch. Explain any points you leave open.\n\n" +
+	batchText(entries, { pr, head: meta.pushedHead, session: true });
+
+/** Where a feedback prompt's text from someone else came from: every writer but the session's person. */
+const feedbackSources = (prompt: FeedbackPrompt) =>
+	[...new Set(prompt.entries.filter(e => e.access !== "owner").map(e => e.author))].map(who =>
+		untrustedWords.feedback("@" + who),
+	);
+
+/**
+ * Asks the person whether to run text from someone else in their own session, as an item asks (untrusted.ts): once
+ * for the sources it names, again only when the waiting text has a writer the open question does not name.
+ */
+function askOthersText(c: Ctx, meta: SessionMeta, list: string[]) {
+	if (meta.othersText && list.every(source => meta.othersText!.sources.includes(source))) return;
+	const text = stopReason(meta.harness ?? "windlass", list, "session");
+	const question = { id: `${meta.turns}:${c.vars.nextSeq}`, sources: list, text };
+	meta.othersText = question;
+	append(c, {
+		turn: meta.turns,
+		kind: "platform",
+		level: "warn",
+		text: sessionWords.asked(list),
+		othersText: question,
+	});
+	void persist(c);
+}
+
 /** GitHub feedback needs its own turn so the harness receives the prompt and its trust marker together. */
 function startNextFeedback(c: Ctx, meta: SessionMeta) {
 	const prompt = meta.githubFeedback?.pending;
 	if (!prompt || meta.status !== "idle" || c.vars.turn || c.vars.accepting || c.vars.nextPrompt) return;
 	if (c.vars.publishing || c.vars.savingSecret || c.vars.stopping || c.vars.destroying) return;
+	// Text from someone else waits for the person's choice, which then covers the session.
+	const theirs = feedbackSources(prompt);
+	if (theirs.length && !meta.runsOthersText) return askOthersText(c, meta, theirs);
 	void c.keepAwake(
 		startPrompt(c, meta, prompt, prompt, null).catch(error => {
 			note(c, meta.turns, "warn", `Could not start the GitHub feedback prompt: ${describeError(error)}`);
@@ -1289,8 +1353,8 @@ async function startPrompt(
 			const offered = facts.report?.harnesses?.find(entry => entry.id === meta.harness);
 			if (!offered)
 				throw new UserError(`This machine does not offer ${harnessName(meta.harness)}.`, { code: "bad_input" });
-			if (offered.id === "codex" && !codexModes(meta.profile, offered.modes ?? []).some(m => m.id === meta.mode))
-				throw new UserError(offered.modeReason ?? innerModesReason, { code: "bad_input" });
+			if (offered.id === "codex" && meta.mode !== CODEX_MODE.id)
+				throw new UserError(`${harnessName("codex")} runs in “${CODEX_MODE.name}” only.`, { code: "bad_input" });
 			// Pay with decides here as hosted: what pays, or the prompt waits or asks.
 			if (machinePaysWith(offered.id, offered))
 				credential = await turnCredential(c, meta, offered, model, undefined, undefined, input.payWith === "key");
@@ -1368,8 +1432,7 @@ async function startPrompt(
 		if (meta.run && credential) meta.run.credential = credential;
 		let untrusted: string[] | undefined;
 		if (typeof message !== "string") {
-			const reviewers = message.entries.filter(e => e.access !== "owner").map(e => e.author);
-			untrusted = [...new Set(reviewers)].map(who => untrustedWords.feedback("@" + who));
+			untrusted = feedbackSources(message);
 			delete meta.githubFeedback!.pending;
 		}
 		if (meta.run && untrusted?.length) meta.run.untrusted = untrusted;
@@ -1733,8 +1796,9 @@ async function itemTurnStarted(
 		}
 	}
 	await planningInputs(c, meta, item, sandbox, turn);
+	// The final summary is a turn of the item's own session: it is recorded as that session's run, the builder's.
 	const role =
-		item.row.agent === "summary" || item.row.agent === "critic" || item.row.agent === "planner"
+		item.row.agent === "critic" || item.row.agent === "planner"
 			? item.row.agent
 			: meta.origin?.role === "reviewer"
 				? "reviewer"
@@ -1749,7 +1813,6 @@ async function itemTurnStarted(
 			agent: meta.harness ?? "windlass",
 			model: credential.model,
 			effort,
-			profile: meta.profile,
 			size: meta.place.kind === "machine" ? (meta.origin?.size ?? 1) : (meta.hostedSize ?? null),
 			// Windlass's ChatGPT models are the platform's, whether a machine's sign-in or the hosted plan pays.
 			payer:
@@ -1843,7 +1906,6 @@ async function itemTurnEnded(
 			...(row.agent === "summary" && item.said && { reportProblem: item.said }),
 			...(item.refused ? { refused: item.refused, policyRefusal: item.policyRefusal } : {}),
 			...(item.refused && item.untrustedRefusal && { untrustedRefusal: item.untrustedRefusal }),
-			...(item.escaped && { escaped: item.escaped }),
 		};
 	}
 	// What the turn used, for its cost (factory/cost.ts). One that could not run ("error") and reported nothing cost nothing.
@@ -1858,7 +1920,7 @@ async function itemTurnEnded(
 			cost: "cost" in ended ? ended.cost : ended.acp?.usage?.cost,
 			size: meta.place.kind === "hosted" ? (meta.hostedSize ?? SESSION_HOSTED_SIZE) : null,
 		});
-	// The item's budget (factory/budget.ts): the turn's dollars of work at today's prices, whoever paid.
+	// The item's budget (factory/budget.ts): what a key paid for the turn at today's prices; a plan's turn counts none.
 	if (fact.spend.meter) {
 		const models = await modelPrices()
 			.then(rates => rates.models)
@@ -1897,7 +1959,7 @@ async function finishItemTurn(c: Ctx, meta: SessionMeta, row: InboxRow, fallback
 		const previous = await endedFact(c.db, row.key);
 		if (previous) return previous;
 		const [pending] = await c.db.execute<{ data: string }>("SELECT data FROM attachment_filing WHERE key=?", row.key);
-		const fact = pending ? (JSON.parse(pending.data) as EndedFact) : fallback;
+		const fact = pending ? readStored<EndedFact>(pending.data) : fallback;
 		if (pending || (fact.kind === "review_ended" && attachmentStore())) {
 			const ledger = userActor(c, meta.uid);
 			const filing =
@@ -1924,6 +1986,13 @@ async function finishItemTurn(c: Ctx, meta: SessionMeta, row: InboxRow, fallback
 	});
 	await flushOutbox(c, meta.uid);
 	return result;
+}
+
+/** What the stored items before a page add up to (`EarlierUsage`); undefined for a page that starts at the first item. */
+async function earlierBefore(c: Ctx, olderBefore: number | null): Promise<EarlierUsage | undefined> {
+	if (olderBefore === null) return undefined;
+	c.vars.earlier = await earlierFacts(c.db, c.vars.earlier ?? null, olderBefore);
+	return earlierUsage(c.vars.earlier, olderBefore);
 }
 
 /** Recover a completed filing across the ledger/outbox boundary, or report a cut-off turn. */
@@ -1998,12 +2067,23 @@ export const agentSession = actor({
 				await db.execute("ALTER TABLE inbox ADD COLUMN budget TEXT");
 			await db.execute("CREATE TABLE IF NOT EXISTS attachment_filing (key TEXT PRIMARY KEY, data TEXT NOT NULL)");
 			await migrateJournal(db);
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
 
 	// Only the user actor signs a create grant for this exact session key.
-	onCreate: async (c, input: SessionCreateInput | undefined) => {
+	onCreate: async (c, input: SessionCreateInput | RestoreInput | undefined) => {
 		try {
+			// An import: the session's own meta, made idle, and the hold (import/restore.ts). Nothing else of a creation.
+			if (isRestoreInput(input)) {
+				if (grantIsValid(input.grant, c.key, "agentSession"))
+					await restoreSingleton(c, "agentSession", "meta", input, row => {
+						const meta = jsonColumn(row, "data");
+						if (row.id !== 1 || meta?.uid !== c.key[0] || meta.sessionId !== c.key[1]) return null;
+						return { id: 1, data: JSON.stringify(scrubSessionMeta(meta)) };
+					});
+				return;
+			}
 			if (!input || !grantIsValid(input.grant, c.key, "agentSession")) return;
 			const meta: SessionMeta = {
 				uid: c.key[0],
@@ -2017,12 +2097,7 @@ export const agentSession = actor({
 				...(input.place.kind === "hosted" && isHostedSize(input.hostedSize) && { hostedSize: input.hostedSize }),
 				harness: input.harness,
 				profile: input.profile,
-				...initialSessionModes(
-					input.profile,
-					input.harness,
-					!!input.origin,
-					input.codexModes ?? input.harnessOptions?.modes,
-				),
+				...initialSessionModes(input.harness, !!input.origin, input.harnessOptions?.modes),
 				...(input.harnessOptions && { harnessModels: initialHarnessModels(input.harnessOptions) }),
 				...(input.mode !== undefined && { mode: input.mode }),
 				model: String(input.model),
@@ -2068,7 +2143,7 @@ export const agentSession = actor({
 	createVars: async (c): Promise<SessionVars> => {
 		const [row] = await c.db.execute<{ data: string }>("SELECT data FROM meta WHERE id = 1");
 		const [last] = await c.db.execute<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM timeline");
-		const meta = row ? (JSON.parse(row.data) as SessionMeta) : null;
+		const meta = row ? readStored<SessionMeta>(row.data) : null;
 		if (meta?.origin && meta.place.kind === "machine" && machineHarness(meta.harness) && !meta.origin.payer) {
 			const origin = meta.origin as typeof meta.origin & { filedWithKey?: true };
 			if (origin.filedWithKey) origin.payer = "key";
@@ -2117,6 +2192,8 @@ export const agentSession = actor({
 			setupReap: null,
 			startClock: null,
 			hostsAllowed: new Map(),
+			generations: new TokenGenerations(),
+			importHold: await readHold(c.db),
 		};
 	},
 
@@ -2126,6 +2203,8 @@ export const agentSession = actor({
 			c.destroy();
 			return;
 		}
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("agentSession", c.key, c.vars.importHold);
 		// Before anything is awaited, so before the call that woke the actor can ask for a hold.
 		settleWokenAsk(c, meta);
 		// The signal taken here is the actor's own; the one on an action's context stops firing once
@@ -2382,8 +2461,24 @@ export const agentSession = actor({
 	},
 
 	actions: {
+		// The timeline waiting in memory is written first; then the queue gives each read a state no write is halfway through.
+		internalExportSchema: c =>
+			exportSchema(c, agentSessionSpec, read => persist(c).then(() => serial(c, () => read(c.db)))),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, agentSessionSpec, { table, after, options }, read => serial(c, () => read(c.db))),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, agentSessionSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, agentSessionSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, agentSessionSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the session, and its wake sends the outbox, asks for slots again and repairs its idle check.
+		internalImportRelease: (c, exportId: string) => releaseActor(c, "agentSession", exportId),
 		internalDisconnectRevoked: async (c, generation: number): Promise<void> => {
 			requireServiceFor(c, "call");
+			// Before the sockets close: from here on a token older than this is refused without asking `user`.
+			c.vars.generations.revoked(generation);
 			await disconnectRevoked(c.conns, generation);
 		},
 		snapshot: async (c): Promise<SessionSnapshot> => {
@@ -2391,20 +2486,18 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			try {
 				const { sandboxes } = await layerOf(c, meta);
-				if (c.vars.runner) await within(c.vars.runner.snapshotFacts(), PROFILE_WAIT_MS);
-				const profile = sandboxes.profile(meta.profile);
+				await within(snapshotFacts(c), PROFILE_WAIT_MS);
+				const profile = sandboxes.profile();
 				return await serial(c, async () => {
 					await writeItems(c).catch(error =>
 						c.log.error({ msg: "could not write the timeline", error: describeError(error) }),
 					);
 					// A stop checkpoint is provisional until a real item occupies its seq.
 					const end = c.vars.unwritten[0]?.seq ?? c.vars.nextSeq;
-					const rows = await c.db.execute<{ item: string }>(
-						"SELECT item FROM timeline WHERE seq < ? ORDER BY seq",
-						end,
-					);
+					// The newest stored items only: a client asks `timelineBefore` for the rest.
+					const { items: timeline, olderBefore } = await readPage(c.db, end);
+					const earlier = await earlierBefore(c, olderBefore);
 					// Reading pending items under the same serial queue closes the gap after the SQLite snapshot.
-					const timeline = rows.map(row => JSON.parse(row.item) as TimelineItem);
 					const last = timeline.length > 0 ? timeline[timeline.length - 1].seq : 0;
 					for (const item of c.vars.unwritten) if (item.seq > last) timeline.push(item);
 					return {
@@ -2412,11 +2505,34 @@ export const agentSession = actor({
 						profile,
 						windlassSessionId: meta.windlassSessionId,
 						timeline,
+						olderBefore,
+						...(earlier && { earlier }),
 						pending: [...c.vars.pending],
 						question: c.vars.turn?.question?.pending ?? null,
 						...(!meta.origin && meta.secretRequest && { secretRequest: meta.secretRequest }),
+						...(!meta.origin && meta.othersText && { othersText: meta.othersText }),
 						...(meta.place.kind === "machine" ? { machine: c.vars.runner?.reach() ?? null } : {}),
 					};
+				});
+			} catch (error) {
+				throw clientError(c.log, error, "The agent's timeline could not be read.");
+			}
+		},
+
+		timelineBefore: async (c, input: { before: number; limit?: number }): Promise<TimelinePage> => {
+			await requireSessionUser(c);
+			liveMeta(c);
+			const whole = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+			if (!whole(input?.before) || (input.limit !== undefined && !whole(input.limit)))
+				throw new UserError("Ask for the items before a position in the timeline.", { code: "bad_input" });
+			try {
+				// The same queue as a snapshot, so a page never reads past what a snapshot would call stored.
+				return await serial(c, async () => {
+					const end = c.vars.unwritten[0]?.seq ?? c.vars.nextSeq;
+					const limit = Math.min(input.limit ?? PAGE_ITEMS, PAGE_ITEMS);
+					const page = await readPage(c.db, Math.min(input.before, end), limit);
+					const earlier = await earlierBefore(c, page.olderBefore);
+					return { ...page, ...(earlier && { earlier }) };
 				});
 			} catch (error) {
 				throw clientError(c.log, error, "The agent's timeline could not be read.");
@@ -2427,14 +2543,10 @@ export const agentSession = actor({
 			await requireSessionUser(c);
 			const meta = liveMeta(c);
 			if (meta.origin)
-				throw new UserError("A work item and its reviewer use the profile’s approval mode.", { code: "bad_input" });
+				throw new UserError("A work item and its reviewer run in their agent’s own mode.", { code: "bad_input" });
 			const mode = input?.mode;
-			if (meta.harness === "codex" && meta.place.kind === "machine") {
-				const facts = await runnerLink(c, meta.place.machineId).facts();
-				const offered = facts.report?.harnesses?.find(h => h.id === "codex");
-				if (!codexModes(meta.profile, offered?.modes ?? []).some(m => m.id === mode))
-					throw new UserError(offered?.modeReason ?? innerModesReason, { code: "bad_input" });
-			}
+			if (meta.harness === "codex" && mode !== CODEX_MODE.id)
+				throw new UserError(`${harnessName("codex")} runs in “${CODEX_MODE.name}” only.`, { code: "bad_input" });
 			const beforeHarnessOpen = capabilitiesOf(meta.harness).events === "acp" && !meta.availableModes.length;
 			if (
 				typeof mode !== "string" ||
@@ -2492,8 +2604,42 @@ export const agentSession = actor({
 			}
 		},
 
+		/** The person's answer to the session's question about text from someone else: run it, which covers the session, or leave it. */
+		answerOthersText: async (c, input: { id: string; choice: OthersTextChoice }): Promise<void> => {
+			await requireSessionUser(c);
+			const meta = liveMeta(c);
+			const asked = meta.othersText;
+			if (!asked || input?.id !== asked.id || (input.choice !== "run_anyway" && input.choice !== "leave"))
+				throw new UserError("That question is no longer open.", { code: "no_question" });
+			delete meta.othersText;
+			let text: string;
+			if (input.choice === "run_anyway") {
+				meta.runsOthersText = Date.now();
+				text = runAnywayWords(meta.harness ?? "windlass", asked.sources, undefined, "session");
+			} else {
+				// Only someone else's part is left: the person's own feedback in the same batch still runs.
+				const pending = meta.githubFeedback?.pending;
+				const own = pending?.entries.filter(entry => entry.access === "owner") ?? [];
+				if (pending && own.length && meta.pull) {
+					pending.entries = own;
+					pending.text = feedbackText(meta, meta.pull.number, own);
+				} else delete meta.githubFeedback?.pending;
+				text = sessionWords.left(asked.sources);
+			}
+			append(c, {
+				turn: meta.turns,
+				kind: "platform",
+				level: "info",
+				text,
+				othersText: { ...asked, answer: input.choice },
+			});
+			await writeMeta(c, meta);
+			startNextFeedback(c, meta);
+		},
+
 		internalGithubFeedback: async (c, notice: FeedbackNotice): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (
 				meta.origin ||
@@ -2516,9 +2662,7 @@ export const agentSession = actor({
 				if (taken.length) {
 					const prompt = (feedback.pending ??= { entries: [], text: "" });
 					prompt.entries.push(...taken);
-					prompt.text =
-						"Address the feedback that fits this change on the same branch. Explain any points you leave open.\n\n" +
-						batchText(prompt.entries, { pr: notice.pr, head: meta.pushedHead, session: true });
+					prompt.text = feedbackText(meta, notice.pr, prompt.entries);
 				}
 				feedback.seen.push(...entries.map(({ id, at }) => ({ id, at })));
 			}
@@ -2529,6 +2673,7 @@ export const agentSession = actor({
 
 		prompt: async (c, input: PromptInput): Promise<PromptAnswer> => {
 			await requireSessionUser(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (c.vars.savingSecret) throw new UserError("The requested secret is being saved.", { code: "turn_running" });
 			if (meta.origin)
@@ -2592,6 +2737,7 @@ export const agentSession = actor({
 		// Take and settle synchronously so concurrent answers cannot both succeed.
 		answer: async (c, input: { questionId: string; choice: string; note?: string }): Promise<void> => {
 			await requireSessionUser(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (
 				typeof input !== "object" ||
@@ -2720,6 +2866,7 @@ export const agentSession = actor({
 
 		publish: async (c, input: { message: PublishMessage }): Promise<PublishResult> => {
 			await requireSessionUser(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const refused = publishRefusal(meta.origin);
 			if (refused) throw new UserError(refused, { code: "reviewer" });
@@ -2811,21 +2958,12 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			if (typeof input !== "object" || input === null || typeof input.unasked !== "boolean")
 				throw new UserError("Say whether the agent may publish without asking.", { code: "bad_input" });
-			if (!meta.repo)
-				throw new UserError(
-					"This agent does not work on a repository of your GitHub connection, so it has nowhere to publish to.",
-					{ code: "publish_blocked" },
-				);
-			if (input.unasked) {
-				if (!capabilitiesOf(meta.harness).platformTools.includes("publish"))
-					throw new UserError("This agent has no publish tool. Publish from the panel.", { code: "publish_blocked" });
-				// Its publish comes over MCP, which any process in the container may reach: it asks every time.
-				if (meta.harness && meta.harness !== "windlass")
-					throw new UserError(publishAsksEveryTime(harnessName(meta.harness)), { code: "publish_blocked" });
-				const { sandboxes } = await layerOf(c, meta);
-				const problem = publishUnaskedProblem(commandSandbox(sandboxes.profile(meta.profile)));
-				if (problem !== null) throw new UserError(problem, { code: "publish_blocked" });
-			}
+			const problem = publishUnaskedProblem({
+				repo: meta.repo ?? null,
+				item: !!meta.origin,
+				publishTool: capabilitiesOf(meta.harness).platformTools.includes("publish"),
+			});
+			if (problem !== null) throw new UserError(problem, { code: "publish_blocked" });
 			const active = c.vars.turn;
 			// A request that is being asked about is allowed by turning this on, as by its own "Allow for this session".
 			const asked =
@@ -2838,14 +2976,7 @@ export const agentSession = actor({
 				asked.answer({ choice: PUBLISH_SESSION });
 			} else if ((meta.publishUnasked === true) !== input.unasked) {
 				meta.publishUnasked = input.unasked;
-				note(
-					c,
-					meta.turns,
-					"info",
-					input.unasked
-						? "You let the agent publish this session's work without asking, in the session's panel."
-						: "You turned off publishing without asking in the session's panel: the agent's next request to publish is put to you.",
-				);
+				note(c, meta.turns, "info", publishUnaskedNote(input.unasked));
 			}
 			publish(c);
 			await persist(c);
@@ -3024,6 +3155,7 @@ export const agentSession = actor({
 		// One scheduled wake covers heartbeat recovery and a paused turn waiting for its machine.
 		internalResumeTurn: async (c): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const meta = c.vars.meta;
 			if (meta && !c.vars.destroying) await resumePaused(c, meta);
 		},
@@ -3031,6 +3163,7 @@ export const agentSession = actor({
 		/** Scheduled when an item's turn paused for its machine: if it still waits, the item asks its person once (`machine_away`). */
 		internalMachineAsk: async (c): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const meta = c.vars.meta;
 			const run = meta?.run;
 			const paused = run?.paused;
@@ -3072,6 +3205,7 @@ export const agentSession = actor({
 		/** The session's machine is back (its runner said hello): a turn paused for it resumes. */
 		internalMachineBack: async (c): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = c.vars.meta;
 			if (meta && !c.vars.destroying) void c.keepAwake(resumePaused(c, meta));
 		},
@@ -3079,12 +3213,14 @@ export const agentSession = actor({
 		/** Scheduled while a machine turn can be taken up after a crash (`armTakeUp`): the wake itself does the work (`takeUpTurn`). */
 		internalTakeUp: async (c): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 		},
 
 		internalIdle: async (c): Promise<void> => {
 			// RivetKit sets `scheduledFire` on the context of a call its schedule makes; a client cannot.
 			const fire = c.scheduledFire;
 			if (!fire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const meta = c.vars.meta;
 			// The arming that set this check may not have stored its id yet: one set for a moment already past
 			// (the wake's repair after a crash or a deploy cut a check off) fires before `schedule.at` has
@@ -3108,6 +3244,7 @@ export const agentSession = actor({
 
 		internalDeliver: async (c, input: unknown): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const delivery = deliveryOf(input);
 			if (
@@ -3167,6 +3304,7 @@ export const agentSession = actor({
 
 		internalGrant: (c, input: { key: string; slot: string }): void => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (typeof input?.key !== "string" || typeof input.slot !== "string")
 				throw new UserError("A grant names a delivery and a slot.", { code: "bad_input" });
@@ -3230,6 +3368,7 @@ export const agentSession = actor({
 			input: { head: string; base: string; tests: NamedTests },
 		): Promise<BaseTestResult | "pending"> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const repo = meta.repo;
 			if (
@@ -3269,6 +3408,7 @@ export const agentSession = actor({
 			input: { key: string; title: string; body: string; head: string; blockedNetwork?: BlockedNetwork },
 		): Promise<PullRequestInfo> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const { title, body } = reportMessage(meta, input);
 			return openGitlabItemPull(c, meta, {
@@ -3290,6 +3430,7 @@ export const agentSession = actor({
 			},
 		): Promise<ItemPublishAnswer> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const refused = publishRefusal(meta.origin);
 			if (refused) throw new UserError(refused, { code: "reviewer" });
@@ -3346,6 +3487,7 @@ export const agentSession = actor({
 		[OUTBOX_ACTION]: async (c): Promise<void> => {
 			const fire = c.scheduledFire;
 			if (!fire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			// One line per firing, so that a late or lost schedule shows in the logs.
 			console.log(
 				`[wlp] schedule.fired action=${OUTBOX_ACTION} session=${c.key[1]} late_ms=${fire.firedAt - fire.scheduledAt}`,
@@ -3371,6 +3513,7 @@ export const agentSession = actor({
 			continuation?: NonNullable<SessionCreateInput["readiness"]>,
 		): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (!meta.readiness) throw new UserError("This session cannot run setup checks.", { code: "bad_input" });
 			if (continuation) {
@@ -3385,6 +3528,7 @@ export const agentSession = actor({
 		},
 		internalBuildEnvironment: async (c): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (!meta.environmentBuild) throw new UserError("This session builds no environment.", { code: "bad_input" });
 			// Its one turn: a second call (a retried request) finds it taken.
@@ -3415,6 +3559,7 @@ export const agentSession = actor({
 			automatic?: { reason: string; cutoff?: number },
 		): Promise<{ freed: boolean; sizeUnavailable?: HostedSize }> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (c.vars.idling) await c.vars.idling.catch(() => undefined);
 			if (automatic?.cutoff !== undefined && Math.max(meta.updatedAt, meta.lastUsedAt) >= automatic.cutoff)

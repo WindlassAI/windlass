@@ -17,30 +17,19 @@ import type {
 	ModelList,
 	PlanSubtask,
 	SandboxPlace,
-	SandboxProfileId,
 } from "../contract.js";
 import { DEFAULT_AGENT, usesAccountModels, windlassProvider } from "../sandbox/harnesses.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import type { Role } from "../sandbox/availability.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
 
-export type RunRole =
-	| "builder"
-	| "planner"
-	| "part"
-	| "repair"
-	| "reviewer"
-	| "critic"
-	| "summary"
-	| "setup"
-	| "environment";
+export type RunRole = "builder" | "planner" | "part" | "repair" | "reviewer" | "critic" | "setup" | "environment";
 type Source = "deployment" | "account" | "repository" | "item";
 export interface RunSettings extends ItemPlaceDefaults {
 	reviewModel?: string | null;
 	reviewEffort?: string | null;
 	model?: string | null;
 	effort?: string | null;
-	profile?: SandboxProfileId | null;
 	hostedSize?: HostedSize | null;
 	/**
 	 * Read from older filings and ignored: what pays is Pay with's answer at the turn (pay-with.ts), or a login kept on
@@ -61,7 +50,6 @@ interface RunValues {
 	agent: HarnessId;
 	model: string | null;
 	effort: string | null;
-	profile: SandboxProfileId | null;
 	size: HostedSize;
 	/** Where the turn's credential comes from, by the place alone: hosted (Pay with), the machine (Pay with or a login kept there), or Windlass's own. */
 	payer: CredentialSource | "windlass" | "unconfirmed";
@@ -75,18 +63,12 @@ export function runAgent(run: ResolvedRun) {
 	return { harness: run.agent, model: run.model ?? undefined, effort: run.effort ?? undefined };
 }
 
-/** A filed isolation belongs to the destination kind the owner chose. Older filings wrote it in both columns. */
+/** The context with the item at another place. */
 export function contextAtPlace(context: RunContext, place: DefaultPlace): RunContext {
 	const previous =
 		context.item?.place ?? context.repository?.place ?? context.account?.place ?? context.deployment?.place ?? "hosted";
 	const item = { ...context.item, place };
-	if ((previous === "hosted") !== (place === "hosted")) {
-		if (item.machineProfile === item.profile) {
-			if (place === "hosted") delete item.profile;
-			else delete item.machineProfile;
-		}
-		delete item.payer;
-	}
+	if ((previous === "hosted") !== (place === "hosted")) delete item.payer;
 	return { ...context, item };
 }
 
@@ -176,7 +158,6 @@ export const DEFAULT_ROLES: Record<RunRole, readonly Role[]> = {
 	repair: ["part"],
 	reviewer: ["quick"],
 	critic: ["quick"],
-	summary: ["quick"],
 	setup: ["setup"],
 	environment: ["quick"],
 };
@@ -199,6 +180,34 @@ export function withConnectedDefault(
 	const found = connectedDefault(connections, { harness, place }, DEFAULT_ROLES[role]);
 	const deployment = { ...context.deployment, harness: found.harness, place: found.place };
 	return { ...context, deployment };
+}
+
+/**
+ * Repository setup's settings (and its review's), for `resolveRun` and `runFor` with the setup role: the lowest layer's
+ * agent is the one the account's connections pay for at the place the saved settings name, Hosted when they name none
+ * (`connectedDefault` for the setup role, with that place fixed). A saved agent never steers it (`resolveRun` takes
+ * setup's agent from the lowest layer only), and the default never moves it to a machine: setup runs where the saved
+ * settings or Hosted put it, and where nothing pays there the agent is the fallback, which its launch refuses with
+ * what to connect. Null connections (the demo) leave Windlass.
+ */
+export function setupContext(context: RunContext, connections: Connections | null): RunContext {
+	const place = resolveRun(context, "setup").place;
+	const harness = connections ? connectedDefault(connections, { place }, DEFAULT_ROLES.setup).harness : undefined;
+	return { ...context, deployment: { ...context.deployment, harness } };
+}
+
+/**
+ * Why an answer to a setup question cannot run in the drafter's session, which keeps the agent and place
+ * it was made with: setup now runs another agent, or at another place. Null when it may.
+ */
+export function drafterRefusal(
+	drafter: { harness?: HarnessId; place: SandboxPlace },
+	now: { harness: HarnessId; place: SandboxPlace },
+): string | null {
+	const at = (place: SandboxPlace) => (place.kind === "hosted" ? "hosted" : place.machineId);
+	if (drafter.harness !== now.harness) return "Setup now runs on another agent. Run setup again.";
+	if (at(drafter.place) !== at(now.place)) return "Setup now runs at another place. Run setup again.";
+	return null;
 }
 
 /**
@@ -265,7 +274,7 @@ export function checkPlacedFor(run: PlacedRun, place: PlacedAt | undefined): voi
 }
 
 /** The roles that plan or review: their model is a layer's `reviewModel`, their effort its `reviewEffort`. */
-const PLANNING_ROLES: ReadonlySet<RunRole> = new Set(["planner", "reviewer", "critic", "summary"]);
+const PLANNING_ROLES: ReadonlySet<RunRole> = new Set(["planner", "reviewer", "critic"]);
 
 /**
  * A saved effort as it is beside the model that runs: dropped where that model does not take it, or where it was saved
@@ -400,19 +409,24 @@ export function resolveRun(
 				effort: agent?.effort,
 				machineEffort: agent?.effort,
 				hostedSize: needs?.hostedSize,
-				profile: needs?.profile,
-				machineProfile: needs?.profile,
 			},
 		]);
 	}
 
-	// The final place selects the profile column. A machine model belongs to the agent in scope at its layer.
+	// A machine model belongs to the agent in scope at its layer.
 	const priority = [...layers].reverse();
 	const placeLayer = priority.find(([, settings]) => settings.place != null);
 	const planning = PLANNING_ROLES.has(role);
 	const implementation = role === "builder" || role === "part" || role === "repair";
-	// The planner and the reviewer run the item's agent, the one that builds. The plan's critic and the summary are Windlass's.
-	const agentLayer = implementation || role === "reviewer" || role === "planner" ? agentLayerOf(layers) : undefined;
+	// The planner and the reviewer run the item's agent, the one that builds. Setup runs the agent the account's
+	// connections pay for (the deployment layer's), never a saved one. The plan's critic is Windlass's. (The final
+	// summary is a turn of the item's own session, so it runs the builder's agent and has no run of its own.)
+	const agentLayer =
+		implementation || role === "reviewer" || role === "planner"
+			? agentLayerOf(layers)
+			: role === "setup"
+				? agentLayerOf(layers.slice(0, 1))
+				: undefined;
 	const place = placeLayer?.[1].place ?? "hosted";
 	const agent = agentLayer?.[1].harness ?? "windlass";
 	const values: RunValues = {
@@ -421,7 +435,6 @@ export function resolveRun(
 		agent,
 		model: null,
 		effort: null,
-		profile: null,
 		size: ITEM_HOSTED_SIZE,
 		payer: agent === "windlass" ? "windlass" : place === "hosted" ? "key" : "machine",
 	};
@@ -431,7 +444,6 @@ export function resolveRun(
 		agent: agentLayer?.[0] ?? "deployment",
 		model: "deployment",
 		effort: "deployment",
-		profile: "deployment",
 		size: "deployment",
 		payer: "deployment",
 	};
@@ -445,7 +457,6 @@ export function resolveRun(
 		layerAgent = layer.harness ?? layerAgent;
 		set("fallback", layer.placeFallback, source);
 		set("size", layer.hostedSize, source);
-		set("profile", place === "hosted" ? layer.profile : layer.machineProfile, source);
 		if (usesAccountModels(agent)) {
 			set("model", layer.model, source);
 			set("effort", planning ? (layer.reviewEffort ?? layer.effort) : layer.effort, source);

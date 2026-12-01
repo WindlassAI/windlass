@@ -29,7 +29,7 @@ import { loginHttp } from "./login-http.js";
 import { localListeners, portFree } from "./check-listeners.js";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,10 +42,12 @@ import {
 	type TimelineItem,
 } from "../server/src/contract.js";
 import { sleep, waitFor } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 // The client's own log lines about refusals are not this check's output.
 process.env.RIVET_LOG_LEVEL ??= "silent";
 const { createClient } = await import("../server/src/client.js");
+const { wholeSnapshot } = await import("./whole-snapshot.js");
 
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../server");
 const {
@@ -54,7 +56,7 @@ const {
 } = await localListeners();
 const ENDPOINT = `http://127.0.0.1:${ENGINE_PORT}`;
 const API = `http://127.0.0.1:${HTTP_PORT}`;
-const PROFILE = "docker-windlass-sandbox" as const;
+const PROFILE = "docker-hardened" as const;
 /** The ceiling on a person's hosted agents working at once that this check's cases assume: its server is started with it (WLP_FACTORY_HOSTED_RUNNING). */
 const RUNNING_CEILING = 3;
 /** A prompt whose turn runs one command for a while: long enough to send a second message into. */
@@ -143,14 +145,7 @@ async function stopServer(signal: "SIGTERM" | "SIGKILL" = "SIGTERM"): Promise<vo
 	}
 	await sleep(300);
 	// The engine is the server's child: it must not outlive it and keep the port.
-	try {
-		const runtime = JSON.parse(readFileSync(join(storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8")) as {
-			pid?: number;
-		};
-		if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-	} catch {
-		// No engine left.
-	}
+	await stopEngine(storage, { sig: "SIGKILL" });
 	await waitFor(
 		"the server's ports to be free",
 		async () => (await portFree(ENGINE_PORT)) && (await portFree(HTTP_PORT)),
@@ -228,7 +223,7 @@ async function main(): Promise<void> {
 		const handle = client.agentSession.get([as.profile.uid, id], { params: { token: as.token } });
 		return {
 			prompt: (input: Prompt): Promise<Answer> => handle.prompt(input as never),
-			snapshot: (): Promise<SessionSnapshot> => handle.snapshot(),
+			snapshot: (): Promise<SessionSnapshot> => wholeSnapshot(handle),
 			stop: (): Promise<void> => handle.stop(),
 		};
 	};
@@ -616,11 +611,12 @@ async function main(): Promise<void> {
 			`answers ${plain(other)}, ${bad.join(", ")}`,
 		);
 		const retried = randomUUID();
-		const refused = await outcome(create({ profile: "nope", idempotencyKey: retried }));
+		// A mode Windlass does not offer: refused before anything is made.
+		const refused = await outcome(create({ mode: "auto", idempotencyKey: retried }));
 		const taken = await outcome(create({ idempotencyKey: retried }));
 		expect(
 			"a createSession that was refused leaves its key unused",
-			plain(refused) === plain({ code: "bad_profile" }) && "value" in taken,
+			plain(refused) === plain({ code: "bad_input" }) && "value" in taken,
 			`answers ${plain(refused)} and ${"value" in taken ? taken.value.id : plain(taken)}`,
 		);
 		// The key is the user's actor's to keep: it outlives that actor's sleep, and goes with the agent it made.
@@ -656,7 +652,7 @@ try {
 	);
 } finally {
 	await stopServer().catch(() => undefined);
-	if (failed === 0 && process.env.WLP_CHECK_KEEP !== "1") rmSync(storage, { recursive: true, force: true });
+	if (failed === 0 && process.env.WLP_CHECK_KEEP !== "1") await removeDir(storage);
 	else console.log(`\nthe server's state is kept in ${storage}`);
 }
 console.log(failed === 0 ? "\nALL PASSED" : `\n${failed} FAILED`);

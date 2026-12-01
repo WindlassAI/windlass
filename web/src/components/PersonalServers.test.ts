@@ -5,7 +5,16 @@
  */
 import { describe, expect, it } from "vitest";
 import { ServerProblem, cleanServerDefinition } from "../../../server/src/personal-servers";
-import { addressDefinition, addressForm, pastedServers, readDefinition } from "./PersonalServers";
+import { userServerAgents } from "../../../server/src/sandbox/harnesses";
+import {
+	addressDefinition,
+	addressForm,
+	pastedServers,
+	readDefinition,
+	serversLede,
+	unaskedKeeps,
+	unaskedMeans,
+} from "./PersonalServers";
 
 const TRACKER = { command: "npx", args: ["-y", "@acme/tracker-mcp"], env: { TRACKER_TOKEN: "${TRACKER_TOKEN}" } };
 const DOCS = { url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer ${DOCS_TOKEN}" } };
@@ -97,5 +106,30 @@ describe("the form for a server that is reached at an address", () => {
 			expect(addressForm(more)).toBeNull();
 		// There and back again changes nothing.
 		expect(addressDefinition(addressForm(DOCS) ?? { url: "", header: "", value: "" })).toEqual(DOCS);
+	});
+});
+
+describe("the section's lede and the switch", () => {
+	it("names who gets the servers, who only those set to run without asking and why, once", () => {
+		expect(serversLede()).toBe(
+			"Tools for Windlass and Claude Code. These servers start without asking. " +
+				"OpenCode and Codex get the servers set to run without asking; they cannot be made to ask.",
+		);
+		const { given, unaskedOnly, withheld } = userServerAgents();
+		for (const { name } of [...unaskedOnly, ...withheld]) expect(serversLede()).toContain(name);
+		for (const name of given) expect(serversLede()).toContain(name);
+		expect(serversLede()).not.toMatch(/every agent/);
+	});
+
+	it("says in the dialog, briefly, what the switch does for each kind of agent", () => {
+		expect(unaskedMeans()).toBe(
+			"On: the platform answers for you. Off: Windlass and Claude Code ask before each call of this server's tools. " +
+				"OpenCode and Codex get this server only with this on, as does Claude Code in a work item. " +
+				"While on, nothing stops to ask if something the agent read talks it into misusing them.",
+		);
+		expect(unaskedKeeps()).toBe(
+			"Each call still shows in the timeline. Only this server as saved here is covered, never one a repository names.",
+		);
+		expect(`${unaskedMeans()} ${unaskedKeeps()}`.split(/\s+/).length).toBeLessThanOrEqual(75);
 	});
 });

@@ -1,7 +1,7 @@
 /**
  * The check of the E2B provider against the real service. It is the first thing that runs anything at
- * E2B, and it answers what cannot be known without an account: whether the template works, whether
- * Windlass's bubblewrap sandbox works inside an E2B microVM, and how pause and resume really behave.
+ * E2B, and it answers what cannot be known without an account: whether the template works, and how
+ * pause and resume really behave.
  *
  *   cd server && E2B_API_KEY=e2b_... npx tsx ../scripts/e2b-check.ts
  *
@@ -9,7 +9,7 @@
  *
  *   1. creates one sandbox through the provider (so with its metadata, its short timeout, its cap of 1);
  *   2. looks at it: user, workspace, architecture, kernel, the Windlass in the template;
- *   3. runs Windlass's own start-up probe of bubblewrap, and says what the E2B profile may promise;
+ *   3. checks that the template has no command sandbox: commands run directly in the microVM;
  *   4. runs one scripted (demo) turn: Windlass's real engine and real tool calls with a scripted model,
  *      so no model is called, no sign-in is needed and no token exists anywhere in this script;
  *   5. tries the things the provider assumes of E2B: a command's standard input, a stop that reaches the
@@ -58,7 +58,6 @@ import { e2bModelRelay, readE2bNetwork } from "../server/src/sandbox/e2b/network
 import { cloneWithToken } from "../server/src/github/git.js";
 import { describeUsage } from "../server/src/sandbox/e2b/pricing.js";
 import { type E2bSandboxHandle, e2bSandboxes, META } from "../server/src/sandbox/e2b/sandboxes.js";
-import { BWRAP_PROBE } from "../server/src/sandbox/provider.js";
 import { DATA_DIR, randomId } from "../server/src/sandbox/provider.js";
 import { oneLine, Report } from "./check-report.js";
 
@@ -108,8 +107,6 @@ async function main(): Promise<number> {
 		deployment,
 		maxRunning: 1,
 		pause: true,
-		windlassSandbox: false,
-		openProfile: false,
 	};
 	console.log(
 		`e2b-check: template "${settings.templates.small.template}", deployment label "${deployment}", time limit ${Math.round(limitMs / 1000)} s.`,
@@ -182,7 +179,7 @@ async function main(): Promise<number> {
 
 		await step("create", async () => {
 			const began = Date.now();
-			id = await layer.sandboxes.create({ uid: "e2b-check", sessionId: `check-${deployment}`, profile: "e2b" });
+			id = await layer.sandboxes.create({ uid: "e2b-check", sessionId: `check-${deployment}`, profile: "e2b-open" });
 			runs();
 			pass("a sandbox is created from the template, and its workspace is set up", `${id} in ${Date.now() - began} ms`);
 			created = await client.info(id);
@@ -193,7 +190,7 @@ async function main(): Promise<number> {
 				created?.state === "running" &&
 					created.metadata[META.deployment] === deployment &&
 					created.metadata[META.uid] === "e2b-check" &&
-					created.metadata[META.profile] === "e2b",
+					created.metadata[META.profile] === "e2b-open",
 				JSON.stringify(created?.metadata),
 			);
 			info(
@@ -211,10 +208,12 @@ async function main(): Promise<number> {
 				listed.length === 1 && listed[0]?.sandboxId === id,
 				`${listed.length} listed`,
 			);
-			const second = await layer.sandboxes.create({ uid: "e2b-check", sessionId: "one-too-many", profile: "e2b" }).then(
-				extra => `created ${extra}`,
-				(error: unknown) => messageOf(error),
-			);
+			const second = await layer.sandboxes
+				.create({ uid: "e2b-check", sessionId: "one-too-many", profile: "e2b-open" })
+				.then(
+					extra => `created ${extra}`,
+					(error: unknown) => messageOf(error),
+				);
 			expect(
 				"with the cap at 1, a second sandbox is refused before anything is created",
 				/at most 1 sandbox at the same time/.test(second),
@@ -230,9 +229,9 @@ async function main(): Promise<number> {
 			const facts = await box.run(
 				"whoami; pwd; uname -m; uname -r; echo \"$LANG $NO_COLOR\"; git log --oneline | wc -l; stat -c '%a %U' " +
 					DATA_DIR +
-					"; command -v wlp-run bwrap git rg python3 node | wc -l",
+					"; command -v wlp-run git rg python3 node | wc -l; command -v bwrap >/dev/null && echo bwrap || echo none",
 			);
-			const [who, cwd, machine, kernel, env, commits, dataDir, tools] = facts.stdout
+			const [who, cwd, machine, kernel, env, commits, dataDir, tools, commandSandbox] = facts.stdout
 				.trim()
 				.split("\n")
 				.map(line => line.trim());
@@ -243,7 +242,8 @@ async function main(): Promise<number> {
 			);
 			expect("the workspace is an empty git repository with one commit", commits === "1", `${commits} commit(s)`);
 			expect("Windlass's data directory is the agent's own, closed to others", dataDir === "700 agent", dataDir);
-			expect("the tools of the Docker image are there", tools === "6", `${tools} of 6`);
+			expect("the tools of the Docker image are there", tools === "5", `${tools} of 5`);
+			expect("the template has no command sandbox (no bubblewrap)", commandSandbox === "none", String(commandSandbox));
 			info(`architecture ${machine}, kernel ${kernel}`);
 			const version = await layer.windlass.version();
 			expect(
@@ -267,26 +267,6 @@ async function main(): Promise<number> {
 				echoed.exitCode === 0 && echoed.stdout === odd.map(item => `[${item}]`).join(""),
 				echoed.stdout,
 			);
-		});
-		if (timedOut) return;
-
-		await step("bubblewrap", async () => {
-			const probe = await box.ask(BWRAP_PROBE, { timeoutMs: 20_000 });
-			const works = probe !== null && probe.code === 0;
-			if (works) {
-				pass("Windlass's start-up probe of bubblewrap passes inside the microVM");
-				info(
-					"ANSWER: bubblewrap works here. The E2B profile may promise Windlass's sandbox: set WLP_E2B_WINDLASS_SANDBOX=1 on the servers (every new sandbox is then held to it).",
-				);
-			} else {
-				info(
-					`ANSWER: bubblewrap does NOT work here (${probe === null ? "the probe could not be run" : `exit ${probe.code}: ${probe.stderr.trim().slice(0, 400)}`}). Leave WLP_E2B_WINDLASS_SANDBOX unset: the profile promises nothing of Windlass's sandbox, and Windlass asks before every command.`,
-				);
-			}
-			const user = await box.run(
-				"cat /proc/sys/user/max_user_namespaces 2>/dev/null; cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null; cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null; true",
-			);
-			info(`user namespaces: max ${user.stdout.trim().split("\n").join(", ") || "unknown"}`);
 		});
 		if (timedOut) return;
 
@@ -482,7 +462,7 @@ async function main(): Promise<number> {
 					},
 					{ log: line => console.log(`      ${line}`) },
 				);
-				const id = await boxes.create({ uid: "check", sessionId: `network-${mode}`, profile: "e2b" });
+				const id = await boxes.create({ uid: "check", sessionId: `network-${mode}`, profile: "e2b-open" });
 				runs();
 				try {
 					const sh = async (handle: E2bSandboxHandle, script: string) => {

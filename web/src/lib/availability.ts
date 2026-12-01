@@ -1,4 +1,4 @@
-import type { HarnessId, MachineSummary, PayWithChoice, SandboxProfileId } from "@contract";
+import type { HarnessId, MachineSummary, PayWithChoice } from "@contract";
 import {
 	type ListedProfile,
 	availability,
@@ -15,20 +15,18 @@ import { type ConnectionInputs, connectionsOf } from "./connections";
 
 /**
  * Why this agent cannot do this work on the machine, as the server will say it when the work is started: the rule
- * and what to do about it. Null when it can. With a profile: in that isolation; without: in any the machine has.
+ * and what to do about it. Null when it can.
  */
 function agentProblem(
 	role: "session" | "quick" | "part",
 	machine: MachineSummary,
 	agent: HarnessId,
-	profile?: SandboxProfileId,
 	payWith?: readonly PayWithChoice[],
 ): string | null {
 	const verdict = availability({
 		agent,
 		role,
 		place: { kind: "machine", machine },
-		...(profile && { profile }),
 		// A machine's report already says what pays for its agents (Pay with applied, `listedPaying`); the choices
 		// name the cause where they leave nothing.
 		credentials: { keys: [], ...(payWith && { payWith }) },
@@ -37,49 +35,35 @@ function agentProblem(
 }
 
 /** For a work item, which nobody watches: its agent must be paid for already. */
-export const itemAgentProblem = (
-	machine: MachineSummary,
-	agent: HarnessId,
-	profile?: SandboxProfileId,
-	payWith?: readonly PayWithChoice[],
-) => agentProblem("quick", machine, agent, profile, payWith);
+export const itemAgentProblem = (machine: MachineSummary, agent: HarnessId, payWith?: readonly PayWithChoice[]) =>
+	agentProblem("quick", machine, agent, payWith);
 
 /**
- * Why a work item cannot run this agent on Hosted, in the isolation named or in any; null when it can. `credentials`
+ * Why a work item cannot run this agent on Hosted; null when it can. `credentials`
  * are the plans and keys that can pay there.
  */
 export function hostedItemAgentProblem(
-	profiles: readonly ListedProfile[],
+	profile: ListedProfile,
 	credentials: readonly HostedCredential[],
 	agent: HarnessId,
-	profile?: SandboxProfileId,
 	payWith?: readonly PayWithChoice[],
 ): string | null {
 	const verdict = availability({
 		agent,
 		role: "quick",
-		place: { kind: "hosted", profiles },
-		...(profile && { profile }),
+		place: { kind: "hosted", profile },
 		credentials: credentialsOf(credentials, payWith),
 	});
 	return verdict.ok ? null : refusalText(verdict);
 }
 
 /** For a part of a Plan-first item. */
-export const partAgentProblem = (
-	machine: MachineSummary,
-	agent: HarnessId,
-	profile?: SandboxProfileId,
-	payWith?: readonly PayWithChoice[],
-) => agentProblem("part", machine, agent, profile, payWith);
+export const partAgentProblem = (machine: MachineSummary, agent: HarnessId, payWith?: readonly PayWithChoice[]) =>
+	agentProblem("part", machine, agent, payWith);
 
 /** For a session a person starts. */
-export const sessionAgentProblem = (
-	machine: MachineSummary,
-	agent: HarnessId,
-	profile?: SandboxProfileId,
-	payWith?: readonly PayWithChoice[],
-) => agentProblem("session", machine, agent, profile, payWith);
+export const sessionAgentProblem = (machine: MachineSummary, agent: HarnessId, payWith?: readonly PayWithChoice[]) =>
+	agentProblem("session", machine, agent, payWith);
 
 /**
  * Why Windlass cannot run `model` (absent: the account's default) at a place on what the account connected, as the
@@ -92,7 +76,7 @@ export function windlassProblem(
 ): string | null {
 	if (!inputs?.canConnectChatgpt) return null;
 	return windlassRefusal(
-		windlassCredentials(connectionsOf(inputs, [], []), onMachine, inputs.machinesOffered ?? true),
+		windlassCredentials(connectionsOf(inputs, [], null), onMachine, inputs.machinesOffered ?? true),
 		model || undefined,
 	);
 }

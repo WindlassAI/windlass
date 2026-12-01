@@ -27,12 +27,11 @@ import type {
 	RepositorySetup,
 	SandboxPlace,
 	SandboxProfileId,
-	SecretScope,
 	SessionSummary,
 	UsageNumbers,
 } from "../contract.js";
 import type { Fact } from "../factory/types.js";
-import { reportsScreenshots, type SignInMethod } from "../sandbox/harnesses.js";
+import { capabilitiesOf, type SignInMethod } from "../sandbox/harnesses.js";
 import type { Delivery, TurnAnswer, TurnRelease, TurnRequest } from "./session-inbox.js";
 import type { ItemCreateInput, ItemPublishAnswer } from "./work-item.js";
 import type { ItemFacts } from "./user-items.js";
@@ -57,7 +56,6 @@ export interface SessionCreateInput {
 	mode?: string;
 	harness?: HarnessId;
 	harnessOptions?: HarnessOptions;
-	codexModes?: HarnessOptions["modes"];
 	/** A service token bound to this actor's key: proof that `user` created it. */
 	grant: string;
 	title: string;
@@ -131,8 +129,6 @@ export interface Continuation {
 	 */
 	machineCopy?: MachineCopy | null;
 	handoff: Handoff | null;
-	tainted: boolean;
-	secretRequestBlocked: boolean;
 }
 
 /** The earlier session's copy on a machine, still to be copied to the continuing session's name (`Continuation.machineCopy`). */
@@ -157,8 +153,6 @@ export interface ForkSource {
 	/** The branch the session pushed to, once it has pushed. */
 	pushedBranch: string | null;
 	pull: number | null;
-	tainted: boolean;
-	secretRequestBlocked: boolean;
 	/** The agent's session and its saved copy, when the copy is of that session and up to date. */
 	copy: { windlassSessionId: string; backup: SavedBackup } | null;
 	handoff: Handoff | null;
@@ -183,10 +177,9 @@ export interface EnvironmentBuildOrigin {
 export function itemScreenshots(
 	item: { subtaskScreenshots?: boolean } | undefined,
 	harness: SessionSummary["harness"],
-	profile: SandboxProfileId,
 	allowed: boolean,
 ): boolean {
-	return allowed && !!item && item.subtaskScreenshots !== false && reportsScreenshots(harness, profile);
+	return allowed && !!item && item.subtaskScreenshots !== false && capabilitiesOf(harness).reportScreenshots;
 }
 
 /** The image requested when creating or replacing a session's sandbox. */
@@ -208,7 +201,7 @@ export function sessionSandboxInput(
 		privateData: !!session.readiness || origin?.role === "reviewer",
 		screenshots: session.environmentBuild
 			? screenshots && session.environmentBuild.screenshots
-			: itemScreenshots(origin, session.harness, profile, screenshots),
+			: itemScreenshots(origin, session.harness, screenshots),
 	};
 }
 
@@ -254,6 +247,13 @@ export interface UserInternal {
 		decisions: import("../repo-setup/types.js").NoteDecision[],
 		installation: GithubId,
 		source: string,
+	): Promise<void>;
+	internalSetupStarted(session: string, attempt: string): Promise<"renewed" | "ended" | "taken">;
+	/** A running setup's step, for the readiness view (`RepositoryReadiness.phase`). */
+	internalSetupProgress(
+		session: string,
+		attempt: string,
+		step: import("../factory/readiness.js").SetupProgress,
 	): Promise<void>;
 	internalReadinessResult(
 		session: string,
@@ -419,8 +419,6 @@ export interface SealedSecrets {
 	environment?: { usable: boolean; commit: string; validatedAt: number; checks: number };
 	/** Only the server-side redactor may use these values. The machine owner disabled sending them. */
 	redactOnly?: boolean;
-	/** Names the person explicitly shared with this ACP session. */
-	requestedNames?: string[];
 	screenshots?: boolean;
 	/** What the secrets are saved for; null when the session has no repository of the GitHub connection. */
 	project: string | null;
@@ -430,7 +428,7 @@ export interface SealedSecrets {
 	 * no secret either. Absent from a server that does not know of lists.
 	 */
 	network?: string[];
-	secrets: Array<{ name: string; scope: SecretScope; sealed: string }>;
+	secrets: Array<{ name: string; sealed: string }>;
 	/** The checks the user saved for that repository (repository-checks.ts); none without one. They are no secret: they come with the secrets because a turn needs both before it starts. */
 	checks: RepositoryCheck[];
 	/**
@@ -439,7 +437,7 @@ export interface SealedSecrets {
 	 * Windlass takes them and whether their tools run without asking (personal-servers.ts).
 	 */
 	account?: {
-		secrets: Array<{ name: string; scope: SecretScope; sealed: string }>;
+		secrets: Array<{ name: string; sealed: string }>;
 		servers: Array<{ name: string; definition: Record<string, unknown>; unasked: boolean }>;
 	};
 }
@@ -562,6 +560,8 @@ export interface ItemInternal {
 		} /** Where the subtask's outside text came from (factory/untrusted.ts). Absent from an older parent. */;
 		untrusted?: string[] /** The feature's `FactoryItem.unsandboxed`. */;
 		unsandboxed?: string[];
+		/** The feature's `FactoryItem.runsOthers`: its choice covers its parts. */
+		runsOthers?: string[];
 	} | null>;
 	/** A cross-repo feature's planning turn of `key`: the other repositories it reads, and where in the workspace. */
 	internalPlanningInputs(key: string): Promise<{
@@ -583,7 +583,12 @@ export interface ItemInternal {
 	internalScreenshotSets(): Promise<Omit<PartScreenshots, "itemId" | "key" | "title">[]>;
 	internalMergeGitlab(reviewedHead: string): Promise<ItemView>;
 	/** `slack`: pressed in Slack by that member, for that question only. */
-	internalAct(input: { action: ItemAction; by: string; slack?: { user: string; question: string } }): Promise<ItemView>;
+	internalAct(input: {
+		action: ItemAction;
+		by: string;
+		slack?: { user: string; question: string };
+		person?: true;
+	}): Promise<ItemView>;
 	/** A fact about the item's turn; resolves once it is stored. */
 	internalFact(fact: Fact): Promise<void>;
 }

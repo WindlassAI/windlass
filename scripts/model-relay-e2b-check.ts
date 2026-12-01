@@ -30,12 +30,13 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AccessToken, AccessTokens, ChatgptLogins, TurnQuestion } from "../server/src/sandbox/api.js";
 import type { WindlassEvent } from "../server/src/contract.js";
 import { sleep } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const LIMIT_MS = 5 * 60_000;
 let passes = 0;
@@ -90,7 +91,8 @@ async function cleanup(): Promise<void> {
 		console.log(`WARN  the sandbox could not be removed: ${String(error)}`),
 	);
 	tunnel?.kill();
-	rmSync(storage, { recursive: true, force: true });
+	await stopEngine(storage);
+	await removeDir(storage);
 }
 
 /** The relay's own hostname: a quick tunnel to the server's port, or the one given. */
@@ -219,7 +221,7 @@ try {
 	const id = await layer.sandboxes.create({
 		uid: "relay-check",
 		sessionId: `relay-check-${deployment}`,
-		profile: "e2b",
+		profile: "e2b-open",
 	});
 	const handle = await layer.sandboxes.connect(id);
 	expect(

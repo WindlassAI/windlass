@@ -10,7 +10,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ciState } from "../server/src/codehost/ci.js";
-import { kinds } from "../server/src/factory/readiness-track.js";
 import { gitlabConfig } from "../server/src/config.js";
 import { GITLAB_WEBHOOK_PATH, MAX_WEBHOOK_BYTES, type GitlabDelivery } from "../server/src/gitlab/webhook.js";
 
@@ -494,12 +493,11 @@ try {
 	console.log("ok  a session's branch is its title in words, with -2 once GitLab has that branch");
 	await assert.rejects(hub.host.readPull(token, other.owner, other.name, mr.number));
 	await hub.acknowledge("issue_comment:1:42");
-	const observed = await gitlabCi(hub, head, mr.number, mr.base, true);
+	const observed = await gitlabCi(hub, head, mr.number, mr.base);
 	assert.equal(observed.prHead, head);
-	assert.equal(observed.baseAhead, 0);
 	assert.equal(ciState(observed.reading), "passed");
-	const prepare = (expected: string, kinds?: Parameters<typeof prepareGitlabMerge>[6]) =>
-		prepareGitlabMerge(hub, mr.number, expected, mr.base, observed.baseTip, "i_protocol", kinds);
+	const baseTip = await hub.gitlab.baseTip(mr.base);
+	const prepare = (expected: string) => prepareGitlabMerge(hub, mr.number, expected, mr.base, baseTip, "i_protocol");
 	const merge = async (expected: string) => (await prepare(expected))();
 	await assert.rejects(merge("1".repeat(40)), /GitLab can't merge this as reviewed/);
 	await assert.rejects(merge(head), /Someone commented on the merge request/); // The earlier unhandled human note.
@@ -507,19 +505,13 @@ try {
 	detached.status = "failed";
 	await assert.rejects(merge(head), /The pipeline no longer passes/);
 	detached.status = "success";
-	const changed = await app.changedPaths(token, projectId, observed.baseTip!, head);
-	assert.ok(
-		changed?.length && changed.every(path => !path.endsWith("package.json")),
-		"the pushed change is not a dependency bump",
-	);
-	await assert.rejects(prepare(head, ["dependency bumps"]), /kind of change/);
-	const ready = await prepare(head, [...kinds]);
+	const ready = await prepare(head);
 	// The head moves between the reads and the merge: the recheck refuses, and nothing is merged.
 	const late = fixture.commit(project, branch, { "late.md": "late" }, "Late push");
 	await assert.rejects(ready(), /changed while Windlass was merging it/);
 	assert.equal((await host.readPull(token, owner, name, mr.number)).state, "open");
 	execFileSync("git", ["update-ref", `refs/heads/${branch}`, head, late], { cwd: project.path });
-	await (await prepare(head, [...kinds]))();
+	await (await prepare(head))();
 	assert.equal((await host.readPull(token, owner, name, mr.number)).state, "merged");
 	const nextBranch = "docs/follow-up";
 	fixture.commit(project, nextBranch, { "follow-up": "x" }, "Follow up", project.defaultBranch);

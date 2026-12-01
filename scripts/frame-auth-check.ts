@@ -205,7 +205,7 @@ async function controlChecks() {
 		await check(6, "gateway move needs offline authorization and a verified welcome", async () => {
 			const prior = "https://127.0.0.1:1";
 			const baseline = { ...pin.pin, endpoint: prior };
-			const saved = state.storePair(paired.current, paired.key, paired.platform, undefined, baseline);
+			const saved = state.storePair(paired.current, paired.key, paired.platform, baseline);
 			const moving = state.pairingTrust(saved);
 			Object.assign(pin, moving);
 			srv.setIdentity(readPlatformKey(certify(root, 3, untilExpiry)));

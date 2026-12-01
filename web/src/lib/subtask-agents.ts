@@ -5,10 +5,6 @@
  * models and efforts are the account's for Windlass and the machine's catalog for another agent, the
  * lists the server holds a child's session to; a choice is judged with the server's own check
  * (server/src/factory/placement.ts, `agentModelProblem`, through `choosePlacement`).
- *
- * Claude Code and OpenCode work without asking. The planner reads the item's text, which may come from
- * an issue anyone could file, so its choice of either is never taken without the person confirming
- * each such subtask on the card (`approve_plan`'s `agents`).
  */
 import type { HarnessId, MachineSummary, ModelList, PayWithChoice, PlanSubtask, SubtaskAgent } from "@contract";
 import type { AgentModels } from "../../../server/src/factory/placement.js";
@@ -16,20 +12,11 @@ import {
 	ACCOUNT_AGENTS,
 	subtaskHarnessProblem,
 	usesAccountModels,
-	worksWithoutAsking,
 } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "./acp";
 import { hostedAgentPayProblem, partAgentProblem } from "./availability";
 import { machineLabel } from "./machines";
 import { cleanModelName, harnessOptions, modelName, type ReportedOptions } from "./models";
-
-export { worksWithoutAsking };
-
-/** The words the card puts beside an agent that never asks before a command or an edit. */
-export const UNATTENDED_WORDS = "works without asking";
-
-/** What a subtask's agent does that the person approves, in one sentence. */
-export const UNATTENDED_MEANS = "It runs every command and edit in its sandbox without asking you.";
 
 /** One agent a subtask may run at a place, and why it cannot be chosen there, if it cannot. */
 export interface AgentChoice {
@@ -60,7 +47,7 @@ export function agentChoices(
 			problem:
 				subtaskHarnessProblem(id) ??
 				(machine
-					? partAgentProblem(machine, id, undefined, payWith)
+					? partAgentProblem(machine, id, payWith)
 					: hostedAgentPayProblem(id, keys, keyProfile, plansAllowed, payWith)),
 		});
 	return choices;
@@ -115,7 +102,7 @@ export function agentModelsOf(
 export function agentParts(
 	agent: SubtaskAgent | undefined,
 	list: ModelList | null,
-): { name: string; model: string; effort: string | null; unattended: boolean } {
+): { name: string; model: string; effort: string | null } {
 	const harness = agent?.harness ?? "windlass";
 	const model = agent?.model
 		? cleanModelName(agent.model, harness === "windlass" ? null : modelName(list, agent.model))
@@ -126,7 +113,6 @@ export function agentParts(
 		name: HARNESS_NAMES[harness],
 		model,
 		effort: agent?.effort ?? null,
-		unattended: worksWithoutAsking(harness),
 	};
 }
 

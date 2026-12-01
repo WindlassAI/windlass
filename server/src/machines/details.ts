@@ -26,7 +26,7 @@ export function plannerMachines(machines: MachineSummary[], screenshots = true) 
 		orchestrator: m.orchestrator ?? "yes",
 		repositorySecrets: m.sendSecrets,
 		warnings: m.warnings,
-		availableProfiles: m.profiles?.filter(p => p.available).map(p => p.id) ?? [],
+		available: m.profile?.available === true,
 		personalRunning: m.personalRunning ?? 0,
 		slots: m.slots,
 		name: machineLabel(m),
@@ -38,8 +38,6 @@ export function plannerMachines(machines: MachineSummary[], screenshots = true) 
 		turns: m.turns,
 		host: m.host,
 		freeDiskBytes: m.freeDiskBytes,
-		allowedProfiles: m.allowedProfiles,
-		commandSandbox: m.commandSandbox,
 		egress: m.egress,
 		screenshots: screenshots && m.screenshots,
 		harnesses: m.harnesses?.map(

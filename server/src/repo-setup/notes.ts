@@ -113,6 +113,7 @@ export async function savePublication(
 		);
 }
 
+/** A closed or merged setup pull request: its notes go. */
 export async function closeSetupPull(db: Db, project: string, pr: number, merged: boolean) {
 	await db.execute(
 		"UPDATE setup_publication SET result=json_set(result,'$.pull.state',?) WHERE project=? AND json_extract(result,'$.pull.number')=?",

@@ -37,7 +37,7 @@
 import { localListeners } from "./check-listeners.js";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer, request as httpRequest } from "node:http";
 import { type AddressInfo, type Socket, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -53,6 +53,7 @@ import type {
 } from "../server/src/contract.js";
 import { Report } from "./check-report.js";
 import { sleep, waitFor } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../server");
 const {
@@ -366,15 +367,8 @@ class Server {
 			await waitFor("the server to exit", () => this.child === null, 40_000, 100).catch(() => child.kill("SIGKILL"));
 			await sleep(300);
 		}
-		try {
-			const runtime = JSON.parse(
-				readFileSync(join(this.storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-			) as { pid?: number };
-			if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-		} catch {
-			// No engine left, which is the point.
-		}
-		rmSync(this.storage, { recursive: true, force: true });
+		await stopEngine(this.storage, { sig: "SIGKILL" });
+		await removeDir(this.storage);
 	}
 }
 
@@ -384,7 +378,7 @@ interface WebClient {
 	info(): Promise<PlatformInfo>;
 	login: { demo(): Promise<AuthResult> };
 	user(auth: AuthResult): {
-		createSession(input: { profile: string }): Promise<SessionSummary>;
+		createSession(input: object): Promise<SessionSummary>;
 		listSessions(): Promise<SessionSummary[]>;
 		deleteSession(id: string): Promise<void>;
 		gitlab(): Promise<{ state: string }>;
@@ -478,10 +472,9 @@ async function main(): Promise<void> {
 
 		await check("the web app, built with no token: demo sign-in, a new agent, its feed, and a turn", async () => {
 			const info = await web.info();
-			const profile = info.profiles.find(candidate => candidate.available);
-			assert(profile, "no available profile");
+			assert(info.profile.available, "the hosted profile is not available");
 			auth = await web.login.demo();
-			session = await web.user(auth).createSession({ profile: profile.id });
+			session = await web.user(auth).createSession({});
 			closeList = web
 				.user(auth)
 				.watch({ onSessions: () => (sessions.lists += 1), onConnection: state => sessions.states.push(state) });

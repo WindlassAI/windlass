@@ -432,9 +432,6 @@ export function ServersSection({
 							<ul className="servers" aria-label="Your own MCP servers, from your settings">
 								{own.map(row)}
 							</ul>
-							{state.accountSecrets && own.some(server => server.state === "failed") ? (
-								<p className="panel-empty server-note">{state.accountSecrets}</p>
-							) : null}
 						</>
 					) : null}
 				</>

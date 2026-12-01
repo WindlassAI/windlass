@@ -1,7 +1,8 @@
 /// <reference lib="es2024.promise" />
 import assert from "node:assert/strict";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -9,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { localListeners } from "./check-listeners.js";
 import { FakeAcpAgent } from "./acp-agent-fake.js";
 import type { E2bCommandOptions } from "../server/src/sandbox/e2b/client.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 test("a hosted Claude Code prompt can use the place freed during a provider sweep", { timeout: 90_000 }, async t => {
 	const storage = await mkdtemp(join(tmpdir(), "wlp-kept-"));
@@ -42,7 +44,6 @@ test("a hosted Claude Code prompt can use the place freed during a provider swee
 	const fake = new FakeE2b({ machine: () => new ClaudeMachine() });
 	const sandboxes = e2bSandboxes(fake, {
 		...readE2bSettings({}),
-		openProfile: true,
 		modelRelayOrigin: "https://relay.invalid",
 	});
 	(await getLayer()).sandboxes = sandboxes;
@@ -63,7 +64,8 @@ test("a hosted Claude Code prompt can use the place freed during a provider swee
 	t.after(async () => {
 		await client.dispose();
 		await registry.shutdown();
-		await rm(storage, { recursive: true, force: true });
+		await stopEngine(storage);
+		await removeDir(storage);
 	});
 	const uid = "u_kept";
 	const params = { token: issueUserToken({ uid, email: null, demo: true }, 0) };
@@ -74,13 +76,13 @@ test("a hosted Claude Code prompt can use the place freed during a provider swee
 		key: "sk-ant-api03-" + randomBytes(32).toString("hex"),
 	});
 	assert.ok(key.ok);
-	const make = () => user.createSession({ profile: "e2b-open", harness: "claude" });
+	const make = () => user.createSession({ harness: "claude" });
 	const run = async (id: string) => {
 		const session = client.agentSession.get([uid, id], { params });
 		const { turn } = await session.prompt({ text: "plain" });
 		for (;;) {
 			t.signal.throwIfAborted();
-			const snap = await session.snapshot();
+			const snap = await wholeSnapshot(session);
 			const ended = snap.timeline.find(row => row.turn === turn && row.kind === "turn.ended");
 			if (ended?.kind === "turn.ended") {
 				assert.equal(ended.outcome, "succeeded", ended.message ?? undefined);
@@ -271,7 +273,7 @@ test("a failed environment turn destroys its source before reporting the result"
 	await actor.onCreate!(base as never, {
 		grant: createGrant("agentSession", key),
 		title: "Build",
-		profile: "e2b",
+		profile: "e2b-open",
 		model: "demo",
 		titleIsTyped: true,
 		repoUrl: null,

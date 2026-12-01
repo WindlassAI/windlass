@@ -8,12 +8,8 @@ export const diskGiB = { small: 3, standard: 8, large: 10 };
 export function readDaytonaSettings(env: NodeJS.ProcessEnv = process.env) {
 	const shared = readHostedSettings(env, "daytona");
 	if (shared.snapshots) throw new Error("Daytona prepared environments are unavailable. Set WLP_HOSTED_SNAPSHOTS=off.");
-	if (
-		shared.windlassSandbox ||
-		(env.WLP_HOSTED_NETWORK?.trim() || "open") !== "open" ||
-		env.WLP_HOSTED_NETWORK_ALLOW?.trim()
-	)
-		throw new Error("Daytona tier 1 offers Open isolation only and cannot enforce a network allow-list.");
+	if ((env.WLP_HOSTED_NETWORK?.trim() || "open") !== "open" || env.WLP_HOSTED_NETWORK_ALLOW?.trim())
+		throw new Error("Daytona tier 1 cannot enforce a network allow-list.");
 	const relay = parseModelRelayUrl(env.WLP_MODEL_RELAY_URL);
 	if (!relay || "problem" in relay || env.WLP_MODEL_RELAY?.trim().toLowerCase() === "off")
 		throw new Error("Daytona requires WLP_MODEL_RELAY_URL and an enabled model relay.");

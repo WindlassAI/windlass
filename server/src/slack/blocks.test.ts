@@ -1,5 +1,6 @@
 /** Run from server with npx tsx --test src/slack/blocks.test.ts. */
 import assert from "node:assert/strict";
+import { COVERS } from "../factory/untrusted.js";
 import { test } from "node:test";
 import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
 import { CHOICES, choice } from "../factory/answered.js";
@@ -125,7 +126,11 @@ test("plan post labels its sections, lists one item per line, cuts long lists an
 	assert.doesNotMatch(texts(full), /tokens|Budget|version/);
 	assert.doesNotMatch(texts(full), /Full plan/, "one way to open the item: its button");
 	const priced = planPost("i_1", ask, plan({ budget: { tokens: 900_000, hostedSeconds: 3600, usd: 4.1 } }), url, words);
-	assert.ok(richTexts(priced.full!.blocks).includes("*Budget*\nUp to about $4.10"));
+	assert.ok(
+		richTexts(priced.full!.blocks).includes(
+			"*Budget*\nUp to about $4.10 on API keys. Work your plan pays for doesn't count.",
+		),
+	);
 	// The short card first: the lead, the goal, the questions and the buttons; the details below.
 	const order = full.map(b => (b.type === "rich_text" ? shown(b).split("\n")[0] : b.type));
 	const main = full.indexOf(actionBlocks(full).at(-1)!);
@@ -370,7 +375,7 @@ test("presses and dialogs that answer a plan question are read back as the item'
 	assert.equal(submit(revise, "Split it")?.value.c, "revise");
 });
 
-test("plan post leaves Approve to Windlass when a part works without asking", () => {
+test("plan post offers Approve for a plan with a part on another agent, as for any other", () => {
 	const ask = question({
 		kind: "plan_approval",
 		choices: [
@@ -378,7 +383,8 @@ test("plan post leaves Approve to Windlass when a part works without asking", ()
 			{ id: "revise", label: "Revise" },
 		],
 	});
-	const unattended = plan({
+	const withClaude = plan({
+		questions: [],
 		subtasks: [
 			{
 				key: "s",
@@ -393,15 +399,15 @@ test("plan post leaves Approve to Windlass when a part works without asking", ()
 		],
 	});
 	assert.deepEqual(
-		slackChoices(ask, unattended).map(c => c.id),
-		["revise"],
+		slackChoices(ask, withClaude).map(c => c.id),
+		["approve", "revise"],
 	);
-	const post = planPost("i_1", ask, unattended, url, words);
+	const post = planPost("i_1", ask, withClaude, url, words);
 	assert.deepEqual(
 		elements(post.full!.blocks).map(b => b.action_id),
-		["revise", "open"],
+		["approve", "revise", "open"],
 	);
-	assert.match(texts(post.full!.blocks), /works without asking/);
+	assert.doesNotMatch(texts(post.full!.blocks), /without asking|Confirm/);
 });
 
 test("question post offers each pressable choice and marks the recommended one", () => {
@@ -488,6 +494,21 @@ test("a question post says what is needed in plain words, not the item page's te
 		"<!here> Ann pushed to the branch Windlass works on. Decide how the work goes on.",
 	]);
 	assert.ok(!JSON.stringify(pushed.brief).includes("Ann"));
+	// Someone else's push: the post says, as the item's page does, what continuing runs and that it covers the item.
+	const theirs = questionPost(
+		"i_1",
+		question({
+			kind: "branch_push",
+			text: `@ann pushed to the branch. How should the work continue? Continuing runs text from someone else. ${COVERS.item}`,
+			push: { author: "Ann" } as never,
+			choices: [choice("give_up")],
+		}),
+		url,
+		words,
+	);
+	assert.deepEqual(richTexts(theirs.full!.blocks), [
+		`Ann pushed to the branch Windlass works on. Decide how the work goes on. Continuing runs their commit, text from someone else. ${COVERS.item}`,
+	]);
 });
 
 test("resolution lines say who answered and where, without buttons", () => {
@@ -555,8 +576,8 @@ const singleAsk = (over: Partial<ItemQuestion> = {}) =>
 	question({
 		id: "single-q",
 		kind: "single_suggested",
-		text: "Automatic approval requires a plan based on trusted inputs.\nOne small docs edit to CONTRIBUTING.md.",
-		criticReason: "Automatic approval requires a plan based on trusted inputs.",
+		text: "The item has no budget to check the plan against.\nOne small docs edit to CONTRIBUTING.md.",
+		criticReason: "The item has no budget to check the plan against.",
 		recommended: "run_single",
 		choices: [choice("run_single"), choice("orchestrate_anyway")],
 		...over,
@@ -587,7 +608,7 @@ test("a one-implementer plan is posted as a plan, listing its open questions and
 	assert.ok(!sections.some(text => text.includes("Automatic approval")));
 	assert.match(
 		full,
-		/"type":"context","elements":\[\{"type":"plain_text","text":"Automatic approval requires a plan based on trusted inputs\./,
+		/"type":"context","elements":\[\{"type":"plain_text","text":"The item has no budget to check the plan against\./,
 	);
 	assert.ok(sections.includes("Keep the old index?\nRecommended: No"));
 	assert.ok(sections.includes("*Checks*\n• pnpm test passes"));

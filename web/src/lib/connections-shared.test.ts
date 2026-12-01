@@ -29,10 +29,7 @@ import { payerWords } from "./run";
 
 /** A fixed time: no output may depend on the clock (no limited plan is in here, whose badge names a local time). */
 const NOW = 1_800_000_000_000;
-const PROFILES = [
-	{ id: "e2b" as const, available: true },
-	{ id: "e2b-open" as const, available: true, platformKeys: true as const },
-];
+const PROFILE = { id: "e2b-open" as const, available: true, platformKeys: true as const };
 
 const key = (
 	provider: ModelProviderStatus["provider"],
@@ -92,12 +89,9 @@ const CHOICES: PayWithChoice[][] = [
 
 const profile = (id: SandboxProfile["id"]): SandboxProfile => ({
 	id,
-	name: id,
 	summary: "",
 	layers: [],
-	approval: "auto",
 	commandNetwork: true,
-	commandsCanReadAccessToken: false,
 	available: true,
 });
 type Reported = Omit<NonNullable<MachineSummary["harnesses"]>[number], "paysWith" | "platformKeys" | "machineSignIns">;
@@ -125,10 +119,8 @@ const machineFor = (inputs: ConnectionInputs, agents: Reported[], index: number)
 	since: 1,
 	agents: 0,
 	sandboxes: [],
-	commandSandbox: null,
 	freeDiskBytes: null,
-	profiles: [profile("docker-hardened")],
-	allowedProfiles: ["docker-hardened"],
+	profile: profile("docker-hardened"),
 	sendSecrets: false,
 	warnings: [],
 	egress: "open",
@@ -195,7 +187,7 @@ describe("the shared connection functions say what the server decides", () => {
 		for (const [name, inputs] of accounts()) {
 			// The demo pays for nothing and judges nothing (`paymentJudged`): the server is not asked.
 			if (!inputs.canConnectChatgpt) continue;
-			const account = { ...payingAccount(inputs), hostedProfiles: PROFILES };
+			const account = { ...payingAccount(inputs), hostedProfile: PROFILE };
 			const machines = REPORTS.map((agents, index) => machineFor(inputs, agents, index));
 			for (const harness of HARNESS_DISPLAY_ORDER as HarnessId[])
 				for (const place of ["hosted" as const, ...machines]) {
@@ -233,8 +225,8 @@ describe("the shared connection functions say what the server decides", () => {
 					const problem = windlass
 						? windlassProblem(inputs, model, onMachine)
 						: place === "hosted"
-							? hostedItemAgentProblem(PROFILES, hostedCredentialsFrom(inputs), harness, undefined, inputs.payWith)
-							: itemAgentProblem(place, harness, undefined, inputs.payWith);
+							? hostedItemAgentProblem(PROFILE, hostedCredentialsFrom(inputs), harness, inputs.payWith)
+							: itemAgentProblem(place, harness, inputs.payWith);
 					if ((problem === null) !== launches(server))
 						wrong.push(
 							`${name} ${harness} ${where}: picker ${problem === null ? "offers it" : `refuses “${problem}”`}, server ${launches(server) ? "launches" : "refuses at launch"}`,

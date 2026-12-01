@@ -38,6 +38,13 @@
  *                              ends the turn so the sandbox can pause (default 5 minutes, at most
  *                              WLP_QUESTION_TIMEOUT_MS)
  *   WLP_TURN_TIMEOUT_MS        how long one turn may run (default 45 minutes)
+ *   WLP_REPO_SETUP=1           offer Repo setup: the onboarding card, Finish setup, setup notes, weekly runs
+ *                              and the pull request guide check. Default off: the pages leave it out and
+ *                              its actions are refused
+ *   WLP_REPO_SETUP_WIRING=0    Finish setup skips its read-only wiring pass (git co-change history and
+ *                              change recipes) and drafts the guides straight away. Default on
+ *   WLP_REPO_SETUP_SKILLS=1    Finish setup also drafts skills (.agents/skills) beside the guides. Default
+ *                              off: skills have not yet been shown to help agents
  *   WLP_TURN_RESUME=1          a turn running when its server stops, or whose machine goes away, is
  *                              paused and resumes by itself (the agent's saved session and a short
  *                              resume prompt) instead of being cut short. Default off
@@ -100,8 +107,8 @@
  *                              items a user may file from GitHub issues a UTC day, drafts among them
  *                              (default 20)
  *   WLP_FACTORY_ITEM_TOKENS, WLP_FACTORY_ITEM_HOSTED_SECONDS, WLP_FACTORY_ITEM_USD
- *                              a new work item's budget (default $5 of work at API prices, whoever pays,
- *                              2,000,000 cost-weighted tokens while a turn can't be priced, cached input at a
+ *                              a new work item's budget (default $5 of turns an API key pays for, a plan's
+ *                              not counted, 2,000,000 cost-weighted tokens while a key turn can't be priced, cached input at a
  *                              tenth, and 2 hours of hosted sandbox); used up, the item asks
  *                              its person for more. The same on every server, like all of these
  *   WLP_HTTP_PORT, PORT        where the platform's HTTP routes listen (`/platform/info`, `/health`);
@@ -161,15 +168,9 @@
  *   WLP_E2B_PAUSE=0            for an account that cannot pause: a sandbox is killed where it would be
  *                              paused (its timeout, `suspend`), and the session's files and its Windlass
  *                              session are lost each time (default 1: pause)
- *   WLP_E2B_WINDLASS_SANDBOX=1 promise Windlass's own sandbox in the E2B profile (no network for
- *                              commands, the access token out of their reach) and remove any new
- *                              sandbox in which bubblewrap does not work. Only once scripts/e2b-check.ts
- *                              has shown that it does (default 0: nothing is promised of it)
- *   WLP_E2B_OPEN_PROFILE=1     also offer "E2B, microVM only" (`e2b-open`): Windlass sandboxes no
- *                              command and runs with --approval full, so commands have the microVM's
- *                              network, a writable home directory and the turn's access token, and
- *                              nothing asks first. Users choose it per session; the E2B profile stays
- *                              the default (default 0: listed, not offered)
+ *   WLP_E2B_WINDLASS_SANDBOX, WLP_E2B_OPEN_PROFILE (and WLP_HOSTED_INNER_SANDBOX, WLP_HOSTED_OPEN_PROFILE)
+ *                              no longer read: every hosted sandbox runs its commands directly in the
+ *                              microVM. A deployment that still sets them starts as before
  *   WLP_E2B_WINDLASS_VERSION   the Windlass version in the template, to show it before the first sandbox
  *                              was made (default: learned from the first sandbox)
  *   WLP_E2B_NETWORK            what the deployment's sandboxes may reach, enforced by E2B outside the
@@ -421,6 +422,12 @@ export interface Config {
 	setupTimeoutMs: number;
 	/** How long one turn may run before the platform stops it (WLP_TURN_TIMEOUT_MS). */
 	turnTimeoutMs: number;
+	/** Whether Repo setup is offered at all (WLP_REPO_SETUP=1, default off). */
+	repoSetup: boolean;
+	/** Whether Finish setup runs its read-only wiring pass before the draft (WLP_REPO_SETUP_WIRING, default on). */
+	repoSetupWiring: boolean;
+	/** Whether Finish setup drafts skills beside the guides (WLP_REPO_SETUP_SKILLS=1, default off). */
+	repoSetupSkills: boolean;
 	/** WLP_TURN_RESUME=1, with its test overrides: a turn pauses and resumes across a restart or a machine away. */
 	turnResume: { enabled: boolean; floorMs: number; delayMs: number; heartbeatMs: number; machineAskMs: number };
 	/** A user's daily allowance of sandbox time, the cap on the sandboxes they keep, and the size of a hold (usage.ts). */
@@ -1186,6 +1193,9 @@ export const config: Config = {
 	storeLimits: readStoreLimits(),
 	setupTimeoutMs: readDuration("WLP_SETUP_TIMEOUT_MS", 10 * 60 * 1000, 1_000),
 	turnTimeoutMs: readDuration("WLP_TURN_TIMEOUT_MS", 45 * 60 * 1000, 1_000),
+	repoSetup: process.env.WLP_REPO_SETUP === "1",
+	repoSetupWiring: process.env.WLP_REPO_SETUP_WIRING !== "0",
+	repoSetupSkills: process.env.WLP_REPO_SETUP_SKILLS === "1",
 	turnResume: {
 		enabled: process.env.WLP_TURN_RESUME === "1",
 		floorMs: readDuration("WLP_TURN_RESUME_FLOOR_MS", 5 * 60 * 1000, 1_000),
