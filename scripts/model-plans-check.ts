@@ -79,7 +79,8 @@ test("a connected Claude plan is checked, sealed and opened only for the relay",
 		const token = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
 		seen.push(token);
 		if (token !== tokens.good || refuseAll) return void res.writeHead(401).end(JSON.stringify({ error: token }));
-		res.end(JSON.stringify({ data: [{ type: "model", id: "claude-x", echo: token }] }));
+		const ids = ["claude-x", "claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-4-5"];
+		res.end(JSON.stringify({ data: ids.map(id => ({ type: "model", id, echo: token })) }));
 	});
 	await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 	t.after(() => server.close());
@@ -110,7 +111,8 @@ test("a connected Claude plan is checked, sealed and opened only for the relay",
 	const plan = await credentials.internalConnectPlan(a.route, "anthropic", good.digest, good.sealed);
 	assert.deepEqual(
 		{ account: plan.account, ok: plan.ok, models: plan.models },
-		{ account: null, ok: true, models: ["claude-x"] },
+		// As Claude Code names them: its family names, never a full id it doesn't list.
+		{ account: null, ok: true, models: ["sonnet", "opus"] },
 	);
 	clean(plan);
 	clean(a.sql.prepare("SELECT * FROM model_plan").all());

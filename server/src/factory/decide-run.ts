@@ -251,7 +251,11 @@ export function payKindsOf(
 	const offered = capabilitiesOf(agent).models === "account" ? ownList : connected.models;
 	const offers =
 		!model || !offered?.length || runnableModelId(agent, model, { offered, order: ["plan"] }) !== "default";
-	return offers ? ["plan"] : ["key"];
+	if (offers) return ["plan"];
+	// An agent that names the model the same way on its plan and its key (Claude Code, Codex): a plan that doesn't
+	// list it refuses it (one that can't pay, in its own words); the key never stands in for the plan's list.
+	if (agentModelIds(agent, model, ["plan"]).join() !== agentModelIds(agent, model, ["key"]).join()) return ["key"];
+	return connected.ok && connected.health !== "invalid" ? [] : ["plan"];
 }
 
 /**
@@ -526,6 +530,9 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	const held = new Set<HarnessId>();
 	let first: RunRefusal | undefined;
 	let blocked: RunRefusal | undefined;
+	// An agent whose connected plan of the model's vendor doesn't list the model: that, not what else could pay, is why.
+	const vendor = target ? providerOf(target) : undefined;
+	let unlisted: RunRefusal | undefined;
 	places: for (const place of placesToTry())
 		for (const agent of agents) {
 			const decided = runOf(agent, place);
@@ -533,6 +540,11 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			// An effort the model does not take is refused, not moved to another agent.
 			if (decided.code === "bad_effort") return decided;
 			first ??= decided;
+			if (
+				decided.code === "bad_model" &&
+				planProviders(agent).some(p => p === vendor && paying?.plans.some(plan => plan.provider === p))
+			)
+				unlisted ??= decided;
 			if (held.has(agent) && agents.length > 1) {
 				blocked ??= decided;
 				continue places;
@@ -540,10 +552,11 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		}
 	if (blocked) return blocked;
 	// No agent runs the model here: one sentence, with no agent named, as the person chose none.
-	if (agents.length > 1 && target && first?.code === "bad_model")
+	const offeredNot = first?.code === "bad_model" ? first : unlisted;
+	if (agents.length > 1 && target && offeredNot)
 		return {
-			...first,
-			refused: `${modelWords(target)} isn't offered ${placeWords(first.place)}${anyMore}. Pick another model.`,
+			...offeredNot,
+			refused: `${modelWords(target)} isn't offered ${placeWords(offeredNot.place)}${anyMore}. Pick another model.`,
 		};
 	return first!;
 }

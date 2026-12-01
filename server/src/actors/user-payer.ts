@@ -208,7 +208,8 @@ export async function turnPayer(
 	const context = await payerContext(c, onMachine);
 	const answer = payerOf(c, context, session, sessionModel(session, model), keyOnce);
 	if (answer.ref?.plan && answer.plan && answer.capped) holdPlanTurn(c, answer.plan, sessionId);
-	if (answer.ref && !answer.ref.plan && context.keyOnce.has(sessionId))
+	// A key chosen for the next turn is used up by that turn, whatever pays it.
+	if (answer.ref && context.keyOnce.has(sessionId))
 		await c.db.execute("DELETE FROM pay_once WHERE session = ?", sessionId);
 	const { decision } = answer;
 	// The person hears what the launch check says; the operator, the setting that decides it.

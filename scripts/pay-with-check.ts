@@ -363,6 +363,11 @@ test("Pay with applied: each rule against a usable or limited plan, for an item 
 		const held = decidePayer(input({ rule: planOnly, plan, keyOnce: true }));
 		assert.ok("refuse" in held && /“Plan only”/.test(held.refuse), plan.health);
 	}
+	// A plan's run held to its plan under "Key only" is not "Plan only": at the limit, the key pays this once.
+	assert.equal(
+		kind(decidePayer(input({ rule: planOnly, chosen: "key", plan: planNow("limited"), keyOnce: true }))),
+		"key",
+	);
 	// An item's key chosen while it waited: its turn runs on the plan once the plan can pay again.
 	assert.equal(kind(decidePayer(input({ keyQueued: true }))), "plan");
 	assert.equal(kind(decidePayer(input({ plan: planNow("limited"), keyQueued: true }))), "key");
@@ -463,6 +468,17 @@ test("the user actor counts a plan's turns by session for its cap, and a key cho
 	assert.deepEqual({ ...once?.ref }, { provider: "anthropic", generation: "k1" });
 	assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM pay_once").get()?.n, 0, "used up");
 	assert.equal(kind((await payer.turnPayer(c, "s4", "sonnet", false))!.decision), "wait");
+	// Chosen while busy, then the plan frees: that turn runs on the plan and uses the choice up; a later busy turn waits.
+	payer.holdPlanTurn(c, "anthropic", "s1");
+	payer.holdPlanTurn(c, "anthropic", "s2");
+	assert.ok(await payer.useKeyOnce(c, "s4"));
+	assert.equal(payer.planRunning(c, "anthropic", "s4", Date.now() + 3 * 60_000), 0);
+	const freed = await payer.turnPayer(c, "s4", "sonnet", false);
+	assert.equal({ ...freed?.ref }.plan, true, "the plan pays once it can");
+	assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM pay_once").get()?.n, 0, "used up by the plan's turn");
+	payer.holdPlanTurn(c, "anthropic", "s1");
+	payer.holdPlanTurn(c, "anthropic", "s2");
+	assert.equal(kind((await payer.turnPayer(c, "s4", "sonnet", false))!.decision), "wait", "no choice left");
 	// Hosted OpenCode, which no plan pays for: its provider's key pays, and without one the turn is refused.
 	sessions.set("s5", { ...session("s5"), harness: "opencode" } as never);
 	const keyed = await payer.turnPayer(c, "s5", "anthropic/claude-haiku-5-5", false);
@@ -1110,6 +1126,11 @@ test("a turn holds to the payer its run was decided with, the session's report k
 		assert.equal(unpaidWindlassTurn({ model: "claude-sonnet-5-5", modelKey: key("openai") as never }), true);
 		assert.equal(unpaidWindlassTurn({ model: "claude-sonnet-5-5", modelKey: key("anthropic") as never }), false);
 		assert.equal(unpaidWindlassTurn({ model: "gemini-3-pro", modelKey: key("openai", true) as never }), true);
+		// Read closed: OpenAI's only by OpenAI's own names, any case; another vendor's or an unknown one is refused.
+		for (const model of ["o3", "o4-mini", "gpt-oss-120b", "codex-mini-latest", "chatgpt-4o-latest", "ft:gpt-5:x"])
+			assert.equal(unpaidWindlassTurn({ model, modelKey: key("openai", true) as never }), false, model);
+		for (const model of ["Claude-Sonnet-5-5", "GEMINI-3", "grok-4", "llama-4", "deepseek-v4", "qwen3-coder"])
+			assert.equal(unpaidWindlassTurn({ model, modelKey: key("openai", true) as never }), true, model);
 	} finally {
 		(config as { plans: unknown }).plans = plans;
 	}

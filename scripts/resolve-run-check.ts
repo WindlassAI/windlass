@@ -151,12 +151,22 @@ test("the model picks the agent, Windlass first; a saved agent is kept, except b
 	assert.equal(ran(decide({ account: { model: "openai/gpt-6-sol" } })).agent, "windlass");
 	assert.deepEqual(runs(decide({ account: { model: "anthropic/opus" } })), ["claude", "opus", null, "key anthropic"]);
 	// A saved agent runs, on its own spelling of the model.
-	assert.deepEqual(runs(decide({ account: { harness: "codex", model: "openai/gpt-5.5" } })), [
+	assert.deepEqual(runs(decide({ account: { harness: "codex", model: "openai/gpt-6-sol" } })), [
 		"codex",
-		"gpt-5.5",
+		"gpt-6-sol",
 		null,
-		"key openai",
+		"plan openai",
 	]);
+	// A model the working plan doesn't list, which Codex names the same way on plan and key: refused, not put on the
+	// key; under "Key only" the key pays.
+	const codex = { account: { harness: "codex" as const, model: "openai/gpt-5.5" } };
+	refused(decide(codex), "bad_model", /^GPT-5\.5 isn't offered to Codex on Hosted.*Pick another model\.$/);
+	const codexKey = accountOf(
+		paying(["openai", "anthropic"], ["openai"], {
+			payWith: [{ harness: "codex", payWith: "key", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+		}),
+	);
+	assert.deepEqual(runs(decide(codex, "builder", {}, codexKey)), ["codex", "gpt-5.5", null, "key openai"]);
 	// Setup runs what the connections pay for, never the saved agent.
 	const claude: RunContext = { account: { harness: "claude" } };
 	const setup = ran(decide(claude, "setup"));
@@ -208,6 +218,13 @@ test("no substitution: a saved or chosen model the agent can't run is refused, s
 	const opus: RunContext = { account: { harness: "opencode", model: "anthropic/claude-opus-4-1" } };
 	for (const context of [opus, { item: opus.account }])
 		refused(decide(context, "builder", {}, anthropic), "bad_model", /isn't offered to OpenCode.*Pick another model/);
+	// A Claude plan alone, no key: a full id its list doesn't name isn't offered, whichever agent would run it.
+	const claudePlan = accountOf(paying([], ["anthropic"]));
+	refused(
+		decide({ account: { model: "anthropic/claude-sonnet-5-5" } }, "builder", {}, claudePlan),
+		"bad_model",
+		/^Claude Sonnet 5\.5 isn't offered on Hosted.*Pick another model\.$/,
+	);
 	refused(decide({ item: { model: "openai/gpt-gone" } }), "bad_model", /GPT-Gone.*Pick another model/);
 	refused(decide({ account: { model: "openai/gpt-gone" } }), "bad_model", /GPT-Gone.*Pick another model/);
 });

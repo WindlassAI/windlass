@@ -321,6 +321,8 @@ export interface PayerInput {
 	 */
 	keyOnce?: boolean;
 	keyQueued?: boolean;
+	/** The agent's Pay with as the person set it, where `rule` narrows it (a plan's run under "Key only"). */
+	chosen?: PayWith;
 	/** The sentence when no key can pay (`hostedKeyMessage`). */
 	keyMessage: string;
 	/** The sentence when "Plan only" finds no plan. Absent: the generic one. */
@@ -359,7 +361,7 @@ export function decidePayer(input: PayerInput): PayerDecision {
 	const decision = payerUnderRule(input);
 	if (!(input.keyOnce || input.keyQueued) || !input.hasKey || "refuse" in decision) return decision;
 	if ("pay" in decision && (decision.pay === "key" || !input.keyOnce)) return decision;
-	if (input.rule.payWith === "plan")
+	if ((input.chosen ?? input.rule.payWith) === "plan")
 		return {
 			refuse: `Pay with is “Plan only” for this agent, so your key can't pay for this turn. Change Pay with${page(input.on ?? ON_CONNECTIONS)} to use it.`,
 		};
@@ -564,6 +566,7 @@ export function turnPayerDecision(context: TurnPayerContext, ask: TurnPayerAsk):
 		cap: capped ? ask.cap : Number.POSITIVE_INFINITY,
 		keyOnce: ask.keyOnce,
 		keyQueued: ask.keyQueued,
+		chosen: chosen.payWith,
 		// The agent's plan is offered only where it may pay at this place (a ChatGPT plan on a machine always may).
 		...(ask.unpaid
 			? { stoppedMessage: ask.unpaid }

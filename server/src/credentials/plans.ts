@@ -19,7 +19,7 @@ import { config } from "../config.js";
 import { isPlanProvider, validPlanToken, type ModelPlanStatus, type PlanProvider } from "../contract.js";
 import type { DefaultsDb } from "../repository-defaults.js";
 import { serverSealer } from "../signin/seal.js";
-import { planAllowedAt } from "../sandbox/harnesses.js";
+import { familyNames, planAllowedAt } from "../sandbox/harnesses.js";
 import { safeModelId } from "./keys.js";
 import { HEALTHY, healthAt, nextHealth, type PlanHealthState, type PlanReading } from "./plan-health.js";
 
@@ -129,7 +129,8 @@ async function claudeAccepts(token: string): Promise<string[] | false> {
 		throw new Error("Plan check unavailable");
 	}
 	const body = (await res.json().catch(() => null)) as { data?: { id?: unknown }[] } | null;
-	return planModelIds((body?.data ?? []).map(model => model.id));
+	// As Claude Code, the plan's one agent, names them: its family names, so no picker saves a full id it doesn't list.
+	return familyNames("claude", planModelIds((body?.data ?? []).map(model => model.id)));
 }
 
 export class PlanProblem extends Error {

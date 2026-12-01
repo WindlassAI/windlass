@@ -220,9 +220,15 @@ export const SPACE_HASH = createHash("sha256")
 
 /**
  * What the frozen outcomes predate, walked for the invariants only (they have no outcome before): a saved "Plan first,
- * then key" with and without its tickbox, an OpenRouter key and its model, a machine offline. Each case of the frozen
- * space is the one with these all at their first value.
+ * then key" with and without its tickbox, an OpenRouter key and its model, a machine offline, a machine whose Claude
+ * Code isn't signed in and lists nothing yet. Each case of the frozen space is the one with these all at their first
+ * value.
  */
+/** Claude Code there, not signed in, keys relayed, its list not read yet: it takes a model as spelled. */
+const UNREAD_RELAY = {
+	name: "Claude Code there not signed in, keys relayed, its list not read yet",
+	report: [raw("claude", "none", { keyRelay: true, catalog: undefined, optionsDigest: "d2" })],
+};
 const MORE_CHOICES = PLAN_AGENTS.flatMap(harness => [false, true].map(keyIfStopped => ({ harness, keyIfStopped })));
 const OPENROUTER = "openrouter/qwen/qwen3-coder";
 const EXTRA_DIMENSIONS: { name: string; values: string[] }[] = [
@@ -240,6 +246,7 @@ const EXTRA_DIMENSIONS: { name: string; values: string[] }[] = [
 		values: ["none", "an OpenRouter key", `an OpenRouter key, ${OPENROUTER} saved`, `${OPENROUTER} saved, no key`],
 	},
 	{ name: "machine online", values: ["yes", "offline"] },
+	{ name: "machine, instead", values: ["as above", UNREAD_RELAY.name] },
 ];
 const EXTRA_RADICES = EXTRA_DIMENSIONS.map(d => d.values.length);
 const EXTRA_TOTAL = EXTRA_RADICES.reduce((a, b) => a * b, 1);
@@ -289,7 +296,7 @@ export const caseOf = (n: number): Case => caseAt(digitsOf(n), n);
 
 /** The case of these digits, one per dimension in order: any case of the space, in the sample or not. */
 export function caseAt(digits: number[], n = -1): Case {
-	const [more = 0, openrouter = 0, offline = 0] = digits.slice(RADICES.length);
+	const [more = 0, openrouter = 0, offline = 0, unread = 0] = digits.slice(RADICES.length);
 	const [k, p, on, pay, where, box, agent, model, own, effort, review, repo, cAgent, cModel, cEffort, role] =
 		digits as [
 			number,
@@ -350,7 +357,7 @@ export function caseAt(digits: number[], n = -1): Case {
 		egress: "open",
 		warnings: [],
 		profile: machineProfile("box", { docker: { ok: true }, egress: "open" } as never),
-		harnesses: MACHINES[box]!.report.map(entry =>
+		harnesses: (unread ? UNREAD_RELAY : MACHINES[box]!).report.map(entry =>
 			listedPaying(
 				entry,
 				okKeys,

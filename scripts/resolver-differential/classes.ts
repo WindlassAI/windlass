@@ -2,7 +2,8 @@
 // to the run rules' money invariants directly, never by what main did (the vault's "Run rules - decideRun"):
 // (a) what pays is one the person's Pay with (and its tickbox) lets pay for that agent: a plan of the agent's for the
 //     model's vendor, a key of that vendor, the machine on a machine; a key never where a plan of theirs that works
-//     there offers the model, unless Pay with says "Key only";
+//     there offers the model (by exact id), nor, for an agent that names it the same way on plan and key, where such
+//     a plan doesn't list it, unless Pay with says "Key only" (or, for the latter, its tickbox);
 // (b) a connected plan that can't pay there (stopped, its check failed, plans switched off) never lets a key pay
 //     unless Pay with says so ("Key only", or "If the plan stops, let my key pay" ticked);
 // (c) the model that runs is exactly the one saved or chosen (as the agent spells it, never a family name standing in
@@ -20,7 +21,6 @@ import {
 	planAllowedAt,
 	planProviders,
 	providerOf,
-	runnableModelId,
 } from "../../server/src/sandbox/harnesses.js";
 import { type Outcome, accountOf, newLayer, shownAgent } from "./launch.js";
 import { type Case, MACHINE_ID, caseSize, caseWords } from "./space.js";
@@ -123,13 +123,17 @@ export function violations(one: Case, a: Outcome): Violation[] {
 				);
 			continue;
 		}
-		// (a) A plan that works there and offers the model pays for it before any key.
+		// (a) A plan that works there and offers the model (its list names the agent's plan spelling of it exactly) pays
+		// for it before any key. For an agent that names the model the same way on its plan and its key (Claude Code,
+		// Codex), a plan that works there and doesn't list it never lets the key pay under the default either.
 		const model = a.model ?? null;
-		const offers =
-			!model ||
-			!plan.models?.length ||
-			runnableModelId(agent, canonicalModelId(model, agent), { offered: plan.models, order: ["plan"] }) !== "default";
+		const canonical = model && canonicalModelId(model, agent);
+		const planIds = agentModelIds(agent, canonical, ["plan"]);
+		const offers = !model || !plan.models?.length || planIds.some(id => plan.models!.includes(id));
+		const same = planIds.join() === agentModelIds(agent, canonical, ["key"]).join();
 		if (offers) say("a", `the ${plan.provider} plan offers ${model ?? "its default"}, paid by ${a.payer}`);
+		else if (same && !choice?.keyIfStopped)
+			say("a", `the ${plan.provider} plan works and doesn't list ${model}, paid by ${a.payer}`);
 	}
 	return found;
 }

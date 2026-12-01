@@ -183,17 +183,18 @@ export class SandboxWindlass implements Windlass {
 	}
 }
 
-/** The vendors whose model ids say so without a provider (`claude-sonnet-5-5` is Anthropic's); any other bare id is OpenAI's. */
+/** The vendor a model id without its provider names by its own name; others are unknown. */
 const BARE_VENDORS: readonly [RegExp, string][] = [
-	[/^claude-/, "anthropic"],
-	[/^(gemini|gemma)-/, "google"],
+	[/^(gpt-|o\d|codex-|chatgpt-|ft:)/i, "openai"],
+	[/^claude-/i, "anthropic"],
+	[/^(gemini|gemma)-/i, "google"],
 ];
 
 /**
  * Whether a Windlass turn is refused for what pays it, before anything starts. What pays was decided before the turn
  * (the key handed to it): a Settings key runs the model on its provider, the ChatGPT plan on the plan. Only a
  * scripted turn calls no model. The model's provider (the one its id names, else the vendor its name says) is the
- * paying key's: no key or plan pays for another vendor's model.
+ * paying key's: no key or plan pays for another vendor's model, nor for a model whose vendor is unknown.
  */
 export function unpaidWindlassTurn(input: Pick<RunTurnInput, "model" | "modelKey" | "script">): boolean {
 	const key = input.modelKey?.key;
@@ -201,7 +202,8 @@ export function unpaidWindlassTurn(input: Pick<RunTurnInput, "model" | "modelKey
 	if (key.plan && key.provider !== "openai") return true;
 	if (!input.model || input.model === "default") return false;
 	const { provider, model } = modelIdParts(input.model);
-	const vendor = provider?.toLowerCase() ?? BARE_VENDORS.find(([named]) => named.test(model))?.[1] ?? "openai";
+	// An id whose vendor is unknown is no key's or plan's: refused.
+	const vendor = provider?.toLowerCase() ?? BARE_VENDORS.find(([named]) => named.test(model))?.[1];
 	return vendor !== key.provider;
 }
 
