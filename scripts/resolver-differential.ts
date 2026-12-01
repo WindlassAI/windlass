@@ -39,9 +39,9 @@
 //    way, and comes with it where another agent runs it and takes it.
 // 6. "a saved model that does not take the effort the person chose gives way". An effort chosen for the item is kept
 //    and judged; a saved model that does not list it does not run, so the choice meets a model that may take it.
-// 7. "a step whose builder gave way is reached". A reviewer, a critic, a part or a repair of an item whose builder was
+// 7. "a step whose builder now starts is reached". A reviewer, a critic, a part or a repair of an item whose builder was
 //    refused under class 1 now exists, and ends by its own rules: it launches, or is refused for its own reason.
-// 8. "refused or waiting both times for the same reason". Where a run launches neither before nor after, at the same
+// 8. "not launched both times, for the same reason". Where a run launches neither before nor after, at the same
 //    step with the same code, the model it would have run may differ: nobody sees one.
 // Not expected from that step, so in no class: a change of agent (choosing the agent from the model is the step after),
 // a change of place, and any launch that worked becoming a refusal. Since the earlier run of this comparison two of

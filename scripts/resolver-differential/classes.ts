@@ -108,10 +108,16 @@ export const CLASSES: readonly Class[] = [
 		lifts: ["payer"],
 	},
 	{
-		// A later step of an item whose builder did not start, for a saved model or effort its place does not take:
-		// the builder gives way as above, so the step is reached and ends by its own rules, launched or not.
-		name: "a step whose builder gave way is reached",
-		fits: (_one, b, a) => savedNotTaken(b) && b.stage === "builder" && a.stage === "step",
+		// A later step of an item whose builder did not start, for something about the model the builder had (not
+		// listed and not chosen, an effort it does not take, nothing paying for it): the builder now runs another
+		// under one of the classes below, so the step is reached and ends by its own rules, launched or not.
+		name: "a step whose builder now starts is reached",
+		fits: (_one, b, a) =>
+			!launched(b) &&
+			b.stage === "builder" &&
+			a.stage === "step" &&
+			ABOUT_THE_MODEL.includes(b.code ?? "") &&
+			!(b.code === "bad_model" && b.chosen.includes("model")),
 		lifts: ["payer"],
 	},
 	{
@@ -169,13 +175,13 @@ export const CLASSES: readonly Class[] = [
 			(a.effort === null || a.effort === one.layers.account.effort || a.effort === one.layers.account.reviewEffort),
 	},
 	{
-		// Neither launches, at the same step for the same reason, the same agent at the same place: only the model or
-		// effort the run would have had differs.
-		name: "refused or waiting both times for the same reason",
+		// Neither launches, at the same step for the same reason, the same agent at the same place: the model or effort
+		// the run would have had may differ, and a wait with no end may be a refusal said at once.
+		name: "not launched both times, for the same reason",
 		fits: (_one, b, a) =>
 			!launched(b) &&
 			!launched(a) &&
-			a.state === b.state &&
+			(a.state === b.state || (b.state === "waits" && a.state === "refused")) &&
 			a.code === b.code &&
 			a.stage === b.stage &&
 			a.agent === b.agent &&
@@ -212,6 +218,14 @@ function broken(one: Case, before: Outcome, after: Outcome, lifts: readonly stri
 		!lifts.includes("payer")
 	)
 		breaks.push(`what pays changed from a ${was} to a ${is}`);
+	// An account that saved a key's pick of a model its plan also runs (`openai/x`, in its account or repository
+	// default), and no Pay with choice for that agent, keeps paying with the key: nothing that key paid for moves to a plan.
+	const picks = [one.layers.account, one.layers.repository].flatMap(layer => [layer?.model, layer?.reviewModel]);
+	const keyPick =
+		!!before.agent &&
+		planProviders(before.agent).some(p => before.payer === `key ${p}` && picks.some(raw => raw?.startsWith(`${p}/`)));
+	const chose = one.account.payWith.some(c => c.harness === before.agent && c.updatedAt !== null);
+	if (keyPick && !chose && is === "plan") breaks.push("a key's pick moved from the key to a plan");
 	const follows = one.role !== "setup" && one.role !== "critic";
 	const sameRun = before.stage === after.stage;
 	// A person's session takes only the agent they named; nothing saved steers it.

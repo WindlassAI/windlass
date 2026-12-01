@@ -283,6 +283,11 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 	// Every other step needs the item's own session first, which is its builder's, on the build model (user-items.ts
 	// `defaultBuilder`): a builder the launch refuses leaves no item for the step.
 	const builder = planFirst ? resolver.placed(filed.context, "builder", lists, where.kind, one.connections) : filed.run;
+	// Where its planner runs another model than it builds with, the place is asked about the build model too.
+	if (planFirst && where.kind === "machine") {
+		const builds = destinationOf(one, { ...builder, place: { machine: where.machineId } });
+		if ("state" in builds) return { ...builds, stage: "builder" };
+	}
 	const built = launch(one, builder, where, "quick", "item");
 	if (built.state !== "launched") return { ...built, stage: "builder" };
 	if (role === "planner") return launch(one, filed.run, where, "planner", "item");
