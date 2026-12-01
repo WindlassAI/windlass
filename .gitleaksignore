@@ -16,3 +16,6 @@ daabf3c26393b2efc3e9607650042b6ade9a7a41:cli/test/connect-codex.test.ts:jwt:22
 # The webhook check's made-up Sentry and PagerDuty secrets, since replaced with plain words; no credential.
 f56455e7c244ca055ef08c5947c3a881ed213bc5:scripts/inbound-hook-check.ts:sentry-access-token:31
 f56455e7c244ca055ef08c5947c3a881ed213bc5:scripts/inbound-hook-check.ts:generic-api-key:32
+# The Claude relay's placeholder label ("windlass-claude-relay-v2") next to a variable named key; no credential.
+f4e69bb547cd2f4dcbcdbd3f23eb11ac1e00afc1:runner/src/claude-relay.ts:generic-api-key:370
+f4e69bb547cd2f4dcbcdbd3f23eb11ac1e00afc1:scripts/codex-relay-check.mjs:generic-api-key:25
