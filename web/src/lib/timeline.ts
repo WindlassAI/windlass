@@ -37,6 +37,7 @@ import {
 	type TimelineItem,
 	type TimelinePage,
 	type TurnOutcome,
+	type RepositoryNetworkSetting,
 	type ModelKeySpend,
 	type TurnUsage,
 	type Verified,
@@ -119,7 +120,7 @@ export interface PlatformBlock extends BlockBase {
 	level: "info" | "warn" | "error";
 	text: string;
 	/** A line about a host a command could not reach (`code` "host_blocked"): the host, and whether the session's repository's list can allow it. */
-	blocked?: { host: string; repository: boolean };
+	blocked?: { host: string; repository: boolean; setting?: RepositoryNetworkSetting };
 	/** The turn paused (its server restarted, or its machine went away), or resumed after it (`code` "turn_paused", "turn_resumed"). */
 	resume?: "paused" | "resumed";
 	/**
@@ -528,7 +529,13 @@ export function applyItem(view: SessionView, item: TimelineItem): SessionView {
 					level: item.level,
 					text: item.text,
 					...(item.code === "host_blocked" && item.host
-						? { blocked: { host: item.host, repository: item.repository === true } }
+						? {
+								blocked: {
+									host: item.host,
+									repository: item.repository === true,
+									...(item.networkSetting && { setting: item.networkSetting }),
+								},
+							}
 						: {}),
 					...(item.code === "turn_paused"
 						? { resume: "paused" as const }
@@ -697,15 +704,18 @@ export function blockedRequests(network: { hosts: readonly BlockedHost[]; overfl
 
 /**
  * The turn's blocks as the timeline draws them: a platform line naming a host the turn's
- * `network.blocked` row lists is left out, as that row names it with the same action. A turn
- * without that row (an older server's) keeps its lines.
+ * `network.blocked` row lists is left out, as that row names it with the same action, except the line
+ * that names the repository's network setting as the cause (`blocked.setting`), which the row does not
+ * say. A turn without that row (an older server's) keeps its lines.
  */
 export function shownBlocks(blocks: Block[]): Block[] {
 	const listed = new Set<string>();
 	for (const block of blocks)
 		if (block.kind === "network") for (const host of block.hosts) if (host.host) listed.add(host.host);
 	if (listed.size === 0) return blocks;
-	return blocks.filter(block => !(block.kind === "platform" && block.blocked && listed.has(block.blocked.host)));
+	return blocks.filter(
+		block => !(block.kind === "platform" && block.blocked && !block.blocked.setting && listed.has(block.blocked.host)),
+	);
 }
 
 export function toolBlocks(turn: TurnView): ToolBlock[] {

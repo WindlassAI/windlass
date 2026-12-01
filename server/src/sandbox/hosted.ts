@@ -1,5 +1,5 @@
 import { SandboxWindlass, type TurnOptions } from "./turn.js";
-import type { EgressMode, HarnessId, HostedSizeOption, SandboxProfile } from "../contract.js";
+import type { EgressMode, HarnessId, HostedSizeOption, RepositoryNetworkSetting, SandboxProfile } from "../contract.js";
 import {
 	SandboxUserError,
 	type SandboxLayer,
@@ -11,6 +11,8 @@ import {
 	type SandboxPrice,
 } from "./api.js";
 import type { TurnSandbox } from "./provider.js";
+import { type E2bNetwork, networkChoices, repositoryNetwork } from "./e2b/network.js";
+import { MAX_HOSTS } from "./hosted-network.js";
 import { hostedAgentScreenshots } from "./hosted-settings.js";
 
 type SnapshotOperations = Required<
@@ -22,7 +24,7 @@ type SnapshotOperations = Required<
 export interface HostedSandboxProvider {
 	readonly supportsAllowList: boolean;
 	readonly idleStopMs: number;
-	readonly network: { mode: EgressMode; hosts: readonly string[] };
+	readonly network: { mode: EgressMode; hosts: readonly string[]; maxHosts?: number; parts?: E2bNetwork["parts"] };
 	readonly artifacts?: SnapshotOperations;
 	sizes(): HostedSizeOption[];
 	price(): SandboxPrice;
@@ -34,7 +36,10 @@ export interface HostedSandboxProvider {
 	owners(): Promise<string[]>;
 	suspend(id: string): Promise<void>;
 	destroy(id: string): Promise<void>;
-	applyEgress(id: string, hosts: readonly string[]): Promise<boolean>;
+	applyEgress(
+		id: string,
+		options: { unheld?: boolean; latest: NonNullable<ConnectOptions["latestNetwork"]> },
+	): Promise<boolean>;
 }
 
 export class HostedSandboxes implements Sandboxes {
@@ -73,8 +78,17 @@ export class HostedSandboxes implements Sandboxes {
 	allowedHosts() {
 		return this.provider.network.hosts;
 	}
-	setNetwork(id: string, hosts: readonly string[]) {
-		return this.provider.applyEgress(id, hosts);
+	repositoryChoices() {
+		return networkChoices(this.provider.network);
+	}
+	repositoryReach(setting: RepositoryNetworkSetting | null, hosts: readonly string[]) {
+		const { mode, maxHosts = MAX_HOSTS, parts } = this.provider.network;
+		const deployment: E2bNetwork = { mode, hosts: [...this.provider.network.hosts], maxHosts, ...(parts && { parts }) };
+		const reach = repositoryNetwork(deployment, setting, hosts).network;
+		return { mode: reach.mode, base: repositoryNetwork(deployment, setting, []).network.hosts, hosts: reach.hosts };
+	}
+	setNetwork(id: string, options: { unheld?: boolean; latest: NonNullable<ConnectOptions["latestNetwork"]> }) {
+		return this.provider.applyEgress(id, options);
 	}
 	owners() {
 		return this.provider.owners();

@@ -74,6 +74,7 @@ import type {
 	RepositoryDefaults,
 	RepositoryEnvironments,
 	RepositoryNetwork,
+	RepositoryNetworkSetting,
 	RepositorySecrets,
 	RepositorySetup,
 	RepositoryView,
@@ -175,6 +176,10 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	 */
 	saveRepositoryNetwork(input: { repositoryId: GithubId; entries: string[] }): Promise<RepositoryNetwork>;
 	/** Takes a request off the repository's list without allowing it. */
+	saveRepositoryNetworkSetting(input: {
+		repositoryId: GithubId;
+		setting: RepositoryNetworkSetting | null;
+	}): Promise<RepositoryNetwork>;
 	dismissNetworkRequest(input: { repositoryId: GithubId; host: string }): Promise<RepositoryNetwork>;
 	/** Static scan of the default branch and the saved setup command. It executes nothing and persists nothing. */
 	scanRepositoryNetwork(repositoryId: GithubId): Promise<NetworkScan>;

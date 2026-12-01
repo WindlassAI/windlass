@@ -10,12 +10,14 @@ import { note } from "./timeline.js";
 import { orNull, RECALL_WAIT_MS } from "./questions.js";
 import type { Ctx, SessionMeta, HeldSecrets } from "./state.js";
 import { TurnProblem } from "./common.js";
+import { networkTicket } from "./network.js";
 
 /** What clients see of the repository: all of it but the installation, which is the platform's own matter. */
 // Open sealed values only in this session and keep plaintext out of metadata and timeline items.
 export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null): Promise<HeldSecrets> {
 	const project = setupProjectOf(meta);
 	const networkAt = Date.now();
+	const ticket = networkTicket(c);
 	const sealed = await orNull(
 		secretsActor(c, meta.uid, meta.sessionId).internalSessionSecrets(
 			meta.sessionId,
@@ -97,7 +99,15 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 		...(sealed.network !== undefined && {
 			network: project && sealed.project === project.key ? sealed.network : [],
 			networkAt,
+			networkTicket: ticket,
 		}),
+		// A setting that cannot be read for this repository (the answer is for another project, or none) fails
+		// closed to `none` (the platform's own hosts), as its list is left out above: never the deployment's alone.
+		...(sealed.network !== undefined &&
+			project &&
+			(sealed.project === project.key
+				? sealed.networkSetting && { networkSetting: sealed.networkSetting }
+				: { networkSetting: "none" as const })),
 		redactor: new SecretRedactor([...opened, ...account]),
 	};
 }

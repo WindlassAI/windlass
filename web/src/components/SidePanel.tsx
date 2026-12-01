@@ -202,12 +202,14 @@ function WhereItRuns({
 	view,
 	machineName,
 	egress,
+	network,
 }: {
 	summary: SessionSummary;
 	profile: SandboxProfile;
 	view: SessionView;
 	machineName: string | null;
 	egress?: EgressMode;
+	network?: string;
 }) {
 	const { platform } = useApp();
 	const paid = view.turns.findLast(turn => turn.end?.modelKey)?.end?.modelKey ?? view.earlier.modelKey;
@@ -235,6 +237,11 @@ function WhereItRuns({
 				</span>
 				{size ? <span className="panel-where-size">{size}</span> : null}
 			</p>
+			{network ? (
+				<p className="panel-network">
+					<span className="panel-network-label">Network:</span> {network}
+				</p>
+			) : null}
 			<IsolationOutcomes
 				outcomes={isolationOutcomes(profile, claude, summary.place.kind === "machine" ? egress : undefined)}
 			/>
@@ -728,8 +735,11 @@ export function SidePanel({
 	hosted,
 	domains,
 	machineName = null,
+	network,
 }: {
 	egress?: EgressMode;
+	/** Hosted: what its sandbox reaches, in words (lib/machines.ts `hostedSessionNetwork`), on a line of its own. */
+	network?: string;
 	hosted?: boolean;
 	domains?: number;
 	machineName?: string | null;
@@ -748,7 +758,14 @@ export function SidePanel({
 	return (
 		<aside className="panel" id="details" aria-label="Agent details">
 			<Facts summary={summary} profile={profile} view={view} />
-			<WhereItRuns summary={summary} profile={profile} view={view} machineName={machineName} egress={egress} />
+			<WhereItRuns
+				summary={summary}
+				profile={profile}
+				view={view}
+				machineName={machineName}
+				egress={egress}
+				network={network}
+			/>
 			{usage === "tokens" || usage === "context" ? <Usage view={view} summary={summary} /> : null}
 			<Changes sessionId={sessionId} summary={summary} turnsEnded={turnsEnded} reloads={reloads} onFiles={setFiles} />
 			<PullRequestSection

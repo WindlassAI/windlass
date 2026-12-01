@@ -12,6 +12,7 @@
  */
 
 import type { GithubId, PullRequestInfo, SessionRepository } from "./contract/github.js";
+import type { RepositoryNetworkSetting } from "./contract/repository.js";
 import type { PlanInfo } from "./contract/usage.js";
 export type {
 	UsageNumbers,
@@ -404,6 +405,8 @@ export interface SessionSummary {
 	startTimes?: StartTimes[];
 	/** Whether the sandbox exists and whether it is running or paused. */
 	sandbox: "none" | "running" | "paused";
+	/** Hosted: the repository's narrower network setting as its last turn read it (`RepositoryNetwork.setting`); with `PlatformInfo.hostedEgress`, what its sandbox reaches (`repositoryEgress`). Absent: as the deployment. */
+	networkSetting?: RepositoryNetworkSetting;
 	/** Reload servers() when changedAt advances. Absent when the session has no known MCP servers. */
 	servers?: { count: number; changedAt: number };
 	/** Item sessions receive prompts from the factory. The recorded sign-in determines token accounting for machine agents. */

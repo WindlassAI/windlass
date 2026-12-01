@@ -87,3 +87,32 @@ export async function postGuideCheck(
 	if (id) await app.updateCheckRun(token, repo.owner, repo.name, id, update);
 	return { conclusion, url: url + "/runs/" + runId, title: update.output.title };
 }
+
+/**
+ * The run posted on `head` where the deployment does not offer Repo setup: nothing is checked and it ends neutral, so
+ * a branch rule that requires `windlass/guides` is met instead of waiting for a check that never comes.
+ */
+export async function postGuideCheckOff(app: GithubApp, token: string, repo: Repository, head: string) {
+	if (await app.findCheckRun(token, repo.owner, repo.name, head, "guides", GUIDE_CHECK)) return;
+	const at = new Date().toISOString();
+	await app.createCheckRun(
+		token,
+		repo.owner,
+		repo.name,
+		head,
+		{
+			status: "completed",
+			conclusion: "neutral",
+			started_at: at,
+			completed_at: at,
+			external_id: "guides:" + head,
+			details_url: app.repositoryUrl(repo.owner, repo.name) + "/commit/" + head,
+			output: {
+				title: "Guides not checked",
+				summary:
+					"Repo setup is turned off on this Windlass deployment, so the contributor guides were not checked. If this check is required on the branch, it counts as passed.",
+			},
+		},
+		GUIDE_CHECK,
+	);
+}

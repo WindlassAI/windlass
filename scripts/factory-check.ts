@@ -3897,6 +3897,60 @@ drive("an answer to another question is ignored, and the person's note goes with
 	},
 ]);
 
+// The report is not read for "no change needed": the turn is retried once, then the person is asked, whatever it says.
+const noChangeReport = "No change needed: add() already handles negative numbers, and its test covers them.";
+drive("a builder whose report says no change is needed is still retried once, then asks", newItem(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("succeeded", PASSED, { changes: false, report: noChangeReport }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o => holds(o.item.question === null, "the first no-change turn is retried without asking"),
+	},
+	{
+		fact: ended("succeeded", PASSED, { changes: false, report: noChangeReport }),
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o =>
+			holds(
+				o.item.question?.kind === "no_change" &&
+					o.item.question.text === "The agent ended its turn without changing anything." &&
+					!o.item.question.text.includes("already handles"),
+				"the question does not carry the report's reason",
+			),
+	},
+]);
+
+// GitHub keeps a push with no checks "pending" while one of the last default-branch commits had CI (github/ci.ts
+// `readCi`), until `firstCheckMs`; then it reads none, and the item goes on as with no CI, saying how long it waited.
+drive("a push with no checks, held pending by default-branch CI, ends at the limit as no CI", newItem(), [
+	...begun,
+	{ fact: published(H(1)), state: "waiting", wait: "ci", effects: ["verified_check", "poll_ci"] },
+	{
+		fact: ci(H(1), { ...ciRead([]), state: "pending" }, null),
+		after: CI_POLLING.firstCheckMs - MINUTE,
+		state: "waiting",
+		wait: "ci",
+		effects: ["poll_ci"],
+		also: o => holds(o.item.question === null, "before the limit it waits, asking nothing"),
+	},
+	{
+		fact: ci(H(1), ciRead([]), null),
+		after: MINUTE,
+		state: "review",
+		effects: ["handoff", "verified_check", "poll_pr"],
+		also: o =>
+			holds(
+				o.events.some(e => e.said === "No CI ran within 1 h 30 min of the push.") &&
+					effect(o, "handoff")?.verdict.ci.state === "none" &&
+					effect(o, "handoff")?.verdict.result === "pass",
+				`handed over on the saved checks, saying how long it waited: ${o.events.map(e => e.said).join(" | ")}`,
+			),
+	},
+]);
+
 drive("CI cannot be read for lack of permission", newItem(), [
 	...begun,
 	{ fact: published(H(1)), state: "waiting", wait: "ci", effects: ["verified_check", "poll_ci"] },
@@ -5746,6 +5800,21 @@ const pushedRun = (head: string) => [
 	assert.ok(!effect(revised.last, "deliver"));
 	const failed = walk(critic.item, [finish("approve", [], "error")]);
 	assert.equal(failed.item.question?.kind, "plan_approval");
+	// The critic is Windlass on Hosted. Where it cannot run (a machine item, nothing paying for Windlass) the actor says
+	// why with the planner's turn (user.ts `internalCriticProblem`): no critic is delivered, the plan goes to the owner.
+	const { CRITIC_UNPAID } = await import("../server/src/sandbox/availability.js");
+	const unpaidCritic = `${CRITIC_UNPAID} If you want plans checked automatically: Connect your ChatGPT plan or add a key on Connections.`;
+	const unchecked = walk(feature, [
+		{ kind: "start" },
+		{ kind: "file_plan", plan },
+		{ ...turnEnded("succeeded", null), autoApprovePlans: true, criticProblem: unpaidCritic },
+	]);
+	assert.ok(!effect(unchecked.last, "deliver"), "a critic that cannot run was delivered");
+	assert.equal(unchecked.item.question?.kind, "plan_approval");
+	assert.equal(unchecked.item.question?.criticReason, unpaidCritic);
+	assert.ok(unchecked.item.question?.text.startsWith(unpaidCritic + "\n"));
+	assert.ok(unchecked.item.question?.choices.some(c => c.id === "approve"));
+	expect("a critic that cannot run is not launched: the plan needs the owner's approval, and says why", true);
 	assert.equal(start(plan, false).item.question?.kind, "plan_approval");
 	for (const proposal of [
 		{ ...plan, subtasks: ["a", "b", "c", "d"].map(key => part(key, 1000)) },
@@ -8843,11 +8912,16 @@ try {
 	]) {
 		repo.ci.set(HEAD, { runs: [], statuses: [], ...evidence });
 		assert.equal(ciState(await readCi(app, emptyPush, afterGrace)), "pending");
+		const late = { since: Date.now() - CI_POLLING.firstCheckMs };
+		assert.equal(ciState(await readCi(app, emptyPush, late)), "none", "recent default-branch CI holds it only so long");
 	}
 	repo.ci.set(HEAD, ciData);
 	assert.equal(ciState(await readCi(app, emptyPush, { since: Date.now() })), "pending");
 	assert.equal(ciState(await readCi(app, emptyPush, afterGrace)), "none");
-	expect("an empty push needs an elapsed grace period and no recent default-branch CI", true);
+	expect(
+		"an empty push needs an elapsed grace period and no recent default-branch CI within the first-check limit",
+		true,
+	);
 	const named = await readCi(
 		{
 			withToken: async (_i: number, _s: unknown, step: (token: string) => Promise<unknown>) => step(""),

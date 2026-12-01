@@ -336,7 +336,7 @@ export function Home({
 			<HostedNotice numbers={usage} pro={platform.info?.billing?.plans.find(plan => plan.id === "pro") ?? null} />
 
 			{firstRun || scope === "none" || !platform.info?.repoSetup ? null : (
-				<RepoOnboardingCard sessions={sessions} saved={saved} />
+				<RepoOnboardingCard sessions={sessions} saved={saved} machines={machines} />
 			)}
 
 			{empty ? null : (

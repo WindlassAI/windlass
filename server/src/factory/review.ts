@@ -33,6 +33,10 @@ export function criticAllowed(place: SandboxPlace): boolean {
 	return place.kind === "hosted";
 }
 
+/** Why automatic approval does not check a plan whose item runs on a machine. */
+export const CRITIC_ON_MACHINE =
+	"Automatic approval runs its Windlass check of a plan only on Hosted, and this item runs on your machine, so this plan needs your approval.";
+
 export const REVIEW_OFF_REASON = {
 	machine: "at the time, second reviews ran only on hosted sandboxes",
 	profile: "in this sandbox the reviewer's commands would have run with the network",

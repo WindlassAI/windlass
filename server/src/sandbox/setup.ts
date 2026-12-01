@@ -29,7 +29,7 @@
  */
 
 import { NO_REDACTION, RedactingStream, type Redactor } from "../repo-secrets.js";
-import { sandboxConnectionLost, type SandboxHandle, type Sandboxes } from "./api.js";
+import { type ConnectOptions, sandboxConnectionLost, type SandboxHandle, type Sandboxes } from "./api.js";
 import { isTurnSandbox, sweepSessionProcesses } from "./provider.js";
 import { errorText } from "../util.js";
 
@@ -79,9 +79,14 @@ export async function stopLeftoverSetup(sandbox: SandboxHandle): Promise<void> {
  * sandbox runs nothing and is left alone (connecting would start it). True when the sandbox was swept.
  * Throws when the sweep fails: the setup then stays "interrupted", and the next turn sweeps before it starts.
  */
-export async function stopCutOffSetup(sandboxes: Pick<Sandboxes, "state" | "connect">, id: string): Promise<boolean> {
+export async function stopCutOffSetup(
+	sandboxes: Pick<Sandboxes, "state" | "connect">,
+	id: string,
+	options?: ConnectOptions,
+): Promise<boolean> {
 	if ((await sandboxes.state(id)) !== "running") return false;
-	const sandbox = await sandboxes.connect(id);
+	// The session's network, stated: a connect without it keeps what the sandbox has, never the deployment's alone.
+	const sandbox = await sandboxes.connect(id, options);
 	if (!sandbox) return false;
 	await stopLeftoverSetup(sandbox);
 	return true;

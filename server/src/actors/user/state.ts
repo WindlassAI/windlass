@@ -14,6 +14,8 @@ import type { AccountCheckout } from "../../billing/account.js";
 
 export interface UserVars {
 	disconnectSweep?: Promise<void>;
+	/** Hosted sessions that read their network (a turn's start, a reconnect), and when: a save tells them though they may have no sandbox yet (`pushNetwork`). */
+	networkReaders?: Map<string, number>;
 	tokenGen: number;
 	profile: UserProfile | null;
 	// A valid token or adopted sign-in proves the account has been reached.

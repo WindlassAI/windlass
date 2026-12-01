@@ -191,7 +191,7 @@ test("a restricted hosted DNS observation can be allowed before its turn ends", 
 			requested.push(...hosts);
 			return { full: [] };
 		},
-		internalAllowHost: async () => ({ allowed: true, hosts: [host], network: {} }),
+		internalAllowHost: async () => ({ allowed: true, hosts: [host], setting: null, network: {} }),
 	};
 	const c = {
 		...f.c,
@@ -208,8 +208,9 @@ test("a restricted hosted DNS observation can be allowed before its turn ends", 
 	const prior = { egress: layer.sandboxes.egress, setNetwork: layer.sandboxes.setNetwork };
 	Object.assign(layer.sandboxes, {
 		egress: () => "restricted",
-		setNetwork: async (_id: string, hosts: string[]) => {
-			applied.push(...hosts);
+		// The provider reads the session's network when it applies it (agent-session/common.ts `networkReader`).
+		setNetwork: async (_id: string, { latest }: { latest: () => { network?: string[] } | null }) => {
+			applied.push(...(latest()?.network ?? []));
 			return true;
 		},
 	});

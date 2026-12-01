@@ -10,6 +10,7 @@ import type {
 	SessionMode,
 	ModelList,
 	RepositoryCheck,
+	RepositoryNetworkSetting,
 	SandboxProfile,
 	SandboxProfileId,
 	TurnUsage,
@@ -71,6 +72,8 @@ export type ProxyBlockedHost = Pick<
 
 export interface SandboxHandle {
 	readonly id: string;
+	/** Hosted on E2B: the session's network change number this sandbox was last given (agent-session/network.ts `checkNetworkGiven`). */
+	readonly networkSeq?: number;
 	readonly cwd: string;
 	/** On a personal machine, whether its runner made this sandbox from the screenshots image (the connect's `screenshots`). */
 	readonly runnerScreenshots?: boolean;
@@ -113,6 +116,22 @@ export interface ConnectOptions {
 	screenshots?: boolean;
 	/** Additional repository hosts, reapplied at each connect on restricted E2B. */
 	network?: readonly string[];
+	/**
+	 * The repository's narrower network setting (repository-network.ts), reapplied at each connect on E2B; null
+	 * states "as the deployment". Absent states nothing: the sandbox keeps what it was last given (never the
+	 * deployment's alone), so a session's connects always state it (agent-session/common.ts `connectOptions`).
+	 */
+	networkSetting?: RepositoryNetworkSetting | null;
+	/**
+	 * The session's network as it is now, read when the provider applies it rather than when the connect was
+	 * asked for: a connect that waited behind a newer change applies the newest (e2b/sandboxes.ts `applyNetwork`).
+	 * Its change number (`SessionMeta.networkSeq`) is only recorded on the handle (`networkSeq`).
+	 */
+	latestNetwork?: () => {
+		network?: readonly string[];
+		networkSetting: RepositoryNetworkSetting | null;
+		seq: number;
+	} | null;
 	/** Whether this Docker sandbox has a private data volume (runner session-volumes capability). */
 	ownData?: boolean;
 	/**
@@ -133,6 +152,8 @@ export interface CreateSandboxInput {
 	spareRecipe?: (ready: number) => Promise<import("../runner/spare-recipe.js").SpareRecipe | undefined>;
 	/** As `ConnectOptions.network`, from the first command in the sandbox. */
 	network?: readonly string[];
+	/** As `ConnectOptions.networkSetting`; absent or null: as the deployment (a new sandbox has nothing to keep). */
+	networkSetting?: RepositoryNetworkSetting | null;
 	/** Machine slot units requested by an approved subtask. Omitted for a standard sandbox. */
 	size?: number;
 	/** Hosted size, defaulting to the smallest offered. */
@@ -208,7 +229,18 @@ export interface Sandboxes {
 	/** Deployment-wide allowed hosts. Empty for open E2B networking. */
 	allowedHosts?(): readonly string[];
 	/** Apply hosts only to a sandbox this server holds, without starting it or extending its lease. False defers the change to connect. */
-	setNetwork?(id: string, hosts: readonly string[]): Promise<boolean>;
+	/** `unheld`: also a running sandbox no turn holds, by E2B's list alone, which neither starts nor extends it (a tighter setting, at once). */
+	setNetwork?(
+		id: string,
+		options: { unheld?: boolean; latest: NonNullable<ConnectOptions["latestNetwork"]> },
+	): Promise<boolean>;
+	/** The settings a repository may choose here (e2b/network.ts `networkChoices`), with why there are none where there are none. */
+	repositoryChoices?(): { choices: RepositoryNetworkSetting[]; reason?: string };
+	/** What a repository's hosted sandboxes reach with its setting and list (e2b/network.ts `repositoryNetwork`), before an agent's own plan hosts: `base` without the list. */
+	repositoryReach?(
+		setting: RepositoryNetworkSetting | null,
+		hosts: readonly string[],
+	): { mode: EgressMode; base: string[]; hosts: string[] };
 	/** The place's one profile, available or not. */
 	profile(): SandboxProfile;
 	/** Start an empty workspace or matching snapshot. An unavailable profile or the E2B running cap raises SandboxUserError. */

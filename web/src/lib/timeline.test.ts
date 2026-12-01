@@ -729,6 +729,21 @@ describe("a turn the platform ended", () => {
 			{ kind: "platform", text: "Creating sandbox" },
 		]);
 		expect("blocked" in turn(view).blocks[2]!).toBe(false);
+		// Under the repository's narrowest setting: no Allow, but the setting named as the cause, for its link.
+		view = applyItem(view, {
+			seq: 4,
+			at: 4,
+			turn: 1,
+			kind: "platform",
+			level: "warn",
+			text: "A command in this sandbox could not reach registry.npmjs.org",
+			code: "host_blocked",
+			host: "registry.npmjs.org",
+			networkSetting: "none",
+		});
+		expect(turn(view).blocks.at(-1)).toMatchObject({
+			blocked: { host: "registry.npmjs.org", repository: false, setting: "none" },
+		});
 	});
 });
 

@@ -1229,7 +1229,7 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	const line = host.querySelector(".run-line")!.textContent!;
 	expect(line).toContain("Parts run on");
 	expect(host.querySelector(".start-run")?.textContent).toContain(
-		"Claude Code plans and reviews the work too. Its plans come to you for approval.",
+		"Claude Code plans and reviews the work too. You approve its plans, unless automatic approval is on and something pays for Windlass: then a Windlass check may approve them.",
 	);
 	expect(line).toContain("nas · Claude Code");
 	expect(line).toContain("set for this repository");

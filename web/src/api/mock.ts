@@ -41,13 +41,14 @@ import { hostedItemAgentProblem, sessionAgentProblem } from "../lib/availability
 import { workspaceNetwork } from "../lib/machines";
 import { chatgptPlanUsable, connectionsOf } from "../lib/connections";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
-import { setupReport } from "../../../server/src/factory/readiness";
+import { SETUP_PROGRESS, setupReport } from "../../../server/src/factory/readiness";
 import type { SetupDiagnosis } from "../../../server/src/repo-setup/types";
 import { mockEnvironments, mockRebuild, mockSchedule } from "./mock-environments";
 import { initialSessionModes, profileFor } from "../../../server/src/sandbox/profiles.js";
 import { githubId } from "../../../server/src/github/ids.js";
 import {
 	NetworkProblem,
+	blockedHostNote,
 	cleanEntries,
 	expandEntries,
 	networkLimit,
@@ -165,6 +166,10 @@ import {
 	type NetworkRequest,
 	type NetworkScan,
 	type RepositoryNetwork,
+	type RepositoryNetworkSetting,
+	narrowsNetwork,
+	repositoryEgress,
+	repositoryNetworkChoices,
 	type BillingPeriod,
 	type BillingView,
 	type HostedMonth,
@@ -333,6 +338,8 @@ export interface MockOptions {
 	reviewer?: boolean;
 	/** True seeds blocked network requests (`?blocked=1`): in both turns of "Fix the failing add test", and on the item that has a report. */
 	blocked?: boolean;
+	/** With `blocked`, the session's repository narrowed by its setting ("Only this list", `?blocked=setting`): its first blocked host's line names the setting as the cause. */
+	blockedSetting?: boolean;
 	/** True seeds a turn paused by a server restart, with a message held for it, and one that resumed after a restart (`?resume=1`). */
 	resume?: boolean;
 	/** True seeds an agent with a long timeline (`?timeline=long`, at /agents/long): its page opens on the newest part, with the rest in pages before it. */
@@ -719,7 +726,6 @@ const MOCK_SETUP_DIAGNOSIS: SetupDiagnosis = {
 };
 
 /** The steps a running setup reports, in order (RepositoryReadiness.phase). */
-const SETUP_PHASES = ["install", "checks", "learn", "guide"] as const;
 
 const GITHUB_REPOSITORIES: MockRepository[] = [
 	mockRepository(7101, "acme", "harbor", "private", 2, ["fix/tide-tables", "release/2.4", "release/2.3"]),
@@ -1134,7 +1140,15 @@ interface World {
 	/** The checks the user saved for a repository, by GitHub's id for it. */
 	checks: Map<GithubId, { checks: RepositoryCheck[]; updatedAt: number }>;
 	/** The network lists the user saved, and the hosts the repository's sessions could not reach, by GitHub's id for it. */
-	network: Map<GithubId, { entries: string[]; updatedAt: number | null; requests: NetworkRequest[] }>;
+	network: Map<
+		GithubId,
+		{
+			entries: string[];
+			updatedAt: number | null;
+			requests: NetworkRequest[];
+			setting?: RepositoryNetworkSetting | null;
+		}
+	>;
 	/** The secrets the user saved, by repository and name. A value is not kept at all: nothing here could show one. */
 	secrets: Map<GithubId, Map<string, { updatedAt: number }>>;
 	/** What new agents on a repository start with, where the user said so, by GitHub's id for it. */
@@ -3897,8 +3911,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	 * settings, never), a lookup with no port, a malformed destination, and requests past the 50 kept.
 	 * The hosted lookups are named by their platform line too, as the server writes both.
 	 */
-	function seedBlocked(session: MockSession): void {
+	function seedBlocked(session: MockSession, setting = false): void {
 		const repository = session.summary.repository;
+		let named = !setting;
+		if (setting) session.summary = { ...session.summary, networkSetting: "listed" };
 		const at = (turn: number) =>
 			session.timeline.findLast(item => item.turn === turn && item.kind === "turn.ended")?.at ?? realNow();
 		const hostLine = (turn: number, host: string) => {
@@ -3911,8 +3927,13 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				code: "host_blocked",
 				host,
 				...(repository ? { repository: true } : {}),
-				text: `A command in this sandbox could not reach ${host}: its network reaches only the hosts it is allowed.${repository ? ` Allow it for ${repository.owner}/${repository.name} to let its agents reach it.` : ""}`,
+				...(!named && repository && { networkSetting: "listed" as const }),
+				text:
+					!named && repository
+						? blockedHostNote(host, `${repository.owner}/${repository.name}`, "listed", true)
+						: `A command in this sandbox could not reach ${host}: its network reaches only the hosts it is allowed.${repository ? ` Allow it for ${repository.owner}/${repository.name} to let its agents reach it.` : ""}`,
 			});
+			named = true;
 		};
 		const row = (turn: number, revision: number, network: BlockedNetwork) =>
 			session.timeline.push({
@@ -4187,7 +4208,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			],
 			{ sandbox: "running", repository: sessionRepository("ada", "tide-tables") },
 		);
-		if (options.blocked) seedBlocked(tide);
+		if (options.blocked) seedBlocked(tide, options.blockedSetting === true);
 
 		// Three agents that pushed their own branch, or asked to, on acme/signal-flags: one pushed with no pull request open,
 		// so "Open pull request" opens one from what is there; one pushed and then changed more; one named main, and was refused.
@@ -5052,8 +5073,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				run: assessment?.running ? "running" : assessment?.finished ? "finished" : "new",
 				// A playing run walks through the four steps evenly over its few seconds.
 				phase: assessment?.running
-					? SETUP_PHASES[
-							Math.min(3, Math.floor((now() - (assessment.runningSince ?? now())) / (2000 * Math.max(pace, 0.001))))
+					? SETUP_PROGRESS[
+							Math.min(
+								SETUP_PROGRESS.length - 1,
+								Math.floor((now() - (assessment.runningSince ?? now())) / (2000 * Math.max(pace, 0.001))),
+							)
 						]!
 					: null,
 				error: assessment?.running ? null : (assessment?.error ?? null),
@@ -5073,13 +5097,15 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	}
 
 	/** What the demo's hosted sandboxes reach anyway: a deployment with WLP_E2B_NETWORK=restricted and the default presets. */
-	// Model calls go through the platform's model relay, so the model provider is not among them.
+	// Model calls go through the platform's model relay, so its host is among them and the model provider's is not.
 	const MOCK_HOSTED = {
 		mode: "restricted" as const,
 		hosts: [
 			"codeload.github.com",
 			"files.pythonhosted.org",
 			"github.com",
+			"memory-bucket.example.com",
+			"model-relay.example.com",
 			"objects.githubusercontent.com",
 			"pypi.org",
 			"raw.githubusercontent.com",
@@ -5089,13 +5115,35 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		],
 	};
 
+	/** Of MOCK_HOSTED's hosts, the platform's own (the git host, the model relay, the bucket): what a repository narrowed below the deployment's presets keeps. */
+	const MOCK_PLATFORM = ["github.com", "memory-bucket.example.com", "model-relay.example.com"];
+
+	/** What the repository's hosted sandboxes reach, as server/src/sandbox/e2b/network.ts `repositoryNetwork` answers it. */
+	function mockReach(
+		setting: RepositoryNetworkSetting | null,
+		hosts: string[],
+	): NonNullable<RepositoryNetwork["reach"]> {
+		const mode = repositoryEgress(MOCK_HOSTED.mode, setting);
+		const base = narrowsNetwork(MOCK_HOSTED.mode, setting) ? [...MOCK_PLATFORM] : [...MOCK_HOSTED.hosts];
+		return {
+			mode,
+			base,
+			hosts: mode === "restricted" ? [...new Set([...base, ...hosts])].sort() : base,
+		};
+	}
+
 	/** A repository's network list as the server answers it (server/src/repository-network.ts). */
 	function networkOf(world: World, repositoryId: GithubId): RepositoryNetwork {
 		const kept = world.network.get(repositoryId);
 		const entries = kept?.entries ?? [];
 		const hosts = expandEntries(entries);
-		const allowed = new Set([...hosts, ...MOCK_HOSTED.hosts]);
+		const setting = kept?.setting ?? null;
+		const reach = mockReach(setting, hosts);
+		const allowed = new Set(reach.mode === "restricted" ? reach.hosts : [...hosts, ...MOCK_HOSTED.hosts]);
 		return {
+			setting,
+			choices: repositoryNetworkChoices(MOCK_HOSTED.mode),
+			reach,
 			entries: [...entries],
 			hosts,
 			updatedAt: kept?.updatedAt ?? null,
@@ -5117,6 +5165,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		const kept = world.network.get(repositoryId) ?? { entries: [], updatedAt: null, requests: [] };
 		const hosts = new Set(expandEntries(entries));
 		world.network.set(repositoryId, {
+			...kept,
 			entries,
 			updatedAt: now(),
 			requests: kept.requests.filter(request => !hosts.has(request.host)),
@@ -6210,9 +6259,12 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					if (input.hostedSize !== undefined && !isHostedSize(input.hostedSize))
 						throw new PlatformError("user", "Choose a hosted size: Small, Medium, Large.", { reason: "bad_input" });
 					const saved = repository ? hostedSizes.get(repository.id) : undefined;
+					// As the server does, its repository's network setting from the start (`SessionSummary.networkSetting`).
+					const networkSetting = repository ? world().network.get(repository.id)?.setting : undefined;
 					session.summary = {
 						...session.summary,
 						hostedSize: input.hostedSize ?? saved ?? (itemStarts.has(asked) ? "standard" : "small"),
+						...(networkSetting && { networkSetting }),
 					};
 				}
 				if (machine) {
@@ -6550,6 +6602,33 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				nameAtSave(world(), repositoryId);
 				return saveNetworkList(world(), repositoryId, entries);
 			},
+			async saveRepositoryNetworkSetting(
+				repositoryId: GithubId,
+				setting: RepositoryNetworkSetting | null,
+			): Promise<RepositoryNetwork> {
+				await latency(250);
+				if (setting !== null && !repositoryNetworkChoices(MOCK_HOSTED.mode).includes(setting))
+					throw new PlatformError(
+						"user",
+						`Choose one of ${repositoryNetworkChoices(MOCK_HOSTED.mode).join(", ")}, or as the deployment.`,
+						{
+							reason: "bad_network",
+						},
+					);
+				nameAtSave(world(), repositoryId);
+				const kept = world().network.get(repositoryId) ?? { entries: [], updatedAt: null, requests: [] };
+				world().network.set(repositoryId, { ...kept, setting, updatedAt: now() });
+				// As the server tells its hosted agents (`pushNetwork`): a running sandbox now, a kept one when it starts again.
+				const pushed = { now: 0, later: 0, next: 0, failed: 0, pending: 0 };
+				for (const session of world().sessions.values()) {
+					if (session.summary.place.kind !== "hosted" || session.summary.repository?.id !== repositoryId) continue;
+					const { networkSetting: _, ...rest } = session.summary;
+					session.summary = { ...rest, ...(setting && { networkSetting: setting }) };
+					if (session.summary.sandbox === "running") pushed.now += 1;
+					else if (session.summary.sandbox === "paused") pushed.later += 1;
+				}
+				return { ...networkOf(world(), repositoryId), pushed };
+			},
 			async dismissNetworkRequest(repositoryId: GithubId, host: string): Promise<RepositoryNetwork> {
 				await latency(200);
 				const kept = world().network.get(repositoryId);
@@ -6558,7 +6637,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			},
 			async scanRepositoryNetwork(repositoryId: GithubId): Promise<NetworkScan> {
 				await latency(900);
-				const allowed = new Set([...networkOf(world(), repositoryId).hosts, ...MOCK_HOSTED.hosts]);
+				const read = networkOf(world(), repositoryId);
+				const allowed = new Set(read.reach?.mode === "restricted" ? read.reach.hosts : read.hosts);
 				const proposals = [
 					{
 						entry: "@gcs",
