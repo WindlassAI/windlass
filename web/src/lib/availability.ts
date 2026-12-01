@@ -8,7 +8,8 @@ import {
 	windlassCredentials,
 	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
-import { type HostedCredential, NO_HOSTED_PROFILE } from "../../../server/src/sandbox/harnesses.js";
+import { DEFAULT_AGENT, type HostedCredential, NO_HOSTED_PROFILE } from "../../../server/src/sandbox/harnesses.js";
+import { narrowingChoice } from "../../../server/src/pay-with.js";
 import { unpaidPlanModels } from "../../../server/src/account-models.js";
 import type { ModelList } from "@contract";
 import { type ConnectionInputs, connectionsOf } from "./connections";
@@ -83,7 +84,8 @@ export function windlassProblem(
 
 /**
  * Windlass's models at a place as the server lists them there (`modelsOf` with the place): where the ChatGPT sign-in
- * cannot pay (`unpaidPlanModels`), only the keys', a key's model the default, so what is shown is what runs. Null
+ * does not pay (`unpaidPlanModels`: also under Pay with "Key only"), only the keys', a key's model the default, so
+ * what is shown is what runs. `list` already follows the choice (the server's `modelsOf`). Null
  * until the list and the connections are read; the account's list as it is for the demo.
  */
 export function windlassModelsAt(
@@ -94,7 +96,8 @@ export function windlassModelsAt(
 	if (!list || !inputs) return null;
 	if (!inputs.canConnectChatgpt) return list;
 	const stopped = inputs.plans.plans.some(plan => plan.provider === "openai" && plan.ok && plan.health === "invalid");
-	return unpaidPlanModels(inputs.plans.allowed, onMachine, inputs.keys, stopped, inputs.chatgpt) ?? list;
+	const narrowed = narrowingChoice(inputs.payWith, DEFAULT_AGENT);
+	return unpaidPlanModels(inputs.plans.allowed, onMachine, inputs.keys, stopped, inputs.chatgpt, narrowed) ?? list;
 }
 
 /**

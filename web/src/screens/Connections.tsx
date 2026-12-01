@@ -131,13 +131,16 @@ function ConnectionList({
 				const marked = target === row.id;
 				const said = payWithRead || row.state === "bad";
 				if (row.kind === "plan") {
-					const limit = payWithRead ? limits?.find(one => one.provider === row.provider && !one.choosable) : undefined;
+					const onPlan = payWithRead ? (limits ?? []).filter(one => one.provider === row.provider) : [];
+					const limit = onPlan.find(one => !one.choosable);
+					// Named where another agent on the same plan has a card of its own under Pay with.
+					const who = limit && onPlan.some(one => one.choosable) ? HARNESS_NAMES[limit.harness] : undefined;
 					const uses = (
 						<>
 							{said ? <UsedBy row={row} limits={limits} onLetPay={onLetPay} /> : null}
 							{limit ? (
 								<p className="field-note conn-limit-note">
-									{limitMeaning(inputs.payWith ?? [], limit.fixed[0] ?? limit.harness, limit)}
+									{limitMeaning(inputs.payWith ?? [], limit.harness, limit, who)}
 								</p>
 							) : null}
 						</>
@@ -476,7 +479,7 @@ export function Connections() {
 						<div className="conn-pays">
 							{cards.map(row => (
 								<LimitCard
-									key={row.provider}
+									key={row.harness}
 									row={row}
 									choices={payWith.choices ?? []}
 									account={row.plan?.account ?? null}

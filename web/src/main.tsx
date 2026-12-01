@@ -95,6 +95,8 @@ async function createPlatformClient(): Promise<PlatformClient> {
 			keys: MODEL_PROVIDERS.find(provider => provider === params.get("keys")) ?? params.get("keys") === "1",
 			// `?paywith=key|plan` each plan agent's Pay with set so; `?claudePlan=1` a Claude plan; `?chatgpt=1` signed in to ChatGPT.
 			payWith: params.get("paywith") === "key" ? "key" : params.get("paywith") === "plan" ? "plan" : undefined,
+			// `?keypick=1` an account whose saved Windlass model is its OpenAI key's: with a plan too, "Key only".
+			keyPick: params.get("keypick") === "1",
 			claudePlan: params.get("claudePlan") === "1",
 			chatgpt: params.get("chatgpt") === "1",
 			// `?plans=limited|invalid` the connected plans at their limit, or refused twice.

@@ -743,44 +743,64 @@ test("a ChatGPT plan is the sign-in: generation kept across refreshes, the curre
 	});
 });
 
-test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN_USERS; a prefixed model still takes its key", async t => {
+test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and on a machine; a prefixed model takes its key", async t => {
 	const { turnCredential } = await import("../server/src/actors/agent-session.js");
 	const { writeChatgptSignIn } = await import("../server/src/credentials/plans.js");
 	const { readPaying } = await import("../server/src/credentials/index.js");
 	const { windlassCredentials, windlassRefusal } = await import("../server/src/sandbox/availability.js");
 	const { windlassProvider } = await import("../server/src/sandbox/harnesses.js");
+	const { PAY_WITH_TABLE, savePayWith } = await import("../server/src/pay-with.js");
+	const { PAY_ONCE_TABLE, turnPayer } = await import("../server/src/actors/user-payer.js");
 	const a = account("plan-check-a"),
 		off = account("plan-check-off");
 	t.after(() => {
 		a.sql.close();
 		off.sql.close();
 	});
-	for (const { sql } of [a, off])
+	for (const { sql } of [a, off]) {
+		sql.exec(PAY_WITH_TABLE);
+		sql.exec(PAY_ONCE_TABLE);
 		sql
 			.prepare(
 				`INSERT INTO model_provider(provider, sealed, generation, last4, added_at, checked_at, check_ok, models)
 				VALUES ('openai', 'x', 'key-g', 'abcd', 1, 1, 1, '["gpt-5.5"]')`,
 			)
 			.run();
-	/** What Pay with answers (user-payer.ts, checked in pay-with-check.ts); null: the rule does not decide. */
-	let payer: object | null = null;
+	}
 	const asked: unknown[] = [];
-	/** The session's resolver over this account's real credential actions, as the user actor serves them. */
+	type Extra = { place?: { kind: string; machineId?: string }; origin?: { kind: string }; [key: string]: unknown };
+	/** The session's resolver over this account's real credential actions and turn payer, as the user actor serves them. */
 	const resolver = (who: ReturnType<typeof account>, uid: string) => {
-		const actor = {
-			internalCredentialGeneration: (ref: unknown, onMachine?: boolean) =>
-				credentials.internalCredentialGeneration(who.relay, ref, onMachine),
-			internalTurnPayer: async (input: unknown) => {
-				asked.push(input);
-				return payer;
-			},
-			// As the user actor answers it: the launch check's sentence, from what the account connects now.
-			internalWindlassRefusal: async (input: { model: string; onMachine: boolean }) =>
-				windlassRefusal(windlassCredentials(await readPaying(who.context.db, uid), input.onMachine, true), input.model),
-		};
-		const ctx = { client: () => ({ user: { get: () => actor } }), vars: {} };
-		return (model: string, extra: object = {}, pinned?: object, keyOnce?: boolean) =>
-			turnCredential(
+		return (model: string, extra: Extra = {}, pinned?: object, keyOnce?: boolean) => {
+			const place = extra.place ?? { kind: "hosted" };
+			const session = {
+				id: "s1",
+				harness: "windlass",
+				model,
+				place,
+				status: "idle",
+				...(extra.origin?.kind === "item" && { item: { id: "i1" } }),
+			};
+			const c = {
+				key: [uid],
+				db: who.context.db,
+				vars: { sessions: new Map([["s1", session]]), items: { items: new Map([["i1", { origin: null }]]) } },
+			};
+			const actor = {
+				internalCredentialGeneration: (ref: unknown, onMachine?: boolean) =>
+					credentials.internalCredentialGeneration(who.relay, ref, onMachine),
+				internalTurnPayer: async (input: {
+					sessionId: string;
+					model: string;
+					keyOnce?: boolean;
+					machine?: boolean;
+				}) => {
+					asked.push(input);
+					return turnPayer(c as never, input.sessionId, input.model, input.keyOnce === true, input.machine === true);
+				},
+			};
+			const ctx = { client: () => ({ user: { get: () => actor } }), vars: {} };
+			return turnCredential(
 				ctx as never,
 				{ place: { kind: "hosted" }, uid, sessionId: "s1", harness: "windlass", ...extra } as never,
 				undefined,
@@ -788,117 +808,88 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 				undefined,
 				pinned as never,
 				keyOnce,
-			);
+				// A key's reference comes straight from its row: compared as a plain object.
+			).then(paid => ({ ...paid, ...(paid.key && { key: { ...paid.key } }) }));
+		};
+	};
+	const refused = (sentence: string) => (error: Error & { code?: string }) => {
+		assert.equal(error.message, sentence);
+		assert.equal(error.code, "harness_signed_out");
+		return true;
 	};
 	const turn = resolver(a, "plan-check-a");
+	const byKey = { model: "openai/gpt-5.5", key: { provider: "openai", generation: "key-g" } };
+	// No plan connected: plan first, then key, so the OpenAI key pays with its version of the model, where plans are on
+	// for the account and where they are off. A model no key offers is refused with what to connect.
+	assert.deepEqual(await turn("gpt-5.5"), byKey);
+	assert.deepEqual(await resolver(off, "plan-check-off")("gpt-5.5"), byKey);
 	await assert.rejects(
-		turn("gpt-5.5"),
-		(error: Error & { code?: string }) =>
-			error.message ===
-				"Nothing connected can pay for gpt-5.5 with Windlass. Connect your ChatGPT plan on Connections, or choose a model of one of your keys." &&
-			error.code === "harness_signed_out",
+		turn("gpt-6"),
+		refused("Connect your ChatGPT plan or add a key on Connections to run Windlass here."),
 		"no plan connected",
 	);
-	// "Use my key" this once pays with the OpenAI key's version of the model, where no plan is connected or allowed.
-	const keyPays = {
-		decision: { pay: "key" },
-		ref: { provider: "openai", generation: "key-g" },
-		plan: "openai",
-		rule: { payWith: "plan", whenLimited: "ask", keyWhenLimited: true },
-		keyModel: "openai/gpt-5.5",
-	};
-	const byKey = { model: "openai/gpt-5.5", key: { provider: "openai", generation: "key-g" } };
-	payer = keyPays;
-	assert.deepEqual(await turn("gpt-5.5", {}, undefined, true), byKey);
-	assert.deepEqual(await resolver(off, "plan-check-off")("gpt-5.5", {}, undefined, true), byKey);
-	payer = null;
 	await writeChatgptSignIn(a.context.db, { sealed: "sealed-1", generation: "g1", shortNoted: false });
 	const plan = { provider: "openai", plan: true, generation: "g1" };
 	assert.deepEqual(await turn("gpt-5.5"), { model: "gpt-5.5", key: plan });
-	assert.deepEqual(await turn("openai/gpt-5.5"), {
-		model: "openai/gpt-5.5",
-		key: { provider: "openai", generation: "key-g" },
-	});
+	assert.deepEqual(await turn("gpt-6"), { model: "gpt-6", key: plan });
+	assert.deepEqual(await turn("openai/gpt-5.5"), byKey);
 	// The ChatGPT plan limited: Pay with's "When limited" holds. A person is asked; "use my key" runs this turn on the
 	// OpenAI key's version of the model; an item waits for the reset.
-	const rule = { payWith: "plan", whenLimited: "ask", keyWhenLimited: true };
-	payer = {
-		decision: {
-			ask: {
-				sentence: "Your ChatGPT plan is limited until 14:00 UTC. Wait, or use your key for this turn?",
-				retryAt: 1,
-			},
-		},
-		ref: null,
-		plan: "openai",
-		rule,
-	};
+	const until = Date.now() + 3600_000;
+	a.sql
+		.prepare("UPDATE model_plan SET health = ? WHERE provider = 'openai'")
+		.run(JSON.stringify({ health: "limited", limitedUntil: until, resetKnown: true }));
 	await assert.rejects(turn("gpt-5.5"), (error: Error & { code?: string }) => error.code === "plan_ask");
-	payer = {
-		decision: { pay: "key" },
-		ref: { provider: "openai", generation: "key-g" },
-		plan: "openai",
-		rule,
-		keyModel: "openai/gpt-5.5",
-	};
-	assert.deepEqual(await turn("gpt-5.5", {}, undefined, true), {
-		model: "openai/gpt-5.5",
-		key: { provider: "openai", generation: "key-g" },
-	});
+	assert.deepEqual(await turn("gpt-5.5", {}, undefined, true), byKey);
 	assert.deepEqual(asked.at(-1), { sessionId: "s1", model: "gpt-5.5", keyOnce: true });
-	payer = {
-		decision: {
-			wait: { sentence: "Your ChatGPT plan is limited until 14:00 UTC.", retryAt: 2, limited: true, keyNow: true },
-		},
-		ref: null,
-		plan: "openai",
-		rule: { ...rule, whenLimited: "wait" },
-	};
 	const { PlanWaitError } = await import("../server/src/actors/agent-session/common.js");
 	await assert.rejects(
 		turn("gpt-5.5", { origin: { kind: "item" } }),
-		(error: Error) => error instanceof PlanWaitError && error.retryAt === 2 && error.plan === "openai",
+		(error: Error) => error instanceof PlanWaitError && error.retryAt === until && error.plan === "openai",
 	);
-	payer = null;
+	// The saved choice decides: "Key only" pays with the key though the plan could, "Plan only" never with the key.
+	await savePayWith(a.context.db, { harness: "windlass", payWith: "key", whenLimited: null });
+	assert.deepEqual(await turn("gpt-5.5"), byKey);
+	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan", whenLimited: null });
+	await assert.rejects(turn("gpt-5.5"), (error: Error & { code?: string }) => error.code === "plan_limited");
+	await assert.rejects(
+		turn("openai/gpt-5.5"),
+		refused(
+			"Windlass is set to pay with your plan only, and no ChatGPT plan can pay. Connect it, or change what pays for it on Connections.",
+		),
+	);
+	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
+	a.sql.exec("UPDATE model_plan SET health = NULL");
 	// A turn paused before this pinned nothing: it pins the plan when it resumes.
 	assert.deepEqual(await turn("gpt-5.5", {}, { model: "gpt-5.5" }), { model: "gpt-5.5", key: plan });
 	assert.deepEqual(await turn("gpt-5.5", {}, { model: "gpt-5.5", key: plan }), { model: "gpt-5.5", key: plan });
-	// A demo calls no model and an environment build runs no agent; a machine's Windlass pins the ChatGPT plan, with no
-	// login of its own on the machine: the plan relay there is handed the token.
+	// A demo calls no model and an environment build runs no agent. On a machine Pay with decides as hosted: the plan
+	// pays, with no login of its own on the machine (the plan relay there is handed the token).
 	assert.deepEqual(await turn("gpt-5.5", { demo: true }), { model: "gpt-5.5" });
 	assert.deepEqual(await turn("gpt-5.5", { environmentBuild: true }), { model: "gpt-5.5" });
-	assert.deepEqual(await turn("gpt-5.5", { place: { kind: "machine", machineId: "desk" } }), {
-		model: "gpt-5.5",
-		key: plan,
-	});
+	const desk = { place: { kind: "machine", machineId: "desk" } };
+	assert.deepEqual(await turn("gpt-5.5", desk), { model: "gpt-5.5", key: plan });
+	assert.deepEqual(asked.at(-1), { sessionId: "s1", model: "gpt-5.5", keyOnce: undefined, machine: true });
+	await savePayWith(a.context.db, { harness: "windlass", payWith: "key", whenLimited: null });
+	assert.deepEqual(await turn("gpt-5.5", desk), byKey);
+	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
+	// A plan that stopped working pays for nothing, on a machine as on Hosted: the key does.
+	a.sql.prepare("UPDATE model_plan SET health = ?").run(JSON.stringify({ health: "invalid" }));
+	assert.deepEqual(await turn("gpt-5.5", desk), byKey);
+	assert.deepEqual(await turn("gpt-5.5"), byKey);
+	a.sql.exec("UPDATE model_plan SET health = NULL");
 	await writeChatgptSignIn(a.context.db, { sealed: "sealed-2", generation: "g2", shortNoted: false });
 	await assert.rejects(
 		turn("gpt-5.5", {}, { model: "gpt-5.5", key: plan }),
 		/The plan for this turn changed or was removed/,
 	);
 
-	// Off for an account that never connected the plan: it hears what pays for the model, as at launch, not that a plan is
-	// off, and is not offered a plan it may not use here.
+	// Off for an account (`WLP_PLAN_USERS`): its sign-in is still there, but no hosted Windlass turn pays with it; its
+	// key still does, and a model the key lacks is refused without offering a plan it may not use here.
 	const offTurn = resolver(off, "plan-check-off");
-	await assert.rejects(
-		offTurn("gpt-5.5"),
-		(error: Error & { code?: string }) =>
-			error.message ===
-				"Nothing connected can pay for gpt-5.5 with Windlass. Choose a model of one of your keys, or connect your ChatGPT plan and run Windlass on your own machine." &&
-			error.code === "harness_signed_out",
-	);
-	// Off for an account: its sign-in is still there, but no hosted Windlass turn pays with it; its key still does.
 	await writeChatgptSignIn(off.context.db, { sealed: "sealed-off", generation: "g1", shortNoted: false });
-	// It hears what the launch check says to the same account: the plan is off here, and its key's models would do.
-	await assert.rejects(offTurn("gpt-5.5"), (error: Error & { code?: string }) => {
-		assert.equal(
-			error.message,
-			"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
-		);
-		assert.equal(error.code, "harness_signed_out");
-		return true;
-	});
-	await assert.rejects(offTurn("gpt-5.5", {}, { model: "gpt-5.5" }), /isn't enabled for hosted runs/);
+	assert.deepEqual(await offTurn("gpt-5.5"), byKey);
+	await assert.rejects(offTurn("gpt-6"), refused("Add a key on Connections to run Windlass here."));
 	// Launched on Hosted with no model named, it runs its key's model: there the sign-in counts as signed out, so the
 	// account's default is the key's (`modelsOf` with the place), and what launch judges is what runs.
 	const { modelsOf } = await import("../server/src/actors/user/signin.js");
@@ -914,22 +905,15 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 		),
 		null,
 	);
-	assert.deepEqual(await offTurn("openai/gpt-5.5"), {
-		model: "openai/gpt-5.5",
-		key: { provider: "openai", generation: "key-g" },
-	});
-	// A machine pins the ChatGPT plan too, whatever WLP_PLAN_USERS says: it pays from there.
-	const desk = { place: { kind: "machine", machineId: "desk" } };
+	assert.deepEqual(await offTurn("openai/gpt-5.5"), byKey);
+	// A machine pays with the ChatGPT plan whatever WLP_PLAN_USERS says: it pays from there.
 	const offPlan = { provider: "openai", plan: true, generation: "g1" };
 	assert.deepEqual(await offTurn("gpt-5.5", desk), { model: "gpt-5.5", key: offPlan });
 	assert.deepEqual(await offTurn("gpt-5.5", desk, { model: "gpt-5.5", key: offPlan }), {
 		model: "gpt-5.5",
 		key: offPlan,
 	});
-	assert.deepEqual(await offTurn("openai/gpt-5.5", desk), {
-		model: "openai/gpt-5.5",
-		key: { provider: "openai", generation: "key-g" },
-	});
+	assert.deepEqual(await offTurn("openai/gpt-5.5", desk), byKey);
 });
 
 test("launch and the turn read one predicate for the ChatGPT plan: connected and its last check passed", async t => {

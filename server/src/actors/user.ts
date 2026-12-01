@@ -211,7 +211,6 @@ import {
 	refusalText,
 	windlassCredentials,
 	windlassLaunchRefusal,
-	windlassRefusal,
 } from "../sandbox/availability.js";
 import {
 	DEFAULT_AGENT,
@@ -229,9 +228,9 @@ import {
 import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
-import { CREDENTIAL_TABLES, credentialActions, readPaying } from "../credentials/index.js";
+import { CREDENTIAL_TABLES, credentialActions } from "../credentials/index.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
-import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
+import { PAY_WITH_TABLE, PayWithProblem, keepKeyPicks, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
 import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from "../credentials/plans.js";
@@ -2295,6 +2294,7 @@ export const user = actor({
 			await moveWindlassLimits(db);
 			await billingTables(db);
 			await db.execute(IMPORT_HOLD_TABLE);
+			await keepKeyPicks(db);
 		},
 	}),
 
@@ -4183,18 +4183,6 @@ export const user = actor({
 		): Promise<PayerAnswer | null> => {
 			requireServiceFor(c, "call");
 			return turnPayer(c, input.sessionId, input.model, input.keyOnce === true, input.machine === true);
-		},
-		/**
-		 * Why nothing the account connects now pays for Windlass's `model` at a place, in the launch check's words
-		 * (`windlassRefusal`), for a turn that finds no credential; null when something does.
-		 */
-		internalWindlassRefusal: async (c, input: { model: string; onMachine: boolean }): Promise<string | null> => {
-			requireServiceFor(c, "call");
-			const paying = await readPaying(c.db, c.key[0]!);
-			return windlassRefusal(
-				windlassCredentials(paying, input.onMachine === true, config.machines !== null),
-				String(input.model),
-			);
 		},
 		/** What a plan's relay saw the provider say of it (credentials/plan-health.ts), while it is at `generation`. */
 		internalObservePlan: async (c, provider: PlanProvider, generation: string, seen: RelaySeen): Promise<void> => {

@@ -1,7 +1,7 @@
 /**
  * Connections' "Pay with" (screens/Connections.tsx): a card per plan with a key of the same provider
- * (lib/connection-limits.ts `limitRows`), one form for every plan: what agents with no choice of their own do, then
- * Pay with and what happens at the limit, and what that means (`limitMeaning`).
+ * (lib/connection-limits.ts `limitRows`) and agent that runs on it, one form for every agent: Pay with and what
+ * happens at the limit, and what that means (`limitMeaning`).
  */
 import { PLAN_NAMES, type PayWith, type PayWithChoice, type WhenLimited } from "@contract";
 import { Loading, Select, Skeleton, SkeletonField } from "./ui";
@@ -38,7 +38,7 @@ export function LimitCard({
 	saving: boolean;
 	onSave(patch: Pick<PayWithChoice, "harness" | "payWith" | "whenLimited">): void;
 }) {
-	const { harness, provider, key, fixed } = row;
+	const { harness, provider, key } = row;
 	const choice = choices.find(one => one.harness === harness) ?? {
 		harness,
 		payWith: "plan-then-key" as const,
@@ -50,8 +50,7 @@ export function LimitCard({
 	// nothing else is offered.
 	const limitedFixed = !limitedApplies && choice.whenLimited === null;
 	const ids = { pay: `pay-${harness}-with`, limited: `pay-${harness}-limited` };
-	// Agents that run on the plan with no choice of their own (Windlass on the ChatGPT plan) follow their own rule,
-	// said first; the choice below is the plan agent's, named on every card so that both read the same.
+	// The agent is named on every card: two agents can run on one plan, each with its own choice.
 	const name = HARNESS_NAMES[harness];
 	return (
 		<div className={`conn-pay${target ? " conn-target" : ""}`} id={`pay-${harness}`} aria-current={target || undefined}>
@@ -63,11 +62,6 @@ export function LimitCard({
 					{row.where === "machine" ? <span>On your own machines only</span> : null}
 				</p>
 			</div>
-			{fixed.map(agent => (
-				<p key={agent} className="conn-pay-windlass">
-					{limitMeaning(choices, agent, row, HARNESS_NAMES[agent])}
-				</p>
-			))}
 			<div className="conn-pay-field conn-pay-with">
 				<label className="label" htmlFor={ids.pay}>
 					{`When ${name} runs: pay with`}

@@ -227,10 +227,10 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	await act(async () => button(row("key-openai"), "Add key")!.click());
 	await enterKey(openaiKey("1234"));
 	const card = host.querySelector<HTMLElement>("#pay-codex")!;
-	expect(row("plan-openai")?.querySelector(".conn-limit-note")).toBeNull();
-	// Windlass, which the plan runs first, follows its own rule; the stored choice is Codex's. The key stands in for
-	// Windlass only on a model it offers, and this one offers none of the plan's.
-	expect(card.querySelector(".conn-pay-windlass")?.textContent).toBe(
+	// Each agent on the plan has its own choice. The key stands in for Windlass only on a model it offers, and this
+	// one offers none of the plan's: Windlass has nothing to choose, and the plan's row says what its limit does.
+	expect(host.querySelector("#pay-windlass")).toBeNull();
+	expect(row("plan-openai")?.querySelector(".conn-limit-note")?.textContent).toBe(
 		"When Windlass runs, at its limit, items wait for the reset and a session's prompt is turned away until then.",
 	);
 	expect(card.querySelector("label[for='pay-codex-with']")?.textContent).toBe("When Codex runs: pay with");
@@ -247,9 +247,9 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	await settle();
 	// Plan only: the limit choice no longer applies, but the one saved can still go back to the default.
 	expect(card.querySelector<HTMLButtonElement>("#pay-codex-limited")!.disabled).toBe(false);
-	const saved = await client.user(ada).payWith();
-	expect(saved[1]).toMatchObject({ harness: "codex", payWith: "plan", whenLimited: "key" });
-	expect(saved[1]?.updatedAt).toEqual(expect.any(Number));
+	const saved = (await client.user(ada).payWith()).find(one => one.harness === "codex");
+	expect(saved).toMatchObject({ harness: "codex", payWith: "plan", whenLimited: "key" });
+	expect(saved?.updatedAt).toEqual(expect.any(Number));
 
 	// Read back on a new visit, the card marked as the others are; the Claude plan is not connected, so no card.
 	act(() => root.unmount());
@@ -261,6 +261,48 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	await expect(
 		client.user(ada).savePayWith({ harness: "opencode", payWith: "plan", whenLimited: null }),
 	).rejects.toMatchObject({ reason: "bad_input" });
+});
+
+it("gives Windlass the Pay with card the other agents have, and shows an account that ran on its key as Key only", async () => {
+	client = createMockClient({ pace: 0, machine: "none", chatgpt: true, keys: "openai" });
+	render("/connections#pay-windlass");
+	await settle();
+	const card = () => host.querySelector<HTMLElement>("#pay-windlass")!;
+	const payWith = () => host.querySelector<HTMLButtonElement>("#pay-windlass-with")!;
+	const meaning = () => card().querySelector(".conn-pay-meaning")?.textContent;
+	// No choice saved: the plan first, the key as the fallback at the plan's limit.
+	expect(card().querySelector("label[for='pay-windlass-with']")?.textContent).toBe("When Windlass runs: pay with");
+	expect(payWith().dataset.value).toBe("plan-then-key");
+	expect(meaning()).toBe(
+		"When Windlass runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
+	);
+	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan/);
+	// Codex, on the same plan, keeps a card and a choice of its own.
+	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("plan-then-key");
+	await chooseOption(payWith(), "key");
+	await settle();
+	expect(meaning()).toBe("When Windlass runs, only your OpenAI key pays. The plan is not used.");
+	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
+	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("plan-then-key");
+	await chooseOption(payWith(), "plan");
+	await settle();
+	expect(meaning()).toBe(
+		"When Windlass runs, only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then.",
+	);
+	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
+
+	// An account whose saved Windlass model is its OpenAI key's, from before Windlass had the choice: Key only is
+	// its current choice, shown and changeable, and its work keeps running on the key.
+	act(() => root.unmount());
+	client = createMockClient({ pace: 0, machine: "none", chatgpt: true, keys: "openai", keyPick: true });
+	render("/connections#pay-windlass");
+	await settle();
+	expect(payWith().dataset.value).toBe("key");
+	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
+	// Without both a plan and a key, the same saved model changes nothing.
+	act(() => root.unmount());
+	client = createMockClient({ pace: 0, machine: "none", keys: "openai", keyPick: true });
+	expect((await client.user(ada).payWith()).find(one => one.harness === "windlass")?.updatedAt).toBeNull();
 });
 
 it("pays as the saved Pay with choice says: a Claude plan and a key, key only, Claude Code chosen", async () => {

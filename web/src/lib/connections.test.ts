@@ -60,7 +60,7 @@ const signedIn = (allowed = true, over: Partial<ModelPlanStatus> = {}): Partial<
 	// As the page reads it (state/connections.ts): the sign-in pays only while its plan is usable.
 	return { chatgpt: chatgptPlanUsable(true, plans), plans };
 };
-const choose = (harness: "claude" | "codex", payWith: "plan" | "key" | "plan-then-key") => [
+const choose = (harness: "windlass" | "claude" | "codex", payWith: "plan" | "key" | "plan-then-key") => [
 	{ harness, payWith, whenLimited: null, updatedAt: 1 },
 ];
 
@@ -520,9 +520,11 @@ describe("when a plan hits its limit", () => {
 			}),
 			choices,
 		);
-		expect(both.map(row => [row.provider, row.harness, row.fixed, row.choosable])).toEqual([
-			["openai", "codex", ["windlass"], true],
-			["anthropic", "claude", [], false],
+		// Each agent on the ChatGPT plan has a row; Windlass's key counts only where it offers Windlass's model.
+		expect(both.map(row => [row.provider, row.harness, row.choosable])).toEqual([
+			["openai", "windlass", false],
+			["openai", "codex", true],
+			["anthropic", "claude", false],
 		]);
 	});
 
@@ -674,7 +676,8 @@ describe("what each row runs, under each Pay with choice", () => {
 
 describe("what a plan's limit does, in the card's words", () => {
 	const now = new Date(2026, 10, 27, 13, 0).getTime();
-	const row = (given: ConnectionInputs, model = "gpt-6.2-sol") => limitRows(given, given.payWith ?? [], { model })[0]!;
+	const row = (given: ConnectionInputs, harness = "windlass", model = "gpt-6.2-sol") =>
+		limitRows(given, given.payWith ?? [], { model }).find(one => one.harness === harness)!;
 	/** An OpenAI key that offers Windlass's model in its `openai/` version. */
 	const openai = { ...key("openai"), models: ["gpt-6.2-sol"] };
 
@@ -692,19 +695,28 @@ describe("what a plan's limit does, in the card's words", () => {
 		expect(limitMeaning([], "windlass", row(otherModels), "Windlass", now)).toBe(
 			"When Windlass runs, at its limit, items wait for the reset and a session's prompt is turned away until then.",
 		);
-		expect(limitMeaning([], "codex", row(otherModels), "Codex", now)).toBe(
+		expect(limitMeaning([], "codex", row(otherModels, "codex"), "Codex", now)).toBe(
 			"When Codex runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
 		);
-		expect(limitMeaning([], "codex", row(withKey), "Codex", now)).toBe(
+		expect(limitMeaning([], "codex", row(withKey, "codex"), "Codex", now)).toBe(
 			"When Codex runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
 		);
 		const planOnly = choose("codex", "plan");
-		expect(limitMeaning(planOnly, "codex", row({ ...withKey, payWith: planOnly }), undefined, now)).toBe(
+		expect(limitMeaning(planOnly, "codex", row({ ...withKey, payWith: planOnly }, "codex"), undefined, now)).toBe(
 			"Only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then.",
 		);
 		const switches = [{ ...choose("codex", "plan-then-key")[0]!, whenLimited: "key" as const }];
-		expect(limitMeaning(switches, "codex", row({ ...withKey, payWith: switches }), undefined, now)).toBe(
+		expect(limitMeaning(switches, "codex", row({ ...withKey, payWith: switches }, "codex"), undefined, now)).toBe(
 			"At the plan's limit, items and sessions switch to your OpenAI key.",
+		);
+		// Windlass has the same choices: only its key, or only its plan.
+		const keyOnly = choose("windlass", "key");
+		expect(limitMeaning(keyOnly, "windlass", row({ ...withKey, payWith: keyOnly }), "Windlass", now)).toBe(
+			"When Windlass runs, only your OpenAI key pays. The plan is not used.",
+		);
+		const windlassPlan = choose("windlass", "plan");
+		expect(limitMeaning(windlassPlan, "windlass", row({ ...withKey, payWith: windlassPlan }), "Windlass", now)).toBe(
+			"When Windlass runs, only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then.",
 		);
 	});
 });
@@ -760,24 +772,23 @@ describe("a plan that does not pay, said the same way in its row and the run lin
 		}
 	});
 
-	it("judges Windlass on a machine as the server does: the plan whose check passed pays, stopped working or not", () => {
+	it("judges Windlass on a machine as the server does: Pay with decides there too, and a plan that stopped working pays for nothing", () => {
 		const invalid = inputs(signedIn(true, { health: "invalid" }));
 		const mac = listedFor(invalid, [{ id: "codex", adapter: "", image: "", signIn: "none" }]);
-		expect(paidBy("windlass", gpt, "machine", invalid)).toEqual({ provider: "openai", plan: true });
-		expect(runWords("windlass", invalid, mac)).toEqual({ words: "ChatGPT plan", paying: true });
+		const stopped = "Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it";
+		expect(paidBy("windlass", gpt, "machine", invalid)).toBeNull();
+		expect(runWords("windlass", invalid, mac)).toEqual({ words: stopped, paying: false });
 		expect(machineCell("windlass", mac, invalid)).toMatchObject({
-			state: "plan",
+			state: "bad",
 			label: "ChatGPT plan",
 			badge: { text: "Stopped working" },
+			why: stopped,
 		});
 		// Codex there follows Pay with, which minds the plan's health.
 		expect(runWords("codex", invalid, mac)?.words).toBe(
 			"Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page",
 		);
-		expect(rowWords(invalid, "plan-openai", [mac])).toEqual({
-			used: "Runs Windlass on your own machines only",
-			also: [],
-		});
+		expect(rowWords(invalid, "plan-openai", [mac])).toBeNull();
 	});
 });
 
@@ -802,14 +813,14 @@ describe("a limit card says only what can be done", () => {
 		const off = inputs({ ...signedIn(false), keys: [key("openai")] });
 		expect(limitRows(off, [])).toEqual([]);
 		const mac = listedFor(off, [{ id: "codex", adapter: "", image: "", signIn: "none" }]);
-		const [row] = limitRows(off, [], { machines: [mac] });
-		expect(row).toMatchObject({ provider: "openai", harness: "codex", fixed: [], where: "machine", choosable: true });
+		const row = limitRows(off, [], { machines: [mac] }).find(one => one.harness === "codex");
+		expect(row).toMatchObject({ provider: "openai", harness: "codex", where: "machine", choosable: true });
 		expect(limitMeaning([], "codex", row!)).toBe(
 			"When Codex runs on your own machines, at the plan's limit, items wait and offer your key and sessions ask you first.",
 		);
 		// Codex with a login of its own there pays with that login: no card.
 		const own = machine([{ id: "codex", adapter: "", image: "", signIn: "token" }]);
-		expect(limitRows(off, [], { machines: [own] })).toEqual([]);
+		expect(limitRows(off, [], { machines: [own] }).filter(one => one.harness === "codex")).toEqual([]);
 	});
 
 	it("lands Claude Code's link on its plan that stopped working, though Plan only is saved", () => {

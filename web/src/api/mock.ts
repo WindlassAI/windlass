@@ -14,6 +14,7 @@ import {
 import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-defaults";
 import { changedPlace, changesPlace, placeProblem, savedPlace } from "../../../server/src/factory/default-place";
 import {
+	keptKeyPick,
 	listedPaying,
 	narrowingChoice,
 	PAY_WITH_HARNESSES,
@@ -28,6 +29,7 @@ import type { AccountDefaultsPatch, RepositoryDefaultsPatch } from "@contract";
 import { shiftMonths } from "../../../server/src/billing/meter.js";
 import { machineDetails } from "../../../server/src/machines/details.js";
 import {
+	DEFAULT_AGENT,
 	windlassModels,
 	windlassProvider,
 	hostedCatalog,
@@ -305,6 +307,12 @@ export interface MockOptions {
 	keys?: boolean | ModelProvider;
 	/** Starts the user with each plan agent's Pay with set to "Key only" or "Plan only" (`?paywith=key|plan`). */
 	payWith?: "key" | "plan";
+	/**
+	 * Starts the user as an account that ran Windlass on its OpenAI key before Pay with decided for it (`?keypick=1`):
+	 * its saved model is the key's, and with a ChatGPT plan and an OpenAI key it reads as "Key only" (the server's
+	 * `keepKeyPicks`).
+	 */
+	keyPick?: boolean;
 	/** Starts the user with a Claude plan connected (`?claudePlan=1`). */
 	claudePlan?: boolean;
 	/** Starts the user signed in to ChatGPT (`?chatgpt=1`). */
@@ -1576,6 +1584,18 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			if (options.payWith && kind === "user")
 				for (const harness of PAY_WITH_HARNESSES)
 					world.payWith.set(harness, { harness, payWith: options.payWith, whenLimited: null, updatedAt: realNow() });
+			if (options.keyPick && kind === "user") {
+				const model = `openai/${MODELS[0]}`;
+				world.account.defaults = { model, updatedAt: realNow() - 30 * 24 * HOUR };
+				const connected = {
+					plans: plansOf(world).map(plan => plan.provider),
+					keys: [...world.account.providers.keys()],
+				};
+				for (const harness of PAY_WITH_HARNESSES) {
+					const payWith = world.payWith.has(harness) ? null : keptKeyPick(harness, connected, [model]);
+					if (payWith) world.payWith.set(harness, { harness, payWith, whenLimited: null, updatedAt: realNow() });
+				}
+			}
 			if (!options.fresh) seed(world);
 			// The items, each with its agent session, are there with the agents (`seedItemSession`).
 			items.prepare(auth);
@@ -5183,7 +5203,12 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						defaultModel: MODELS[0] as string,
 						fetchedAt: listedAt - 12 * MINUTE,
 					};
-		return windlassModels(account, [...(worlds.get(profile.uid)?.account.providers.values() ?? [])]);
+		const world = worlds.get(profile.uid);
+		// Pay with, as the server's `modelsOf`: "Key only" lists the keys' models alone, "Plan only" none of them.
+		const narrowed = world ? narrowingChoice(payWithOf(world), DEFAULT_AGENT) : null;
+		const keys = narrowed === "plan" ? [] : [...(world?.account.providers.values() ?? [])];
+		if (narrowed === "key") return unpaidPlanModels(plansAllowed, false, keys, false, true, narrowed) ?? account;
+		return windlassModels(account, keys);
 	}
 	/** Windlass's models at a place, as the server lists them there (`modelsOf` with the place, `unpaidPlanModels`). */
 	function placedModelsFor(world: World, onMachine: boolean): ModelList {
@@ -5191,7 +5216,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		const keys = [...world.account.providers.values()];
 		const stopped = plansOf(world).some(p => p.provider === "openai" && p.ok && p.health === "invalid");
 		const signedIn = world.planConnected || !!world.chatgptOnly;
-		return unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn) ?? modelsFor(world.profile);
+		const narrowed = narrowingChoice(payWithOf(world), DEFAULT_AGENT);
+		return unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn, narrowed) ?? modelsFor(world.profile);
 	}
 	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
 	function windlassPaying(world: World, onMachine: boolean) {
@@ -5204,7 +5230,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			plansAllowed,
 			...(stopped && { stopped }),
 		};
-		return windlassCredentials({ credentials: hostedCredentialsOf(world), chatgpt }, onMachine, machineState !== "off");
+		return windlassCredentials(
+			{ credentials: hostedCredentialsOf(world), chatgpt, payWith: payWithOf(world) },
+			onMachine,
+			machineState !== "off",
+		);
 	}
 	/** Why Windlass cannot launch on `asked` at a place, as the server judges it first (`windlassLaunchRefusal`). */
 	function windlassLaunchProblem(world: World, onMachine: boolean, models: ModelList, asked: unknown): string | null {
@@ -7438,7 +7468,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				}
 				const requested = input.model || session.summary.model;
 				const provider = windlassProvider(requested);
-				// What pays for the turn's model at the session's place, in the server's words (agent-session.ts `windlassUnpaid`).
+				// What pays for the turn's model at the session's place, in the launch check's words (`windlassRefusal`).
 				const paying = windlassPaying(world, session.summary.place.kind === "machine");
 				const unpaid = paying && windlassRefusal(paying, requested);
 				if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });

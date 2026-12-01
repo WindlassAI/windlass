@@ -304,7 +304,6 @@ export interface UserInternal {
 	 * Pay with at a turn's start (user-payer.ts): what pays, or why the turn waits; null where the rule does not decide.
 	 * `machine`: the turn runs on the user's machine, whose runner hands a plan's token to a relay there (`plan-relay`).
 	 */
-	internalWindlassRefusal(input: { model: string; onMachine: boolean }): Promise<string | null>;
 	internalTurnPayer(input: {
 		sessionId: string;
 		model: string;

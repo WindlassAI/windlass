@@ -234,10 +234,8 @@ h3.conn-agent {
 .conn-pay {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 220px) minmax(0, 220px);
-	/* One form for every plan: what agents with no choice of their own do (the ChatGPT plan's Windlass), the two
-	   choices, what they mean. */
+	/* One form for every agent on a plan: the two choices, what they mean. */
 	grid-template-areas:
-		"who windlass windlass"
 		"who pay limited"
 		"who meaning meaning";
 	align-items: start;
@@ -287,13 +285,6 @@ h3.conn-agent {
 	font-weight: var(--weight-strong);
 	color: var(--ink);
 }
-.conn-pay-windlass {
-	grid-area: windlass;
-	padding-bottom: 6px;
-	font-size: var(--text-12);
-	line-height: 1.5;
-	color: var(--ink-dim);
-}
 /* Nothing to choose: the plan and the one sentence saying what happens at its limit. */
 .conn-pay.conn-pay-plain {
 	grid-template-columns: minmax(0, 1fr) minmax(0, 456px);
@@ -308,7 +299,6 @@ h3.conn-agent {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		grid-template-areas:
 			"who who"
-			"windlass windlass"
 			"pay limited"
 			"meaning meaning";
 	}
@@ -324,7 +314,7 @@ h3.conn-agent {
 @media (max-width: 480px) {
 	.conn-pay {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-areas: "who" "windlass" "pay" "limited" "meaning";
+		grid-template-areas: "who" "pay" "limited" "meaning";
 	}
 }
 

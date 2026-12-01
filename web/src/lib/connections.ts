@@ -194,20 +194,23 @@ export function hostedCell(
 	const okKeys = inputs.keys.filter(key => key.ok && ownKeys.includes(key.provider));
 	if (harness === "windlass") {
 		const paying = windlassCredentials(connectionsOf(inputs, [], null), onMachine, inputs.machinesOffered ?? true);
-		if (paying.chatgpt)
+		// Pay with: "Key only" sets the plan aside, "Plan only" the keys.
+		const narrowed = narrowingChoice(inputs.payWith, harness);
+		if (paying.chatgpt && narrowed !== "key")
 			return withHealth(
 				{
 					id,
 					state: "plan",
 					label: PLAN_NAMES.openai,
-					detail: okKeys.length ? `Keys too: ${keyNames(okKeys.map(key => key.provider))}` : null,
+					detail:
+						okKeys.length && narrowed !== "plan" ? `Keys too: ${keyNames(okKeys.map(key => key.provider))}` : null,
 					action: null,
 				},
 				inputs.plans.plans.find(one => one.provider === "openai"),
 				now,
 			);
 		// Only a key that gives Windlass a model pays for it (`windlassKeyModels`).
-		const modelKeys = okKeys.filter(key => windlassKeyModels([key]).length > 0);
+		const modelKeys = narrowed === "plan" ? [] : okKeys.filter(key => windlassKeyModels([key]).length > 0);
 		if (windlassRefusal(paying) === null && modelKeys.length)
 			return {
 				id,

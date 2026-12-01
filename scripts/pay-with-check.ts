@@ -25,12 +25,13 @@ function account() {
 }
 
 test("the plan agents come from the harness records", () => {
-	assert.deepEqual([...PAY_WITH_HARNESSES], ["claude", "codex"]);
+	assert.deepEqual([...PAY_WITH_HARNESSES], ["windlass", "claude", "codex"]);
 });
 
 test("an account that saved nothing has the defaults", async () => {
 	const { db } = account();
 	assert.deepEqual(await readPayWith(db), [
+		{ harness: "windlass", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
 		{ harness: "claude", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
 		{ harness: "codex", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
 	]);
@@ -39,10 +40,10 @@ test("an account that saved nothing has the defaults", async () => {
 test("a saved choice is read back, and saving again replaces it", async () => {
 	const { db } = account();
 	const saved = await savePayWith(db, { harness: "codex", payWith: "plan", whenLimited: "ask" }, 1000);
-	assert.deepEqual(saved[1], { harness: "codex", payWith: "plan", whenLimited: "ask", updatedAt: 1000 });
-	assert.equal(saved[0]?.updatedAt, null, "the other agent keeps its defaults");
+	assert.deepEqual(saved[2], { harness: "codex", payWith: "plan", whenLimited: "ask", updatedAt: 1000 });
+	assert.equal(saved[1]?.updatedAt, null, "the other agent keeps its defaults");
 	await savePayWith(db, { harness: "codex", payWith: "key", whenLimited: null }, 2000);
-	assert.deepEqual((await readPayWith(db))[1], {
+	assert.deepEqual((await readPayWith(db))[2], {
 		harness: "codex",
 		payWith: "key",
 		whenLimited: null,
@@ -59,11 +60,12 @@ test("input that names no plan agent or choice is refused", () => {
 	for (const raw of [
 		null,
 		{ harness: "opencode", payWith: "key", whenLimited: null },
-		{ harness: "windlass", payWith: "key", whenLimited: null },
 		{ harness: "claude", payWith: "both", whenLimited: null },
 		{ harness: "claude", payWith: "plan", whenLimited: "never" },
 	])
 		assert.throws(() => payWithPatchOf(raw), PayWithProblem, JSON.stringify(raw));
+	// Windlass runs on the ChatGPT plan, so it has the choice every plan agent has.
+	assert.equal(payWithPatchOf({ harness: "windlass", payWith: "key" }).payWith, "key");
 });
 
 test("a stored row that is no longer valid reads as the defaults", async () => {
@@ -74,7 +76,7 @@ test("a stored row that is no longer valid reads as the defaults", async () => {
 
 test("payWithFor: what pays, and what a limited plan does", () => {
 	const choice = (
-		harness: "claude" | "codex",
+		harness: "windlass" | "claude" | "codex",
 		payWith: PayWithChoice["payWith"],
 		whenLimited: PayWithChoice["whenLimited"],
 	) => ({
@@ -130,37 +132,54 @@ test("payWithFor: what pays, and what a limited plan does", () => {
 			{ payWith: "plan-then-key", whenLimited: "wait" },
 		],
 		["an agent no plan pays for", [], "opencode", "interactive", true, { payWith: "key", whenLimited: "wait" }],
+		// Windlass follows the same rule as every plan agent: the defaults with no choice saved, its own choice once saved.
 		[
-			"Windlass: the plan pays; an item waits, and its banner may offer the key",
+			"Windlass, defaults: an item waits",
 			[],
 			"windlass",
 			"item",
 			true,
-			{ payWith: "plan", whenLimited: "wait", keyWhenLimited: true },
+			{ payWith: "plan-then-key", whenLimited: "wait" },
 		],
 		[
-			"Windlass: a session is asked",
+			"Windlass, defaults: a session asks",
 			[],
 			"windlass",
 			"interactive",
 			true,
-			{ payWith: "plan", whenLimited: "ask", keyWhenLimited: true },
+			{ payWith: "plan-then-key", whenLimited: "ask" },
 		],
 		[
-			"Windlass without a key offering the model: always waits",
+			"Windlass without a key that offers the model: always waits",
 			[],
 			"windlass",
 			"interactive",
 			false,
+			{ payWith: "plan-then-key", whenLimited: "wait" },
+		],
+		[
+			"Windlass, key only",
+			[choice("windlass", "key", null)],
+			"windlass",
+			"item",
+			true,
+			{ payWith: "key", whenLimited: "wait" },
+		],
+		[
+			"Windlass, plan only",
+			[choice("windlass", "plan", "key")],
+			"windlass",
+			"interactive",
+			true,
 			{ payWith: "plan", whenLimited: "wait" },
 		],
 		[
-			"Windlass follows no plan agent's choice",
+			"Windlass follows no other agent's choice",
 			[choice("codex", "key", "key")],
 			"windlass",
 			"item",
 			true,
-			{ payWith: "plan", whenLimited: "wait", keyWhenLimited: true },
+			{ payWith: "plan-then-key", whenLimited: "wait" },
 		],
 	];
 	for (const [name, choices, harness, origin, hasKey, expected] of cases)
@@ -192,7 +211,7 @@ const input = (patch: Partial<PayerInput>): PayerInput => ({
 const kind = (decision: ReturnType<typeof decidePayer>) =>
 	"pay" in decision ? decision.pay : Object.keys(decision)[0];
 
-test("only the real Claude Code takes a Claude plan, and only Codex the ChatGPT plan among the agents a plan pays for", async () => {
+test("only the real Claude Code takes a Claude plan; Windlass and Codex take the ChatGPT plan", async () => {
 	const { planProviders } = await import("../server/src/sandbox/harnesses.js");
 	const { HARNESS_IDS } = await import("../server/src/contract.js");
 	assert.deepEqual(
@@ -202,7 +221,7 @@ test("only the real Claude Code takes a Claude plan, and only Codex the ChatGPT 
 	);
 	assert.deepEqual(
 		[...PAY_WITH_HARNESSES].map(id => planProviders(id)),
-		[["anthropic"], ["openai"]],
+		[["openai"], ["anthropic"], ["openai"]],
 	);
 });
 
@@ -452,9 +471,9 @@ test("Windlass on a limited ChatGPT plan: an item waits (the key offered), a ses
 	// "Use my key": this turn only; never without a key that offers the model.
 	const rule = payWithFor([], "windlass", "interactive", true);
 	assert.equal(kind(decidePayer(input({ rule, origin: "interactive", plan: chatgpt, keyOnce: true }))), "key");
-	// The plan alone pays otherwise: a missing or broken plan never falls back to the key the picker did not choose.
-	assert.equal(kind(decidePayer(input({ rule, plan: { ...chatgpt, health: "invalid" } }))), "refuse");
-	assert.equal(kind(decidePayer(input({ rule, plan: null }))), "refuse");
+	// Plan first, then key: a missing or stopped plan falls back to the key, as for every plan agent.
+	assert.equal(kind(decidePayer(input({ rule, plan: { ...chatgpt, health: "invalid" } }))), "key");
+	assert.equal(kind(decidePayer(input({ rule, plan: null }))), "key");
 });
 
 test("hosted Windlass in the user actor: its ChatGPT models follow Pay with, and the key runs the openai/ model for one turn", async () => {
@@ -502,11 +521,11 @@ test("hosted Windlass in the user actor: its ChatGPT models follow Pay with, and
 	} as unknown as Parameters<typeof payer.payerOf>[0];
 	try {
 		assert.equal(payer.paysWithRule(sessions.get("person")!, false, "gpt-5"), true);
-		assert.equal(payer.paysWithRule(sessions.get("keyed")!, false, "openai/gpt-5"), false, "the picker chose the key");
+		assert.equal(payer.paysWithRule(sessions.get("keyed")!, false, "openai/gpt-5"), false, "only the key runs it");
 		assert.equal(
-			payer.paysWithRule({ harness: "windlass", place: { kind: "machine", machineId: "desk" } }, true, "gpt-5"),
-			false,
-			"Windlass on a machine keeps its own plan rule",
+			payer.paysWithRule({ harness: "windlass", place: { kind: "machine", machineId: "desk" } }, true),
+			true,
+			"Pay with decides for Windlass on a machine too",
 		);
 		// No OpenAI key: both wait.
 		let context = await payer.payerContext(c);
@@ -552,4 +571,235 @@ test("hosted Windlass in the user actor: its ChatGPT models follow Pay with, and
 	} finally {
 		(config as { plans: unknown }).plans = plans;
 	}
+});
+
+// ---- Windlass has the choice every plan agent has: at launch, in its model list and at the turn ------------------
+
+test("Windlass under each Pay with choice, on Hosted and on a machine: the launch, the model list and the turn agree", async () => {
+	process.env.WLP_PLAN_USERS = "*";
+	const { CREDENTIAL_TABLES, readConnections } = await import("../server/src/credentials/index.js");
+	const payer = await import("../server/src/actors/user-payer.js");
+	const { windlassCredentials, windlassRefusal } = await import("../server/src/sandbox/availability.js");
+	const { modelsOf } = await import("../server/src/actors/user/signin.js");
+	const { config } = await import("../server/src/config.js");
+	const plans = config.plans;
+	(config as { plans: unknown }).plans = "all";
+	const HOSTED = { id: "e2b-open" as const, available: true, platformKeys: true as const };
+	const PLAN_LIST = {
+		source: "account" as const,
+		models: [{ id: "gpt-5", name: null, efforts: [] }],
+		defaultModel: "gpt-5",
+		fetchedAt: 1,
+	};
+	/** An account with a ChatGPT plan and an OpenAI key that offers the plan's model; what it does at a place. */
+	async function does(
+		choice: Pick<PayWithChoice, "payWith" | "whenLimited"> | null,
+		health: "ok" | "limited" | "invalid",
+		onMachine: boolean,
+		origin: "item" | "interactive" = "item",
+	) {
+		const { sql, db } = account();
+		for (const table of [...CREDENTIAL_TABLES, payer.PAY_ONCE_TABLE]) sql.exec(table);
+		const seen =
+			health === "ok"
+				? null
+				: { health, limitedUntil: health === "limited" ? Date.now() + 3600_000 : null, resetKnown: true };
+		sql
+			.prepare(
+				`INSERT INTO model_plan (provider, sealed, generation, account, added_at, checked_at, check_ok, models, health) VALUES ('openai', 'x', 'p1', NULL, 1, 1, 1, '["gpt-5"]', ?)`,
+			)
+			.run(seen ? JSON.stringify(seen) : null);
+		sql.exec(
+			`INSERT INTO model_provider (provider, sealed, generation, last4, added_at, checked_at, check_ok, models) VALUES ('openai', 'x', 'k1', 'abcd', 1, 1, 1, '["gpt-5"]')`,
+		);
+		if (choice) await savePayWith(db, { harness: "windlass", ...choice }, 1);
+		const uid = "u_windlass";
+		// The model list at the place, as the launch reads it (`modelsOf`), over a plan's list already kept.
+		const list = await modelsOf(
+			{ db, key: [uid], vars: { models: { current: async () => PLAN_LIST } } } as never,
+			false,
+			{ onMachine },
+		);
+		const connections = await readConnections(db, uid, { machines: [], hosted: HOSTED });
+		const launch = windlassRefusal(windlassCredentials(connections, onMachine, true), list.defaultModel);
+		const session = {
+			id: "s1",
+			harness: "windlass" as const,
+			model: list.defaultModel,
+			place: onMachine ? { kind: "machine" as const, machineId: "desk" } : { kind: "hosted" as const },
+			status: "idle",
+			...(origin === "item" && { item: { id: "i1" } }),
+		};
+		const c = {
+			key: [uid],
+			db,
+			vars: { sessions: new Map([["s1", session]]), items: { items: new Map([["i1", { origin: null }]]) } },
+		} as unknown as Parameters<typeof payer.payerOf>[0];
+		const answer = await payer.turnPayer(c, "s1", list.defaultModel, false, onMachine);
+		assert.ok(answer, "Pay with decides Windlass's turn at every place");
+		const turn = answer.ref
+			? `${answer.ref.plan ? "plan" : "key"}${answer.keyModel ? ` as ${answer.keyModel}` : ""}`
+			: kind(answer.decision);
+		return {
+			list: `${list.source}: ${list.models.map(model => model.id).join(", ")}`,
+			model: list.defaultModel,
+			launch: launch === null ? "ok" : launch,
+			turn,
+		};
+	}
+	const BOTH = "account: gpt-5, openai/gpt-5";
+	const KEYS = "key-only: openai/gpt-5";
+	const STOPPED =
+		"Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.";
+	try {
+		for (const onMachine of [false, true]) {
+			const where = onMachine ? "machine" : "hosted";
+			// No choice saved: the plan first, and the key only while the plan is limited (an item waits, a person is asked).
+			assert.deepEqual(
+				await does(null, "ok", onMachine),
+				{ list: BOTH, model: "gpt-5", launch: "ok", turn: "plan" },
+				where,
+			);
+			assert.equal((await does(null, "limited", onMachine)).turn, "wait", where);
+			assert.equal((await does(null, "limited", onMachine, "interactive")).turn, "ask", where);
+			// Plan first, then key, switching at the limit: the key's version of the same model.
+			const switching = { payWith: "plan-then-key" as const, whenLimited: "key" as const };
+			assert.equal((await does(switching, "ok", onMachine)).turn, "plan", where);
+			assert.equal((await does(switching, "limited", onMachine)).turn, "key as openai/gpt-5", where);
+			// Plan only: the plan's models alone, and the key never pays.
+			const planOnly = { payWith: "plan" as const, whenLimited: null };
+			assert.deepEqual(
+				await does(planOnly, "ok", onMachine),
+				{ list: "account: gpt-5", model: "gpt-5", launch: "ok", turn: "plan" },
+				where,
+			);
+			assert.equal((await does(planOnly, "limited", onMachine, "interactive")).turn, "wait", where);
+			// Key only: the keys' models alone, and the plan never pays, whatever its health.
+			const keyOnly = { payWith: "key" as const, whenLimited: null };
+			for (const health of ["ok", "limited", "invalid"] as const)
+				assert.deepEqual(
+					await does(keyOnly, health, onMachine),
+					{ list: KEYS, model: "openai/gpt-5", launch: "ok", turn: "key" },
+					`${where} ${health}`,
+				);
+			// A plan that stopped working pays for nothing at either place: the keys' models are listed and the key pays,
+			// unless the choice is the plan alone, which the launch and the turn refuse, saying why.
+			assert.deepEqual(
+				await does(null, "invalid", onMachine),
+				{ list: "plan-stopped: openai/gpt-5", model: "openai/gpt-5", launch: "ok", turn: "key" },
+				where,
+			);
+			const stopped = await does(planOnly, "invalid", onMachine);
+			assert.deepEqual([stopped.launch, stopped.turn], [STOPPED, "refuse"], where);
+		}
+	} finally {
+		(config as { plans: unknown }).plans = plans;
+	}
+});
+
+test("an account that ran Windlass on its key beside a plan keeps the key: read once, and no later pick changes the choice", async () => {
+	const { keepKeyPicks, keptKeyPick } = await import("../server/src/pay-with.js");
+	const { CREDENTIAL_TABLES } = await import("../server/src/credentials/index.js");
+	const { DEFAULTS_TABLE } = await import("../server/src/repository-defaults.js");
+	/** The account's own row among the saved run settings (repository-defaults.ts). */
+	const ACCOUNT = "account";
+	const { ITEM_TABLES } = await import("../server/src/actors/user-items.js");
+	const windlassChoice = async (db: ReturnType<typeof account>["db"]) =>
+		(await readPayWith(db)).find(one => one.harness === "windlass");
+	function connected(given: { plan: boolean; key: boolean }) {
+		const made = account();
+		for (const table of [...CREDENTIAL_TABLES, DEFAULTS_TABLE, ...ITEM_TABLES]) made.sql.exec(table);
+		if (given.plan)
+			made.sql.exec(
+				"INSERT INTO model_plan (provider, sealed, generation, added_at, check_ok) VALUES ('openai', 'x', 'p1', 1, 1)",
+			);
+		if (given.key)
+			made.sql.exec(
+				"INSERT INTO model_provider (provider, sealed, generation, last4, added_at, check_ok) VALUES ('openai', 'x', 'k1', 'abcd', 1, 1)",
+			);
+		const save = (project: string, settings: object) =>
+			made.sql
+				.prepare(
+					"INSERT OR REPLACE INTO repository_defaults (project, label, updated_at, settings) VALUES (?, '', 1, ?)",
+				)
+				.run(project, JSON.stringify(settings));
+		const item = (id: string, agent: object) =>
+			made.sql
+				.prepare("INSERT INTO items (id, created_at, summary) VALUES (?, 1, ?)")
+				.run(id, JSON.stringify({ id, agent }));
+		return { ...made, save, item };
+	}
+	// The account's, a repository's or an item's saved model is the key's, with a plan connected too: "Key only", saved
+	// as the account's own choice, so Connections shows it and it can be changed.
+	const saves: ((a: ReturnType<typeof connected>) => unknown)[] = [
+		a => a.save(ACCOUNT, { model: "openai/gpt-5" }),
+		a => a.save("github:1", { model: "openai/gpt-5", harness: "windlass" }),
+		a => a.item("i1", { harness: "windlass", model: "openai/gpt-5" }),
+	];
+	for (const save of saves) {
+		const legacy = connected({ plan: true, key: true });
+		save(legacy);
+		await keepKeyPicks(legacy.db, 5000);
+		assert.deepEqual(await windlassChoice(legacy.db), {
+			harness: "windlass",
+			payWith: "key",
+			whenLimited: null,
+			updatedAt: 5000,
+		});
+		// They later pick a plan model: the choice stays theirs to change, and the next start reads nothing again.
+		legacy.save(ACCOUNT, { model: "gpt-5" });
+		legacy.sql.exec("DELETE FROM items");
+		await keepKeyPicks(legacy.db, 6000);
+		assert.equal((await windlassChoice(legacy.db))?.payWith, "key");
+		// And once they switch, it stays switched.
+		await savePayWith(legacy.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null }, 7000);
+		legacy.save(ACCOUNT, { model: "openai/gpt-5" });
+		await keepKeyPicks(legacy.db, 8000);
+		assert.equal((await windlassChoice(legacy.db))?.payWith, "plan-then-key");
+	}
+	// The default is unchanged for every other account: no saved model, a plan model, another agent's or another
+	// provider's model, or only one of the two connected. A key model picked after the first start changes nothing.
+	const others: [string, { plan: boolean; key: boolean }, (a: ReturnType<typeof connected>) => unknown][] = [
+		["nothing saved", { plan: true, key: true }, () => {}],
+		["a plan model", { plan: true, key: true }, a => a.save(ACCOUNT, { model: "gpt-5" })],
+		[
+			"another provider's model",
+			{ plan: true, key: true },
+			a => a.save(ACCOUNT, { model: "anthropic/claude-sonnet-5" }),
+		],
+		[
+			"another agent's model",
+			{ plan: true, key: true },
+			a => a.save(ACCOUNT, { model: "openai/gpt-5", harness: "opencode" }),
+		],
+		["no plan", { plan: false, key: true }, a => a.save(ACCOUNT, { model: "openai/gpt-5" })],
+		["no key", { plan: true, key: false }, a => a.save(ACCOUNT, { model: "openai/gpt-5" })],
+	];
+	for (const [name, given, save] of others) {
+		const other = connected(given);
+		save(other);
+		await keepKeyPicks(other.db, 5000);
+		assert.equal((await windlassChoice(other.db))?.updatedAt, null, name);
+		other.sql.exec(
+			"INSERT OR REPLACE INTO model_plan (provider, sealed, generation, added_at, check_ok) VALUES ('openai', 'x', 'p1', 1, 1)",
+		);
+		other.sql.exec(
+			"INSERT OR REPLACE INTO model_provider (provider, sealed, generation, last4, added_at, check_ok) VALUES ('openai', 'x', 'k1', 'abcd', 1, 1)",
+		);
+		other.save(ACCOUNT, { model: "openai/gpt-5" });
+		await keepKeyPicks(other.db, 6000);
+		assert.deepEqual(
+			await windlassChoice(other.db),
+			{ harness: "windlass", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
+			`${name}, then a key model`,
+		);
+	}
+	// A choice saved before the first start is the account's: it is not replaced.
+	const chosen = connected({ plan: true, key: true });
+	chosen.save(ACCOUNT, { model: "openai/gpt-5" });
+	await savePayWith(chosen.db, { harness: "windlass", payWith: "plan", whenLimited: null }, 100);
+	await keepKeyPicks(chosen.db, 5000);
+	assert.equal((await windlassChoice(chosen.db))?.payWith, "plan");
+	// An agent whose models name no provider keeps the default whatever is saved.
+	assert.equal(keptKeyPick("codex", { plans: ["openai"], keys: ["openai"] }, ["gpt-5", null]), null);
 });

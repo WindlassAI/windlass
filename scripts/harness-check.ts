@@ -107,7 +107,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 }
 {
 	const { turnCredential } = await import("../server/src/actors/agent-session.js");
-	const { windlassRefusal } = await import("../server/src/sandbox/availability.js");
+	const { turnPayerDecision } = await import("../server/src/pay-with.js");
 	const machine = { kind: "machine", machineId: "desk" },
 		hosted = { kind: "hosted" };
 	const keys = [
@@ -124,12 +124,25 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 			calls.push("keys");
 			return keys;
 		},
-		// Pay with is the user actor's (pay-with-check.ts): here it decides nothing.
-		internalTurnPayer: async () => null,
-		// The launch check's sentence, from these keys and no ChatGPT plan.
-		internalWindlassRefusal: async ({ model }: { model: string }) =>
-			windlassRefusal({ keys: keys.map(k => k.provider) as never, chatgpt: false }, model),
+		// Pay with is the user actor's (pay-with-check.ts): here it decides nothing, except where `payer` is set.
+		internalTurnPayer: async (input: { model: string; machine?: boolean }) => payer?.(input) ?? null,
 	};
+	let payer: ((input: { model: string; machine?: boolean }) => unknown) | null = null;
+	/** Pay with's own rule for Windlass over these keys and no plan (pay-with.ts `turnPayerDecision`). */
+	const windlassPayer = (input: { model: string; machine?: boolean }) =>
+		turnPayerDecision(
+			{ choices: [], plans: new Map(), keys: keys as never, offers: [], at: Date.now() },
+			{
+				harness: "windlass",
+				model: input.model,
+				origin: "interactive",
+				plansAllowed: true,
+				onMachine: input.machine === true,
+				running: 0,
+				cap: 3,
+				keyOnce: false,
+			},
+		);
 	const ctx = {
 		client: () => ({ user: { get: () => keyActor } }),
 		vars: {
@@ -181,30 +194,23 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		assert.match(tokenWords({ tokens: 8, rawTokens: 8 }, { tokens: 100 }, item.agent), /12 subscription tokens/);
 	}
 	calls.length = 0;
+	payer = windlassPayer;
 	for (const place of [hosted, machine]) {
 		const meta = { place, uid: "owner", harness: "windlass" } as never;
-		// An unqualified model pays with the ChatGPT plan, hosted (behind WLP_PLAN_USERS, unset here) or on a machine.
-		// With nothing connected at all, the turn says what launch says: any plan or key would do.
-		await assert.rejects(
-			turnCredential(ctx as never, meta, undefined, "gpt-5"),
-			(error: Error & { code?: string }) =>
-				error.message ===
-					"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections." &&
-				error.code === "harness_signed_out",
-		);
-		// With a key, the person hears what pays for that model instead.
+		// Pay with decides Windlass's turn, hosted or on a machine. With nothing connected, or only a key that does not
+		// offer the plan's model, the turn says what to connect.
+		const unpaid = (error: Error & { code?: string }) =>
+			error.message === "Connect your ChatGPT plan or add a key on Connections to run Windlass here." &&
+			error.code === "harness_signed_out";
+		await assert.rejects(turnCredential(ctx as never, meta, undefined, "gpt-5"), unpaid);
 		keys.splice(0, keys.length, { provider: "google", generation: "g" });
-		await assert.rejects(
-			turnCredential(ctx as never, meta, undefined, "gpt-5"),
-			/^Nothing connected can pay for gpt-5 with Windlass\. Connect your ChatGPT plan on Connections, or choose a model of one of your keys\.$/,
-		);
+		await assert.rejects(turnCredential(ctx as never, meta, undefined, "gpt-5"), unpaid);
 		keys.length = 0;
 		for (const provider of MODEL_PROVIDERS) {
 			const model = provider + "/vendor/model";
 			const key = { provider, generation: provider + "-generation" };
 			keys.splice(0, keys.length, key);
 			assert.deepEqual(await turnCredential(ctx as never, meta, undefined, model), { model, key });
-			assert.equal(calls.at(-1), provider);
 			const pinned = JSON.parse(JSON.stringify({ model, key }));
 			keys[0] = { ...key, generation: "replacement" };
 			await assert.rejects(
@@ -221,6 +227,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 			await assert.rejects(turnCredential(ctx as never, meta, undefined, model), /key on Connections/);
 		}
 	}
+	payer = null;
 	console.log(
 		"ok  selected and default provider generation, legacy runner, exclusive machine payer and hosted placement",
 	);

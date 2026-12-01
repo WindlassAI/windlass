@@ -24,7 +24,7 @@ import {
 	readPayWith,
 	turnPayerDecision,
 } from "../pay-with.js";
-import { type CheckedProvider, machineHarness, planProviders } from "../sandbox/harnesses.js";
+import { type CheckedProvider, DEFAULT_AGENT, machineHarness, planProviders } from "../sandbox/harnesses.js";
 import type { ItemsCtx } from "./user-items.js";
 
 /** How long a session's place stays held after it was taken, while its summary has not yet said it started. */
@@ -105,7 +105,7 @@ export interface PayerAnswer {
 	plan: PlanProvider | null;
 	/** The rule as applied. */
 	rule: PayRule;
-	/** When the key pays in place of Windlass's ChatGPT plan: the model it runs, the key's version of the same model. */
+	/** When the key pays for a model the plan lists: the model it runs, the key's version of the same model. */
 	keyModel?: string;
 	/**
 	 * Whether the turn holds a place under the plan's parallel-turn cap: a plan agent's does. Windlass's ChatGPT turns
@@ -121,9 +121,8 @@ function filerOf(c: ItemsCtx, session: SessionSummary): ItemFiler | undefined {
 }
 
 /**
- * Whether Pay with decides this session's turns of `model`: hosted, of an agent a plan can pay for or of Windlass's
- * ChatGPT models (`planPays`); or on a machine (`onMachine`, from the session's turn), of a plan agent with no login of
- * its own there. Windlass on a machine keeps its own plan rule.
+ * Whether a plan could pay for this session's turns of `model` under Pay with: hosted, a model a plan can pay for
+ * (`planPays`); or on a machine (`onMachine`, from the session's turn), of a plan agent with no login of its own there.
  */
 export function paysWithRule(
 	session: Pick<SessionSummary, "place" | "harness">,
@@ -131,7 +130,7 @@ export function paysWithRule(
 	model?: string,
 ): boolean {
 	if (session.place.kind === "hosted") return planPays(session.harness, model);
-	return onMachine && !!machineHarness(session.harness) && PAY_WITH_HARNESSES.includes(session.harness!);
+	return onMachine && PAY_WITH_HARNESSES.includes(session.harness ?? DEFAULT_AGENT);
 }
 
 /** Pay with for one turn of `session`, synchronously from `context` (pay-with.ts `turnPayerDecision` is the rule). */
@@ -177,9 +176,8 @@ export async function turnPayer(
 ): Promise<PayerAnswer | null> {
 	const session = c.vars.sessions.get(sessionId);
 	if (!session) return null;
-	// Hosted, it decides for every agent: one no plan pays for pays with its key (`payWithFor`).
-	const hostedAgent = session.place.kind === "hosted" && !!machineHarness(session.harness);
-	if (!hostedAgent && !paysWithRule(session, onMachine, sessionModel(session, model))) return null;
+	// Hosted, it decides for every agent and model: one no plan pays for pays with its key (`payWithFor`).
+	if (session.place.kind !== "hosted" && !paysWithRule(session, onMachine)) return null;
 	const context = await payerContext(c, onMachine);
 	const answer = payerOf(c, context, session, sessionModel(session, model), keyOnce);
 	if (answer.ref?.plan && answer.plan && answer.capped) holdPlanTurn(c, answer.plan, sessionId);
