@@ -448,8 +448,12 @@ user's sign-in is held by the platform ([Sign-ins](#sign-ins)), the platform ask
   default there, by a Pay with choice they saved, or by a key where they saved the key's own spelling. A
   model the person chose for the item is kept and judged at launch. A saved default the agent cannot run
   there, or that does not take an effort the person chose, gives way to the next saved layer's model or the
-  agent's default; the run records which (`gaveWay`) and the launch form and the item say it in one line. A
-  model saved for another agent is not borrowed.
+  agent's default only where that is paid the same way the saved model would have been (the same plan, or
+  the same provider's key) and takes the effort; else it is kept and the launch refuses it with its reason.
+  Windlass's model its list lacks as saved gives way as it always has. The run records what gave way
+  (`gaveWay`), also where Claude Code runs a family's current model for a full id, and the launch form and
+  the item say it in one line. Placement and the runs the plan view shows are held to the same rules
+  (`placeRulesFrom`). A model saved for another agent is not borrowed.
 
 ```sh
 cd server && npx tsx ../scripts/models-check.ts   # the list's rules, and the real `windlass --models` against a stand-in for the provider's endpoint

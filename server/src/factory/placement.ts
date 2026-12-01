@@ -4,6 +4,7 @@ import { nextUtcDay, usesPlatformModel } from "../usage.js";
 import { HOSTED_SIZE_NAMES, HOSTED_SIZE_SPECS, hostedSizeFor, sandboxSlots } from "../contract.js";
 import type {
 	ChildPlacement,
+	DefaultPlace,
 	EgressMode,
 	HostedSize,
 	FeaturePlanEdit,
@@ -19,15 +20,16 @@ import {
 	partLayers,
 	partRun,
 	runAgent,
-	listsOf,
+	rulesAt,
 	storedLayers,
-	runsOnMachine,
 	shownRun,
+	type Held,
 	type PlaceList,
 	type ResolvedRun,
 	type RunContext,
 	type RunRole,
 } from "./resolve-run.js";
+import { type PayingAccount, hostedCredentialsOf } from "../paying.js";
 import type { Connections } from "../sandbox/connected-default.js";
 import { runnable, modelsAt, placeListOf } from "./agent-models.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
@@ -73,16 +75,23 @@ export interface AgentModels {
 	machines?: Record<string, Partial<Record<HarnessId, ModelList>>>;
 }
 
-/** Windlass's lists at each place as an item keeps them (`FactoryItem.windlassModels`): what the rule reads of each. */
-export type WindlassLists = { windlass?: PlaceList | null; windlassHosted?: PlaceList | null };
+/**
+ * Windlass's lists at each place as an item keeps them (`FactoryItem.windlassModels`), what the rule reads of each,
+ * and the account as `whatPays` reads it (`paying`): what a run is held to (`placeRulesFrom`).
+ */
+export type WindlassLists = { windlass?: PlaceList | null; windlassHosted?: PlaceList | null; paying?: PayingAccount };
 
 /**
  * The lists an item keeps after a placement inventory brought `models`: only what the rule reads (`PlaceList`), a
  * known list never replaced by one that could not be read (null, or a stand-in), and `kept` itself where nothing
  * changed, so that an unchanged inventory writes nothing.
  */
-export function keptWindlassLists(kept: WindlassLists | undefined, models: AgentModels): WindlassLists | undefined {
-	const next: WindlassLists = { ...kept };
+export function keptWindlassLists(
+	kept: WindlassLists | undefined,
+	models: AgentModels,
+	paying?: PayingAccount,
+): WindlassLists | undefined {
+	const next: WindlassLists = { ...kept, ...(paying && { paying }) };
 	for (const key of ["windlass", "windlassHosted"] as const) {
 		const list = models[key];
 		// A stand-in in place of a list that could not be read never replaces a known one, as null does not.
@@ -94,12 +103,38 @@ export function keptWindlassLists(kept: WindlassLists | undefined, models: Agent
 }
 
 /**
- * A run as shown or judged where it resolves to run: resolved once (`resolve` with no list) to find the place, then
- * held to that place's Windlass list (`resolve` with it), the list its launch there holds it to. What the plan view,
- * the item and the prompts say runs.
+ * What a run is held to at a place, as its launch there holds it (user.ts `placeRules`): every agent's list there
+ * (Windlass's, a hosted agent's from what pays for it, a machine agent's from its runner), the account's Pay with
+ * and what pays (`rulesAt`). Without the account (the demo, where nothing pays), Windlass's list alone.
  */
-function shownWhereItRuns(models: WindlassLists | undefined, resolve: (list?: PlaceList | null) => ResolvedRun) {
-	return resolve(windlassListAt(models, runsOnMachine(resolve())));
+export function placeRulesFrom(
+	models: (WindlassLists & Pick<AgentModels, "machines">) | undefined,
+	place: DefaultPlace,
+): Held {
+	const account = windlassListAt(models, place !== "hosted");
+	const paying = models?.paying;
+	if (!paying) return account;
+	const credentials = hostedCredentialsOf(paying.keys, paying.plans, paying.plansAllowed);
+	const others =
+		place === "hosted"
+			? modelsAt({ credentials, payWith: paying.payWith }, "hosted")
+			: typeof place === "object"
+				? (models.machines?.[place.machine] ?? {})
+				: {};
+	return rulesAt(
+		paying,
+		{ ...others, ...Object.fromEntries(ACCOUNT_AGENTS.map(agent => [agent, account ?? null])) },
+		place,
+	);
+}
+
+/**
+ * A run as shown or judged where it resolves to run: resolved once (`resolve` with nothing to hold it to) to find the
+ * place, then held to that place's rules (`placeRulesFrom`), as its launch there holds it. What the plan view, the
+ * item and the prompts say runs.
+ */
+function shownWhereItRuns(models: WindlassLists | undefined, resolve: (held?: Held) => ResolvedRun) {
+	return resolve(placeRulesFrom(models, resolve().place));
 }
 
 /** A part's run as shown where it resolves to run (`shownWhereItRuns` over `partLayers`). */
@@ -112,12 +147,12 @@ export function shownPartRun(
 	connections?: Connections | null,
 ): ResolvedRun {
 	const layers = partLayers(context, task, role, machines, connections);
-	return shownWhereItRuns(models, list => shownRun(layers, role, list, task));
+	return shownWhereItRuns(models, held => shownRun(layers, role, held, task));
 }
 
 /** Any run as shown where it resolves to run (`shownWhereItRuns`): the item's run, and the runs a planner is told of. */
 export function shownRunAt(context: RunContext, role: RunRole, models: WindlassLists | undefined): ResolvedRun {
-	return shownWhereItRuns(models, list => shownRun(context, role, list));
+	return shownWhereItRuns(models, held => shownRun(context, role, held));
 }
 
 /** Windlass's model list at a place, as a session there is made against it. The one source of Windlass's default. */
@@ -161,6 +196,8 @@ export interface PlacementInventory {
 	/** Account state from provider routing, when available. */
 	limited?: { machineId: string; harness: string; limitedUntil?: number; accountKey?: string }[];
 	models?: AgentModels;
+	/** The account as `whatPays` reads it, which every run here is held to with the lists (`placeRulesFrom`). Absent: the demo. */
+	paying?: PayingAccount;
 	/**
 	 * The places (`placeKey`: "hosted", machine ids) that hold a fresh post-setup snapshot of the subtask's
 	 * repository for this user (user.ts `snapshotPlaces`): a sandbox there may skip setup. A bonus only.
@@ -661,15 +698,11 @@ export function choosePlacement(
 		// for the item or the part is judged. A row stored without the feature's settings has only its stored run
 		// (`storedLayers`). It is judged as a part: a repair resolves the same (`resolveRun`, `DEFAULT_ROLES`).
 		const list = windlassListAt(inventory.models, place.kind === "machine");
-		// Every agent's list at the place, as its launch there reads them: Windlass's, and another agent's own (a hosted
-		// agent's from what pays for it, a machine agent's from its runner), so a saved model one lacks gives way here too.
-		const others =
-			place.kind === "hosted"
-				? modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted")
-				: (inventory.models?.machines?.[place.machineId] ?? {});
-		const held = {
-			lists: listsOf({ ...others, ...Object.fromEntries(ACCOUNT_AGENTS.map(agent => [agent, list ?? null])) }),
-		};
+		// Held to the place's rules as its launch there holds it (`placeRulesFrom`).
+		const held = placeRulesFrom(
+			{ ...inventory.models, paying: inventory.paying },
+			place.kind === "hosted" ? "hosted" : { machine: place.machineId },
+		);
 		const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
 		const here = { ...task, place: { prefer, reason: "" } };
 		const placed =
@@ -769,7 +802,14 @@ export function reviewPart(
 	delete task.placementCannotRun;
 	delete task.placementWait;
 	if (context)
-		task.resolved = shownPartRun(context, task, inventory.models, "part", inventory.machines, inventory.connections);
+		task.resolved = shownPartRun(
+			context,
+			task,
+			{ ...inventory.models, paying: inventory.paying },
+			"part",
+			inventory.machines,
+			inventory.connections,
+		);
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });

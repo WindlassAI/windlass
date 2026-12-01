@@ -390,8 +390,9 @@ function recordRun(item: FactoryItem, fact: Extract<Fact, { kind: "turn_started"
 
 function apply(c: Change, fact: Fact): boolean {
 	const { item } = c;
-	const models = "inventory" in fact ? fact.inventory?.models : undefined;
-	const kept = models && keptWindlassLists(item.windlassModels, models);
+	const inventory = "inventory" in fact ? fact.inventory : undefined;
+	const models = inventory?.models;
+	const kept = models && keptWindlassLists(item.windlassModels, models, inventory.paying);
 	if (kept !== undefined && kept !== item.windlassModels) item.windlassModels = kept;
 	if (fact.kind === "turn_started" && item.requestedReview?.key === fact.key && fact.role === "reviewer") {
 		recordRun(item, fact);

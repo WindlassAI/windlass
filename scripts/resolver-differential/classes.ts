@@ -192,15 +192,14 @@ export const CLASSES: readonly Class[] = [
 			a.place === b.place,
 	},
 	{
-		// A part or a repair on another agent than Windlass that placement refused because it judged the agent's model
-		// against Windlass's list: it is now judged against the agent's own list, so it is placed and launches, the
-		// same agent at the same place and step.
-		name: "a part is placed by its own agent's list",
+		// A part or a repair that placement refused because it judged the part's model by other rules than its launch
+		// (Windlass's list whatever agent ran it, no Pay with): it is now judged as its launch judges it, so it is
+		// placed and launches, the same agent at the same place and step, paid as the global invariants hold.
+		name: "a part is placed by the rules its launch holds it to",
 		fits: (one, b, a) =>
 			(one.role === "part" || one.role === "repair") &&
 			b.code === "not_placed" &&
 			!!b.agent &&
-			!usesAccountModels(b.agent) &&
 			launched(a) &&
 			a.agent === b.agent &&
 			a.place === b.place &&

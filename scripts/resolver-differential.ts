@@ -41,8 +41,8 @@
 // 8. "a wait with no end is a refusal said at once, for the same reason", and "not launched both times, for the same
 //    reason". Where a run launches neither before nor after, at the same step with the same code, the model it would
 //    have run may differ: nobody sees one.
-// 9. "a part is placed by its own agent's list". Placement judged a part's or a repair's model against Windlass's list
-//    whatever agent ran it, so another agent's own model was not placed; it now reads that agent's list at the place.
+// 9. "a part is placed by the rules its launch holds it to". Placement judged a part's or a repair's model against
+//    Windlass's list whatever agent ran it, and without Pay with; it now holds it to the rules its launch does.
 // Money, held on every difference whatever its class: what pays moves from a plan to a key only by the person's word
 // (a Pay with choice they saved, or a model they saved in a key's own spelling); a key's pick does not leave its key;
 // and no run moves to a dearer model than it ran unless the person saved that model for that agent. A run that did not

@@ -280,6 +280,44 @@ test("an effort the person chose is kept; a saved model that does not take it gi
 	]);
 });
 
+test("a saved model gives way only to a model paid as it would have been; else it is kept, for the launch to refuse", () => {
+	const opus: RunContext = { account: { harness: "opencode", machineModel: "anthropic/claude-opus-x" } };
+	// Only a Google key: nothing would pay for Opus, and the default would be paid by another provider's key.
+	const google = hosted({ paidBy: (_agent, model) => (model === null ? "key google" : null) });
+	const kept = runFor(opus, "builder", google, "hosted");
+	assert.deepEqual([kept.model, kept.gaveWay], ["anthropic/claude-opus-x", undefined]);
+	// The Anthropic key pays for both: it gives way, and says so.
+	const anthropic = hosted({ paidBy: () => "key anthropic" });
+	const gave = runFor(opus, "builder", anthropic, "hosted");
+	assert.deepEqual([gave.model, gave.gaveWay], [null, { model: "anthropic/claude-opus-x" }]);
+	// A default that does not take the effort the person chose either: kept, and no line says what would run.
+	const noEffort = hosted({ lists: { ...LISTS, windlass: listOf(["gpt-6-luna", "gpt-6-x"]) } });
+	const chosen = runFor({ account: { model: "gpt-6-x" }, item: { effort: "high" } }, "builder", noEffort, "hosted");
+	assert.deepEqual([chosen.model, chosen.effort, chosen.gaveWay], ["gpt-6-x", "high", undefined]);
+});
+
+test("another model of the family running is said; the effort is named as the cause under any spelling", () => {
+	const family = runFor(
+		{ account: { harness: "claude", machineModel: "claude-opus-4-1" } },
+		"builder",
+		hosted(),
+		"hosted",
+	);
+	assert.deepEqual([family.model, family.gaveWay], ["opus", { model: "claude-opus-4-1" }]);
+	assert.equal(gaveWayWords(family), "claude-opus-4-1 can't run on Claude Code here, so it runs opus.");
+	// Listed only as the plan's `gpt-6-luna`, which takes no effort: the effort is why.
+	const luna = runFor(
+		{ account: { model: "openai/gpt-6-luna" }, item: { effort: "high" } },
+		"builder",
+		hosted(),
+		"hosted",
+	);
+	assert.equal(
+		gaveWayWords(luna),
+		"openai/gpt-6-luna does not take the effort you chose (high), so Windlass runs its default model.",
+	);
+});
+
 test("parts and repairs inherit their repository and keep agent-specific models separate", () => {
 	const withSibling = { ...context, repositories: { sibling: { harness: "codex" as const } } };
 	for (const role of ["part", "repair"] as const) {

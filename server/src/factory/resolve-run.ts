@@ -276,7 +276,7 @@ const atOf = (held: Held): At | null =>
  * The lists a run is held to, from `modelsAt`'s: an agent with no model to run there (its "none") has no list to hold
  * a saved model to, and the launch says why.
  */
-export const listsOf = (models: Partial<Record<HarnessId, PlaceList | NoModels | null>>): At["lists"] =>
+const listsOf = (models: Partial<Record<HarnessId, PlaceList | NoModels | null>>): At["lists"] =>
 	Object.fromEntries(Object.entries(models).map(([agent, list]) => [agent, list && "none" in list ? null : list]));
 
 /**

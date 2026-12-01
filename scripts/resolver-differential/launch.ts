@@ -385,6 +385,7 @@ export function outcomeOf(one: Case, resolver: Resolver, upTo?: "builder"): Outc
 			hosted: one.connections.hosted,
 			hostedCredentials: one.connections.credentials,
 			connections: one.connections,
+			paying: one.account,
 			machinesOffered: true,
 			models: {
 				windlass: runnable(there[DEFAULT_AGENT]),
