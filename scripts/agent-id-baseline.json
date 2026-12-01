@@ -81,7 +81,7 @@
 		"limit.harness === \"windlass\"": 1
 	},
 	"server/src/factory/resolve-run.ts": {
-		"agent === \"windlass\"": 2
+		"agent === \"windlass\"": 1
 	},
 	"server/src/model-relay-route.ts": {
 		"token.harness === \"claude\"": 1
@@ -111,9 +111,6 @@
 	"server/src/sandbox/turn.ts": {
 		"checkpoint.harness !== \"windlass\"": 1,
 		"input.reattach?.harness === \"windlass\"": 2
-	},
-	"server/src/usage.ts": {
-		"harness === \"windlass\"": 1
 	},
 	"web/src/components/AgentLogos.tsx": {
 		"case \"opencode\":": 1

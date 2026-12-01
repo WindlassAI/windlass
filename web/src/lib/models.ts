@@ -14,7 +14,8 @@ import {
 	keyProviders,
 	planProviders,
 	usesAccountModels,
-	windlassProvider,
+	modelIdParts,
+	rawKeyProvider,
 	type CheckedProvider,
 } from "../../../server/src/sandbox/harnesses.js";
 import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
@@ -48,7 +49,7 @@ export function modelsNote(list: ModelList): string | null {
 		case "demo":
 			return "The demo uses a scripted model for every choice.";
 		case "signed-out":
-			return list.models.some(model => windlassProvider(model.id))
+			return list.models.some(model => rawKeyProvider(model.id))
 				? null
 				: "ChatGPT plan models appear here if you connect one.";
 		case "plan-stopped":
@@ -131,12 +132,12 @@ export const SOURCE_NAMES: Record<ModelSource, string> = {
 
 /** Who serves a model an agent offers; null for an agent's own unnamed default. */
 export function sourceOf(harness: HarnessId, id: string): ModelSource | null {
-	if (usesAccountModels(harness)) return windlassProvider(id) ?? "chatgpt";
+	if (usesAccountModels(harness)) return rawKeyProvider(id) ?? "chatgpt";
 	// An agent on one provider's key: every model is that provider's.
 	const providers = keyProviders(harness);
 	if (providers.length === 1) return providers[0]!;
 	if (id === "default") return null;
-	const [provider] = id.split("/", 1);
+	const { provider } = modelIdParts(id);
 	return provider === "opencode" || isModelProvider(provider) ? provider : "other";
 }
 
