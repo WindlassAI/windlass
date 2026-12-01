@@ -314,8 +314,13 @@ export interface PayerInput {
 	hasKey: boolean;
 	/** The most turns a plan pays for at once. */
 	cap: number;
-	/** The person chose the key for this turn (`useKeyNow`, or `payWith: "key"` on a prompt). */
+	/**
+	 * The person chose the key for this turn (`payWith: "key"` on a prompt, or `useKeyOnce`'s check), or for an item's
+	 * next turn while it waited (`keyQueued`, `useKeyNow`). Either is honoured only while the plan is limited or busy and
+	 * Pay with isn't "Plan only"; where the plan can pay, a prompt's choice is refused and an item's turn runs on the plan.
+	 */
 	keyOnce?: boolean;
+	keyQueued?: boolean;
 	/** The sentence when no key can pay (`hostedKeyMessage`). */
 	keyMessage: string;
 	/** The sentence when "Plan only" finds no plan. Absent: the generic one. */
@@ -349,11 +354,27 @@ export function planCheckFailed(provider: PlanProvider, where: string = ON_CONNE
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16) + " UTC";
 
-/** The rule applied: the key chosen once first, then health and the cap. */
+/** The rule applied: health and the cap, then the key chosen once where the plan is limited or busy (`keyOnce`). */
 export function decidePayer(input: PayerInput): PayerDecision {
+	const decision = payerUnderRule(input);
+	if (!(input.keyOnce || input.keyQueued) || !input.hasKey || "refuse" in decision) return decision;
+	if ("pay" in decision && (decision.pay === "key" || !input.keyOnce)) return decision;
+	if (input.rule.payWith === "plan")
+		return {
+			refuse: `Pay with is “Plan only” for this agent, so your key can't pay for this turn. Change Pay with${page(input.on ?? ON_CONNECTIONS)} to use it.`,
+		};
+	if ("pay" in decision)
+		return {
+			refuse: `Your ${PLAN_NAMES[input.plan!.provider]} can pay for this turn, so your key isn't used. Send it again without choosing the key.`,
+		};
+	// Limited or busy: the key pays this once.
+	return { pay: "key" };
+}
+
+/** What pays under the rule, health and the cap alone. */
+function payerUnderRule(input: PayerInput): PayerDecision {
 	const { rule, origin, plan, hasKey, at } = input;
 	const on = input.on ?? ON_CONNECTIONS;
-	if (input.keyOnce && hasKey) return { pay: "key" };
 	const name = plan ? PLAN_NAMES[plan.provider] : "plan";
 	// What pays under Pay with: the same answer launch gave (`payerUnder`). A stopped plan is a plan that cannot pay.
 	const stopped = plan?.health === "invalid";
@@ -419,8 +440,9 @@ export interface TurnPayerAsk {
 	/** The turns the agent's plan pays for now, this one not among them, and the most it runs together. */
 	running: number;
 	cap: number;
-	/** The person chose the key for this one turn. */
+	/** The person chose the key for this one turn, or for an item's next turn while it waited (`decidePayer`). */
 	keyOnce: boolean;
+	keyQueued?: boolean;
 	/** What the run was decided to pay with (decideRun): a key's run is the key's, whatever plan is connected. */
 	via?: Via;
 	/**
@@ -541,6 +563,7 @@ export function turnPayerDecision(context: TurnPayerContext, ask: TurnPayerAsk):
 		hasKey: key !== null,
 		cap: capped ? ask.cap : Number.POSITIVE_INFINITY,
 		keyOnce: ask.keyOnce,
+		keyQueued: ask.keyQueued,
 		// The agent's plan is offered only where it may pay at this place (a ChatGPT plan on a machine always may).
 		...(ask.unpaid
 			? { stoppedMessage: ask.unpaid }

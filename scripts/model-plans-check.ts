@@ -854,16 +854,19 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	const turn = resolver(a, "plan-check-a");
 	const byKey = { model: "openai/gpt-5.5", key: { provider: "openai", generation: "key-g" } };
 	// No plan connected and no choice saved: a plan model is refused in the launch check's sentence, and the key is
-	// not charged by itself (pay-with.ts `keyStandsIn`); "use my key" this once pays with the key's version of it.
-	await assert.rejects(
-		turn("gpt-5.5"),
-		refused(
-			"Nothing connected can pay for gpt-5.5 with Windlass. Connect your ChatGPT plan on Connections, or choose a model of one of your keys.",
-		),
-		"no plan connected",
+	// not charged by itself (pay-with.ts `keyStandsIn`); "use my key" doesn't either: no plan is at its limit.
+	const noPlan = refused(
+		"Nothing connected can pay for gpt-5.5 with Windlass. Connect your ChatGPT plan on Connections, or choose a model of one of your keys.",
 	);
-	assert.deepEqual(await turn("gpt-5.5", {}, undefined, true), byKey);
-	assert.deepEqual(await resolver(off, "plan-check-off")("gpt-5.5", {}, undefined, true), byKey);
+	await assert.rejects(turn("gpt-5.5"), noPlan, "no plan connected");
+	await assert.rejects(turn("gpt-5.5", {}, undefined, true), noPlan, "no plan connected, the key chosen");
+	await assert.rejects(
+		resolver(off, "plan-check-off")("gpt-5.5", {}, undefined, true),
+		refused(
+			"Nothing connected can pay for gpt-5.5 with Windlass. Choose a model of one of your keys, or connect your ChatGPT plan and run Windlass on your own machine.",
+		),
+		"plans off",
+	);
 	await writeChatgptSignIn(a.context.db, { sealed: "sealed-1", generation: "g1", shortNoted: false });
 	const plan = { provider: "openai", plan: true, generation: "g1" };
 	assert.deepEqual(await turn("gpt-5.5"), { model: "gpt-5.5", key: plan });

@@ -735,9 +735,13 @@ test("a model has one id, and each agent's spellings convert to it and back", as
 		assert.equal(run("windlass", "openai/gpt-6-sol", ["default", "openai/gpt-6-sol"]), "openai/gpt-6-sol");
 		assert.equal(run("windlass", "openai/gpt-6-sol", ["openai/gpt-6-sol"], ["plan"]), "default");
 		assert.equal(run("codex", "openai/gpt-5.5", ["default", "gpt-5.5"]), "gpt-5.5");
-		// Claude Code runs a family: a full id its list lacks runs as its family's current model.
-		assert.equal(run("claude", "anthropic/claude-sonnet-4-5", ["default", "sonnet", "opus"]), "sonnet");
+		// Claude Code runs a family name for a full id its list lacks only where that name runs that very id now.
+		assert.equal(run("claude", "anthropic/claude-sonnet-5-5", ["default", "sonnet", "opus"]), "sonnet");
 		assert.equal(run("claude", "anthropic/claude-opus-5-5", ["default", "sonnet", "opus"]), "opus");
+		// Another version of the family is never swapped in: an older or newer one is not offered.
+		assert.equal(run("claude", "anthropic/claude-sonnet-4-5", ["default", "sonnet", "opus"]), "default");
+		assert.equal(run("claude", "anthropic/claude-opus-4-1", ["default", "sonnet", "opus"]), "default");
+		assert.equal(run("claude", "anthropic/claude-opus-6", ["default", "sonnet", "opus"]), "default");
 		assert.equal(run("claude", "anthropic/claude-sonnet-4-5", ["claude-sonnet-4-5", "sonnet"]), "claude-sonnet-4-5");
 		assert.equal(run("claude", "anthropic/sonnet", ["default", "sonnet"]), "sonnet");
 		assert.equal(run("claude", "anthropic/claude-haiku-5-5", ["default", "sonnet"]), "default");

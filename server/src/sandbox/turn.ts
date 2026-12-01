@@ -56,7 +56,7 @@ import {
 	randomId,
 } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease, windlassPlanEnv } from "./hosted-keys.js";
-import { canonicalModelId, modelIdParts, unpaidTurn, WINDLASS_CAPABILITIES } from "./harnesses.js";
+import { modelIdParts, unpaidTurn, WINDLASS_CAPABILITIES } from "./harnesses.js";
 import { openModelKeyRelay, rotatePlanToken, turnTokenFilePath, writePlanPlaceholder } from "./token-file.js";
 import { config } from "../config.js";
 import { errorText, sleep } from "../util.js";
@@ -183,19 +183,26 @@ export class SandboxWindlass implements Windlass {
 	}
 }
 
+/** The vendors whose model ids say so without a provider (`claude-sonnet-5-5` is Anthropic's); any other bare id is OpenAI's. */
+const BARE_VENDORS: readonly [RegExp, string][] = [
+	[/^claude-/, "anthropic"],
+	[/^(gemini|gemma)-/, "google"],
+];
+
 /**
  * Whether a Windlass turn is refused for what pays it, before anything starts. What pays was decided before the turn
  * (the key handed to it): a Settings key runs the model on its provider, the ChatGPT plan on the plan. Only a
- * scripted turn calls no model. The model's provider, read from its one id (`canonicalModelId`, never from how it is
- * spelled), is the paying key's: no key pays for another vendor's model.
+ * scripted turn calls no model. The model's provider (the one its id names, else the vendor its name says) is the
+ * paying key's: no key or plan pays for another vendor's model.
  */
 export function unpaidWindlassTurn(input: Pick<RunTurnInput, "model" | "modelKey" | "script">): boolean {
 	const key = input.modelKey?.key;
 	if (!key) return input.script === undefined;
 	if (key.plan && key.provider !== "openai") return true;
-	const named = canonicalModelId(input.model);
-	const provider = named ? modelIdParts(named).provider : undefined;
-	return provider !== undefined && provider !== key.provider;
+	if (!input.model || input.model === "default") return false;
+	const { provider, model } = modelIdParts(input.model);
+	const vendor = provider?.toLowerCase() ?? BARE_VENDORS.find(([named]) => named.test(model))?.[1] ?? "openai";
+	return vendor !== key.provider;
 }
 
 /** Windlass's events that are the model's output: what the first of them in a turn marks (`output`). */

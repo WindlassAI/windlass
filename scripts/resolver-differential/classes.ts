@@ -5,14 +5,15 @@
 //     there offers the model, unless Pay with says "Key only";
 // (b) a connected plan that can't pay there (stopped, its check failed, plans switched off) never lets a key pay
 //     unless Pay with says so ("Key only", or "If the plan stops, let my key pay" ticked);
-// (c) the model that runs is exactly the one saved or chosen (as the agent spells it), else the agent's default; a
-//     refusal names the saved or chosen one;
+// (c) the model that runs is exactly the one saved or chosen (as the agent spells it; Claude Code's family name only
+//     where that name runs that very version), else the agent's default; a refusal names the saved or chosen one;
 // (d) "Plan only" never yields a key, and "Key only" never a plan;
 // and nothing waits on a model.
 // The comparison with the frozen outcomes (how a case ended before and after, and what changed) is information only.
 import type { DefaultPlace, HarnessId, PayWithChoice } from "../../server/src/contract.js";
 import { runnable } from "../../server/src/factory/agent-models.js";
 import {
+	agentModelIds,
 	canonicalModelId,
 	harnessName,
 	modelIdParts,
@@ -20,6 +21,7 @@ import {
 	planProviders,
 	providerOf,
 	runnableModelId,
+	spellingOf,
 } from "../../server/src/sandbox/harnesses.js";
 import { type Outcome, accountOf, newLayer, shownAgent } from "./launch.js";
 import { type Case, MACHINE_ID, caseSize, caseWords } from "./space.js";
@@ -73,9 +75,12 @@ export function violations(one: Case, a: Outcome): Violation[] {
 	const agent = a.agent;
 	const place: DefaultPlace = a.place === "hosted" ? "hosted" : { machine: MACHINE_ID };
 
-	// (c) Exactly the saved or chosen model, as spelled for the agent (Claude Code's family of it included); else the default.
+	// (c) Exactly the saved or chosen model, as spelled for the agent (Claude Code's family name where it runs that very
+	// version, never another one of the family); else the default.
 	if (expected) {
-		if (!a.model || runnableModelId(agent, expected, { offered: [a.model] }) !== a.model)
+		const families = spellingOf(agent).families?.runs ?? {};
+		const spelled = agentModelIds(agent, expected);
+		if (!a.model || !(spelled.includes(a.model) || spelled.includes(families[a.model] ?? "")))
 			say("c", `runs ${a.model ?? "its default"}, where ${expected} was saved or chosen`);
 	} else if (a.model !== null) {
 		const list = runnable(accountOf(one).models(place)[agent]);

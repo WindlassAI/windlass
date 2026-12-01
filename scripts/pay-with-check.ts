@@ -350,6 +350,23 @@ test("Pay with applied: each rule against a usable or limited plan, for an item 
 	// The person chose the key for this turn.
 	assert.equal(kind(decidePayer(input({ plan: planNow("limited"), keyOnce: true }))), "key");
 	assert.equal(kind(decidePayer(input({ plan: planNow("limited"), keyOnce: true, hasKey: false }))), "wait");
+	assert.equal(kind(decidePayer(input({ plan: planNow("ok", 3), keyOnce: true }))), "key");
+	// Only at the plan's limit, and never under "Plan only": a plan that can pay, a stopped one, or "Plan only" refuses.
+	const planOnly = { payWith: "plan", whenLimited: "wait" } as const;
+	const canPay = decidePayer(input({ origin: "interactive", keyOnce: true }));
+	assert.ok(
+		"refuse" in canPay && /^Your Claude plan can pay for this turn, so your key isn't used\./.test(canPay.refuse),
+	);
+	const atLimitOnly = { payWith: "plan-then-key", whenLimited: "wait", keyAtLimitOnly: true } as const;
+	assert.equal(kind(decidePayer(input({ rule: atLimitOnly, plan: planNow("invalid"), keyOnce: true }))), "refuse");
+	for (const plan of [planNow("ok"), planNow("limited"), planNow("ok", 3)]) {
+		const held = decidePayer(input({ rule: planOnly, plan, keyOnce: true }));
+		assert.ok("refuse" in held && /“Plan only”/.test(held.refuse), plan.health);
+	}
+	// An item's key chosen while it waited: its turn runs on the plan once the plan can pay again.
+	assert.equal(kind(decidePayer(input({ keyQueued: true }))), "plan");
+	assert.equal(kind(decidePayer(input({ plan: planNow("limited"), keyQueued: true }))), "key");
+	assert.equal(kind(decidePayer(input({ rule: planOnly, plan: planNow("limited"), keyQueued: true }))), "refuse");
 });
 
 test("Pay with: a broken or missing plan falls back to the key only where the rule allows", () => {
@@ -437,10 +454,11 @@ test("the user actor counts a plan's turns by session for its cap, and a key cho
 	});
 	// An idle session past the grace gives its place back.
 	assert.equal(payer.planRunning(c, "anthropic", "s3", now + 3 * 60_000), 0);
-	// "Use my key now" for the item: its next turn pays with the key, once.
-	assert.ok(await payer.useKeyOnce(c, "s4"));
+	// "Use my key now" for the item while the plan is busy: its next turn pays with the key, once. Not while it is free.
+	assert.equal(await payer.useKeyOnce(c, "s4"), false);
 	payer.holdPlanTurn(c, "anthropic", "s1");
 	payer.holdPlanTurn(c, "anthropic", "s2");
+	assert.ok(await payer.useKeyOnce(c, "s4"));
 	const once = await payer.turnPayer(c, "s4", "sonnet", false);
 	assert.deepEqual({ ...once?.ref }, { provider: "anthropic", generation: "k1" });
 	assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM pay_once").get()?.n, 0, "used up");
@@ -1087,6 +1105,11 @@ test("a turn holds to the payer its run was decided with, the session's report k
 		assert.equal(unpaidWindlassTurn({ model: "gpt-5", modelKey: key("openai", true) as never }), false);
 		assert.equal(unpaidWindlassTurn({ model: "openai/gpt-5", modelKey: key("openai") as never }), false);
 		assert.equal(unpaidWindlassTurn({ model: "gpt-5" }), true);
+		// An id without its provider is still read for its vendor: a Claude model never runs on the ChatGPT plan.
+		assert.equal(unpaidWindlassTurn({ model: "claude-sonnet-5-5", modelKey: key("openai", true) as never }), true);
+		assert.equal(unpaidWindlassTurn({ model: "claude-sonnet-5-5", modelKey: key("openai") as never }), true);
+		assert.equal(unpaidWindlassTurn({ model: "claude-sonnet-5-5", modelKey: key("anthropic") as never }), false);
+		assert.equal(unpaidWindlassTurn({ model: "gemini-3-pro", modelKey: key("openai", true) as never }), true);
 	} finally {
 		(config as { plans: unknown }).plans = plans;
 	}
