@@ -645,8 +645,9 @@ export function selectedKey(harness: HarnessId | undefined, model: string | unde
  * for one turn while the plan is limited. Null where no key offers it, and for a raw id that names a provider, which
  * is no plan model (`rawKeyProvider`).
  */
-export function windlassKeyModel(model: string, keys: readonly CheckedProvider[]): string | null {
-	if (modelIdParts(model).provider !== undefined) return null;
+export function windlassKeyModel(model: string | undefined, keys: readonly CheckedProvider[]): string | null {
+	// A session whose row records no model has no plan model to stand in for.
+	if (!model || modelIdParts(model).provider !== undefined) return null;
 	const offered = windlassKeyModels(keys).map(m => m.id);
 	const id = runnableModelId(DEFAULT_AGENT, canonicalModelId(model), { offered, order: ["key"] });
 	return id === "default" ? null : id;

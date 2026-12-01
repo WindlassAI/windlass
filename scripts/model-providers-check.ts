@@ -823,7 +823,7 @@ test("a model has one id, and each agent's spellings convert to it and back", as
 			{ provider: "openai", checkedAt: 1, models: ["gpt-6.1-sol", "gpt-5.5", "gpt-5"] },
 			{ provider: "google", checkedAt: 1, models: ["gemini"], windlassModels: ["gemini"] },
 		];
-		const wasKeyModel = (model: string) =>
+		const wasKeyModel = (model: string | undefined) =>
 			!wasProvider(model) && hostedCatalog("windlass", keys)!.models.some(m => m.id === `openai/${model}`)
 				? `openai/${model}`
 				: null;
@@ -833,7 +833,8 @@ test("a model has one id, and each agent's spellings convert to it and back", as
 			for (const agent of HARNESS_IDS)
 				for (const saved of [MODEL_PROVIDERS, ["google"], ["openai", "anthropic"], []] as ModelProvider[][])
 					assert.equal(selectedKey(agent, model, saved), wasSelected(agent, model, saved), `${agent} ${model}`);
-			if (model !== undefined) assert.equal(windlassKeyModel(model, keys), wasKeyModel(model), model);
+			// A session's row may record no model: the key stands in for none then, as before.
+			assert.equal(windlassKeyModel(model, keys), wasKeyModel(model), model);
 		}
 		// A model its key runs keeps running on that key; a bare one is the plan's.
 		assert.equal(planPays("windlass", "openai/gpt-5.5"), false);
