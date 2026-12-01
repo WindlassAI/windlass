@@ -153,7 +153,7 @@ import {
 	turnBudgetStop,
 	withNote,
 } from "./change.js";
-import { ciProgress, conflictPlan, featureCiBranch, rerunKey } from "./ci-reading.js";
+import { NO_PART_CI, NO_PUSH_CI, ciProgress, conflictPlan, featureCiBranch, rerunKey } from "./ci-reading.js";
 import {
 	approveFeature,
 	cancelActive,
@@ -1001,7 +1001,13 @@ function stepFact(c: Change, fact: StepFact): boolean {
 			else {
 				c.item.pr = fact.pr;
 				c.item.head = fact.head;
-				if (!fact.waitForCiOnEachPart) c.item.featureCi = { head: fact.head, since: c.at };
+				if (fact.pushCi === false) {
+					c.item.noPushCi = { savedChecks: fact.savedChecks === true };
+					c.say(NO_PUSH_CI);
+				} else {
+					if (fact.noPartCi) c.say(NO_PART_CI);
+					if (!fact.waitForCiOnEachPart) c.item.featureCi = { head: fact.head, since: c.at };
+				}
 			}
 			nextChild(c);
 			return true;

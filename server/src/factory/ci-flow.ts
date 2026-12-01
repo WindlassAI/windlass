@@ -26,7 +26,15 @@ import {
 	shortSha,
 	verdictAt,
 } from "./change.js";
-import { ciFixText, ciProgress, conflictPlan, repairChecks, requestCiRerun, rerunState } from "./ci-reading.js";
+import {
+	NO_SAVED_CHECKS,
+	ciFixText,
+	ciProgress,
+	conflictPlan,
+	repairChecks,
+	requestCiRerun,
+	rerunState,
+} from "./ci-reading.js";
 import { featureUpdateChoice, flow, newerPartBase, readFeatureCi } from "./feature-flow.js";
 import {
 	afterCi,
@@ -88,8 +96,13 @@ export function published(c: Change, fact: Extract<Fact, { kind: "published" }>)
 	if (item.machineRemoved) return askRemoved(c);
 	if (item.parent && item.joinOnGate) {
 		const ci = run.ci;
-		if (isSha(ci.head) && ci.gate && gateResult(ci.gate.outcome, ci.gate.verified, ci.gate.forcedChecks) === "pass")
+		const gate = ci.gate && gateResult(ci.gate.outcome, ci.gate.verified, ci.gate.forcedChecks);
+		if (isSha(ci.head) && gate === "pass") return integratePart(c, ci);
+		// A repository with no saved checks has none to pass: the part joins, and the feature's handover says so.
+		if (isSha(ci.head) && gate === "unverified" && ci.gate?.verified?.state === "none_set") {
+			c.say(NO_SAVED_CHECKS);
 			return integratePart(c, ci);
+		}
 		return ask(
 			c,
 			"rounds",

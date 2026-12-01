@@ -917,6 +917,133 @@ test("the whole-feature review uses child evidence and needs the pinned head and
 	assert.equal(skipped.effects.find(e => e.kind === "handoff")?.reviewNone, "turned off for this deployment");
 });
 
+// A one-repository feature whose CI does not run on pushes to windlass/** (`noPushCi`, read when the feature opens).
+function featureToHandover(ready: Record<string, unknown>) {
+	let item = approved();
+	item = advance(item, { kind: "feature_ready", key: currentKey(item)!, head, pr, at: 5, ...ready } as never).item;
+	const opened = item;
+	for (const jobKey of ["index", "page"])
+		item = advance(item, {
+			kind: "child_update",
+			key: currentKey(item)!,
+			child: item.jobs!.at(-1)!.id,
+			state: "done",
+			head,
+			report: jobKey + " evidence",
+			spent: zero,
+			at: 6,
+		}).item;
+	item = advance(item, {
+		kind: "turn_ended",
+		key: currentKey(item)!,
+		at: 7,
+		outcome: "succeeded",
+		spend: { tokens: 1, hostedSeconds: 0 },
+		report: "Summary",
+		changes: false,
+		verified: null,
+		flags: [],
+	}).item;
+	item = advance(item, {
+		kind: "published",
+		key: currentKey(item)!,
+		at: 8,
+		head,
+		pr,
+		openItems: 1,
+		webhooks: false,
+	}).item;
+	const read = (runs: unknown[]) =>
+		advance({ ...item, reviewer: { off: "deployment" } }, {
+			kind: "ci_read",
+			key: currentKey(item)!,
+			at: 3_600_000,
+			head,
+			reading: { kind: "read", head, runs, logs: [], truncated: false },
+			prHead: head,
+			mergeable: true,
+			openItems: 1,
+			webhooks: false,
+		} as never);
+	return { opened, read };
+}
+
+test("a feature with no push CI joins its parts on saved checks and is handed over saying what verified it", () => {
+	for (const savedChecks of [true, false]) {
+		const { opened, read } = featureToHandover({ pushCi: false, savedChecks, waitForCiOnEachPart: false });
+		assert.deepEqual(opened.noPushCi, { savedChecks });
+		assert.equal(opened.featureCi, undefined, "the feature branch's CI is not awaited part by part");
+		const handed = read([]);
+		assert.equal(handed.item.question, null, "no CI on the complete feature is not a question");
+		const words = handed.effects.find(e => e.kind === "handoff")!.words;
+		assert.match(
+			words,
+			savedChecks
+				? /only the saved checks, run on each part, verified it\.$/
+				: /the repository has no saved checks: nothing verified it\.$/,
+		);
+		// CI that ran on the pull request itself is what verified it: nothing more is said.
+		const passed = read([
+			{ name: "pr", app: "status", state: "passed", conclusion: "success", url: "", summary: "", jobId: null },
+		]);
+		assert.doesNotMatch(passed.effects.find(e => e.kind === "handoff")!.words, /verified it/);
+	}
+	// Per-part CI asked for, and pushes to the parts' branches get no CI: the parts join on saved checks, and it is said.
+	const { opened: noParts } = featureToHandover({ pushCi: true, noPartCi: true, waitForCiOnEachPart: false });
+	assert.equal(noParts.noPushCi, undefined);
+	assert.ok(noParts.featureCi);
+	// Push CI on the feature branch: as before, the feature branch's CI is followed and no CI at the end is a question.
+	const { opened: withCi } = featureToHandover({ pushCi: true, waitForCiOnEachPart: false });
+	assert.equal(withCi.noPushCi, undefined);
+	assert.ok(withCi.featureCi);
+	const { read: perPart } = featureToHandover({ pushCi: true, waitForCiOnEachPart: true });
+	assert.deepEqual(
+		perPart([]).item.question?.choices.map(c => c.id),
+		["wait", "hand_over", "give_up"],
+	);
+});
+
+test("a part joins on its gate, and with no saved checks in the repository joins as it is", () => {
+	for (const state of ["passed", "none_set", "not_in_force"] as const) {
+		const child = createItem({
+			id: "i_child",
+			task: { ...task, base: "windlass/feature-i_feature" },
+			budget: single,
+			place: { kind: "hosted" },
+			reviewer: { off: "deployment" },
+		});
+		child.parent = { itemId: "i_feature", key: "index", title: task.title };
+		child.joinOnGate = true;
+		const start = advance(child, { kind: "start", at: 1, by: "platform" }).item;
+		const gate = advance(start, {
+			kind: "turn_ended",
+			key: currentKey(start)!,
+			at: 2,
+			outcome: "succeeded",
+			verified: { state, turn: 1, run: null, unrun: [], changedAfter: false },
+			flags: [],
+			changes: true,
+			report: null,
+			spend: { tokens: 1, hostedSeconds: 0 },
+		}).item;
+		const pushed = advance(gate, {
+			kind: "published",
+			at: 3,
+			key: currentKey(gate)!,
+			head,
+			pr: null,
+			openItems: 1,
+			webhooks: false,
+		});
+		const joins = pushed.effects.some(e => e.kind === "integrate");
+		assert.equal(joins, state !== "not_in_force", state);
+		assert.equal(
+			pushed.events.some(e => /No saved checks ran on this part/.test(e.said ?? "")),
+			state === "none_set",
+		);
+	}
+});
+
 test("the child verdict flags both sides of a rename outside its declared ownership", async () => {
 	const { workFlags } = await import("../server/src/verified.js");
 	const { ownsPath } = await plans();

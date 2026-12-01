@@ -897,83 +897,65 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 	const ciServer = new Server();
 	try {
-		await check("orchestrator push CI: the plan shows the blocker and can start one implementer", async () => {
-			const workflow = ".github/workflows/build.yml";
-			const restricted =
-				"on:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps: [{run: 'true'}]\n";
-			const repo = standin.addRepository({
-				owner: "ada",
-				name: "plan-push-ci",
-				installation,
-				files: { [workflow]: restricted },
-			});
-			const { user, client } = await world(ciServer, standin);
-			try {
-				await user.saveRepositoryChecks({ repositoryId: repo.id, checks: [{ name: "build", command: "true" }] });
-				const feature = await user.createItem({
-					repository: { id: repo.id },
-					title: "Search documents",
-					body: "Index documents and search the index.",
-					mode: "orchestrate",
-					start: true,
+		await check(
+			"orchestrator push CI: a plan with no push CI is approved, and its parts join on saved checks",
+			async () => {
+				const workflow = ".github/workflows/build.yml";
+				const prOnly =
+					"on:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps: [{run: 'true'}]\n";
+				const repo = standin.addRepository({
+					owner: "ada",
+					name: "plan-push-ci",
+					installation,
+					files: { [workflow]: prOnly },
 				});
-				const page = await untilItem(
-					user,
-					feature.id,
-					"the plan approval question",
-					v => v.question?.kind === "plan_approval",
-				);
-				const q = page.question!;
-				assert(
-					page.plan && q.approvalBlock?.includes("windlass/**") && q.text.includes(q.approvalBlock),
-					"Missing push-branch guidance before approval.",
-				);
-				assert(
-					q.choices.some(c => c.id === "run_single" && c.label.includes("current session")) &&
-						!q.choices.some(c => c.id === "approve"),
-					"Wrong choices for a blocked plan.",
-				);
-				const githubReads = () => standin.requests.length;
-				const before = githubReads();
-				standin.commit(
-					repo,
-					"main",
-					{ [workflow]: restricted.replace("[main]", `[main, 'windlass/feature-${feature.id}']`) },
-					"Enable the feature branch build",
-				);
-				const pages = await Promise.all(Array.from({ length: 4 }, () => user.item(feature.id)));
-				assert(
-					pages.every(v => v.question?.approvalBlock === q.approvalBlock) && githubReads() === before,
-					"Repeated previews read GitHub within a minute.",
-				);
-				const refreshed = await untilItem(
-					user,
-					feature.id,
-					"the expired preview to read the new head",
-					v => !v.question?.approvalBlock && !!v.question?.choices.some(c => c.id === "approve"),
-					80_000,
-				);
-				const afterRefresh = githubReads();
-				assert(refreshed.question && afterRefresh > before, "The expired preview did not refresh.");
-				standin.commit(repo, "main", { [workflow]: restricted }, "Restrict branch builds");
-				const refusal = await refused(
-					() => user.actOnItem({ id: feature.id, action: { kind: "approve_plan", version: page.plan!.version } }),
-					"bad_input",
-				);
-				assert(refusal === q.approvalBlock && githubReads() > afterRefresh, "Approval did not freshly check push CI.");
-				const single = await user.actOnItem({
-					id: feature.id,
-					action: { kind: "answer", question: q.id, choice: "run_single" },
-				});
-				assert(
-					single.mode === "single" && single.run?.step.kind === "implement" && !single.children?.length,
-					stateOf(single),
-				);
-				return "main/PR CI blocked upfront, repeated views reused the preview, and the fallback started one implementer";
-			} finally {
-				await client.dispose();
-			}
-		});
+				const { user, client } = await world(ciServer, standin);
+				try {
+					await user.saveRepositoryChecks({ repositoryId: repo.id, checks: [{ name: "build", command: "true" }] });
+					const feature = await user.createItem({
+						repository: { id: repo.id },
+						title: "Search documents",
+						body: "Index documents and search the index.",
+						mode: "orchestrate",
+						start: true,
+					});
+					const page = await untilItem(
+						user,
+						feature.id,
+						"the plan approval question",
+						v => v.question?.kind === "plan_approval",
+					);
+					const q = page.question!;
+					assert(!q.approvalBlock && q.choices.some(c => c.id === "approve"), "A plan with no push CI was blocked.");
+					await user.actOnItem({ id: feature.id, action: { kind: "approve_plan", version: page.plan!.version } });
+					const opened = await untilItem(user, feature.id, "the feature branch to open", v =>
+						said(v).some(line => line.startsWith("This repository's CI does not run on pushes to windlass/**")),
+					);
+					assert(opened.pullRequest, stateOf(opened));
+					// Automatic approval: the critic's approval is no longer refused for missing push CI.
+					await user.saveRepositoryDefaults({ repositoryId: repo.id, autoApprovePlans: true });
+					const auto = await user.createItem({
+						repository: { id: repo.id },
+						title: "Search documents",
+						body: "Index documents and search the index.",
+						mode: "orchestrate",
+						start: true,
+					});
+					const autoOpened = await untilItem(
+						user,
+						auto.id,
+						"the automatically approved feature to open",
+						v =>
+							!!v.question ||
+							said(v).some(line => line.startsWith("This repository's CI does not run on pushes to windlass/**")),
+					);
+					assert(autoOpened.plan?.approvedBy === "critic" && !autoOpened.question, stateOf(autoOpened));
+					return "approved by the person and by the critic with only pull-request CI; each feature says its parts join on saved checks";
+				} finally {
+					await client.dispose();
+				}
+			},
+		);
 	} finally {
 		await ciServer.stop();
 		await ciServer.remove();
@@ -1551,20 +1533,6 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					"item_conflict",
 				);
 				const version = edited.plan!.version;
-				await user.saveRepositoryChecks({ repositoryId: harbor.id, checks: [] });
-				const approve = () => user.actOnItem({ id: feature.id, action: { kind: "approve_plan", version } });
-				const noChecks = await refused(approve, "bad_input");
-				assert(/single.*checks/i.test(noChecks), "Missing saved-check guidance: " + noChecks);
-				await user.saveRepositoryChecks({ repositoryId: harbor.id, checks: [{ name: "build", command: "true" }] });
-				const noCi = await refused(
-					() =>
-						user.actOnItem({
-							id: feature.id,
-							action: { kind: "answer", question: edited.question!.id, choice: "approve" },
-						}),
-					"bad_input",
-				);
-				assert(/single.*push/i.test(noCi), "Missing push CI guidance: " + noCi);
 				standin.commit(
 					harbor,
 					"main",

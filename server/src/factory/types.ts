@@ -341,6 +341,11 @@ export interface FactoryItem {
 	placement?: ChildPlacement;
 	jobs?: FeatureJob[];
 	featureCi?: FeatureCi;
+	/**
+	 * A one-repository feature whose CI does not run on pushes to its `windlass/` branches: each part joins on its saved
+	 * checks, and the feature is handed over on whatever its pull request's own CI shows, saying what verified it.
+	 */
+	noPushCi?: { savedChecks: boolean };
 	joinOnGate?: boolean;
 	joining?: { child: string; key: string };
 	/** Target commit pinned when requested. Waits behind a part already holding the join grant. */
@@ -674,6 +679,12 @@ export type StepFact =
 	| {
 			kind: "feature_ready";
 			waitForCiOnEachPart?: boolean;
+			/** One repository: whether its CI runs on pushes to the feature branch. */
+			pushCi?: boolean;
+			/** The repository asks for CI on each part, and its CI does not run on pushes to the parts' branches. */
+			noPartCi?: true;
+			/** With `pushCi` false: whether the repository has saved checks. */
+			savedChecks?: boolean;
 			at: number;
 			key: string;
 			head: string;

@@ -599,12 +599,12 @@ Plan first starts with a plan whether the feature needs one implementer or sever
 
 ### What you need first
 
-Approving a split into subtasks needs two things on the repository:
+A split into subtasks can be approved in any one repository. What verifies it depends on what the repository has:
 
-- saved [checks](/docs/settings#checks);
-- CI that reports on pushes to the feature branch, `windlass/feature-<id>`. If **Wait for CI on each part** is enabled, CI must also report on subtask branches. An enabled GitHub Actions workflow with `on: push` will do, as long as its branch filters do not leave those branches out. CI of another kind counts once it has passed on an earlier `windlass/` branch pushed without a pull request. A workflow that runs only on pull requests is not enough.
+- saved [checks](/docs/settings#checks) run on each part before it joins the feature;
+- CI that reports on pushes to the feature branch, `windlass/feature-<id>`, is followed as the parts join. If **Wait for CI on each part** is enabled, each part also waits for CI on its own branch. An enabled GitHub Actions workflow with `on: push` will do, as long as its branch filters do not leave those branches out. CI of another kind counts once it has passed on an earlier `windlass/` branch pushed without a pull request.
 
-If these checks are missing, you can still run the plan with one implementer. The composer flags repositories with no saved checks.
+When the feature branch opens, the platform reads whether the repository's CI runs on those pushes. If it does not, each part joins on its saved checks (and **Wait for CI on each part** is set aside, which the feature's log says), and the feature is handed over on whatever CI its pull request shows. If no CI ran on the pull request either, the handover says what verified the feature: "only the saved checks, run on each part, verified it", or, with no saved checks, "nothing verified it". A part in a repository with no saved checks joins as it is and its log says so. The composer flags repositories with no saved checks.
 
 ### The plan
 
@@ -628,7 +628,7 @@ When the plan is ready, the item waits under **Needs you**: "Its plan waits for 
 - Choose **Approve version N** to start the subtasks. With answers typed and nothing else changed, the button is **Approve**: it saves your answers as the next version and approves that version in one press.
 - Choose **Ask for a new plan** to have the planner try again, or **Give up**.
 
-Before you approve, the plan names missing repository checks or push CI and offers **Run as a single item** if you prefer to proceed without adding checks or enabling pushes on `windlass/**`. The tokens spent on planning stay counted.
+The tokens spent on planning stay counted, whichever you choose.
 
 ### Placement
 
@@ -703,7 +703,7 @@ These stop the feature and ask you:
 
 - with per-part CI enabled, a subtask has no passing checks or no CI on its push: "Orchestration stopped because a subtask lacks passing local checks or push CI. Hand over the feature PR or give up.";
 - two subtasks stopped with the same failure, or one subtask stopped a second time;
-- with per-part CI enabled, the whole feature has no CI or every check was skipped or neutral: "No passing CI reported on the complete feature. Wait for a check or hand over the PR."
+- with per-part CI enabled, in a repository whose CI runs on pushes to `windlass/**`, the whole feature has no CI or every check was skipped or neutral: "No passing CI reported on the complete feature. Wait for a check or hand over the PR."
 
 Cancelling a feature cancels its subtasks too.
 

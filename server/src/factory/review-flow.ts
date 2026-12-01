@@ -65,7 +65,7 @@ import {
 	verdictAt,
 	withNote,
 } from "./change.js";
-import { ciFixText } from "./ci-reading.js";
+import { ciFixText, noCiVerified } from "./ci-reading.js";
 import { queueReviewFix } from "./feature-flow.js";
 
 export const movedFrom = (head: string, prHead: string | null) =>
@@ -212,15 +212,19 @@ export function afterCi(c: Change, ci: CiProgress): void {
 		}
 	}
 	if (ci.moved !== null) return handoff(c, skippedReview(MOVED));
-	if (item.mode === "orchestrate" && (ci.last?.state === "none" || ci.last?.state === "skipped"))
-		return ask(
-			c,
-			"ci_timeout",
-			"No passing CI reported on the complete feature. Wait for a check or hand over the PR.",
-			[choice("wait"), ...handOver(item), choice("give_up")],
-			null,
-			null,
-		);
+	if (item.mode === "orchestrate" && (ci.last?.state === "none" || ci.last?.state === "skipped")) {
+		// No push CI was found when the feature opened: no CI is what was expected, and the handover says what verified it.
+		if (!item.noPushCi)
+			return ask(
+				c,
+				"ci_timeout",
+				"No passing CI reported on the complete feature. Wait for a check or hand over the PR.",
+				[choice("wait"), ...handOver(item), choice("give_up")],
+				null,
+				null,
+			);
+		c.say(noCiVerified(item.noPushCi));
+	}
 	if (!item.reviewer) return handoff(c, skippedReview("this item was created before second reviews were available"));
 	if ("off" in item.reviewer) return handoff(c, skippedReview(REVIEW_OFF_REASON[item.reviewer.off]));
 	// Older publishers could report a branch instead of a SHA. It cannot pin an independent review.
@@ -512,6 +516,12 @@ export function handoff(c: Change, review: HandoffReview): void {
 function handVerdict(c: Change, ci: CiProgress, review: HandoffReview, { reviewDone }: { reviewDone: boolean }): void {
 	const unfinished = unfinishedReview(c.run, review);
 	const record = verdictAt(c, ci, review, unfinished);
+	const unchecked = record.verdict.ci.state === "none" || record.verdict.ci.state === "skipped";
+	if (c.item.noPushCi && unchecked) {
+		const said = noCiVerified(c.item.noPushCi);
+		record.verdict.said.ci += " " + said;
+		record.words += " " + said;
+	}
 	c.effects.push({
 		kind: "handoff",
 		...record,
