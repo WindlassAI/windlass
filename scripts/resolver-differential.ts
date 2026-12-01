@@ -1,0 +1,242 @@
+// cd server && npx tsx ../scripts/resolver-differential.ts
+//
+// The resolver against what it did before: for a fixed sample of cases (what an account connected, what it saved and
+// chose, the role, the place) the run the resolver gives and what the launch does with it, compared with the same
+// frozen from main. Every difference must be in a named class and keep the global invariants; anything else fails.
+// It guards the step that makes the resolver read one saved model, spell it for the agent that runs, and let a saved
+// default give way: that step points resolver-differential/after.ts at the new function and reads this report.
+//
+// What is where (scripts/resolver-differential/):
+// - space.ts     the cases: the dimensions, the sample, each case in words;
+// - after.ts     the resolver judged, behind the few questions the server asks of it (today main's own functions);
+// - launch.ts    what happens to a case: the resolver's run, then the launch as each call site judges it
+//                (`availability` with the role, `checkRunPlace`, `windlassLaunchProblem`, `chosenModel`,
+//                `checkItemEffort`, `criticUnpaid`, then `whatPays`), as launched / waits / refused with a code;
+// - classes.ts   the classes, each an invariant a program checks, and the global invariants;
+// - before.json.gz, before.json   the frozen outcomes, and what they were frozen from.
+//
+// "Before" is data, not code: an outcome per case, as main gave it at the commit before.json names. It is regenerated
+// only on purpose: `npx tsx ../scripts/resolver-differential.ts --freeze "<why>"`, which refuses unless after.ts still
+// answers with main's resolver (`AFTER`) and server/src has no uncommitted change, so the data always belongs to one
+// commit. The check fails where the data's digest, the case space or the sample differ from what before.json records,
+// so a changed space or a swapped file cannot pass unseen. Freeze it again on the main the step starts from (once the
+// Pay with choice for Windlass and the one model id have merged): until then a change to what pays is a difference here.
+//
+// The classes the step is expected to produce, and why each is intended (classes.ts holds the invariants):
+// 1. "a saved model or effort the place does not take gives way". Today only Windlass's saved model gives way where
+//    its list lacks it; another agent's saved model goes to launch as saved and is refused there (hosted: bad_model)
+//    or waits for ever on its machine. The rule is one for every agent: a saved default gives way, a choice is judged.
+// 2. "a saved model runs in the spelling the place offers, not the default". Today a saved id is compared as it was
+//    typed, so Windlass's `openai/x` falls to the default once its key no longer lists it though the plan lists `x`,
+//    and a plan's `x` where only the key pays. Read as one id, the model runs wherever the agent can name it.
+// 3. "an agent runs the model saved for another agent". Today each agent reads only its own field: Windlass `model`,
+//    the others `machineModel` under their own agent. With one saved model, the agent that runs reads it whichever
+//    field an old row kept it in, where its list at the place has it: the plan's critic on an account that saved only
+//    another agent's model, or another agent chosen over a saved Windlass model.
+// 4. "another agent's planner or reviewer runs the planning model". Today the planning model applies to Windlass
+//    alone; it becomes any agent's that can run it, and stays the build model's where it cannot.
+// 5. "the effort follows the model it was saved beside". An effort saved with a model goes where that model gives
+//    way, and comes with it where another agent runs it and takes it.
+// 6. "a step whose builder gave way is reached". A reviewer, a critic, a part or a repair of an item whose builder was
+//    refused under class 1 now exists, and ends by its own rules: it launches, or is refused for its own reason.
+// 7. "refused or waiting both times for the same reason". Where a run launches neither before nor after, at the same
+//    step with the same code, the model it would have run may differ: nobody sees one.
+// Not expected from that step, so in no class: a change of agent (choosing the agent from the model is the step after),
+// a change of place, and any launch that worked becoming a refusal. Since the earlier run of this comparison two of
+// its classes went with main: the summary has no run of its own now, and setup runs the connected agent, so neither
+// reads "the Windlass model" any more.
+//
+// What the launch here leaves out: a machine that is offline or full, the demo, an environment build, a plan's
+// parallel-turn cap, "use my key" once, an item filed from another surface, and the wording of every sentence (codes
+// are compared, not words). `availability` is asked with the case's role, as placement and the default ask it; the
+// session launch itself asks "quick" for every step of an item.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { gunzipSync, gzipSync } from "node:zlib";
+import type { RunContext } from "../server/src/factory/resolve-run.js";
+import { machineHarness } from "../server/src/sandbox/harnesses.js";
+import { AFTER, type Lists, type Resolver, type Run, main, resolver } from "./resolver-differential/after.js";
+import { CLASSES, compare, report } from "./resolver-differential/classes.js";
+import { type Outcome, decode, encode, outcomeOf } from "./resolver-differential/launch.js";
+import { type Case, SAMPLE, SPACE_HASH, TOTAL, caseOf, uncoveredPairs } from "./resolver-differential/space.js";
+
+const DATA = fileURLToPath(new URL("./resolver-differential/before.json.gz", import.meta.url));
+const MANIFEST = fileURLToPath(new URL("./resolver-differential/before.json", import.meta.url));
+const root = fileURLToPath(new URL("..", import.meta.url));
+const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+interface Manifest {
+	/** The commit of main the outcomes were computed at, and why they were frozen then. */
+	frozenFrom: string;
+	why: string;
+	space: string;
+	total: number;
+	cases: number;
+	sha256: string;
+	/** How the cases ended, for a reader of the diff when it is frozen again. */
+	outcomes: Record<string, number>;
+}
+
+const started = Date.now();
+const cases: Case[] = Array.from({ length: SAMPLE }, (_, n) => caseOf(n));
+const outcomesOf = (under: Resolver, some: readonly Case[] = cases): Outcome[] =>
+	some.map(one => outcomeOf(one, under));
+const tally = (outcomes: readonly Outcome[]) => {
+	const counts: Record<string, number> = {};
+	for (const o of outcomes) {
+		const key = o.state === "launched" ? "launched" : `${o.state}: ${o.code}`;
+		counts[key] = (counts[key] ?? 0) + 1;
+	}
+	return Object.fromEntries(Object.entries(counts).sort());
+};
+
+const freeze = process.argv.indexOf("--freeze");
+if (freeze >= 0) {
+	const why = process.argv[freeze + 1];
+	assert.ok(why && !why.startsWith("--"), 'say why: --freeze "<why the frozen outcomes are replaced>"');
+	assert.equal(
+		AFTER,
+		"main",
+		"the outcomes are frozen from main's resolver: check out the commit to freeze, not this one",
+	);
+	assert.equal(
+		git("status", "--porcelain", "--", "server/src"),
+		"",
+		"server/src has uncommitted changes: commit or drop them first",
+	);
+	const outcomes = outcomesOf(main);
+	const texts = outcomes.map(encode);
+	const distinct = [...new Set(texts)];
+	const place = new Map(distinct.map((text, i) => [text, i]));
+	const data = gzipSync(JSON.stringify({ outcomes: distinct, cases: texts.map(text => place.get(text)!) }), {
+		level: 9,
+	});
+	const manifest: Manifest = {
+		frozenFrom: git("rev-parse", "HEAD"),
+		why,
+		space: SPACE_HASH,
+		total: TOTAL,
+		cases: SAMPLE,
+		sha256: digest(data),
+		outcomes: tally(outcomes),
+	};
+	writeFileSync(DATA, data);
+	writeFileSync(MANIFEST, `${JSON.stringify(manifest, null, "\t")}\n`);
+	console.log(
+		`froze ${SAMPLE} outcomes (${distinct.length} distinct, ${data.length} bytes) from ${manifest.frozenFrom}`,
+	);
+	process.exit(0);
+}
+
+// The frozen outcomes, and that they are the ones recorded for this space.
+const manifest = JSON.parse(readFileSync(MANIFEST, "utf8")) as Manifest;
+const data = readFileSync(DATA);
+assert.equal(digest(data), manifest.sha256, "before.json.gz is not the file before.json records");
+assert.equal(
+	manifest.space,
+	SPACE_HASH,
+	"the case space changed since the outcomes were frozen: freeze them again, on purpose",
+);
+assert.equal(manifest.cases, SAMPLE);
+const frozen = JSON.parse(gunzipSync(data).toString("utf8")) as { outcomes: string[]; cases: number[] };
+const before = frozen.cases.map(i => decode(frozen.outcomes[i]!));
+assert.equal(before.length, SAMPLE);
+assert.deepEqual(tally(before), manifest.outcomes, "the frozen outcomes are not the ones before.json counts");
+assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out");
+
+// The classes cannot pass by saying nothing (judged against main's resolver as it is now, not the frozen outcomes): a resolver that lets another agent's saved model give way lands every
+// difference in the first class, and one that sends a model no list has is caught by the global invariants.
+{
+	const some = cases.filter((_, n) => n % 9 === 0);
+	const was = outcomesOf(main, some);
+	const yields = (run: Run, lists: Lists): Run => {
+		const list = lists(run.place === "hosted" ? "hosted" : run.place)[run.agent];
+		const gone = !!machineHarness(run.agent) && !!run.model && run.sources.model !== "item" && !!list;
+		if (!gone || list.models.some(m => m.id === run.model)) return run;
+		return { ...run, model: null, ...(run.sources.effort !== "item" && { effort: null }) };
+	};
+	const givesWay: Resolver = {
+		...main,
+		filed(layers, connections, role, choice, lists) {
+			const found = main.filed(layers, connections, role, choice, lists);
+			return { ...found, run: yields(found.run, lists) };
+		},
+		placed: (context, role, lists, at) => yields(main.placed(context, role, lists, at), lists),
+		part: (context, task, role, lists, at) => yields(main.part(context, task, role, lists, at), lists),
+	};
+	const gave = compare(some, was, outcomesOf(givesWay, some), encode);
+	assert.ok(gave.length > 0, "the stand-in that gives way changed nothing");
+	if (gave.some(d => d.class === null || d.breaks.length)) report(gave, line => console.log(line));
+	const names = [...new Set(gave.map(d => d.class))].sort();
+	const allowed = [CLASSES[0]!.name, CLASSES[1]!.name, CLASSES.at(-1)!.name].sort();
+	assert.deepEqual(names, allowed, "giving way is its own class, the steps it lets through, and refusals unchanged");
+	assert.deepEqual(
+		gave.filter(d => d.breaks.length),
+		[],
+		"giving way breaks no global invariant",
+	);
+	// One that reads Windlass's saved model as one id (its plan's `x` and its key's `openai/x` are one model) changes
+	// only runs that were on the default, and what pays may change with the spelling: the second class, and no other.
+	const respelled = (run: Run, context: RunContext, lists: Lists): Run => {
+		const list = lists(run.place === "hosted" ? "hosted" : "any-machine")[run.agent];
+		// Not where the person chose an effort: the model that then runs may not take it, and a launch that worked would
+		// be refused, which the comparison rightly fails. The step itself has to settle that case.
+		if (machineHarness(run.agent) || run.model !== null || !list || list.standIn || run.sources.effort === "item")
+			return run;
+		for (const layer of [context.repository, context.account]) {
+			const saved = layer?.model;
+			const other = saved?.startsWith("openai/")
+				? saved.slice(7)
+				: saved && !saved.includes("/")
+					? `openai/${saved}`
+					: null;
+			if (other && list.models.some(m => m.id === other)) return { ...run, model: other, effort: null };
+		}
+		return run;
+	};
+	const oneId: Resolver = {
+		...main,
+		filed(layers, connections, role, choice, lists) {
+			const found = main.filed(layers, connections, role, choice, lists);
+			return found.run.sources.model === "item" ? found : { ...found, run: respelled(found.run, found.context, lists) };
+		},
+	};
+	const spelled = compare(some, was, outcomesOf(oneId, some), encode);
+	assert.ok(
+		spelled.some(d => d.class === CLASSES[2]!.name),
+		"the stand-in that reads one id changed nothing",
+	);
+	if (spelled.some(d => d.class === null || d.breaks.length)) report(spelled, line => console.log(line));
+	assert.deepEqual(
+		spelled.filter(d => d.class === null || d.breaks.length),
+		[],
+		"reading one id breaks nothing",
+	);
+	const breaks: Resolver = {
+		...main,
+		filed(layers, connections, role, choice, lists) {
+			const found = main.filed(layers, connections, role, choice, lists);
+			return { ...found, run: { ...found.run, model: "model-no-list-has" } };
+		},
+	};
+	const broke = compare(some, was, outcomesOf(breaks, some), encode);
+	assert.ok(
+		report(broke, () => {}),
+		"a resolver that breaks launches passed the comparison",
+	);
+	assert.ok(broke.some(d => d.breaks.includes("it launched before and does not launch after")));
+}
+
+const after = outcomesOf(resolver);
+const differences = compare(cases, before, after, encode);
+console.log(
+	`${SAMPLE} of ${TOTAL} cases, frozen from ${manifest.frozenFrom.slice(0, 8)}, against ${AFTER}: ${differences.length} differ (${((Date.now() - started) / 1000).toFixed(0)} s)`,
+);
+const failed = report(differences, line => console.log(line));
+if (AFTER === "main") assert.equal(differences.length, 0, "main's resolver no longer gives what was frozen from it");
+assert.ok(!failed, "a difference is in no class, or breaks a global invariant");
+console.log("ok  every difference from the frozen outcomes is in a named class and keeps the global invariants");
