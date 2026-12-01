@@ -186,9 +186,12 @@ const STEP_ICONS: Record<OnboardingStep, ReactNode> = {
 	4: <BranchIcon size={16} />,
 };
 
+/** The agents this step connects: the ones a plan can pay for besides the platform's own, connected the step before. */
+const PLAN_AGENTS = PAY_WITH_HARNESSES.filter(harness => machineHarness(harness) !== null);
+
 /** What runs each plan agent now, in a few words: "Claude Code: Claude plan · Codex: OpenAI key". */
 function agentsSummary(inputs: ConnectionInputs, machines: readonly MachineSummary[]): string {
-	const lines = PAY_WITH_HARNESSES.flatMap(harness => {
+	const lines = PLAN_AGENTS.flatMap(harness => {
 		const hosted = hostedCell(harness, inputs);
 		if (hosted.state === "plan" || hosted.state === "key") return [`${HARNESS_NAMES[harness]}: ${hosted.label}`];
 		const machine = machines.find(one =>
@@ -697,7 +700,7 @@ function AgentsStep({
 				lede="Pick how each one runs: on a plan you already pay for, with an API key, or on your own computer. You can change it later on Connections."
 			/>
 			<div className="onboard-agents">
-				{PAY_WITH_HARNESSES.map(harness => (
+				{PLAN_AGENTS.map(harness => (
 					<AgentCard key={harness} harness={harness} inputs={inputs} machines={machines} />
 				))}
 			</div>

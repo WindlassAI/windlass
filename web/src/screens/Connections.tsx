@@ -16,7 +16,7 @@ import { ClaudePlan } from "../components/ClaudePlan";
 import { DefaultsProblem } from "../components/StartComposer";
 import { KeyRow } from "../components/ModelProviders";
 import { MachineCard } from "../components/ConnectionMachines";
-import { LimitCard, LimitsSkeleton } from "../components/ConnectionLimits";
+import { LimitCards, LimitsSkeleton } from "../components/ConnectionLimits";
 import { SettingsGroup, SettingsLayout } from "../components/SettingsGroups";
 import { LoadError, Loading, Skeleton, SkeletonButton } from "../components/ui";
 import { AgentGlyph } from "../components/ui/Pill";
@@ -130,13 +130,16 @@ function ConnectionList({
 				const marked = target === row.id;
 				const said = payWithRead || row.state === "bad";
 				if (row.kind === "plan") {
-					const limit = payWithRead ? limits?.find(one => one.provider === row.provider && !one.choosable) : undefined;
+					const onPlan = payWithRead ? (limits ?? []).filter(one => one.provider === row.provider) : [];
+					const limit = onPlan.find(one => !one.choosable);
+					// Named where another agent on the same plan has a card of its own under Pay with.
+					const who = limit && onPlan.some(one => one.choosable) ? HARNESS_NAMES[limit.harness] : undefined;
 					const uses = (
 						<>
 							{said ? <UsedBy row={row} limits={limits} onLetPay={onLetPay} /> : null}
 							{limit ? (
 								<p className="field-note conn-limit-note">
-									{limitMeaning(inputs.payWith ?? [], limit.fixed[0] ?? limit.harness, limit)}
+									{limitMeaning(inputs.payWith ?? [], limit.harness, limit, who)}
 								</p>
 							) : null}
 						</>
@@ -474,17 +477,13 @@ export function Connections() {
 						lede="For an agent that can use both a plan and a key: which pays first, and what happens when the plan reaches its limit."
 					>
 						<div className="conn-pays">
-							{cards.map(row => (
-								<LimitCard
-									key={row.provider}
-									row={row}
-									choices={payWith.choices ?? []}
-									account={row.plan?.account ?? null}
-									target={target === `pay-${row.harness}`}
-									saving={payWith.saving === row.harness}
-									onSave={patch => void payWith.save(patch)}
-								/>
-							))}
+							<LimitCards
+								rows={cards}
+								choices={payWith.choices ?? []}
+								target={target}
+								saving={payWith.saving}
+								onSave={patch => void payWith.save(patch)}
+							/>
 							{payWith.error ? (
 								<p className="field-note tone-bad" role="alert">
 									{payWith.error}

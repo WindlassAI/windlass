@@ -17,15 +17,17 @@ import {
 	decidePayer,
 	PAY_WITH_HARNESSES,
 	type PayerDecision,
+	payerUnder,
 	payWithFor,
-	planWithoutChoice,
 } from "../../../server/src/pay-with.js";
 import { payWithCause, payWithChange } from "../../../server/src/pay-with.js";
 import {
 	hostedKeyMessage,
 	planAllowedAt,
 	planProviders,
+	usesAccountModels,
 	windlassKeyModel,
+	windlassProvider,
 } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
 import { SOURCE_NAMES } from "./models";
@@ -33,13 +35,11 @@ import { SOURCE_NAMES } from "./models";
 import { PLAN_ORDER } from "./connection-rows";
 import { type ConnectionInputs, machineCell, type PayPlace, usablePlan } from "./connections-page";
 
-/** A plan's limit on Connections: one provider's plan, the key beside it, and the Pay with choice that governs it. */
+/** A plan's limit on Connections: one agent's plan, the key beside it, and the agent's Pay with choice. */
 export interface LimitRow {
 	provider: PlanProvider;
 	/** The plan agent whose stored Pay with choice this is (server/src/pay-with.ts keys it by agent). */
 	harness: HarnessId;
-	/** The agents that run on this plan with no choice of their own (`payWithFor` decides for them). */
-	fixed: HarnessId[];
 	/**
 	 * The plan, where turns can pay with it (`usablePlan`): on Hosted, or else on the user's machines, where the plan
 	 * agent pays through the platform there (`where`); null where a choice saved earlier outlived it.
@@ -47,9 +47,8 @@ export interface LimitRow {
 	plan: ModelPlanStatus | null;
 	/** Where the choice applies: Hosted, or only the user's own machines (the ChatGPT plan with plans off). */
 	where: PayPlace;
+	/** The key that can pay in the plan's place: for an agent on the account's models, one that offers its model. */
 	key: ModelProviderStatus | null;
-	/** Whether the key can stand in for the fixed agents' model at the plan's limit (`windlassKeyModel`). */
-	fixedKey: boolean;
 	/** Whether the plan may pay where the choice applies (`planAllowedAt`): the turn's sentence offers it only then. */
 	planMay: boolean;
 	/** Whether there is anything to choose: a plan and a key, or a choice saved earlier that is not the default. */
@@ -57,11 +56,11 @@ export interface LimitRow {
 }
 
 /**
- * A row per plan turns can pay with, in plan order, with the Pay with choice of the agent it pays for: the plan on
- * Hosted, or, where it pays only on the user's own machines, the plan agent on one of `machines` that pays through the
+ * A row per plan turns can pay with and agent it pays for, in plan order, with that agent's Pay with choice: the plan
+ * on Hosted, or, where it pays only on the user's own machines, the agent on one of `machines` that pays through the
  * platform there (agent-session.ts `machinePaysWith`); and one per choice saved earlier that is not the default, plan
  * or not, so that it can be seen and undone. The page shows a card only for a choosable one; a lone plan's own row
- * says what its limit does. `model`: the model the fixed agents run with nothing chosen.
+ * says what its limit does. `model`: the model the agent on the account's models runs with nothing chosen.
  */
 export function limitRows(
 	inputs: ConnectionInputs,
@@ -69,9 +68,12 @@ export function limitRows(
 	context: { machines?: readonly MachineSummary[]; model?: string | null } = {},
 ): LimitRow[] {
 	const keys = inputs.keys.filter(one => one.ok);
-	return PLAN_ORDER.flatMap(provider => {
-		const harness = PAY_WITH_HARNESSES.find(one => planProviders(one).includes(provider));
-		if (!harness) return [];
+	const pairs = PLAN_ORDER.flatMap(provider =>
+		HARNESS_DISPLAY_ORDER.filter(one => PAY_WITH_HARNESSES.includes(one) && planProviders(one).includes(provider)).map(
+			harness => ({ provider, harness }),
+		),
+	);
+	return pairs.flatMap(({ provider, harness }) => {
 		const hosted = usablePlan(provider, "hosted", inputs);
 		const throughPlatform = (context.machines ?? []).some(
 			machine => machineCell(harness, machine, inputs).account === true,
@@ -82,25 +84,47 @@ export function limitRows(
 		// No card for a plan that cannot pay (not connected, or its check failed): a saved choice is undone on the row
 		// it sets aside instead.
 		if (!plan) return [];
-		// Windlass on a machine follows no Pay with there (agent-session.ts `machineChatgptPlan`).
-		const fixed = hosted
-			? HARNESS_DISPLAY_ORDER.filter(one => planWithoutChoice(one) && planProviders(one).includes(provider))
-			: [];
-		const key = keys.find(one => one.provider === provider) ?? null;
+		// An agent on the account's models pays with the key only for a model the key offers (pay-with.ts `keyFor`).
+		const model = context.model;
+		const offered =
+			!usesAccountModels(harness) ||
+			(!!model && (windlassProvider(model) === provider || windlassKeyModel(model, keys) !== null));
+		const key = (offered && keys.find(one => one.provider === provider)) || null;
 		return [
 			{
 				provider,
 				harness,
-				fixed,
 				plan,
 				where: hosted || !plan ? ("hosted" as const) : ("machine" as const),
 				key,
-				fixedKey: !!context.model && windlassKeyModel(context.model, keys) !== null,
 				planMay: planAllowedAt(provider, inputs.plans.allowed, !hosted && plan !== null),
 				choosable: (plan !== null && key !== null) || changed,
 			},
 		];
 	});
+}
+
+/**
+ * Whether a choice the person saves for `harness` would pay differently from having none saved, where the plan cannot
+ * pay at all (pay-with.ts `keyStandsIn`): the page then offers "Plan first, then key" beside the default.
+ */
+export function savingChanges(choices: readonly PayWithChoice[], harness: HarnessId): boolean {
+	const saved = [{ harness, payWith: "plan-then-key" as const, whenLimited: null, updatedAt: 0 }];
+	const pays = (given: readonly PayWithChoice[]) => payerUnder(payWithFor(given, harness, "item", true), false, true);
+	return !choices.some(one => one.harness === harness && one.updatedAt !== null) && pays(choices) !== pays(saved);
+}
+
+/**
+ * What happens to `harness`'s turns once its plan stops working (or cannot pay where they run), as their start
+ * decides it (`payerUnder`): the key pays, or the agent stops and says why. Null where the plan never pays ("Key
+ * only") or there is none.
+ */
+export function stoppedMeaning(choices: readonly PayWithChoice[], harness: HarnessId, row: LimitRow): string | null {
+	const rule = payWithFor(choices, harness, "item", row.key !== null);
+	if (rule.payWith === "key" || !row.plan) return null;
+	return payerUnder(rule, false, row.key !== null)
+		? `If the plan stops working, your ${SOURCE_NAMES[row.provider]} key pays.`
+		: `If the plan stops working, ${HARNESS_NAMES[harness]} stops and tells you.`;
 }
 
 /** What a limited plan does to a turn of each origin, as `decidePayer` decides it. */
@@ -137,8 +161,7 @@ export function limitMeaning(
 ): string {
 	const keyName = SOURCE_NAMES[row.provider];
 	const planName = PLAN_NAMES[row.provider];
-	// An agent with no choice of its own (Windlass) has the key stand in only for a model the key offers.
-	const hasKey = planWithoutChoice(harness) ? row.key !== null && row.fixedKey : row.key !== null;
+	const hasKey = row.key !== null;
 	const item = payWithFor(choices, harness, "item", hasKey);
 	const lead = who
 		? `When ${who} runs, `
@@ -160,7 +183,7 @@ export function limitMeaning(
 		return "refuse" in decision ? decision.refuse : "";
 	};
 	if (item.payWith === "key") {
-		if (hasKey) return said(`only your ${keyName} key pays. The plan is not used.`);
+		if (hasKey) return said(`only your ${keyName} key pays. The plan is never used, so its limit changes nothing.`);
 		// The choice leaves nothing: the server's sentence for that cause, which says how to undo it here.
 		return `${payWithCause(harness, "key")} ${payWithChange("key", " here")}`;
 	}
@@ -189,6 +212,6 @@ export function limitMeaning(
 			? `items and sessions ${itemWords(items)}`
 			: `items ${itemWords(items)} and ${sessionWords(sessions)}`;
 	if (!hasKey) return said(`at its limit, ${what}.`);
-	if (item.payWith === "plan" && !item.keyWhenLimited) return said(`only the plan pays. At its limit, ${what}.`);
+	if (item.payWith === "plan") return said(`only the plan pays. At its limit, ${what}.`);
 	return said(`at the plan's limit, ${what}.`);
 }

@@ -581,8 +581,7 @@ function keyDefault(models: readonly ModelChoice[]): string | undefined {
  */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
 	const checked = windlassKeyModels(keys);
-	const withoutPlan =
-		account.source === "signed-out" || account.source === "plans-off" || account.source === "plan-stopped";
+	const withoutPlan = ["signed-out", "plans-off", "plan-stopped", "key-only"].includes(account.source);
 	const fallback = withoutPlan ? keyDefault(checked) : undefined;
 	// The keys' models alone: no stand-in is left in the list.
 	if (fallback) {
@@ -612,8 +611,8 @@ export interface ChatgptSignIn {
 	connected: boolean;
 	plansAllowed: boolean;
 	/**
-	 * The plan stopped working (its health "invalid": the provider refused it twice in a row). A hosted turn refuses
-	 * it (pay-with.ts `decidePayer`); on a machine its token is still handed over. Absent: it works.
+	 * The plan stopped working (its health "invalid": the provider refused it twice in a row). A turn refuses it
+	 * (pay-with.ts `decidePayer`). Absent: it works.
 	 */
 	stopped?: boolean;
 }
@@ -632,8 +631,8 @@ export function planAllowedAt(provider: PlanProvider, plansAllowed: boolean, onM
  * user's own machine always (`planAllowedAt`). The default, the launch check and the turn ask this.
  */
 export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
-	// A stopped plan pays for no hosted turn (pay-with.ts `decidePayer`); on a machine its token is still handed over.
-	return signIn.connected && (onMachine || (planAllowedAt("openai", signIn.plansAllowed, false) && !signIn.stopped));
+	// A stopped plan pays for no turn (pay-with.ts `decidePayer`).
+	return signIn.connected && !signIn.stopped && planAllowedAt("openai", signIn.plansAllowed, onMachine);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };

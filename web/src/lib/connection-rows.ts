@@ -5,7 +5,7 @@
  * the server's `whatPays`). Pure: no React, no client.
  */
 import { type HarnessId, type MachineSummary, type ModelProvider, type PlanProvider } from "@contract";
-import { payWithFor, planCheckFailed, planWithoutChoice } from "../../../server/src/pay-with.js";
+import { payWithFor, planCheckFailed } from "../../../server/src/pay-with.js";
 import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
 import {
 	hostedCatalog,
@@ -76,10 +76,9 @@ const KEY_ORDER: readonly ModelProvider[] = ["openai", "anthropic", "google", "o
 
 /**
  * Whether the saved Pay with choice lets a plan or a key pay for `harness` (`payWithFor`): a plan unless "Key only",
- * a key unless "Plan only". Windlass's keys pay for the models they offer, which its picker chose, so both do.
+ * a key unless "Plan only".
  */
 function payWithLets(harness: HarnessId, kind: "plan" | "key", inputs: ConnectionInputs): boolean {
-	if (planWithoutChoice(harness)) return true;
 	const { payWith } = payWithFor(inputs.payWith ?? [], harness, "item", true);
 	return kind === "plan" ? payWith !== "key" : payWith !== "plan";
 }

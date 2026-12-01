@@ -279,6 +279,8 @@ export function startingChoices(
 			choices.ignored.model = `${the} model, ${name}, is a ChatGPT plan model, and no ChatGPT plan is connected, so it is ignored.`;
 		else if (models.source === "plan-stopped")
 			choices.ignored.model = `${the} model, ${name}, is a ChatGPT plan model, and your ChatGPT plan stopped working, so it is ignored.`;
+		else if (models.source === "key-only")
+			choices.ignored.model = `${the} model, ${name}, is a ChatGPT plan model, and Windlass is set to pay with your key only, so it is ignored.`;
 		else if (models.source === "demo")
 			choices.ignored.model = `${the} model, ${name}, is not offered here any more, so it is ignored.`;
 		// Only a plan's list that could not be read is stood in for (`standIn`), and it ignores none of the plan's models.

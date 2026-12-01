@@ -22,7 +22,7 @@ import {
 } from "@contract";
 import { describe, expect, it, vi } from "vitest";
 import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
-import { PAY_WITH_HARNESSES, listedPaying, machinePaysWith } from "../../../server/src/pay-with.js";
+import { PAY_WITH_HARNESSES, listedPaying, machinePaysWith, narrowingChoice } from "../../../server/src/pay-with.js";
 import { hostedCredentialsOf, type Paying, type PayingAccount, whatPays } from "../../../server/src/paying.js";
 import { MACHINE_PROFILE } from "../../../server/src/runner/protocol.js";
 import {
@@ -96,9 +96,11 @@ const plan = (provider: ModelPlanStatus["provider"], over: Partial<ModelPlanStat
 	...(provider === "openai" && { models: ["gpt-5.5-codex"] }),
 	...over,
 });
+/** An OpenAI key that offers the ChatGPT plan's model, so it can pay for it in the plan's place. */
+const openaiBoth = key("openai", { models: ["gpt-6.1-sol", "gpt-5.5-codex"] });
 const limited = { health: "limited" as const, limitedUntil: NOW + HOUR, resetKnown: true };
 const stopped = { health: "invalid" as const };
-const choose = (harness: "claude" | "codex", payWith: PayWithChoice["payWith"]): PayWithChoice[] => [
+const choose = (harness: "windlass" | "claude" | "codex", payWith: PayWithChoice["payWith"]): PayWithChoice[] => [
 	{ harness, payWith, whenLimited: null, updatedAt: 1 },
 ];
 
@@ -260,6 +262,43 @@ const accounts: [string, Fixture][] = [
 		"Codex Key only with the ChatGPT sign-in",
 		fixture(account({ plans: [chatgpt()], payWith: choose("codex", "key") })),
 	],
+	// Windlass has the choice every plan agent has; `openaiBoth` is a key that offers the plan's model.
+	[
+		"Windlass Key only with the ChatGPT sign-in and an OpenAI key",
+		fixture(account({ plans: [chatgpt()], keys: [openaiBoth], payWith: choose("windlass", "key") })),
+	],
+	[
+		"Windlass Key only with the ChatGPT sign-in and no key",
+		fixture(account({ plans: [chatgpt()], payWith: choose("windlass", "key") })),
+	],
+	[
+		"Windlass Key only, on a machine",
+		fixture(account({ plans: [chatgpt()], keys: [openaiBoth], payWith: choose("windlass", "key") }), [laptop]),
+	],
+	[
+		"Windlass Plan only with the ChatGPT sign-in and an OpenAI key",
+		fixture(account({ plans: [chatgpt()], keys: [openaiBoth], payWith: choose("windlass", "plan") })),
+	],
+	[
+		"Windlass Plan only with an OpenAI key and no plan",
+		fixture(account({ keys: [openaiBoth], payWith: choose("windlass", "plan") })),
+	],
+	[
+		"Windlass Plan only with a ChatGPT plan that stopped working, on a machine",
+		fixture(account({ plans: [chatgpt(stopped)], keys: [openaiBoth], payWith: choose("windlass", "plan") }), [laptop]),
+	],
+	[
+		"Windlass Plan first, then key, saved, with a ChatGPT plan that stopped working",
+		fixture(account({ plans: [chatgpt(stopped)], keys: [openaiBoth], payWith: choose("windlass", "plan-then-key") })),
+	],
+	[
+		"Windlass Plan first, then key, saved, with a limited ChatGPT plan",
+		fixture(account({ plans: [chatgpt(limited)], keys: [openaiBoth], payWith: choose("windlass", "plan-then-key") })),
+	],
+	[
+		"Windlass with no choice saved, a ChatGPT plan that stopped working and an OpenAI key, on a machine",
+		fixture(account({ plans: [chatgpt(stopped)], keys: [openaiBoth] }), [laptop]),
+	],
 	["a Claude plan, on a machine behind an outdated runner", fixture(account({ plans: [claude()] }), [outdated])],
 	[
 		"the ChatGPT sign-in, on a machine where Codex is missing",
@@ -298,8 +337,12 @@ function windlassModelAt(f: Fixture, onMachine: boolean): string {
 					fetchedAt: 1,
 				}
 		: standInModels("signed-out");
-	return (unpaidPlanModels(plansAllowed, onMachine, keys, stoppedPlan, signedIn) ?? windlassModels(listed, keys))
-		.defaultModel;
+	// Pay with's "Key only" lists the keys' models alone, "Plan only" none of them (`modelsOf`).
+	const narrowed = narrowingChoice(f.account.payWith, "windlass");
+	return (
+		unpaidPlanModels(plansAllowed, onMachine, keys, stoppedPlan, signedIn, narrowed) ??
+		windlassModels(listed, narrowed === "plan" ? [] : keys)
+	).defaultModel;
 }
 
 /** What the server pays with for `harness` at a place, from the fixture alone. */
@@ -567,7 +610,11 @@ describe("launch, plan approval and the turn agree on every enumerated account",
 				}
 			: standInModels("signed-out");
 		const stopped = planStatuses(a).some(p => p.provider === "openai" && p.ok && p.health === "invalid");
-		return unpaidPlanModels(a.plansAllowed, onMachine, keys, stopped, signedIn) ?? windlassModels(account, keys);
+		const narrowed = narrowingChoice(choices(a), "windlass");
+		return (
+			unpaidPlanModels(a.plansAllowed, onMachine, keys, stopped, signedIn, narrowed) ??
+			windlassModels(account, narrowed === "plan" ? [] : keys)
+		);
 	}
 
 	/** The payment refusals: what launch says when nothing pays. Any other refusal is about the place, not payment. */
