@@ -7,7 +7,8 @@ import {
 	type SandboxPlace,
 } from "../contract.js";
 import { type Code, availability, refusalText } from "../sandbox/availability.js";
-import { initialHarnessModels, machinePayerProblem, knownHarness } from "../sandbox/harnesses.js";
+import { machinePayerProblem, knownHarness } from "../sandbox/harnesses.js";
+import { runnable, modelsAt } from "./agent-models.js";
 import { resolveRun, runAgent, type ResolvedRun } from "./resolve-run.js";
 import { agentModelRefusal, machineSlots, runnerProblem, windlassListAt, type AgentModels } from "./placement.js";
 
@@ -124,13 +125,14 @@ export function checkRunPlace(
 		const runner = runnerProblem(machine.warnings);
 		const source = "machine";
 		const payer = offered && machinePayerProblem(offered, run.model ?? undefined, offered.platformKeys ?? [], label);
-		// Given lists are judged as given: one not read yet is not judged, rather than held to the summary's "default" only.
+		// Given lists are judged as given; without them, the machine's as `modelsAt` lists it (one not read yet is not judged).
+		const at = { machine: machine.machineId };
 		const list =
 			harness === "windlass"
 				? windlassListAt(models, true)
-				: models || offered?.optionsDigest
-					? models?.machines?.[machine.machineId]?.[harness]
-					: initialHarnessModels(offered?.options);
+				: models
+					? models.machines?.[machine.machineId]?.[harness]
+					: runnable(modelsAt({ machines: { [at.machine]: machine.harnesses ?? [] } }, at)[harness]);
 		const model = agentModelRefusal(runAgent(run), list);
 		if (machine.status !== "online") reasons.push(`“${label}” is offline.`);
 		else if (runner) reasons.push(`“${label}”: ${runner}`);

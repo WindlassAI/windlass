@@ -302,6 +302,14 @@ describe("a plan's health in its cell", () => {
 		const chatgpt = pageHostedCell("windlass", inputs(signedIn(true, { health: "invalid" })), now);
 		expect(chatgpt.badge?.text).toBe("Stopped working");
 	});
+
+	it("says a key pays for Windlass where the ChatGPT plan stopped, as the launch runs the key's model", () => {
+		// The server lists only the keys' models there (`modelsAt`), so a launch with no model runs the key's: the page
+		// asks about that model, where it asked about none before (which the check also counts the key paying for).
+		const openai = { ...key("openai"), models: ["gpt-6.1-sol"] };
+		const stopped = inputs({ ...signedIn(true, { health: "invalid" }), keys: [openai] });
+		expect(pageHostedCell("windlass", stopped, now)).toMatchObject({ state: "key", label: "Your keys" });
+	});
 });
 
 describe("what pays, in words, wherever a run is shown", () => {

@@ -28,7 +28,7 @@ import {
 	type RunRole,
 } from "./resolve-run.js";
 import type { Connections } from "../sandbox/connected-default.js";
-import { modelsAt, placeListOf } from "./agent-models.js";
+import { runnable, modelsAt, placeListOf } from "./agent-models.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
@@ -125,6 +125,10 @@ export function windlassListAt<L extends PlaceList>(
 ): L | null | undefined {
 	return onMachine || models?.windlassHosted === undefined ? models?.windlass : models.windlassHosted;
 }
+
+/** Every agent's models on Hosted, as the launch takes them there: what pays, under the saved Pay with choices. */
+export const hostedModelsOf = (inventory: Pick<PlacementInventory, "hostedCredentials" | "connections">) =>
+	modelsAt({ credentials: inventory.hostedCredentials ?? [], payWith: inventory.connections?.payWith }, "hosted");
 
 type Machine = ReturnType<typeof plannerMachines>[number];
 export interface PlacementInventory {
@@ -522,9 +526,7 @@ function candidate(
 		const windlass = usesAccountModels(harness);
 		const modelProblem = agentModelProblem(
 			task.agent,
-			windlass
-				? windlassListAt(inventory.models, false)
-				: modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted")[harness],
+			windlass ? windlassListAt(inventory.models, false) : runnable(hostedModelsOf(inventory)[harness]),
 			windlass ? windlassModelAt(task, inventory, false) : undefined,
 		);
 		if (modelProblem) return { refused: `hosted: ${modelProblem}.`, permanent: true };

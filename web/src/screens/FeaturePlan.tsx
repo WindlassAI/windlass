@@ -60,7 +60,8 @@ import {
 import { compact, plural } from "../lib/format";
 import { subscriptionSpend } from "../lib/item-agent";
 import { type useHostedCredentials, useCostRates } from "../state/hooks";
-import { effortsOf, harnessOptions } from "../lib/models";
+import { effortsOf } from "../lib/models";
+import { agentModelsAt } from "../lib/availability";
 import { modelMenu as sharedModelMenu } from "../components/ModelPicker";
 import { effortGroup } from "../components/TrayControls";
 import {
@@ -638,12 +639,15 @@ function PlanBody({
 			windlass: review.windlass(machine !== null),
 			list: usesAccountModels(harness)
 				? review.accountModels(machine !== null)
-				: harnessOptions(
-						machine,
+				: agentModelsAt(
+						{ list: null, inputs: null, credentials: review.hostedCredentials, payWith: review.payWith },
 						harness,
-						machine ? review.catalogs[machine.machineId]?.[harness] : undefined,
-						review.hostedCredentials,
-					).models,
+						{
+							onMachine: machine !== null,
+							machine,
+							catalog: machine ? review.catalogs[machine.machineId]?.[harness] : undefined,
+						},
+					),
 			onAgent: agent =>
 				later ? void acting.act({ kind: "set_subtask_agent", key: task.key, agent }) : review.setAgent(task.key, agent),
 		};

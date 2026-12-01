@@ -367,7 +367,7 @@ async function check() {
 			harnesses: [{ ...harness, optionsDigest: catalogDigest, optionsCheckedAt: options.checkedAt }],
 		});
 		await eventually(() => events.at(-1)?.some(r => r.harnesses?.[0]?.optionsDigest === catalogDigest) === true);
-		assert.equal((await row()).harnesses?.[0]?.options, undefined);
+		assert.equal("options" in ((await row()).harnesses?.[0] ?? {}), false);
 		assert.deepEqual(await user.machineCatalog({ machineId, id: "claude", digest: catalogDigest }), options);
 		assert.deepEqual((await row()).slots, { ...runner.report.slots, busy: 0, queued: 0 });
 		const beforeSample = events.length;

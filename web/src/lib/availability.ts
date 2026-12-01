@@ -1,4 +1,4 @@
-import type { HarnessId, MachineSummary, PayWithChoice } from "@contract";
+import type { HarnessId, HarnessOptions, MachineSummary, PayWithChoice } from "@contract";
 import {
 	type ListedProfile,
 	availability,
@@ -14,11 +14,10 @@ import {
 	NO_HOSTED_PROFILE,
 	usesAccountModels,
 } from "../../../server/src/sandbox/harnesses.js";
-import { type ModelSources, modelsAt } from "../../../server/src/factory/agent-models.js";
+import { type ModelSources, runnable, modelsAt } from "../../../server/src/factory/agent-models.js";
 import { narrowingChoice } from "../../../server/src/pay-with.js";
 import type { ModelList } from "@contract";
 import { type ConnectionInputs, connectionsOf } from "./connections";
-import { type ReportedOptions, harnessOptions } from "./models";
 
 /**
  * Why this agent cannot do this work on the machine, as the server will say it when the work is started: the rule
@@ -88,8 +87,11 @@ export function windlassProblem(
 	);
 }
 
-/** What the server's `modelsAt` reads, from what the pages read: the account's list and its connections. */
-function modelSourcesOf(list: ModelList, inputs: ConnectionInputs): ModelSources {
+/**
+ * What the server's `modelsAt` reads, from what the pages read: the account's list (null: not given, so that only a
+ * list of the keys' models is answered, where the plan does not pay) and its connections.
+ */
+export function accountSources(list: ModelList | null, inputs: ConnectionInputs): ModelSources {
 	const stopped = inputs.plans.plans.some(plan => plan.provider === "openai" && plan.ok && plan.health === "invalid");
 	return {
 		account: list,
@@ -118,7 +120,7 @@ export function windlassModelsAt(
 	onMachine: boolean,
 ): ModelList | null {
 	if (!list || !inputs) return null;
-	return modelsAt(modelSourcesOf(list, inputs), onMachine ? "any-machine" : "hosted")[DEFAULT_AGENT] ?? null;
+	return runnable(modelsAt(accountSources(list, inputs), onMachine ? "any-machine" : "hosted")[DEFAULT_AGENT]);
 }
 
 /** What a page read of the account: its model list, its connections, and what pays on Hosted (null while read). */
@@ -126,20 +128,39 @@ export interface ModelsRead {
 	list: ModelList | null;
 	inputs: ConnectionInputs | null;
 	credentials?: readonly HostedCredential[] | null;
+	/** The saved Pay with choices, where `inputs` is not read (absent: those `inputs` has). */
+	payWith?: readonly PayWithChoice[];
 }
 
+/** A machine's agents as `modelsAt` reads them, each with the catalog its digest names where the page read it. */
+export const machineSources = (
+	machine: MachineSummary,
+	catalogs: Partial<Record<HarnessId, HarnessOptions>> = {},
+): ModelSources["machines"] => ({
+	[machine.machineId]: (machine.harnesses ?? []).map(entry => ({ ...entry, catalog: catalogs[entry.id] })),
+});
+
 /**
- * The models `agent` offers where a run is placed, as the pickers show them: the web's reading of the server's
- * `modelsAt`. Windlass's are the server's own answer (`windlassModelsAt`); another agent's are what its machine
- * reported or, with no machine, what pays on Hosted offers (`harnessOptions`: null where nothing is listed yet).
+ * The models `agent` offers where a run is placed, as the pickers show them: the server's `modelsAt` over what the
+ * page read. Windlass's are the account's there (`windlassModelsAt`); another agent's are its machine's catalog
+ * (`catalog`, as the page read it), or Hosted's with no machine. Null where none runs (the pickers say why from
+ * availability.ts) and where none is known yet: keys not read, a catalog not read, or "any machine".
  */
 export function agentModelsAt(
 	read: ModelsRead,
 	agent: HarnessId,
-	at: { onMachine: boolean; machine: MachineSummary | null; catalog?: ReportedOptions },
+	at: { onMachine: boolean; machine: MachineSummary | null; catalog?: HarnessOptions },
 ): ModelList | null {
 	if (usesAccountModels(agent)) return windlassModelsAt(read.list, read.inputs, at.onMachine);
-	return harnessOptions(at.machine, agent, at.catalog, read.credentials).models;
+	if (at.machine)
+		return runnable(
+			modelsAt({ machines: machineSources(at.machine, { [agent]: at.catalog }) }, { machine: at.machine.machineId })[
+				agent
+			],
+		);
+	const credentials = read.credentials ?? undefined;
+	const payWith = read.payWith ?? read.inputs?.payWith;
+	return runnable(modelsAt({ credentials, payWith }, at.onMachine ? "any-machine" : "hosted")[agent]);
 }
 
 /**

@@ -16,7 +16,8 @@ import {
 	windlassProblem,
 } from "../lib/availability";
 import { machineLabel } from "../lib/machines";
-import { effortsOf, harnessOptions } from "../lib/models";
+import { effortsOf } from "../lib/models";
+import { machineModels } from "../lib/subtask-agents";
 import {
 	SOURCE_WORDS,
 	payerWords,
@@ -91,10 +92,7 @@ function useRunInputs() {
 	const modelsOf = (run: Pick<ResolvedRun, "agent" | "place">): ModelList | null => {
 		const place = run.place;
 		const at = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
-		const host =
-			run.place === "hosted"
-				? null
-				: (at ?? list?.find(m => harnessOptions(m, run.agent, catalogs[m.machineId]?.[run.agent]).models) ?? null);
+		const host = run.place === "hosted" ? null : (at ?? list?.find(m => machineModels(m, run.agent, catalogs)) ?? null);
 		// Windlass's as the server lists them at the run's place: a ChatGPT model only where the sign-in pays there.
 		return agentModelsAt({ list: models.list, inputs: connectionRead.inputs, credentials: keys }, run.agent, {
 			onMachine: run.place !== "hosted",

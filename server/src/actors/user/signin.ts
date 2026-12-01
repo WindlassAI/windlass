@@ -10,7 +10,7 @@ import type { ChatgptStatus, LinkedLogin, LoginProvider, ModelList, UserProfile 
 import { DEFAULT_AGENT, windlassModels } from "../../sandbox/harnesses.js";
 import { narrowingChoice, readPayWith } from "../../pay-with.js";
 import { ModelProblem, standInModels } from "../../account-models.js";
-import { modelsAt } from "../../factory/agent-models.js";
+import { runnable, modelsAt } from "../../factory/agent-models.js";
 import { providerStatuses } from "../../credentials/keys.js";
 import {
 	chatgptPlanModels,
@@ -101,7 +101,8 @@ export async function modelsOf(c: ModelsCtx, demo: boolean, place?: { onMachine:
 		narrowed,
 	};
 	const at = place?.onMachine ? "any-machine" : "hosted";
-	const keysOnly = (place || narrowed === "key") && modelsAt({ account: null, chatgpt: plan, keys }, at)[DEFAULT_AGENT];
+	const keysOnly =
+		(place || narrowed === "key") && runnable(modelsAt({ account: null, chatgpt: plan, keys }, at)[DEFAULT_AGENT]);
 	if (keysOnly) return keysOnly;
 	const account = await c.vars.models.current({
 		db: c.db,

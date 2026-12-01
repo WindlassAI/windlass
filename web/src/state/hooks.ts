@@ -1,4 +1,4 @@
-import { availableCatalog, type HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import type { HostedCredential } from "../../../server/src/sandbox/harnesses.js";
 import { planCredentials } from "../lib/connections";
 import { monthState } from "../lib/hosted";
 import type {
@@ -395,10 +395,7 @@ export function useCatalogs(machines: readonly MachineSummary[] | null): Catalog
 	}, [client, auth, keys]);
 	const out: Catalogs = {};
 	for (const one of wanted) {
-		const options = availableCatalog(
-			catalogs[`${one.machineId}/${one.id}/${one.digest}`],
-			machines?.find(m => m.machineId === one.machineId)?.harnesses?.find(h => h.id === one.id),
-		);
+		const options = catalogs[`${one.machineId}/${one.id}/${one.digest}`];
 		if (options) (out[one.machineId] ??= {})[one.id] = options;
 	}
 	return out;

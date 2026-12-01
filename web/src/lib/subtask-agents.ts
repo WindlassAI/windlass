@@ -6,13 +6,22 @@
  * lists the server holds a child's session to; a choice is judged with the server's own check
  * (server/src/factory/placement.ts, `agentModelProblem`, through `choosePlacement`).
  */
-import type { HarnessId, MachineSummary, ModelList, PayWithChoice, PlanSubtask, SubtaskAgent } from "@contract";
+import type {
+	HarnessId,
+	HarnessOptions,
+	MachineSummary,
+	ModelList,
+	PayWithChoice,
+	PlanSubtask,
+	SubtaskAgent,
+} from "@contract";
 import type { AgentModels } from "../../../server/src/factory/placement.js";
+import { runnable, modelsAt } from "../../../server/src/factory/agent-models.js";
 import { ACCOUNT_AGENTS, subtaskHarnessProblem, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "./acp";
-import { hostedAgentPayProblem, partAgentProblem } from "./availability";
+import { hostedAgentPayProblem, machineSources, partAgentProblem } from "./availability";
 import { machineLabel } from "./machines";
-import { cleanModelName, harnessOptions, modelName, type ReportedOptions } from "./models";
+import { cleanModelName, modelName } from "./models";
 
 /** One agent a subtask may run at a place, and why it cannot be chosen there, if it cannot. */
 export interface AgentChoice {
@@ -62,17 +71,18 @@ export function preferredMachine(
 	return machines?.find(machine => machineLabel(machine) === name) ?? null;
 }
 
-/** A machine's catalogs as the page fetched them, by machine id and agent; a missing one falls back to what its list entry carries. */
-export type Catalogs = Record<string, Partial<Record<HarnessId, ReportedOptions>>>;
+/** The catalogs its digests name, as the page read them, by machine id and agent. */
+export type Catalogs = Record<string, Partial<Record<HarnessId, HarnessOptions>>>;
 
-/** The model list an agent offers at a machine (`harnessOptions`); null where it reported none yet. */
+/** The model list an agent offers at a machine (`modelsAt`); null where it offers none, or its catalog is not read yet. */
 export function machineModels(
 	machine: MachineSummary | null,
 	harness: HarnessId,
 	catalogs: Catalogs,
 ): ModelList | null {
 	if (!machine || usesAccountModels(harness)) return null;
-	return harnessOptions(machine, harness, catalogs[machine.machineId]?.[harness]).models;
+	const at = { machine: machine.machineId };
+	return runnable(modelsAt({ machines: machineSources(machine, catalogs[at.machine]) }, at)[harness]);
 }
 
 /**
@@ -87,7 +97,6 @@ export function agentModelsOf(
 	const byMachine: NonNullable<AgentModels["machines"]> = {};
 	for (const machine of machines ?? [])
 		for (const reported of machine.harnesses ?? []) {
-			if (reported.optionsDigest && !catalogs[machine.machineId]?.[reported.id]) continue;
 			const list = machineModels(machine, reported.id, catalogs);
 			if (list) (byMachine[machine.machineId] ??= {})[reported.id] = list;
 		}

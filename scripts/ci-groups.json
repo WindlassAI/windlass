@@ -76,6 +76,7 @@
         "scripts/e2b-snapshot-check.ts",
         "server/src/factory/placement.ts",
         "server/src/factory/{agent-models,agent-models.test,default-place,feature-plan,resolve-run}.ts",
+        "web/src/lib/{availability,connections}.ts",
         "server/src/machines/{profiles,details}.ts",
         "server/src/pay-with.ts",
         "server/src/actors/user-payer.ts",

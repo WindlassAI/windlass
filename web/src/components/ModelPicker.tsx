@@ -72,6 +72,8 @@ export interface ModelGroupsOptions {
 	only?: (source: ModelSource) => boolean;
 	/** Whose credential each group uses; false where that is not known here (a running agent's own list). */
 	credentials?: boolean;
+	/** On Hosted, what pays for the agent there, in words (`paidByWords`): each group names it. */
+	paidBy?: string;
 	/** A row's `data-value`; the model's id by default. */
 	rowValue?: (id: string) => string;
 }
@@ -87,6 +89,7 @@ export function modelGroups({
 	machine = null,
 	only,
 	credentials = true,
+	paidBy,
 	rowValue,
 }: ModelGroupsOptions): MenuGroup[] {
 	const bySource = modelsBySource(harness, list);
@@ -133,7 +136,7 @@ export function modelGroups({
 		groups.push({
 			id: `provider:${source}`,
 			label: SOURCE_NAMES[source],
-			note: (credentials && credentialWords(harness, source, entry, machine)) || undefined,
+			note: (credentials && credentialWords(harness, source, entry, machine, paidBy)) || undefined,
 			items: models.map(model => row(source, model.id)),
 		});
 	}

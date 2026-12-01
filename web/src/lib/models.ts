@@ -2,21 +2,17 @@ import {
 	MODEL_PROVIDERS,
 	isModelProvider,
 	type HarnessId,
-	type MachineSummary,
 	type ModelChoice,
 	type ModelList,
 	type ModelProvider,
 	PLAN_NAMES,
-	type SessionMode,
 } from "@contract";
 import {
-	hostedCatalog,
 	keyProviders,
 	planProviders,
 	usesAccountModels,
 	modelIdParts,
 	rawKeyProvider,
-	type CheckedProvider,
 } from "../../../server/src/sandbox/harnesses.js";
 import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
 import { planStopped } from "../../../server/src/pay-with.js";
@@ -61,45 +57,6 @@ export function modelsNote(list: ModelList): string | null {
 		case "unavailable":
 			return "Your plan’s models could not be loaded. Some may be missing.";
 	}
-}
-
-/** What a machine's runner may report of a harness's options beside it: read as optional, so that a runner that reports none, and a summary without the field, read as nothing. */
-export interface ReportedOptions {
-	models?: ModelChoice[];
-	defaultModel?: string;
-	modes?: SessionMode[];
-	checkedAt?: number;
-}
-
-/**
- * Launch options come from the runner on a machine and the owner's checked provider keys when hosted.
- * Without a catalog the agent starts on its own default.
- */
-export function harnessOptions(
-	machine: MachineSummary | null,
-	harness: HarnessId,
-	catalog?: ReportedOptions,
-	providers?: readonly CheckedProvider[] | null,
-): { models: ModelList | null; modes: SessionMode[] | null } {
-	if (usesAccountModels(harness)) return { models: null, modes: null };
-	const entry = machine?.harnesses?.find(entry => entry.id === harness);
-	const reported = machine ? (catalog ?? entry?.options) : hostedCatalog(harness, providers ?? []);
-	const modes = reported?.modes && reported.modes.length > 0 ? reported.modes : null;
-	const first = reported?.models?.[0];
-	if (!reported?.models || first === undefined) return { models: null, modes };
-	// The runner reports the adapter's own default; the first listed model stands in only when it names none it lists.
-	const defaultModel = reported.models.some(model => model.id === reported.defaultModel)
-		? (reported.defaultModel as string)
-		: first.id;
-	return {
-		models: {
-			source: "harness",
-			models: reported.models,
-			defaultModel,
-			fetchedAt: entry?.optionsCheckedAt ?? reported.checkedAt ?? null,
-		},
-		modes,
-	};
 }
 
 /** What a model is called on screen: the harness's name for it where it gave one, its id otherwise. */
@@ -183,6 +140,8 @@ export function credentialWords(
 	source: ModelSource,
 	entry: ReportedHarness | null,
 	machine: string | null,
+	/** On Hosted, what Pay with makes pay for the agent (`paidByWords`), named in place of "your plan or key". */
+	paidBy?: string,
 ): string {
 	if (source === "chatgpt") return "ChatGPT plan";
 	if (source === "opencode")
@@ -193,7 +152,7 @@ export function credentialWords(
 	// An agent a plan can pay for: Pay with decides between the plan and the key (Connections), hosted and on a
 	// machine with no login of its own there, whatever key is also relayed there.
 	const payWith = planProviders(harness).some(provider => provider === source);
-	if (!entry || !machine) return payWith ? "your plan or key" : key;
+	if (!entry || !machine) return payWith ? (paidBy ?? "your plan or key") : key;
 	if (entry.paysWith && payWith) return entry.signIn === "none" ? "not connected" : "your plan or key";
 	if (entry.platformKeys?.includes(source)) return key;
 	if (entry.id === "opencode" && !entry.machineProviders && !entry.keyRelay && entry.signIn === "token")
