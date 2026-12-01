@@ -48,6 +48,7 @@ import type {
 	LoginProvider,
 	LoginStart,
 	MachineClaim,
+	MachineHarnessId,
 	MachineSummary,
 	ModelList,
 	NetworkScan,
@@ -342,8 +343,8 @@ export interface UserApi
 	denyMachine(input: { code: string }): Promise<void>;
 	/** Removes a machine; with `removeSandboxes` its runner also removes the agents' sandboxes on it. Throws with reason `machine_not_found`. */
 	removeMachine(input: { machineId: string; removeSandboxes: boolean }): Promise<MachineSummary[]>;
-	/** Removes the Claude Code login kept on a machine, so its Claude Code pays through Pay with again. Throws with reason `machine_not_found`, `machine_not_connected` (its runner is offline) or `claude_login_kept`. */
-	removeMachineClaudeLogin(input: { machineId: string }): Promise<MachineSummary[]>;
+	/** Removes the login of `harness` (one with `ownMachineLogin`) kept on a machine, so it pays through Pay with again. Throws with reason `machine_not_found`, `machine_not_connected` (its runner is offline) or `login_kept`. */
+	removeMachineLogin(input: { machineId: string; harness: MachineHarnessId }): Promise<MachineSummary[]>;
 	/** Turns the sending of saved secrets to a machine's agents on or off. Throws as `removeMachine` does. */
 	setMachineDetails(input: {
 		machineId: string;

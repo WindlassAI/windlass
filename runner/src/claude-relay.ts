@@ -2,7 +2,7 @@ import { SECRET_FILE_SCRIPT, type ForwardedKeyLease } from "../../server/src/san
 import type { ModelProvider } from "../../server/src/contract.js";
 import { withLoginVolume } from "./harness-login.js";
 import { providers } from "./opencode-providers.js";
-import { createHash, createPublicKey, randomBytes, sign } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, sign, type KeyObject } from "node:crypto";
 import {
 	docker,
 	helperFlags,
@@ -18,7 +18,8 @@ import { loadPair, Refusal, RunnerError } from "./state.js";
 
 declare const CLAUDE_RELAY_SCRIPT: string;
 declare const OPENCODE_RELAY_SCRIPT: string;
-/** OpenCode's logins on this machine (opencode-login.ts). */
+declare const CODEX_RELAY_SCRIPT: string;
+/** A login kept on this machine that its relay serves: OpenCode's providers (opencode-login.ts), Codex's ChatGPT sign-in (codex-login.ts). */
 export interface ProviderLogin {
 	provider: string;
 	providers?: string[];
@@ -138,12 +139,17 @@ interface RelayKind {
 	/** The relay's bundled server, read when used: checks swap the globals at run time. */
 	script: () => string;
 	envPrefix: string;
-	/** The login volume it serves; none for an agent whose relay only takes Settings keys (Codex). */
-	credentials?: (m: MachineDocker) => string;
+	/** The login volume it serves. */
+	credentials: (m: MachineDocker) => string;
+	/** The environment that names the login it serves, for an agent whose login the runner records (`ProviderLogin`). */
+	loginEnv?: (login: ProviderLogin) => Record<string, string>;
 	/** Whether a logout leaves a signed-out marker for its sessions. */
 	signedOutMarker: boolean;
-	/** Whether it is given time to save a refresh before removal (RELAY_STOP_SECONDS). */
-	gracefulStop: boolean;
+	/**
+	 * Whether it refreshes its login: it mounts the login volume writable, and is given time to save a refresh before
+	 * removal (RELAY_STOP_SECONDS).
+	 */
+	refreshes: boolean;
 }
 
 const RELAYS: Record<MachineHarness, RelayKind> = {
@@ -153,23 +159,28 @@ const RELAYS: Record<MachineHarness, RelayKind> = {
 		envPrefix: "WLP_CLAUDE_RELAY_",
 		credentials: m => m.claudeVolume,
 		signedOutMarker: false,
-		gracefulStop: false,
+		refreshes: false,
 	},
-	// Only its key relay: server.cjs serves `WLP_HARNESS_KEYS=codex` on the relay's port 17892.
 	codex: {
 		name: "Codex",
-		script: () => CLAUDE_RELAY_SCRIPT,
+		script: () => CODEX_RELAY_SCRIPT,
 		envPrefix: "WLP_CODEX_RELAY_",
-		signedOutMarker: false,
-		gracefulStop: false,
+		credentials: m => m.codexVolume,
+		loginEnv: login => ({ WLP_CODEX_GENERATION: login.generation }),
+		signedOutMarker: true,
+		refreshes: true,
 	},
 	opencode: {
 		name: "OpenCode",
 		script: () => OPENCODE_RELAY_SCRIPT,
 		envPrefix: "WLP_OPENCODE_RELAY_",
 		credentials: m => m.opencodeVolume,
+		loginEnv: login => ({
+			WLP_OPENCODE_GENERATION: login.generation,
+			WLP_OPENCODE_PROVIDER: (login.providers ?? [login.provider]).join(","),
+		}),
 		signedOutMarker: true,
-		gracefulStop: true,
+		refreshes: true,
 	},
 };
 
@@ -221,7 +232,7 @@ async function markSignedOut(m: MachineDocker, harness: MachineHarness) {
  */
 export const RELAY_STOP_SECONDS = 30;
 async function retireRelay(id: string, harness: MachineHarness) {
-	if (RELAYS[harness].gracefulStop)
+	if (RELAYS[harness].refreshes)
 		await docker(["stop", "-t", String(RELAY_STOP_SECONDS), id], { timeoutMs: (RELAY_STOP_SECONDS + 15) * 1000 });
 	await docker(["rm", "-f", id], { check: true });
 }
@@ -256,12 +267,12 @@ export async function ensureRelay(
 	const relay = RELAYS[harness];
 	const script = relay.script();
 	const prefix = relay.envPrefix;
-	const credentials = relay.credentials?.(m);
+	const credentials = relay.credentials(m);
 	const pair = loadPair();
 	if (!pair?.key || pair.current.machineId !== m.identity.machineId || pair.current.uid !== m.identity.uid)
 		throw new Refusal("The machine pairing changed while preparing the credential relay.");
 	const mountLogin = !keys;
-	if (mountLogin && (!credentials || !(await m.ownedVolume(!login, credentials))))
+	if (mountLogin && !(await m.ownedVolume(!login, credentials)))
 		throw new Refusal(`Run windlass-runner login ${harness} on this machine.`);
 	await m.ensureImage();
 	const socketVolume = relaySocketVolume(m, harness);
@@ -315,20 +326,15 @@ export async function ensureRelay(
 				...(mountLogin
 					? [
 							"--mount",
-							`type=volume,src=${credentials},dst=/run/wlp-harness/${harness},${login ? "" : "readonly,"}volume-nocopy`,
+							`type=volume,src=${credentials},dst=/run/wlp-harness/${harness},${relay.refreshes ? "" : "readonly,"}volume-nocopy`,
 						]
 					: []),
 				"-e",
 				identity,
 				"-e",
 				prefix + "MACHINE=" + m.identity.machineId,
-				...(login
-					? [
-							"-e",
-							"WLP_OPENCODE_GENERATION=" + login.generation,
-							"-e",
-							"WLP_OPENCODE_PROVIDER=" + (login.providers ?? [login.provider]).join(","),
-						]
+				...(login && !keys && relay.loginEnv
+					? Object.entries(relay.loginEnv(login)).flatMap(([name, value]) => ["-e", name + "=" + value])
 					: []),
 				image,
 				"node",
@@ -351,13 +357,29 @@ export async function ensureRelay(
 	return { key: pair.key, box: box.Id as string };
 }
 
+/** A session's bearer for a relay of a login kept on this machine: its nonce, signed with the pairing's key. */
+function signedPlaceholder(m: MachineDocker, key: KeyObject, domain: string, nonce: string) {
+	if (!/^[a-f0-9]{32}$/.test(nonce)) throw new Refusal("Invalid session relay nonce.");
+	const signature = sign(null, Buffer.from(domain + "\n" + m.identity.machineId + "\n" + nonce), key);
+	return nonce + "." + signature.toString("base64url");
+}
+
 /** Claude Code's relay for a login kept on this machine (`login claude`), with the session's signed placeholder. */
 export async function prepareRelay(m: MachineDocker, nonce = randomBytes(16).toString("hex")) {
 	const { key } = await ensureRelay(m);
-	if (!/^[a-f0-9]{32}$/.test(nonce)) throw new Refusal("Invalid session relay nonce.");
-	const signature = sign(null, Buffer.from("windlass-claude-relay-v2\n" + m.identity.machineId + "\n" + nonce), key);
-	const placeholder = nonce + "." + signature.toString("base64url");
+	const placeholder = signedPlaceholder(m, key, "windlass-claude-relay-v2", nonce);
 	return { env: { ANTHROPIC_BASE_URL: relayUrl, CLAUDE_CODE_OAUTH_TOKEN: placeholder }, nonce };
+}
+
+/**
+ * Codex's relay for its ChatGPT login kept on this machine (`login codex`): Codex reaches it as a provider of the
+ * relay's address (wlp-codex-acp), with the session's signed placeholder (sandbox/relay/codex.cjs).
+ */
+export async function codexCredentials(m: MachineDocker, nonce: string, login: ProviderLogin | undefined) {
+	if (!login) throw new Refusal("Run windlass-runner login codex on this machine.");
+	const { key } = await ensureRelay(m, login, "codex");
+	const placeholder = signedPlaceholder(m, key, "windlass-codex-relay-v1", nonce);
+	return { env: { WLP_CODEX_BASE_URL: relayUrl + "/v1", WLP_SESSION_BEARER: placeholder } };
 }
 
 /** Scope the fallback bearer to this turn's projected machine providers. */

@@ -141,10 +141,12 @@ export class MachineDocker {
 	readonly volume: string;
 	readonly claudeVolume: string;
 	readonly opencodeVolume: string;
+	readonly codexVolume: string;
 	constructor(readonly identity: Identity) {
 		this.labels = { [MACHINE_LABEL]: identity.machineId, [LABEL + ".uid"]: identity.uid };
 		this.opencodeVolume = "wlp-harness-opencode-" + identity.machineId;
 		this.claudeVolume = "wlp-harness-claude-" + identity.machineId;
+		this.codexVolume = "wlp-harness-codex-" + identity.machineId;
 		this.volume = "wlp-machine-" + identity.machineId;
 		this.backupVolume = this.volume + "-backups";
 	}

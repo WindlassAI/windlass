@@ -2,9 +2,9 @@
 const { createPublicKey, randomUUID } = require("node:crypto");
 const { readFile, rename, unlink, writeFile } = require("node:fs/promises");
 const { rmSync } = require("node:fs");
-const { createRelay, scrubStream, stopOnSignal, SIGNED_OUT, Stopping, NOTES_FILE } = require("./server.cjs");
+const { createRelay, scrubStream, stopOnSignal, SIGNED_OUT, NOTES_FILE } = require("./server.cjs");
+const { chatgptRefresher, claims } = require("./chatgpt-login.cjs");
 
-const clientId = "app_EMoamEEZ73f0CkXaXp7hrann";
 const filename = "/run/wlp-harness/opencode/login.json";
 const { providers } = require("./providers.json");
 
@@ -59,18 +59,6 @@ function endpointFor(allowed, url, headers = {}) {
 	return { id, kind, hostname: dest.hostname, path: dest.pathname.replace(/\/$/, "") + suffix };
 }
 
-function claims(token) {
-	try {
-		return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
-	} catch {
-		return {};
-	}
-}
-function accountId(token) {
-	const c = claims(token);
-	return c.chatgpt_account_id || c["https://api.openai.com/auth"]?.chatgpt_account_id || c.organizations?.[0]?.id;
-}
-
 async function save(record) {
 	const temp = filename + "." + randomUUID();
 	try {
@@ -93,8 +81,6 @@ function providerFor(
 	const allowed = new Set(Array.isArray(provider) ? provider : [provider]);
 	for (const id of allowed)
 		if (!["chatgpt", "free"].includes(id) && !Object.hasOwn(providers, id)) throw new Error("Unsupported provider.");
-	let refresh,
-		stopping = false;
 	const secrets = new Set();
 	function remember(record) {
 		for (const value of [record.key, record.refresh, record.access]) if (value) secrets.add(value);
@@ -105,57 +91,24 @@ function providerFor(
 		if (record?.provider === id && (id === "free" || (id === "chatgpt" ? record.refresh && record.access : record.key)))
 			return record;
 	}
-	async function credential(provider) {
-		const record = select(await load(), provider);
-		if (!record) return;
-		remember(record);
-		if (provider !== "chatgpt" || record.expires > Date.now() + 30000) return record;
-		// A stopping relay starts no refresh it might not live to save. The relay answers 503, or 401 after a logout.
-		if (stopping && !refresh) throw new Stopping();
-		// Re-read inside the single flight: a concurrent request may have already rotated.
-		return (refresh ??= (async () => {
+	const chatgpt = chatgptRefresher({
+		load: async () => select(await load(), "chatgpt"),
+		async save(next) {
 			const store = await load();
-			const latest = select(store, provider);
-			if (!latest) return;
-			if (latest.expires > Date.now() + 30000) return latest;
-			const res = await exchange("https://auth.openai.com/oauth/token", {
-				method: "POST",
-				redirect: "error",
-				signal: AbortSignal.timeout(20000),
-				body: new URLSearchParams({ grant_type: "refresh_token", client_id: clientId, refresh_token: latest.refresh }),
-			});
-			if (!res.ok) return;
-			const tokens = await res.json();
-			if (
-				typeof tokens.access_token !== "string" ||
-				!tokens.access_token ||
-				(tokens.refresh_token !== undefined && (typeof tokens.refresh_token !== "string" || !tokens.refresh_token)) ||
-				!Number.isFinite(tokens.expires_in) ||
-				tokens.expires_in <= 0
-			)
-				return;
-			const id = accountId(tokens.id_token) || accountId(tokens.access_token);
-			// The token endpoint may keep the refresh token unchanged and omit it from the reply.
-			const next = {
-				...latest,
-				access: tokens.access_token,
-				refresh: tokens.refresh_token ?? latest.refresh,
-				accountId: id || latest.accountId,
-				expires: Date.now() + 1000 * tokens.expires_in,
-			};
-			await persist(store.records ? { ...store, records: { ...store.records, [provider]: next } } : next);
-			remember(next);
-			return next;
-		})().finally(() => {
-			refresh = undefined;
-		}));
+			await persist(store.records ? { ...store, records: { ...store.records, chatgpt: next } } : next);
+		},
+		exchange,
+		remember,
+	});
+	async function credential(provider) {
+		if (provider === "chatgpt") return chatgpt.credential();
+		const record = select(await load(), provider);
+		if (record) remember(record);
+		return record;
 	}
 	return {
 		/** Starts no further refresh and settles once an in-flight refresh has been saved or abandoned. */
-		async drain() {
-			stopping = true;
-			await refresh?.catch(() => {});
-		},
+		drain: chatgpt.drain,
 		responseFilter: type => (secrets.size ? scrubStream(secrets, type, responses) : undefined),
 		/** The credentials this relay has read, so no forwarded header can carry one. */
 		secrets: () => secrets,

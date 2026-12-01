@@ -27,12 +27,11 @@
  *                                      machine's volume of copies; only to a runner whose report said
  *                                      `sessionBackups`; answered with `backup-forgotten`
  *   backup-forgotten  runner → actor   that copy is gone, or there was none
- *   forget-claude-login     actor → runner   remove the Claude Code login kept on the machine (`windlass-runner
- *                                            login claude`), so its Claude Code pays through Pay with again;
- *                                            answered with `claude-login-forgotten`. Every runner from
- *                                            MIN_RUNNER_VERSION (0.3.13) reads it, so it is not gated
- *   claude-login-forgotten  runner → actor   `ok`: the login is gone (or there was none); false: Docker could not
- *                                            remove it
+ *   forget-login      actor → runner   remove the login of one agent (`harness`, one with `ownMachineLogin`)
+ *                                      kept on the machine (`windlass-runner login <harness>`), so that agent
+ *                                      pays through Pay with again; answered with `login-forgotten`
+ *   login-forgotten   runner → actor   that `harness`; `ok`: its login is gone (or there was none); false:
+ *                                      Docker could not remove it
  *
  * What a refusal leads to on the runner: it says the sentence, never exits (a container that exits is
  * started again by Docker, which would only repeat the refusal), and asks again after REFUSED_RETRY_MS.
@@ -173,6 +172,7 @@ const epoch = is<string>(v => typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.t
 const time = is<number>(v => count(v) && (v as number) > 0);
 const sandboxId = line(255);
 const probe = either(object({ ok: oneOf(true) }), object({ ok: oneOf(false), reason: line(500) }));
+const harnessId = oneOf(...MACHINE_HARNESS_IDS);
 
 // ---- Actor → runner ----
 
@@ -331,7 +331,10 @@ const serverFrame = either(
 		object({ kind: oneOf("attach"), sessionId: name, ticket: text(1024) }),
 		either(
 			object({ kind: oneOf("remove"), sandbox: sandboxId }),
-			either(object({ kind: oneOf("forget-backup"), sessionId: name }), object({ kind: oneOf("forget-claude-login") })),
+			either(
+				object({ kind: oneOf("forget-backup"), sessionId: name }),
+				object({ kind: oneOf("forget-login"), harness: harnessId }),
+			),
 		),
 	),
 );
@@ -389,7 +392,6 @@ export const validHarnessOptions = is<HarnessOptions>(
 export function boundedCodexOptions(options: HarnessOptions) {
 	return options.models.length <= 32 && Buffer.byteLength(JSON.stringify(options)) <= 16 * 1024;
 }
-const harnessId = oneOf(...MACHINE_HARNESS_IDS);
 const digest = is<string>(v => typeof v === "string" && /^[a-f0-9]{64}$/.test(v));
 const catalogShape = object({ kind: oneOf("catalog"), id: harnessId, options: validHarnessOptions });
 const catalog = is<Of<typeof catalogShape>>(
@@ -506,7 +508,7 @@ const runnerFrame = either(
 			object({ kind: oneOf("removed"), sandbox: sandboxId }),
 			either(
 				object({ kind: oneOf("backup-forgotten"), sessionId: name }),
-				object({ kind: oneOf("claude-login-forgotten"), ok: boolean }),
+				object({ kind: oneOf("login-forgotten"), harness: harnessId, ok: boolean }),
 			),
 		),
 	),

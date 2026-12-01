@@ -43,7 +43,7 @@ test("Codex catalogs have independent model and byte limits on both frame shapes
 		}
 	}
 });
-test("Codex reports no sign-in of its own: a plan or a Settings key pays for it on a machine", async () => {
+test("Codex reports its own sign-in only for a login kept on the machine; else a plan or a Settings key pays", async () => {
 	const { Executor } = await import("../runner/src/docker-executor.js");
 	const { compactReport } = await import("../server/src/runner/catalog.js");
 	const runner = new Executor(
@@ -55,17 +55,29 @@ test("Codex reports no sign-in of its own: a plan or a Settings key pays for it 
 		false,
 		true,
 	);
-	(runner as unknown as { dockerHealth: { ok: boolean } }).dockerHealth = { ok: true };
-	const frame = parseRunnerFrame(JSON.stringify(compactReport(runner.report())));
-	assert.ok(frame && frame.kind === "report");
-	const codex = frame.harnesses?.find(h => h.id === "codex");
-	assert.equal(codex?.signIn, "none");
-	assert.equal(codex?.loginGeneration, undefined);
+	const internals = runner as unknown as { dockerHealth: { ok: boolean }; codexLogin?: object };
+	internals.dockerHealth = { ok: true };
+	const reported = () => {
+		const frame = parseRunnerFrame(JSON.stringify(compactReport(runner.report())));
+		assert.ok(frame && frame.kind === "report");
+		return frame.harnesses?.find(h => h.id === "codex");
+	};
+	assert.equal(reported()?.signIn, "none");
+	assert.equal(reported()?.loginGeneration, undefined);
+	internals.codexLogin = { provider: "chatgpt", generation: "a".repeat(32) };
+	assert.equal(reported()?.signIn, "token");
+	assert.equal(reported()?.loginGeneration, "a".repeat(32));
 	const { MACHINE_HARNESSES } = await import("../runner/src/machine-harnesses.js");
+	// ChatGPT's device sign-in runs in the owner's terminal.
 	await assert.rejects(
 		MACHINE_HARNESSES.codex.changeLogin(runner, true, new AbortController().signal),
-		/Codex has no login on this machine/,
+		/Use an interactive terminal for device sign-in/,
 	);
+	// A Settings key goes to the key relay's port; the machine login's relay has the relay's own.
+	assert.deepEqual(MACHINE_HARNESSES.codex.keyEnv({ openai: "wlp-model.x" }), {
+		WLP_CODEX_BASE_URL: "http://127.0.0.1:17894/codex/v1",
+		WLP_SESSION_BEARER: "wlp-model.x",
+	});
 });
 
 /**

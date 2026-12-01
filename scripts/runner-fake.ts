@@ -122,8 +122,8 @@ export class FakeRunner {
 				case "forget-backup":
 					send({ kind: "backup-forgotten", sessionId: frame.sessionId });
 					break;
-				case "forget-claude-login":
-					send({ kind: "claude-login-forgotten", ok: true });
+				case "forget-login":
+					send({ kind: "login-forgotten", harness: frame.harness, ok: true });
 					break;
 			}
 		});

@@ -188,42 +188,42 @@ no repository; every other kind of work has one.
 | opencode | not_signed_in | yes | not_signed_in |
 | codex | nothing_pays | yes | yes |
 
-## Machines: sign-in could not be checked; Codex signed in by a method the runner did not report
+## Machines: sign-in could not be checked
 
-| session | sign-in-unknown | codex-method-unknown |
-| --- | --- | --- |
-| windlass | yes | yes |
-| claude | yes | yes |
-| opencode | yes | yes |
-| codex | yes | yes |
+| session | sign-in-unknown |
+| --- | --- |
+| windlass | yes |
+| claude | yes |
+| opencode | yes |
+| codex | yes |
 
-| quick | sign-in-unknown | codex-method-unknown |
-| --- | --- | --- |
-| windlass | yes | yes |
-| claude | yes | yes |
-| opencode | yes | yes |
-| codex | yes | sign_in_method |
+| quick | sign-in-unknown |
+| --- | --- |
+| windlass | yes |
+| claude | yes |
+| opencode | yes |
+| codex | yes |
 
-| part | sign-in-unknown | codex-method-unknown |
-| --- | --- | --- |
-| windlass | yes | yes |
-| claude | yes | yes |
-| opencode | yes | yes |
-| codex | yes | sign_in_method |
+| part | sign-in-unknown |
+| --- | --- |
+| windlass | yes |
+| claude | yes |
+| opencode | yes |
+| codex | yes |
 
-| planner | sign-in-unknown | codex-method-unknown |
-| --- | --- | --- |
-| windlass | yes | yes |
-| claude | yes | yes |
-| opencode | yes | yes |
-| codex | yes | sign_in_method |
+| planner | sign-in-unknown |
+| --- | --- |
+| windlass | yes |
+| claude | yes |
+| opencode | yes |
+| codex | yes |
 
-| setup | sign-in-unknown | codex-method-unknown |
-| --- | --- | --- |
-| windlass | yes | yes |
-| claude | yes | yes |
-| opencode | yes | yes |
-| codex | yes | sign_in_method |
+| setup | sign-in-unknown |
+| --- | --- |
+| windlass | yes |
+| claude | yes |
+| opencode | yes |
+| codex | yes |
 
 ## Machines: no network; runner too old
 

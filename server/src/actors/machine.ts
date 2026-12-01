@@ -21,6 +21,7 @@ import {
 	MACHINE_EXPIRY_MS,
 	REMOVED_MACHINE_KEEP_MS,
 	type HarnessOptions,
+	type MachineHarnessId,
 	type MachineClaim,
 	type MachineStatus,
 	type MachineWarning,
@@ -99,11 +100,11 @@ interface Vars {
 	/** Set while the machine is held after an import (import/hold.ts): its runner is asked to come back later. */
 	importHold: ImportHold | null;
 	importReleased?: boolean;
-	/** The `internalForgetClaudeLogin` calls waiting for the runner's `claude-login-forgotten`. */
-	loginRemovals: Set<(answer: ClaudeLoginRemoval) => void>;
+	/** The `internalForgetLogin` calls waiting for the runner's `login-forgotten`, each for its agent's login. */
+	loginRemovals: Set<{ harness: MachineHarnessId; done: (answer: LoginRemoval) => void }>;
 }
-/** How a request to remove the machine's own Claude login ended: removed, refused by Docker, or no runner to ask. */
-export type ClaudeLoginRemoval = "removed" | "failed" | "offline";
+/** How a request to remove an agent's own login on the machine ended: removed, refused by Docker, or no runner to ask. */
+export type LoginRemoval = "removed" | "failed" | "offline";
 /** How long the runner has to remove the login and answer: a helper container and a relay to stop. */
 const LOGIN_REMOVAL_MS = 45_000;
 interface Ctx {
@@ -308,9 +309,9 @@ async function tell(c: Ctx, row: Row | undefined, delay = 1000): Promise<void> {
 	}
 }
 
-function answerLoginRemovals(c: Ctx, answer: ClaudeLoginRemoval) {
-	for (const resolve of c.vars.loginRemovals) resolve(answer);
-	c.vars.loginRemovals.clear();
+/** Answers the removals waiting for `harness`'s login, or every one where none is named (the runner left). */
+function answerLoginRemovals(c: Ctx, answer: LoginRemoval, harness?: MachineHarnessId) {
+	for (const waiting of c.vars.loginRemovals) if (!harness || waiting.harness === harness) waiting.done(answer);
 }
 
 async function disconnected(c: Ctx, ws: Socket) {
@@ -704,7 +705,7 @@ export const machine = actor({
 					if (frame.kind === "removed") await c.db.execute("DELETE FROM pending WHERE sandbox = ?", frame.sandbox);
 					if (frame.kind === "backup-forgotten")
 						await c.db.execute("DELETE FROM pending_backups WHERE session = ?", frame.sessionId);
-					if (frame.kind === "claude-login-forgotten") answerLoginRemovals(c, frame.ok ? "removed" : "failed");
+					if (frame.kind === "login-forgotten") answerLoginRemovals(c, frame.ok ? "removed" : "failed", frame.harness);
 					if (frame.kind === "host") {
 						const sample = frame.host ? JSON.stringify(frame.host) : null;
 						const changed = await storeHost(c.db, sample);
@@ -901,23 +902,24 @@ export const machine = actor({
 			});
 		},
 		/**
-		 * Asks the runner to remove the Claude Code login kept on the machine ("Switch back to your plan" on
+		 * Asks the runner to remove the login of `harness` kept on the machine ("Stop using this machine's login" on
 		 * Connections) and waits for its answer. Not queued behind `ordered`: the answer arrives through it.
 		 */
-		internalForgetClaudeLogin: async (c): Promise<ClaudeLoginRemoval> => {
+		internalForgetLogin: async (c, harness: MachineHarnessId): Promise<LoginRemoval> => {
 			requireServiceFor(c, "call");
 			refuseWhileHeld(c);
 			const live = c.vars.live;
 			if (!live) return "offline";
-			return new Promise<ClaudeLoginRemoval>(resolve => {
+			return new Promise<LoginRemoval>(resolve => {
 				const timer = setTimeout(() => done("failed"), LOGIN_REMOVAL_MS);
-				const done = (answer: ClaudeLoginRemoval) => {
+				const done = (answer: LoginRemoval) => {
 					clearTimeout(timer);
-					c.vars.loginRemovals.delete(done);
+					c.vars.loginRemovals.delete(waiting);
 					resolve(answer);
 				};
-				c.vars.loginRemovals.add(done);
-				if (!live.ws.send({ kind: "forget-claude-login" })) done("offline");
+				const waiting = { harness, done };
+				c.vars.loginRemovals.add(waiting);
+				if (!live.ws.send({ kind: "forget-login", harness })) done("offline");
 			});
 		},
 		internalRevoke: async (c, removeSandboxes: boolean) => {

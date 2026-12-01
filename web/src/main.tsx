@@ -62,7 +62,7 @@ async function createPlatformClient(): Promise<PlatformClient> {
 		// `?usage=low|used|full` a day with little sandbox time left, one that is used up, and an account at its cap of sandboxes,
 		// `?account=empty` a user who has saved nothing for their account,
 		// `?models=unavailable` one whose ChatGPT plan's models could not be read, so that the stand-in list is offered,
-		// `?machine=none|claude-signed-out|claude-unchecked|offline|pairing|outdated|docker|clock|key|full|unpublished|stale|failed|loading|off` the user's machines in that state (`MockMachineState`),
+		// `?machine=none|claude-signed-out|claude-unchecked|codex-login|offline|pairing|outdated|docker|clock|key|full|unpublished|stale|failed|loading|off` the user's machines in that state (`MockMachineState`),
 		// `?machineSession=answering|not_answering|offline|removed|paused` how the agent on the machine "nas" finds it (`MockMachineSession`; `paused`: its turn paused while the machine is away),
 		// `?resume=1` a turn paused by a server restart and one that resumed after it,
 		// `?timeline=long` an agent with a long timeline (/agents/long): its page opens on the newest part and loads the rest in pages,

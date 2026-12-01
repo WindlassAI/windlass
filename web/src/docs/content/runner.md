@@ -34,8 +34,9 @@ The runner takes one command. With none, it runs `run`.
 | `status` | Says whether the runner is connected, its network mode, the limits in force, and for each pairing OpenCode's sign-in status, its sandboxes and its data volume. |
 | `log` | Prints the runner's own record of what it was asked to do, for the last 14 days. |
 | `prune` | Removes all containers and data volumes of this runner's pairings. |
-| `login opencode` | Signs OpenCode in on this machine, in your terminal. The machine must be paired first. `--provider ID` skips the list of providers. See [Sign OpenCode in](/docs/machines#sign-opencode-in). Claude Code and Codex need no sign-in on the machine: they pay with your plan or key ([What pays on your machine](/docs/machines#what-pays-on-your-machine)). |
+| `login opencode` | Signs OpenCode in on this machine, in your terminal. The machine must be paired first. `--provider ID` skips the list of providers. See [Sign OpenCode in](/docs/machines#sign-opencode-in). Claude Code and Codex need no sign-in on the machine: they pay with your plan or key ([What pays on your machine](/docs/machines#what-pays-on-your-machine)), unless you keep a login of theirs there. |
 | `login claude` | Keeps a Claude Code login on this machine only, in place of your plan from Windlass there. `--token-stdin` reads one setup token from standard input; `npx @windlassai/cli connect claude --this-machine` uses it. See [Claude Code's own login on this machine](/docs/machines#claude-codes-own-login-on-this-machine). `logout claude` removes it. |
+| `login codex` | Keeps a Codex ChatGPT login on this machine only, in place of your plan or key from Windlass there. Run it with `docker exec -it`: it is Codex's device sign-in, in your terminal. See [Codex's own login on this machine](/docs/machines#codexs-own-login-on-this-machine). `logout codex` removes it. |
 | `logout opencode` | Signs OpenCode out, for this pairing and every earlier one. |
 
 ### Setup
@@ -59,7 +60,7 @@ Setup keeps its answers in `setup.json` in the volume. The options of [Run optio
 
 ### Codex
 
-Enable Codex during `windlass-runner setup`, or start the runner with `--harness codex`. It needs no sign-in on the machine: it pays with your ChatGPT plan or your OpenAI key, as **Connections → Pay with** says. A plan's token goes to a relay on the machine for each turn, never into the session. Commands in a session can use that relay to make model requests while the turn runs. Its mode is **Container access**: commands run as `agent` in the session’s container under the machine’s egress setting, and Codex asks for nothing. Choose **Plan mode** to request a plan before changes.
+Enable Codex during `windlass-runner setup`, or start the runner with `--harness codex`. It needs no sign-in on the machine: it pays with your ChatGPT plan or your OpenAI key, as **Connections → Pay with** says, or with [its own login kept on the machine](/docs/machines#codexs-own-login-on-this-machine) (`login codex`). A plan's token goes to a relay on the machine for each turn, never into the session. Commands in a session can use that relay to make model requests while the turn runs. Its mode is **Container access**: commands run as `agent` in the session’s container under the machine’s egress setting, and Codex asks for nothing. Choose **Plan mode** to request a plan before changes.
 
 ### Status
 

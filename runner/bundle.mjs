@@ -37,6 +37,13 @@ const claudeRelay = await build({
 	format: "cjs",
 	write: false,
 });
+const codexRelay = await build({
+	entryPoints: [fileURLToPath(new URL("../sandbox/relay/codex.cjs", import.meta.url))],
+	bundle: true,
+	platform: "node",
+	format: "cjs",
+	write: false,
+});
 // These two public sandbox conventions also occur in the shared server implementation.
 // Ship them as explicit image configuration, so the executable scan can reject any host
 // home path or secret marker without an exception for arbitrary strings in the bundle.
@@ -95,5 +102,6 @@ await build({
 		),
 		OPENCODE_RELAY_SCRIPT: JSON.stringify(relay.outputFiles[0].text),
 		CLAUDE_RELAY_SCRIPT: JSON.stringify(claudeRelay.outputFiles[0].text),
+		CODEX_RELAY_SCRIPT: JSON.stringify(codexRelay.outputFiles[0].text),
 	},
 });

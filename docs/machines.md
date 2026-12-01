@@ -87,8 +87,8 @@ the `windlass-runner` volume.
 `windlass-runner setup` without `--harness` is a wizard ([setup-wizard.ts](../runner/src/setup-wizard.ts)): full-screen
 prompts ([@clack/prompts](https://github.com/bombshell-dev/clack)) on a terminal, numbered lines with `--no-tui` or
 without one. It pairs (or keeps the pairing), asks the machine's name and the agents to offer, signs OpenCode in
-through the same code as `login` (Claude Code and Codex pay with the account's plans and keys and are not signed in
-here), then the profiles, the network mode and the limits. A failed or skipped sign-in is shown and setup carries on. At the end it starts the service itself through the Docker socket
+through the same code as `login`, offers Codex's own login (`login codex`; its default is the account's plans and keys,
+and Claude Code is not signed in here), then the profiles, the network mode and the limits. A failed or skipped sign-in is shown and setup carries on. At the end it starts the service itself through the Docker socket
 it was given, using the setup container's image and mounts, rotated logs and the `unless-stopped` restart
 policy. It replaces an existing `windlass-runner` container when the user
 agrees (the volume stays). It lets go of the state lock first, then waits until the service writes
@@ -104,8 +104,7 @@ and requires no platform identity key. Keep the current runner image advertised 
 `WLP_REQUIRE_SIGNED_RUNNER=1` both sockets require protocol 2.
 
 In either mode the oldest runner served is 0.3.13 (`MIN_RUNNER_VERSION` in `server/src/runner/protocol.ts`): the
-first whose turns pay with a plan through a relay on the machine and that keeps no ChatGPT or Codex sign-in of its
-own. An older runner's control socket is refused with "This runner is 0.3.12. Update your runner to 0.3.13 or later
+first whose turns pay with a plan through a relay on the machine. An older runner's control socket is refused with "This runner is 0.3.12. Update your runner to 0.3.13 or later
 with the command on the Machines page." (`outdatedRunner`); the Machines page says the same, and the launch form
 refuses the machine with "Update your runner on “nas” to 0.3.13 or later, then start the agent again." Update and re-pair each runner to obtain a new pairing with the platform root and
 gateway origin. Compare the fingerprint printed by the runner with the owner's offline copy.
@@ -414,11 +413,28 @@ Anthropic. The agent keeps its original interfaces and mounts.
 pairing, and Claude Code pays through Pay with again. The runner's `prune` also removes the socket and login volumes.
 
 "Switch back to your plan" on Connections does the same without a terminal, for the current pairing: the user action
-`removeMachineClaudeLogin` asks the machine actor (`internalForgetClaudeLogin`), which sends the control frame
-`forget-claude-login` and waits up to 45 seconds for `claude-login-forgotten` (`ok` false where Docker could not remove
-it). The runner removes the token as `logout claude` does, checks the sign-in again and reports. An offline runner is
-refused with `machine_not_connected`, a failed removal with `claude_login_kept`. Every runner from the minimum, 0.3.13,
+`removeMachineLogin` (with the agent) asks the machine actor (`internalForgetLogin`), which sends the control frame
+`forget-login` and waits up to 45 seconds for `login-forgotten` (`ok` false where Docker could not remove it). The
+runner removes the login as `logout <agent>` does, checks the sign-in again and reports. An offline runner is
+refused with `machine_not_connected`, a failed removal with `login_kept`. Every runner from the minimum, 0.3.13,
 reads the frame, so it is not gated on a capability.
+
+### Codex's own login on this machine
+
+Codex keeps an own login the same way: `ownMachineLogin` on its profile, and Pay with is not asked on a machine that
+reports it. `docker exec -it windlass-runner windlass-runner login codex` (`runner/src/codex-login.ts`, also offered by
+the setup wizard, whose default is the account's plans and keys) runs `codex login --device-auth` in a container of
+the pinned Codex image with `CODEX_HOME` on a tmpfs, reads the `auth.json` it wrote once, and removes the container.
+A base-image helper with no network writes the tokens to `wlp-harness-codex-<machine id>` from its standard input,
+and the runner records the login's generation (`codex-login-<machine id>.json`), which its report carries as
+`loginGeneration`. Only the Codex relay (`sandbox/relay/codex.cjs`, the `wlp-codex-relay-<machine id>` container)
+mounts that volume, writable: it alone renews the ChatGPT token at `auth.openai.com` and saves the rotation, and is
+given time to finish one before it is stopped. A Codex session gets `WLP_CODEX_BASE_URL=http://127.0.0.1:17892/v1` and
+the session nonce signed with the pairing key (`windlass-codex-relay-v1`) as its bearer; the relay sends Responses and
+Codex's model listing to `api.openai.com` as a ChatGPT plan's relay does (the `chatgpt-plan` wire). Codex's image still
+refuses an `auth.json` in its home, so the session never reads a login. Codex's Settings-key relay moved to
+`127.0.0.1:17894`, as the other agents'. `logout codex` and "Switch back to your plan" remove the relay, the volume and
+the record.
 
 ### Plans on this machine
 
@@ -430,8 +446,8 @@ handed a ChatGPT access token. Who pays:
 - **Windlass**: its unqualified (ChatGPT) models pay with the ChatGPT plan, the sign-in connected with
   `npx @windlassai/cli connect codex`. On a machine this is not behind `WLP_PLAN_USERS`.
 - **Claude Code and Codex**: Connections → Pay with decides, as for hosted turns: the plan, the key, or the plan then
-  the key, and what a limited plan does. Codex has no login of its own on a machine. Claude Code's own login kept with
-  `connect claude --this-machine` (or `windlass-runner login claude`) wins on that machine. A Claude plan is behind `WLP_PLAN_USERS` on machines as hosted.
+  the key, and what a limited plan does. An own login kept on the machine wins there: Claude Code's
+  (`connect claude --this-machine` or `windlass-runner login claude`) and Codex's (`windlass-runner login codex`). A Claude plan is behind `WLP_PLAN_USERS` on machines as hosted.
   The machine's listing (`listedHarness` in `server/src/sandbox/harnesses.ts`) marks such an agent `paysWith`, and
   its `signIn` is "token" when a connected plan usable there or a saved key can pay; the factory and the launch form
   read that.

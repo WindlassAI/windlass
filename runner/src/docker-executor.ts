@@ -15,6 +15,7 @@ import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { MODEL_PROVIDERS, type HarnessOptions, type ModelProvider } from "../../server/src/contract.js";
 import { CODEX_MODE } from "../../server/src/contract/profiles.js";
 import { currentProvider, installedProvider } from "./opencode-login.js";
+import { codexLogin, installedCodexLogin } from "./codex-login.js";
 import {
 	ensureRelay,
 	prepareRelay,
@@ -66,7 +67,7 @@ import {
 } from "./policy.js";
 import { localSizing } from "./sizing.js";
 import { harnessOfRaw, MACHINE_HARNESSES, SESSION_NAME } from "./machine-harnesses.js";
-import { isMachineHarness } from "./setup-choices.js";
+import { HARNESSES, isMachineHarness } from "./setup-choices.js";
 const legacyLoginLabel = LABEL + ".claude-login=1";
 import { cleanClaudeOutput } from "./claude-output.js";
 import {
@@ -75,7 +76,6 @@ import {
 	loginFileState,
 	dropDetachedLoginVolume,
 	retireClaudeRelay,
-	storeClaudeLogin,
 	withLoginVolume,
 } from "./harness-login.js";
 import { open, type Egress } from "./egress-policy.js";
@@ -86,6 +86,7 @@ import { forget, loadPair, read, Refusal, RunnerError, save, VERSION, type Ident
 export async function retirePairingRelays(machine: MachineDocker) {
 	await retireClaudeRelay(machine);
 	if (currentProvider(machine)) await withLoginVolume(machine, () => removeRelay(machine, "opencode"));
+	if (codexLogin(machine)) await withLoginVolume(machine, () => removeRelay(machine, "codex"));
 }
 
 type Lifecycle = Extract<Operation, { name: "connect" | "state" | "suspend" | "destroy" }>;
@@ -490,6 +491,7 @@ export class Executor extends MachineDocker {
 	private readonly opencodePin?: string;
 	private readonly opencodeProvider?: DockerSandboxes;
 	private opencodeLogin?: ReturnType<typeof currentProvider>;
+	private codexLogin?: ReturnType<typeof codexLogin>;
 	private opencodeOptions?: HarnessOptions;
 	private probedLogin?: string;
 	private readonly claudePin?: string;
@@ -663,6 +665,7 @@ export class Executor extends MachineDocker {
 			this.opencodeLogin = await installedProvider(this);
 			if ((this.opencodeLogin?.generation ?? "signed-out") !== this.probedLogin) this.opencodeOptions = undefined;
 		}
+		if (this.codexPin) this.codexLogin = await installedCodexLogin(this);
 		if (!this.claudePin) return;
 		let reason: string | undefined;
 		await withLoginVolume(this, async () => {
@@ -708,11 +711,11 @@ export class Executor extends MachineDocker {
 		this.signInRetry.unref?.();
 	}
 	/**
-	 * The platform's `forget-claude-login` ("Switch back to your plan" on Connections): the Claude Code login kept on
-	 * this machine goes as with `logout claude`, for this pairing, and the report says Claude Code has none.
+	 * The platform's `forget-login` ("Switch back to your plan" on Connections): the agent's login kept on this
+	 * machine goes as with `logout <agent>`, for this pairing, and the report says the agent has none.
 	 */
-	async forgetClaudeLogin() {
-		await storeClaudeLogin(this, undefined);
+	async forgetLogin(harness: MachineHarness) {
+		await MACHINE_HARNESSES[harness].changeLogin(this, false, new AbortController().signal);
 		await this.serial(() => this.loginChanged(false));
 		this.publishReport?.();
 	}
@@ -735,7 +738,7 @@ export class Executor extends MachineDocker {
 		let options: HarnessOptions | undefined;
 		try {
 			await this.ensureImage(pin);
-			// Codex has no login here: the signed-out native catalog, read offline.
+			// The signed-out native catalog, read offline: its own login, where it has one, stays with its relay.
 			options = await probeHarnessOptions(this, pin, undefined, true);
 		} catch {}
 		if (options) {
@@ -775,10 +778,12 @@ export class Executor extends MachineDocker {
 		}
 	}
 	private async restoreRelay() {
-		if (this.opencode && this.opencodeLogin && [...this.boxes.values()].some(b => b.harness === "opencode")) {
+		// The relay of each login the runner records (OpenCode's, Codex's), for an enabled agent with sandboxes here.
+		for (const harness of HARNESSES) {
+			if (!this.installed(harness).provider || ![...this.boxes.values()].some(b => b.harness === harness)) continue;
 			await withLoginVolume(this, async () => {
-				const login = currentProvider(this);
-				if (login) await ensureRelay(this, login);
+				const login = await MACHINE_HARNESSES[harness].installedLogin?.(this);
+				if (login) await ensureRelay(this, login, harness);
 			});
 		}
 		if (
@@ -900,6 +905,7 @@ export class Executor extends MachineDocker {
 		if (this.claude) await withLoginVolume(this, () => stopLegacyClaude(this));
 		else await retireClaudeRelay(this);
 		if (!this.opencode && currentProvider(this)) await withLoginVolume(this, () => removeRelay(this, "opencode"));
+		if (!this.codex && codexLogin(this)) await withLoginVolume(this, () => removeRelay(this, "codex"));
 		const pair = loadPair();
 		if (pair?.current.machineId === this.identity.machineId) {
 			for (const old of pair.previous) await retirePairingRelays(new MachineDocker(old));
@@ -1048,8 +1054,9 @@ export class Executor extends MachineDocker {
 				id: "codex",
 				adapter: "codex-acp 2.9.0",
 				image: this.codexPin.split("@").at(-1)!,
-				// No login of its own here: a plan or a Settings key pays for its turns.
-				signIn: !this.dockerHealth.ok ? "unknown" : "none",
+				// Its own login kept here (`login codex`); without it a plan or a Settings key pays for its turns.
+				signIn: !this.dockerHealth.ok ? "unknown" : this.codexLogin ? "token" : "none",
+				loginGeneration: this.codexLogin?.generation,
 				modes: [CODEX_MODE.id],
 				...(this.codexOptions && { options: this.codexOptions }),
 			});

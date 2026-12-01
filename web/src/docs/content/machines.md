@@ -67,7 +67,7 @@ Setup asks one thing at a time. Use the arrow keys and Enter; Space ticks an age
 1. **Welcome.** It shows the platform's address. Check that it is yours.
 2. **Pair.** It shows the code, the address to enter it at and the **machine key**. Enter the code as in [step 2](#2-enter-the-code) and check the key as in [step 3](#3-connect-it). Setup waits until you choose **Connect**. A code lasts ten minutes; if it runs out, setup offers a new one.
 3. **Machine name.** It suggests the name Docker gives the computer. Docker Desktop calls every computer `docker-desktop`, so give it a name you will know it by. See [Name it](#name-it).
-4. **Agents.** Tick the agents the machine should offer. Windlass is always offered. Claude Code and Codex need no sign-in on the machine: they pay with your plan or key. For OpenCode, setup offers to [sign it in](#sign-opencode-in) now. If that fails or you skip it, setup says so and carries on: sign it in later.
+4. **Agents.** Tick the agents the machine should offer. Windlass is always offered. Claude Code and Codex need no sign-in on the machine: they pay with your plan or key. For Codex, setup also offers to [sign it in on this machine](#codexs-own-login-on-this-machine); the default is your plans and keys. For OpenCode, setup offers to [sign it in](#sign-opencode-in) now. If that fails or you skip it, setup says so and carries on: sign it in later.
 5. **Network.** **Restricted**, the recommended mode, **Only some public hosts**, or **Open**. See [Network access](#network-access).
 6. **Limits.** The turn slots, the disk for setup snapshots and the free disk to keep, with defaults sized for the computer. See [Run options](/docs/runner#run-options).
 7. **Summary.** Everything you chose, and the command setup is about to run.
@@ -306,9 +306,9 @@ On a machine of yours you can run three more agents, each with your own account:
 
 - **Claude Code** uses your connected Claude plan or your Anthropic Settings key, as **Connections → Pay with** says, or [its own login kept on this machine](#claude-codes-own-login-on-this-machine).
 - **OpenCode** uses the providers signed in on the machine, and your Settings keys for OpenAI, Anthropic, Google and OpenRouter where it has no login of its own.
-- **Codex** uses your connected ChatGPT plan or your OpenAI Settings key, as **Connections → Pay with** says.
+- **Codex** uses your connected ChatGPT plan or your OpenAI Settings key, as **Connections → Pay with** says, or [its own login kept on this machine](#codexs-own-login-on-this-machine).
 
-A plan pays from your machine: at each turn's start the platform hands the plan's token to a relay on the machine for that turn only. The relay keeps it in memory, never on disk, and sends the agent's requests to Anthropic or OpenAI from your machine. See [Plans on your machine](#plans-on-your-machine). Claude Code and Codex need no sign-in on the machine.
+A plan pays from your machine: at each turn's start the platform hands the plan's token to a relay on the machine for that turn only. The relay keeps it in memory, never on disk, and sends the agent's requests to Anthropic or OpenAI from your machine. See [Plans on your machine](#plans-on-your-machine). Claude Code and Codex need no sign-in on the machine, though each can keep a login of its own there.
 
 The runner must be 0.3.13 or later. An older one cannot connect: the Machines page says "Update your runner to 0.3.13 or later" with the command to do it.
 
@@ -341,6 +341,20 @@ It runs `claude setup-token` there. Sign in to Claude, and the command hands the
 While the login is kept, it pays for Claude Code on that machine, whatever **Pay with** says. Your plan and keys on Windlass still pay for Claude Code on Hosted and on your other machines. If nothing on Windlass pays for Claude Code, Hosted Claude Code needs your Claude plan or an Anthropic key on Windlass.
 
 **Switch back to your plan** on that line removes the login from the machine; its runner must be online. Claude Code there then pays through **Pay with** again. On the machine itself, `docker exec windlass-runner windlass-runner logout claude` does the same.
+
+### Codex's own login on this machine
+
+Codex on one machine can also use a ChatGPT login kept on that machine only, instead of your plan or key from Windlass. It never leaves the machine: Windlass never receives it. On **Connections**, Codex's line in the machine's block offers **This machine's own login — it never leaves this machine**. Choose it, then run the command it shows in a terminal on that machine, once it is paired:
+
+```sh
+docker exec -it windlass-runner windlass-runner login codex
+```
+
+It runs Codex's own device sign-in (`codex login --device-auth`) in a short-lived container: open the address it shows, enter its code and sign in to ChatGPT. The runner keeps the login in its Codex login volume, and a relay on the machine is the only thing that reads it and renews it. Codex sessions get a placeholder for that relay, never the login. The runner reports that it has a login, and the line turns to **This machine's own login · Stays on this machine** by itself. Setup offers the same sign-in when you tick Codex.
+
+While the login is kept, it pays for Codex on that machine, whatever **Pay with** says, and a work item filed there counts its tokens as a ChatGPT plan's. Your plan and keys on Windlass still pay for Codex on Hosted and on your other machines.
+
+**Switch back to your plan** on that line removes the login from the machine; its runner must be online. On the machine itself, `docker exec windlass-runner windlass-runner logout codex` does the same. Sign it in on the machine with its own sign-in, not by copying a `~/.codex/auth.json`: a ChatGPT login renews itself, and two copies renewing the same login sign each other out.
 
 ## Sign OpenCode in
 

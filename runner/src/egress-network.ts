@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { docker, LABEL, LABEL_ARG, NO_LOGS } from "../../server/src/sandbox/docker.js";
 import { waitForListener } from "./helper-ready.js";
 import { relaySocketVolume } from "./claude-relay.js";
-import { harnessOfRaw, MACHINE_HARNESSES } from "./machine-harnesses.js";
+import { harnessOfRaw } from "./machine-harnesses.js";
 import { DEFAULT_GIT_HOST, listedHosts, type Egress } from "./egress-policy.js";
 import { audit } from "./audit.js";
 import { image, type MachineDocker } from "./policy.js";
@@ -184,7 +184,6 @@ export class EgressNetwork {
 	async attach(raw: string, container: string, relay = true) {
 		const proxyEnabled = this.policy.mode === "restricted";
 		const harness = harnessOfRaw(raw);
-		const record = harness && MACHINE_HARNESSES[harness];
 		if (!proxyEnabled && !(harness && relay)) return;
 		const source =
 			typeof EGRESS_SOURCE === "string"
@@ -226,8 +225,7 @@ export class EgressNetwork {
 			if (!(await this.machine.ownedVolume(false, volume)))
 				throw new Refusal("The session relay socket volume is missing.");
 			mounts.push(`type=volume,src=${volume},dst=/run/wlp-relay,readonly,volume-nocopy`);
-			probes.push("17892");
-			if (!record?.keysOnRelayPort) probes.push("17894");
+			probes.push("17892", "17894");
 		}
 		await this.ensure(
 			"forward",
@@ -236,7 +234,7 @@ export class EgressNetwork {
 			"container:" + container,
 			source,
 			mounts,
-			[this.policy.mode, ...(harness && relay ? [nonce] : []), ...(record?.keysOnRelayPort && relay ? ["codex"] : [])],
+			[this.policy.mode, ...(harness && relay ? [nonce] : [])],
 			probes,
 			brokerId,
 		);

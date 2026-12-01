@@ -150,6 +150,15 @@ approval, expired credentials, API keys, public models, isolated session grants,
 and native ACP turns over the runner channel. The captured arm64 initialize and
 session/new replies are in `fixtures/opencode/handshake.jsonl`.
 
+## Codex's own login
+
+`codex.cjs` serves a ChatGPT login kept on the machine with `windlass-runner login codex`. The login volume is
+mounted writable on this relay only; it renews the token at `auth.openai.com` through `chatgpt-login.cjs`, the
+refresh OpenCode's relay shares, one at a time and saved before it stops. A session's bearer is its forwarder's
+nonce signed with the pairing key under `windlass-codex-relay-v1`. It takes `POST /v1/responses` and Codex's model
+listing, and sends them to `api.openai.com` as a ChatGPT plan's relay does (`wireTarget("chatgpt-plan")`), with the
+login's access token. `scripts/codex-relay-check.mjs` holds the bearer, routing, scrubbing and refresh cases.
+
 ## Windlass 0.6.0
 
 `windlass.cjs` is Windlass's model relay ([docs/model-relay.md](../../docs/model-relay.md)). The hosted

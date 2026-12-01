@@ -59,8 +59,10 @@ export interface WizardEffects {
 }
 
 export const SECTIONS = ["name", "agents", "opencode", "network", "limits"] as const;
-/** The agents setup signs in: OpenCode's own logins. Claude Code and Codex pay with the account's plans and keys. */
-const SIGNS_IN: readonly MachineHarness[] = ["opencode"];
+/** The agents setup signs in: OpenCode's own logins, and Codex's ChatGPT login kept on the machine. */
+const SIGNS_IN: readonly MachineHarness[] = ["opencode", "codex"];
+/** Of those, the agents the account's plans and keys pay for without it: setup offers their sign-in, never presses it. */
+const OPTIONAL_SIGN_IN: readonly MachineHarness[] = ["codex"];
 export type Section = (typeof SECTIONS)[number];
 /** `connect`: `npx @windlassai/cli connect --machine`, with nobody to answer: every default, every agent the image has and no sign-in. */
 export type Mode = { kind: "full" } | { kind: "quick" } | { kind: "connect" } | { kind: "section"; section: Section };
@@ -378,6 +380,11 @@ export async function runWizard(
 	const signInQuestion = async (agent: MachineHarness, state: SignInState): Promise<Move> => {
 		const label = HARNESS_LABELS[agent];
 		const later = "Sign it in later with: " + fx.laterLogin(agent);
+		const optional = OPTIONAL_SIGN_IN.includes(agent);
+		if (!p.interactive && optional) {
+			signIns.set(agent, "skipped");
+			return "next";
+		}
 		if (!p.interactive) {
 			p.log("warn", `${label} is not signed in: signing in needs a terminal. ${later}`);
 			signIns.set(agent, "skipped");
@@ -386,17 +393,22 @@ export async function runWizard(
 		const signedIn = state === "signed-in";
 		return ask(
 			p.select({
-				message: `${label}: ${signedIn ? "signed in on this machine" : "sign in now?"}`,
-				initial: signedIn ? "keep" : "now",
+				message: `${label}: ${signedIn ? "signed in on this machine" : optional ? "sign in on this machine?" : "sign in now?"}`,
+				initial: signedIn ? "keep" : optional ? "skip" : "now",
 				options: signedIn
 					? [
 							{ value: "keep", label: "Keep this sign-in" },
 							{ value: "now", label: "Sign in again" },
 						]
-					: [
-							{ value: "now", label: "Sign in now" },
-							{ value: "skip", label: "Skip for now", hint: "sign it in later" },
-						],
+					: optional
+						? [
+								{ value: "skip", label: "Use your plans and keys", hint: "from Windlass" },
+								{ value: "now", label: "Sign in on this machine", hint: "the login stays here" },
+							]
+						: [
+								{ value: "now", label: "Sign in now" },
+								{ value: "skip", label: "Skip for now", hint: "sign it in later" },
+							],
 			}),
 			async (v): Promise<Move> => {
 				if (v === "keep") {
@@ -405,7 +417,12 @@ export async function runWizard(
 				}
 				if (v === "skip") {
 					signIns.set(agent, "skipped");
-					p.log("info", `${label} is not signed in. ${later}`);
+					p.log(
+						"info",
+						optional
+							? `${label} uses your plans and keys. To keep its own login on this machine: ${fx.laterLogin(agent)}`
+							: `${label} is not signed in. ${later}`,
+					);
 					return "next";
 				}
 				p.log("step", `Signing in to ${label}. Follow its steps below.`);
@@ -465,7 +482,10 @@ export async function runWizard(
 					options: offered.map(id => ({
 						value: id,
 						label: HARNESS_LABELS[id],
-						hint: SIGNS_IN.includes(id) ? stateLine(id) : "uses your plans and keys",
+						hint:
+							SIGNS_IN.includes(id) && !(OPTIONAL_SIGN_IN.includes(id) && states.get(id) !== "signed-in")
+								? stateLine(id)
+								: "uses your plans and keys",
 					})),
 				});
 				if (picked === BACK) return "back";
@@ -473,7 +493,9 @@ export async function runWizard(
 				agents = picked;
 			}
 			const signing = agents.filter(id => SIGNS_IN.includes(id));
-			const asked = quick ? signing.filter(id => states.get(id) !== "signed-in") : signing;
+			const asked = quick
+				? signing.filter(id => states.get(id) !== "signed-in" && !OPTIONAL_SIGN_IN.includes(id))
+				: signing;
 			if (quick && !asked.length && draft.agents !== undefined) return "skip";
 			draft.agents = only ? [...new Set([...(draft.agents ?? []), only])].filter(id => offered.includes(id)) : agents;
 			const fetched = quick ? asked : agents;
@@ -507,6 +529,8 @@ export async function runWizard(
 		const agentLine = (draft.agents ?? []).map(id => {
 			const s = signIns.get(id) ?? states.get(id);
 			if (!SIGNS_IN.includes(id)) return HARNESS_LABELS[id];
+			if (OPTIONAL_SIGN_IN.includes(id))
+				return HARNESS_LABELS[id] + (s === "signed-in" || s === "kept" ? " (its own login here)" : "");
 			return (
 				HARNESS_LABELS[id] +
 				(s === "signed-in" || s === "kept"

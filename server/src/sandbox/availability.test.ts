@@ -75,7 +75,6 @@ const keysOnly: Credentials = { chatgpt: false, keys: ["openai", "anthropic"] };
 interface MachineOptions {
 	agents?: Exclude<HarnessId, "windlass">[];
 	signedIn?: boolean;
-	codexMethod?: boolean;
 	unknown?: boolean;
 	egress?: MachineSummary["egress"];
 	warnings?: MachineSummary["warnings"];
@@ -88,7 +87,6 @@ function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 	const {
 		agents = ["claude", "opencode", "codex"],
 		signedIn = true,
-		codexMethod = true,
 		unknown = false,
 		egress = "open",
 		warnings = [],
@@ -103,7 +101,7 @@ function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 		codex: {
 			...base,
 			id: "codex" as const,
-			...(signedIn && codexMethod && { method: "chatgpt" as const }),
+			...(signedIn && { method: "chatgpt" as const }),
 			modes: ["agent-full-access"],
 		},
 	};
@@ -137,7 +135,6 @@ const machines = {
 	signedOutKeys: machineOf("signed-out-keys", { signedIn: false, keys: ["openai", "anthropic"] }),
 	signedOutPlans: machineOf("signed-out-plans", { signedIn: false, plans: ["openai", "anthropic"] }),
 	signInUnknown: machineOf("sign-in-unknown", { unknown: true }),
-	codexMethodUnknown: machineOf("codex-method-unknown", { codexMethod: false }),
 	noNetwork: machineOf("no-network", { egress: "none" }),
 	outdated: machineOf("outdated", { warnings: [{ kind: "outdated" }] }),
 };
@@ -179,11 +176,7 @@ const SECTIONS: [string, Place[], Credentials][] = [
 		[machines.signedOut, machines.signedOutKeys, machines.signedOutPlans].map(on),
 		everything,
 	],
-	[
-		`Machines: sign-in could not be checked; ${harnessName("codex")} signed in by a method the runner did not report`,
-		[machines.signInUnknown, machines.codexMethodUnknown].map(on),
-		everything,
-	],
+	["Machines: sign-in could not be checked", [machines.signInUnknown].map(on), everything],
 	["Machines: no network; runner too old", [machines.noNetwork, machines.outdated].map(on), everything],
 ];
 

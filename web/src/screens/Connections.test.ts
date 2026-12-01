@@ -626,6 +626,28 @@ it("a machine's own Claude login: kept and stays there, with the way back; then 
 	expect(row(id)?.textContent).toContain("Waiting for the machine to report the login");
 });
 
+it("a machine's own Codex login: kept with the way back, then offered beside the ChatGPT plan with its command", async () => {
+	localStorage.setItem("wlp.mock.plan.u_conn", "1");
+	client = createMockClient({ pace: 0, machine: "codex-login", chatgpt: true });
+	render(`/connections`);
+	await settle();
+	const [nas] = await client.user(ada).machines();
+	const id = `codex-${nas!.machineId}`;
+	expect(tag(id)).toBe("This machine's own login");
+	await act(async () => button(row(id), "Switch back to your plan")!.click());
+	await settle(60);
+	const options = [...(row(id)?.querySelectorAll<HTMLLabelElement>(".conn-own-option") ?? [])];
+	expect(options.map(option => option.textContent)).toEqual([
+		"Your ChatGPT plan, from Windlass",
+		"This machine's own login — it never leaves this machine",
+	]);
+	await act(async () => options[1]!.querySelector("input")!.click());
+	expect(row(id)?.querySelector("pre")?.textContent).toBe(
+		"docker exec -it windlass-runner windlass-runner login codex",
+	);
+	expect(row(id)?.textContent).toContain("ChatGPT's device sign-in");
+});
+
 it("marks a machine agent that is not there when a link names it", async () => {
 	client = createMockClient({ pace: 0, machine: "sources" });
 	const [, nas] = await client.user(ada).machines();

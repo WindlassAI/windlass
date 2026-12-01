@@ -1416,7 +1416,7 @@ async function claudeChecks(
 			await check("Claude's error and last reported sign-out say nothing pays for it on the machine", async () => {
 				const { end } = await play("signedout");
 				const name = (await user.machines()).find(m => m.machineId === place.machineId)!.name;
-				const sentence = `Nothing can pay for Claude Code on “${name}” yet. Connect a plan or add a key on Connections.`;
+				const sentence = `Nothing can pay for Claude Code on “${name}” yet. Connect a plan or add a key on Connections, or run windlass-runner login claude there.`;
 				assert(
 					end.outcome === "error" && end.message?.includes("Authentication required") && end.message.includes(sentence),
 					JSON.stringify(end),

@@ -10,7 +10,8 @@ import { Executor, retirePairingRelays } from "./docker-executor.js";
 import { domainList } from "./egress-policy.js";
 import { resolveMachineName } from "./machine-name.js";
 import { importOpenCode } from "./opencode-import.js";
-import { changeProviderLogin, installedProvider, storeProvider, terminalQuestion } from "./opencode-login.js";
+import { changeProviderLogin, storeProvider, terminalQuestion } from "./opencode-login.js";
+import { MACHINE_HARNESSES } from "./machine-harnesses.js";
 import { requestLoginReport } from "./pair-command.js";
 import { harnessImage, prepareImages, type MachineHarness } from "./policy.js";
 import { laterLogin, setupImageAndMounts, shellCommand } from "./setup.js";
@@ -43,8 +44,14 @@ export async function signInForSetup(
 	signal: AbortSignal,
 	importFile?: string,
 ) {
-	// Claude Code and Codex pay with the account's plans and keys: setup signs neither in.
-	if (agent !== "opencode") return;
+	const record = MACHINE_HARNESSES[agent];
+	// Claude Code pays with the account's plans and keys, or a login made with connect claude --this-machine.
+	if (!record.installedLogin) return;
+	// Only OpenCode, an agent of many providers, takes them from an import file (its auth.json).
+	if (!record.takesProvider) {
+		await record.changeLogin(machine, true, signal);
+		return;
+	}
 	const login = (provider?: string) => changeProviderLogin(machine, true, signal, provider);
 	if (
 		importFile &&
@@ -213,9 +220,10 @@ export async function setupWizard(sections: string[], values: Values): Promise<v
 			}
 		},
 		async signInState(agent) {
-			if (agent !== "opencode") return "unknown";
+			const installed = MACHINE_HARNESSES[agent].installedLogin;
+			if (!installed) return "unknown";
 			try {
-				return (await installedProvider(machine())) ? "signed-in" : "signed-out";
+				return (await installed(machine())) ? "signed-in" : "signed-out";
 			} catch {
 				return "unknown";
 			}

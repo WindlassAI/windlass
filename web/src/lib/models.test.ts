@@ -193,6 +193,10 @@ describe("the picker's model names and credentials", () => {
 			machineSignIns: ["anthropic" as const],
 		};
 		expect(credentialWords("claude", "anthropic", claude, "mac-mini")).toBe("Claude subscription · mac-mini");
+		// Codex's login kept on the machine is a ChatGPT sign-in.
+		expect(credentialWords("codex", "openai", { ...claude, id: "codex", machineSignIns: ["openai"] }, "mac-mini")).toBe(
+			"ChatGPT plan · mac-mini",
+		);
 		expect(credentialWords("claude", "anthropic", { ...claude, platformKeys: ["anthropic"] }, "mac-mini")).toBe(
 			"Anthropic key",
 		);

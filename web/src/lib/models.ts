@@ -9,6 +9,7 @@ import {
 } from "@contract";
 import {
 	keyProviders,
+	ownLoginPlan,
 	planProviders,
 	usesAccountModels,
 	modelIdParts,
@@ -159,7 +160,8 @@ export function credentialWords(
 		return `login on ${machine}`;
 	if (!entry.machineSignIns?.includes(source))
 		return entry.signIn === "unknown" ? `sign-in unchecked · ${machine}` : "sign in needed";
-	if (harness === "claude") return `Claude subscription · ${machine}`;
+	const own = ownLoginPlan(harness);
+	if (own === source) return `${own === "anthropic" ? "Claude subscription" : PLAN_NAMES[own]} · ${machine}`;
 	const chatgpt = source === "openai" && entry.machineProviders?.includes("chatgpt");
 	return chatgpt ? `ChatGPT plan · ${machine}` : `${SOURCE_NAMES[source]} login · ${machine}`;
 }
