@@ -15,15 +15,33 @@ import {
 	recordProviderUsage,
 } from "../server/src/actors/provider-accounts.js";
 import { recordTurnTokens, TOKEN_USAGE_TABLE, tokensOn } from "../server/src/usage.js";
+import { readFileSync } from "node:fs";
 import {
+	agentModelIds,
 	availableCatalog,
+	canonicalModelId,
+	type CheckedProvider,
 	hostedCatalog,
+	keyProviders,
 	listedHarness,
+	modelIdParts,
+	providerOf,
+	rawKeyProvider,
+	runnableModelId,
 	selectedKey,
+	windlassKeyModel,
 	withSettingsKeys,
 } from "../server/src/sandbox/harnesses.js";
+import { planPays } from "../server/src/pay-with.js";
 import { modelKeyCaller } from "../server/src/actors/internal.js";
-import { MODEL_PROVIDERS, validModelKey, type MachineSummary, type ModelProvider } from "../server/src/contract.js";
+import {
+	HARNESS_IDS,
+	MODEL_PROVIDERS,
+	validModelKey,
+	type HarnessId,
+	type MachineSummary,
+	type ModelProvider,
+} from "../server/src/contract.js";
 import { modelProviderActions as actions } from "../server/src/credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions as credentials } from "../server/src/credentials/index.js";
 import { openCredentialTransit } from "../server/src/credentials/transit.js";
@@ -566,5 +584,262 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 			JSON.stringify(await place(machine)),
 			/Nothing connected can pay for Claude Code on “Desk”\. Connect a plan or add a key on Connections\./,
 		);
+	});
+});
+
+// Each agent's spellings of a model, as the catalogs, the fixtures and the other checks write them, with the one id
+// kept for each.
+const SPELLINGS: Record<HarnessId, [spelling: string, canonical: string][]> = {
+	windlass: [
+		["gpt-6.1-sol", "openai/gpt-6.1-sol"],
+		["gpt-6-luna", "openai/gpt-6-luna"],
+		["gpt-5.5", "openai/gpt-5.5"],
+		["openai/gpt-6.1-sol", "openai/gpt-6.1-sol"],
+		["openai/gpt-5.4-mini", "openai/gpt-5.4-mini"],
+		["anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"],
+		["google/gemini-3-pro", "google/gemini-3-pro"],
+		["openrouter/qwen/qwen3-coder", "openrouter/qwen/qwen3-coder"],
+	],
+	codex: [
+		["gpt-5.5-codex", "openai/gpt-5.5-codex"],
+		["gpt-5.3-codex", "openai/gpt-5.3-codex"],
+		["gpt-5.5", "openai/gpt-5.5"],
+	],
+	claude: [
+		["sonnet", "anthropic/sonnet"],
+		["opus", "anthropic/opus"],
+		["haiku", "anthropic/haiku"],
+		["fable", "anthropic/fable"],
+		["claude-sonnet-5", "anthropic/claude-sonnet-5"],
+		["claude-fable-5-2", "anthropic/claude-fable-5-2"],
+	],
+	opencode: [
+		["openai/gpt-6.1-sol", "openai/gpt-6.1-sol"],
+		["anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"],
+		["google/gemini", "google/gemini"],
+		["openrouter/c/d", "openrouter/c/d"],
+		["opencode/zen", "opencode/zen"],
+		["opencode/grok-code", "opencode/grok-code"],
+	],
+};
+
+test("a model has one id, and each agent's spellings convert to it and back", async t => {
+	await t.test("every spelling maps to its canonical id and back", () => {
+		for (const agent of HARNESS_IDS) {
+			for (const [spelling, canonical] of SPELLINGS[agent]) {
+				assert.equal(canonicalModelId(spelling, agent), canonical, `${agent} ${spelling}`);
+				assert.ok(agentModelIds(agent, canonical).includes(spelling), `${agent} ${canonical}`);
+				// A canonical id reads as itself whichever agent's it is taken for.
+				for (const scope of [undefined, ...HARNESS_IDS]) assert.equal(canonicalModelId(canonical, scope), canonical);
+			}
+		}
+		// No agent recorded is Windlass.
+		assert.equal(canonicalModelId("gpt-6-sol"), "openai/gpt-6-sol");
+	});
+
+	await t.test("every id of a hosted catalog and of OpenCode's own list converts back to itself", () => {
+		const keys: CheckedProvider[] = [
+			{ provider: "openai", checkedAt: 1, models: ["gpt-6.1-sol", "gpt-5.5", "text-embedding-3"] },
+			{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"] },
+			{ provider: "google", checkedAt: 1, models: ["gemini-3-pro"], windlassModels: ["gemini-3-pro"] },
+			{ provider: "openrouter", checkedAt: 1, models: ["qwen/qwen3-coder"], windlassModels: ["qwen/qwen3-coder"] },
+		];
+		const lists: [HarnessId, string[]][] = HARNESS_IDS.map(agent => [
+			agent,
+			hostedCatalog(agent, keys)!.models.map(model => model.id),
+		]);
+		assert.deepEqual(Object.fromEntries(lists), {
+			windlass: [
+				"default",
+				"openai/gpt-6.1-sol",
+				"openai/gpt-5.5",
+				"anthropic/claude-sonnet-5-5",
+				"anthropic/claude-haiku-5-5",
+				"anthropic/claude-opus-5-5",
+				"google/gemini-3-pro",
+				"openrouter/qwen/qwen3-coder",
+			],
+			claude: ["default", "sonnet", "opus", "haiku"],
+			opencode: [
+				"default",
+				"openai/gpt-6.1-sol",
+				"openai/gpt-5.5",
+				"openai/text-embedding-3",
+				"anthropic/claude-sonnet-5-5",
+				"anthropic/claude-haiku-5-5",
+				"anthropic/claude-opus-5-5",
+				"google/gemini-3-pro",
+				"openrouter/qwen/qwen3-coder",
+			],
+			codex: ["default", "gpt-6.1-sol", "gpt-5.5"],
+		});
+		const handshake = readFileSync(new URL("../fixtures/opencode/handshake.jsonl", import.meta.url), "utf8");
+		const own = [...handshake.matchAll(/"value":"([^"/]+\/[^"]+)"/g)].map(match => match[1]!);
+		assert.ok(own.length > 30, "the fixture lists OpenCode's models");
+		for (const [agent, ids] of [...lists, ["opencode", own] as [HarnessId, string[]]]) {
+			for (const id of ids) {
+				const canonical = canonicalModelId(id, agent);
+				if (id === "default") assert.equal(canonical, null);
+				else assert.ok(agentModelIds(agent, canonical).includes(id), `${agent} ${id}`);
+				assert.equal(runnableModelId(agent, canonical, { offered: ids }), id);
+			}
+		}
+	});
+
+	await t.test("an agent's spellings come in the order of what pays, which the caller gives", () => {
+		// Windlass names an OpenAI model two ways: the plan's bare, the key's with its provider.
+		assert.deepEqual(agentModelIds("windlass", "openai/gpt-6-sol"), ["gpt-6-sol", "openai/gpt-6-sol"]);
+		assert.deepEqual(agentModelIds("windlass", "openai/gpt-6-sol", ["key", "plan"]), ["openai/gpt-6-sol", "gpt-6-sol"]);
+		assert.deepEqual(agentModelIds("windlass", "openai/gpt-6-sol", ["plan"]), ["gpt-6-sol"]);
+		assert.deepEqual(agentModelIds("windlass", "openai/gpt-6-sol", ["key"]), ["openai/gpt-6-sol"]);
+		assert.deepEqual(agentModelIds(undefined, "openai/gpt-6-sol"), ["gpt-6-sol", "openai/gpt-6-sol"]);
+		// One spelling runs on either.
+		for (const order of [["plan", "key"], ["key", "plan"], ["plan"], ["key"]] as const) {
+			assert.deepEqual(agentModelIds("windlass", "anthropic/claude-sonnet-5", order), ["anthropic/claude-sonnet-5"]);
+			assert.deepEqual(agentModelIds("codex", "openai/gpt-5.5", order), ["gpt-5.5"]);
+			assert.deepEqual(agentModelIds("claude", "anthropic/sonnet", order), ["sonnet"]);
+			assert.deepEqual(agentModelIds("opencode", "openai/gpt-5.5", order), ["openai/gpt-5.5"]);
+		}
+		// An agent names only its own providers' models.
+		assert.deepEqual(agentModelIds("claude", "openai/gpt-5.5"), []);
+		assert.deepEqual(agentModelIds("codex", "anthropic/sonnet"), []);
+		assert.deepEqual(agentModelIds("windlass", "opencode/zen"), []);
+		assert.deepEqual(agentModelIds("opencode", "opencode/zen"), ["opencode/zen"]);
+		for (const none of [null, undefined, "", "gpt-5.5"]) assert.deepEqual(agentModelIds("codex", none), []);
+	});
+
+	await t.test("what runs is the first spelling the list offers, a family for Claude Code, else the default", () => {
+		const run = (agent: HarnessId, canonical: string | null, offered: string[], order?: ("plan" | "key")[]) =>
+			runnableModelId(agent, canonical, { offered, order });
+		assert.equal(run("windlass", "openai/gpt-6-sol", ["default", "gpt-6-sol", "openai/gpt-6-sol"]), "gpt-6-sol");
+		assert.equal(
+			run("windlass", "openai/gpt-6-sol", ["gpt-6-sol", "openai/gpt-6-sol"], ["key", "plan"]),
+			"openai/gpt-6-sol",
+		);
+		assert.equal(run("windlass", "openai/gpt-6-sol", ["default", "openai/gpt-6-sol"]), "openai/gpt-6-sol");
+		assert.equal(run("windlass", "openai/gpt-6-sol", ["openai/gpt-6-sol"], ["plan"]), "default");
+		assert.equal(run("codex", "openai/gpt-5.5", ["default", "gpt-5.5"]), "gpt-5.5");
+		// Claude Code runs a family: a full id its list lacks runs as its family's current model.
+		assert.equal(run("claude", "anthropic/claude-sonnet-4-5", ["default", "sonnet", "opus"]), "sonnet");
+		assert.equal(run("claude", "anthropic/claude-opus-5-5", ["default", "sonnet", "opus"]), "opus");
+		assert.equal(run("claude", "anthropic/claude-sonnet-4-5", ["claude-sonnet-4-5", "sonnet"]), "claude-sonnet-4-5");
+		assert.equal(run("claude", "anthropic/sonnet", ["default", "sonnet"]), "sonnet");
+		assert.equal(run("claude", "anthropic/claude-haiku-5-5", ["default", "sonnet"]), "default");
+		assert.equal(run("claude", "anthropic/claude-unheard-9", ["default", "sonnet"]), "default");
+		assert.equal(run("claude", "anthropic/sonnet-like", ["default", "sonnet"]), "default");
+		// No other agent has families.
+		assert.equal(run("codex", "openai/gpt-9", ["default", "gpt-5.5"]), "default");
+		assert.equal(run("opencode", "anthropic/claude-sonnet-4-5", ["default", "anthropic/sonnet"]), "default");
+		assert.equal(run("windlass", "anthropic/claude-sonnet-4-5", ["sonnet", "anthropic/sonnet"]), "default");
+		for (const agent of HARNESS_IDS) assert.equal(run(agent, null, ["default", "x"]), "default");
+	});
+
+	await t.test("what is not a model has no id", () => {
+		for (const agent of [undefined, ...HARNESS_IDS])
+			for (const none of [
+				null,
+				undefined,
+				"",
+				"default",
+				" gpt-5",
+				"gpt 5",
+				"gpt-5\n",
+				"/gpt-5",
+				"openai/",
+				"openai//gpt-5",
+			])
+				assert.equal(canonicalModelId(none, agent), null, `${agent} ${JSON.stringify(none)}`);
+		// OpenCode names no model bare.
+		assert.equal(canonicalModelId("big-pickle", "opencode"), null);
+		// A model the platform has not heard of is still that agent's provider's.
+		assert.equal(canonicalModelId("gpt-unheard", "codex"), "openai/gpt-unheard");
+		assert.equal(canonicalModelId("claude-unheard", "claude"), "anthropic/claude-unheard");
+		// A provider it has not heard of is kept as written, and names no key.
+		assert.equal(canonicalModelId("MyProvider/m", "opencode"), "MyProvider/m");
+		assert.equal(canonicalModelId("lmstudio/qwen", "windlass"), "lmstudio/qwen");
+		assert.equal(providerOf("lmstudio/qwen"), undefined);
+		for (const none of [null, undefined, "", "default", "gpt-5", "openaix/gpt-5", "/openai/gpt-5"])
+			assert.equal(providerOf(none), undefined);
+	});
+
+	await t.test("a known provider is lower case, the model as written", () => {
+		assert.equal(canonicalModelId("OpenAI/gpt-5.5"), "openai/gpt-5.5");
+		assert.equal(canonicalModelId("ANTHROPIC/Claude-Sonnet-5", "opencode"), "anthropic/Claude-Sonnet-5");
+		assert.equal(canonicalModelId("Sonnet", "claude"), "anthropic/Sonnet");
+		assert.equal(providerOf(canonicalModelId("OpenRouter/Qwen/Qwen3")), "openrouter");
+		// A raw stored id is still read exactly, as every list compares it: `OpenAI/x` names no key until ids are
+		// stored canonically.
+		assert.equal(providerOf("OpenAI/gpt-5.5"), undefined);
+		assert.equal(rawKeyProvider("OpenAI/gpt-5.5"), undefined);
+		assert.equal(selectedKey("windlass", "OpenAI/gpt-5.5", MODEL_PROVIDERS), undefined);
+		assert.equal(selectedKey("opencode", "OpenAI/gpt-5.5", MODEL_PROVIDERS), undefined);
+		assert.equal(planPays("windlass", "OpenAI/gpt-5.5"), true);
+		const key: CheckedProvider[] = [{ provider: "openai", checkedAt: 1, models: ["gpt-5.5"] }];
+		assert.equal(windlassKeyModel("gpt-5.5", key), "openai/gpt-5.5");
+		assert.equal(windlassKeyModel("OpenAI/gpt-5.5", key), null);
+	});
+
+	await t.test("an id splits at its first slash only", () => {
+		assert.deepEqual(modelIdParts("openrouter/qwen/qwen3-coder"), {
+			provider: "openrouter",
+			model: "qwen/qwen3-coder",
+		});
+		assert.deepEqual(modelIdParts("gpt-5.5"), { model: "gpt-5.5" });
+		assert.equal(providerOf("openrouter/qwen/qwen3-coder"), "openrouter");
+		assert.equal(
+			canonicalModelId("openrouter/anthropic/claude-sonnet-4.5", "windlass"),
+			"openrouter/anthropic/claude-sonnet-4.5",
+		);
+		assert.deepEqual(agentModelIds("windlass", "openrouter/openai/gpt-5.5"), ["openrouter/openai/gpt-5.5"]);
+		assert.deepEqual(agentModelIds("codex", "openrouter/openai/gpt-5.5"), []);
+		assert.equal(selectedKey("opencode", "openrouter/openai/gpt-5.5", MODEL_PROVIDERS), "openrouter");
+	});
+
+	await t.test("the raw readings answer as the helpers they replace did", () => {
+		const raw = [
+			...Object.values(SPELLINGS).flatMap(rows => rows.map(([spelling]) => spelling)),
+			...[
+				"default",
+				"",
+				"openai/",
+				"OpenAI/gpt-5",
+				"openaix/gpt-5",
+				"/openai/x",
+				"lmstudio/qwen",
+				"gpt 5",
+				"google/gemini",
+			],
+		];
+		// The helpers as they were before this table: a `provider/` prefix, compared exactly.
+		const wasProvider = (model: string | undefined) =>
+			MODEL_PROVIDERS.find(provider => model?.startsWith(provider + "/"));
+		const wasSelected = (agent: HarnessId, model: string | undefined, keys: readonly ModelProvider[]) =>
+			keyProviders(agent).find(
+				provider =>
+					keys.includes(provider) &&
+					((agent !== "opencode" && agent !== "windlass") || model?.startsWith(provider + "/")),
+			);
+		const keys: CheckedProvider[] = [
+			{ provider: "openai", checkedAt: 1, models: ["gpt-6.1-sol", "gpt-5.5", "gpt-5"] },
+			{ provider: "google", checkedAt: 1, models: ["gemini"], windlassModels: ["gemini"] },
+		];
+		const wasKeyModel = (model: string | undefined) =>
+			!wasProvider(model) && hostedCatalog("windlass", keys)!.models.some(m => m.id === `openai/${model}`)
+				? `openai/${model}`
+				: null;
+		for (const model of [undefined, ...raw]) {
+			assert.equal(rawKeyProvider(model), wasProvider(model), model);
+			assert.equal(planPays("windlass", model), !wasProvider(model), model);
+			for (const agent of HARNESS_IDS)
+				for (const saved of [MODEL_PROVIDERS, ["google"], ["openai", "anthropic"], []] as ModelProvider[][])
+					assert.equal(selectedKey(agent, model, saved), wasSelected(agent, model, saved), `${agent} ${model}`);
+			// A session's row may record no model: the key stands in for none then, as before.
+			assert.equal(windlassKeyModel(model, keys), wasKeyModel(model), model);
+		}
+		// A model its key runs keeps running on that key; a bare one is the plan's.
+		assert.equal(planPays("windlass", "openai/gpt-5.5"), false);
+		assert.equal(planPays("windlass", "gpt-5.5"), true);
+		assert.equal(windlassKeyModel("gpt-5.5", keys), "openai/gpt-5.5");
+		assert.equal(windlassKeyModel("gpt-unlisted", keys), null);
 	});
 });

@@ -31,7 +31,7 @@ import { machineDetails } from "../../../server/src/machines/details.js";
 import {
 	DEFAULT_AGENT,
 	windlassModels,
-	windlassProvider,
+	rawKeyProvider,
 	hostedCatalog,
 	type HostedCredential,
 	initialHarnessModels,
@@ -7551,12 +7551,12 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					return take({ turn, steered: false });
 				}
 				const requested = input.model || session.summary.model;
-				const provider = windlassProvider(requested);
+				const provider = rawKeyProvider(requested);
 				// What pays for the turn's model at the session's place, in the launch check's words (`windlassRefusal`).
 				const paying = windlassPaying(world, session.summary.place.kind === "machine");
 				const unpaid = paying && windlassRefusal(paying, requested);
 				if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });
-				if (session.windlassSessionId && provider !== windlassProvider(session.summary.model))
+				if (session.windlassSessionId && provider !== rawKeyProvider(session.summary.model))
 					throw new PlatformError("user", "Start a new Windlass session to change providers.", { reason: "bad_model" });
 				const models = modelsFor(world.profile);
 				if (input.model !== undefined) checkModel(models, input.model);

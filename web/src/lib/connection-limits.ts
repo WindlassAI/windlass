@@ -27,7 +27,7 @@ import {
 	planProviders,
 	usesAccountModels,
 	windlassKeyModel,
-	windlassProvider,
+	rawKeyProvider,
 } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
 import { SOURCE_NAMES } from "./models";
@@ -88,7 +88,7 @@ export function limitRows(
 		const model = context.model;
 		const offered =
 			!usesAccountModels(harness) ||
-			(!!model && (windlassProvider(model) === provider || windlassKeyModel(model, keys) !== null));
+			(!!model && (rawKeyProvider(model) === provider || windlassKeyModel(model, keys) !== null));
 		const key = (offered && keys.find(one => one.provider === provider)) || null;
 		return [
 			{
