@@ -26,6 +26,7 @@ import {
 	runWords,
 	sourceOf,
 	AGENT_DEFAULT_NOTES,
+	OTHER_AGENT_PLAN_APPROVAL,
 	agentDefaultWords,
 	defaultAgentOf,
 	type DefaultAgent,
@@ -509,8 +510,8 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 			</Loading>
 		);
 	const run = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections });
-	// Windlass's planning model: it plans, reviews and checks the plans of what Windlass builds. Another agent plans,
-	// reviews and summarizes what it builds itself, on the model it builds with, and its plans go to the owner.
+	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans for automatic approval.
+	// Another agent plans, reviews and summarizes what it builds itself, on the model it builds with.
 	const planning = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections }, "critic");
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
@@ -555,7 +556,7 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 
 /** What an agent other than Windlass does besides building: Windlass's planning model is not used for its work. */
 function ownWorkLine(builder: HarnessId): string {
-	return `${HARNESS_NAMES[builder]} plans, reviews and summarizes its own work. You approve its plans.`;
+	return `${HARNESS_NAMES[builder]} plans, reviews and summarizes its own work. ${OTHER_AGENT_PLAN_APPROVAL}`;
 }
 
 // ---- a repository's overrides ---------------------------------------------------------------------

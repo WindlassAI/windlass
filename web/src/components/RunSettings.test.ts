@@ -132,6 +132,9 @@ it("warns of what pays for the agent that plans and reviews, not of Windlass whe
 		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
 		expect(host.textContent).toContain("Claude Code plans, reviews and summarizes its own work.");
+		expect(host.textContent).toContain(
+			"You approve its plans, unless automatic approval is on and something pays for Windlass: then a Windlass check may approve them.",
+		);
 		expect(host.textContent).not.toContain("Nothing connected can pay for Windlass");
 	} finally {
 		act(() => root.unmount());
