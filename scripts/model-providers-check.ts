@@ -724,7 +724,7 @@ test("a model has one id, and each agent's spellings convert to it and back", as
 		for (const none of [null, undefined, "", "gpt-5.5"]) assert.deepEqual(agentModelIds("codex", none), []);
 	});
 
-	await t.test("what runs is the first spelling the list offers, a family for Claude Code, else the default", () => {
+	await t.test("what runs is the first spelling the list offers, else the default", () => {
 		const run = (agent: HarnessId, canonical: string | null, offered: string[], order?: ("plan" | "key")[]) =>
 			runnableModelId(agent, canonical, { offered, order });
 		assert.equal(run("windlass", "openai/gpt-6-sol", ["default", "gpt-6-sol", "openai/gpt-6-sol"]), "gpt-6-sol");
@@ -735,9 +735,12 @@ test("a model has one id, and each agent's spellings convert to it and back", as
 		assert.equal(run("windlass", "openai/gpt-6-sol", ["default", "openai/gpt-6-sol"]), "openai/gpt-6-sol");
 		assert.equal(run("windlass", "openai/gpt-6-sol", ["openai/gpt-6-sol"], ["plan"]), "default");
 		assert.equal(run("codex", "openai/gpt-5.5", ["default", "gpt-5.5"]), "gpt-5.5");
-		// Claude Code runs a family: a full id its list lacks runs as its family's current model.
-		assert.equal(run("claude", "anthropic/claude-sonnet-4-5", ["default", "sonnet", "opus"]), "sonnet");
-		assert.equal(run("claude", "anthropic/claude-opus-5-5", ["default", "sonnet", "opus"]), "opus");
+		// Claude Code runs a full id only where its list names it: its family name never stands in, whatever version.
+		assert.equal(run("claude", "anthropic/claude-sonnet-5-5", ["default", "sonnet", "opus"]), "default");
+		assert.equal(run("claude", "anthropic/claude-opus-5-5", ["default", "sonnet", "opus"]), "default");
+		assert.equal(run("claude", "anthropic/claude-sonnet-4-5", ["default", "sonnet", "opus"]), "default");
+		assert.equal(run("claude", "anthropic/claude-opus-4-1", ["default", "sonnet", "opus"]), "default");
+		assert.equal(run("claude", "anthropic/claude-opus-6", ["default", "sonnet", "opus"]), "default");
 		assert.equal(run("claude", "anthropic/claude-sonnet-4-5", ["claude-sonnet-4-5", "sonnet"]), "claude-sonnet-4-5");
 		assert.equal(run("claude", "anthropic/sonnet", ["default", "sonnet"]), "sonnet");
 		assert.equal(run("claude", "anthropic/claude-haiku-5-5", ["default", "sonnet"]), "default");

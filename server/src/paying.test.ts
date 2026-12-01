@@ -14,8 +14,8 @@
  * it does not prove: the inner decisions both sides share (`turnPayerDecision` inside `payerOf`, `machinePaysWith`,
  * `availability`); a bug inside one would pass here on both sides.
  * scripts/pay-with-check.ts and the behaviour differentials cover those. `cause` is checked against the account's rows
- * by the same reading the page relies on; `backup` against the key "use my key" would pay with (`payerOf` with
- * `keyOnce`).
+ * by the same reading the page relies on; `backup` against the key "use my key" would pay with at the plan's limit
+ * (`payerOf` with `keyOnce`).
  */
 import assert from "node:assert/strict";
 import { type SQLInputValue, DatabaseSync } from "node:sqlite";
@@ -342,7 +342,12 @@ async function turn(
 			items: { items: new Map([["i1", { origin: null, sessionId: "s1" }]]) },
 		},
 	} as unknown as Parameters<typeof payerOf>[0];
-	return payerOf(c, await payerContext(c, onMachine), session as never, model, keyOnce);
+	const context = await payerContext(c, onMachine);
+	if (!keyOnce) return payerOf(c, context, session as never, model);
+	// "Use my key" pays only at the plan's limit: asked with the agent's plans limited.
+	const limited = { health: "limited" as const, limitedUntil: NOW + 3_600_000, resetKnown: true };
+	const plans = new Map([...context.plans].map(([p, plan]) => [p, plan && { ...plan, ...limited }]));
+	return payerOf(c, { ...context, plans }, session as never, model, true);
 }
 
 /**

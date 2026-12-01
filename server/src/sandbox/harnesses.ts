@@ -617,29 +617,24 @@ export function agentModelIds(
 	return [...new Set(order.flatMap(payer => by[payer] ?? []))];
 }
 
-/** Whether a full id is one of a family's (`claude-sonnet-4-5` is a `sonnet`). */
-const inFamily = (id: string, family: string, families: NonNullable<ModelSpelling["families"]>) =>
-	id.startsWith(families.prefix) && id.split("-").includes(family);
+/** The family names an agent that runs families (Claude Code) offers for a provider's full ids (`claude-sonnet-4-5` is a `sonnet`); none for another agent. */
+export function familyNames(agent: HarnessId | undefined, ids: readonly string[]): string[] {
+	const { families } = spellingOf(agent);
+	if (!families) return [];
+	return families.names.filter(name => ids.some(id => id.startsWith(families.prefix) && id.split("-").includes(name)));
+}
 
 /**
  * The spelling an agent runs for a canonical model: the first of `agentModelIds` that `offered` lists (the agent's
- * list for the account or the machine), else `default`. An agent that runs families (Claude Code) runs the family of
- * a full id its list lacks (`anthropic/claude-sonnet-4-5` runs `sonnet`, the family's current model): the one case
- * where what runs is not exactly the model kept.
+ * list for the account or the machine), else `default`. Only that exact id: Claude Code's family name never stands in
+ * for a full id its list lacks.
  */
 export function runnableModelId(
 	agent: HarnessId | undefined,
 	canonical: string | null | undefined,
 	{ offered, order }: { offered: readonly string[]; order?: PayOrder },
 ): string {
-	const ids = agentModelIds(agent, canonical, order);
-	const { families } = spellingOf(agent);
-	const family = (id: string) => families?.names.find(name => inFamily(id, name, families));
-	return (
-		ids.find(id => offered.includes(id)) ??
-		ids.flatMap(id => family(id) ?? []).find(name => offered.includes(name)) ??
-		"default"
-	);
+	return agentModelIds(agent, canonical, order).find(id => offered.includes(id)) ?? "default";
 }
 
 /** The saved key a model runs on: its one provider's, or the provider the id names for an agent that names its keys' models `provider/model`. */
@@ -1013,10 +1008,9 @@ export function hostedCatalog(
 		}
 		if (!offered?.length) continue;
 		checkedAt = Math.max(checkedAt ?? at, at);
-		const { families } = spellingOf(harness);
-		if (families) {
-			// A key's full id offers its family, which is what the agent runs (`runnableModelId`).
-			for (const family of families.names) if (offered.some(id => inFamily(id, family, families))) ids.add(family);
+		if (spellingOf(harness).families) {
+			// A key's full id offers its family name, the agent's own id for the family's current model.
+			for (const family of familyNames(harness, offered)) ids.add(family);
 			continue;
 		}
 		let models = offered;

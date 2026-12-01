@@ -2,24 +2,26 @@
 // to the run rules' money invariants directly, never by what main did (the vault's "Run rules - decideRun"):
 // (a) what pays is one the person's Pay with (and its tickbox) lets pay for that agent: a plan of the agent's for the
 //     model's vendor, a key of that vendor, the machine on a machine; a key never where a plan of theirs that works
-//     there offers the model, unless Pay with says "Key only";
+//     there offers the model (by exact id), nor, for an agent that names it the same way on plan and key, where such
+//     a plan doesn't list it, unless Pay with says "Key only" (or, for the latter, its tickbox);
 // (b) a connected plan that can't pay there (stopped, its check failed, plans switched off) never lets a key pay
 //     unless Pay with says so ("Key only", or "If the plan stops, let my key pay" ticked);
-// (c) the model that runs is exactly the one saved or chosen (as the agent spells it), else the agent's default; a
-//     refusal names the saved or chosen one;
+// (c) the model that runs is exactly the one saved or chosen (as the agent spells it, never a family name standing in
+//     for a full id), else the agent's default; a refusal names the saved or chosen one;
 // (d) "Plan only" never yields a key, and "Key only" never a plan;
+// (e) a run the agent's own sign-in on the machine pays is never refused for a model the machine lists (or hasn't read);
 // and nothing waits on a model.
 // The comparison with the frozen outcomes (how a case ended before and after, and what changed) is information only.
 import type { DefaultPlace, HarnessId, PayWithChoice } from "../../server/src/contract.js";
 import { runnable } from "../../server/src/factory/agent-models.js";
 import {
+	agentModelIds,
 	canonicalModelId,
 	harnessName,
 	modelIdParts,
 	planAllowedAt,
 	planProviders,
 	providerOf,
-	runnableModelId,
 } from "../../server/src/sandbox/harnesses.js";
 import { type Outcome, accountOf, newLayer, shownAgent } from "./launch.js";
 import { type Case, MACHINE_ID, caseSize, caseWords } from "./space.js";
@@ -52,7 +54,7 @@ export function expectedModel(one: Case, stage: Outcome["stage"]): string | null
 const choiceOf = (one: Case, agent: HarnessId): PayWithChoice | undefined =>
 	one.account.payWith.find(c => c.harness === agent && c.updatedAt !== null);
 
-export type Invariant = "a" | "b" | "c" | "d" | "waits";
+export type Invariant = "a" | "b" | "c" | "d" | "e" | "waits";
 export interface Violation {
 	invariant: Invariant;
 	line: string;
@@ -64,6 +66,18 @@ export function violations(one: Case, a: Outcome): Violation[] {
 	const say = (invariant: Invariant, line: string) => found.push({ invariant, line });
 	if (a.state === "waits" && (a.code === "bad_model" || a.code === "bad_effort")) say("waits", "it waits on a model");
 	const expected = expectedModel(one, a.stage);
+	// (e) A run the agent's own sign-in on the machine pays is not refused for a model the machine's list names (or
+	// hasn't read yet): no plan's list binds it.
+	if (a.state === "refused" && a.code === "bad_model" && a.agent && a.place === "machine" && expected) {
+		const box = one.machines.find(m => m.machineId === MACHINE_ID && m.status === "online");
+		const entry = box?.harnesses?.find(h => h.id === a.agent);
+		if (entry?.machineSignIns?.some(p => p === providerOf(expected))) {
+			const listed = accountOf(one).models({ machine: MACHINE_ID })[a.agent];
+			const ids = agentModelIds(a.agent, expected);
+			if (listed === undefined || ids.some(id => runnable(listed)?.models.some(m => m.id === id)))
+				say("e", `refused ${expected}, which ${harnessName(a.agent)}'s own sign-in on the machine runs`);
+		}
+	}
 	if (!launched(a) || !a.agent || !a.place) {
 		// (c) A refusal names the model it was asked for.
 		if (a.state === "refused" && canonicalModelId(a.model) !== expected)
@@ -73,9 +87,9 @@ export function violations(one: Case, a: Outcome): Violation[] {
 	const agent = a.agent;
 	const place: DefaultPlace = a.place === "hosted" ? "hosted" : { machine: MACHINE_ID };
 
-	// (c) Exactly the saved or chosen model, as spelled for the agent (Claude Code's family of it included); else the default.
+	// (c) Exactly the saved or chosen model, as spelled for the agent; else the default.
 	if (expected) {
-		if (!a.model || runnableModelId(agent, expected, { offered: [a.model] }) !== a.model)
+		if (!a.model || !agentModelIds(agent, expected).includes(a.model))
 			say("c", `runs ${a.model ?? "its default"}, where ${expected} was saved or chosen`);
 	} else if (a.model !== null) {
 		const list = runnable(accountOf(one).models(place)[agent]);
@@ -122,13 +136,17 @@ export function violations(one: Case, a: Outcome): Violation[] {
 				);
 			continue;
 		}
-		// (a) A plan that works there and offers the model pays for it before any key.
+		// (a) A plan that works there and offers the model (its list names the agent's plan spelling of it exactly) pays
+		// for it before any key. For an agent that names the model the same way on its plan and its key (Claude Code,
+		// Codex), a plan that works there and doesn't list it never lets the key pay under the default either.
 		const model = a.model ?? null;
-		const offers =
-			!model ||
-			!plan.models?.length ||
-			runnableModelId(agent, canonicalModelId(model, agent), { offered: plan.models, order: ["plan"] }) !== "default";
+		const canonical = model && canonicalModelId(model, agent);
+		const planIds = agentModelIds(agent, canonical, ["plan"]);
+		const offers = !model || !plan.models?.length || planIds.some(id => plan.models!.includes(id));
+		const same = planIds.join() === agentModelIds(agent, canonical, ["key"]).join();
 		if (offers) say("a", `the ${plan.provider} plan offers ${model ?? "its default"}, paid by ${a.payer}`);
+		else if (same && !choice?.keyIfStopped)
+			say("a", `the ${plan.provider} plan works and doesn't list ${model}, paid by ${a.payer}`);
 	}
 	return found;
 }
@@ -215,7 +233,7 @@ export function reportViolations(
 	say: (line: string) => void,
 	examples = 1,
 ): Record<Invariant, number> {
-	const counts: Record<Invariant, number> = { a: 0, b: 0, c: 0, d: 0, waits: 0 };
+	const counts: Record<Invariant, number> = { a: 0, b: 0, c: 0, d: 0, e: 0, waits: 0 };
 	const by = new Map<string, { one: Case; after: Outcome; line: string }[]>();
 	cases.forEach((one, i) => {
 		const seen = new Set<Invariant>();

@@ -248,12 +248,15 @@ export function payKindsOf(
 	const connected = paying?.plans.find(p => p.provider === plan);
 	if (!connected) return paying ? ["key"] : ["plan", "key"];
 	// What the plan offers the agent: an agent on the account's models by its own list of them (Windlass's, not the
-	// provider's catalog), any other by the plan's checked list; families included (Claude Code's `sonnet` runs
-	// `claude-sonnet-5-5`). A list not read offers all.
+	// provider's catalog), any other by the plan's checked list, by exact id. A list not read offers all.
 	const offered = capabilitiesOf(agent).models === "account" ? ownList : connected.models;
 	const offers =
 		!model || !offered?.length || runnableModelId(agent, model, { offered, order: ["plan"] }) !== "default";
-	return offers ? ["plan"] : ["key"];
+	if (offers) return ["plan"];
+	// An agent that names the model the same way on its plan and its key (Claude Code, Codex): a plan that doesn't
+	// list it refuses it (one that can't pay, in its own words); the key never stands in for the plan's list.
+	if (agentModelIds(agent, model, ["plan"]).join() !== agentModelIds(agent, model, ["key"]).join()) return ["key"];
+	return connected.ok && connected.health !== "invalid" ? [] : ["plan"];
 }
 
 /**
@@ -402,7 +405,11 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			generic ??= keyWhy || `No plan of yours can pay for ${what}. Pick another model, or add a key on Connections.`;
 			return null;
 		};
-		for (const kind of payKinds(agent, model, place)) {
+		const kinds = payKinds(agent, model, place);
+		// A plan's list that refuses the model (`payKindsOf`) binds what the plan or a key pays, not the agent's own
+		// sign-in on a machine: there the machine's list decides, and only the machine may pay.
+		const machineOnly = !kinds.length && typeof place === "object";
+		for (const kind of machineOnly ? (["key"] as const) : kinds) {
 			let id: string | null = null;
 			if (model) {
 				const ids = agentModelIds(agent, model, [kind]);
@@ -410,7 +417,6 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 				if (known) {
 					const runs = runnableModelId(agent, model, { offered: known.models.map(m => m.id), order: [kind] });
 					if (runs === "default") continue;
-					// Claude Code's family name for a full id its list lacks is a spelling of it, not another model.
 					id = runs;
 				} else if (unread) id = ids[0]!;
 				else continue;
@@ -419,9 +425,12 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			if (!paid) return { model: id, payer: null };
 			const payer = payerOfPaying(paid);
 			// Paid as asked: by the machine, or by a plan or key of the model's own vendor (never the ChatGPT plan for a Claude model).
-			if (payer && (payer === "machine" || (payer.startsWith(kind) && (!vendor || payer === `${kind} ${vendor}`))))
+			if (
+				payer &&
+				(payer === "machine" || (!machineOnly && payer.startsWith(kind) && (!vendor || payer === `${kind} ${vendor}`)))
+			)
 				return { model: id, payer };
-			const heldWhy: string | null = !why && "refused" in paid ? whyHeld(kind, paid) : null;
+			const heldWhy: string | null = !machineOnly && !why && "refused" in paid ? whyHeld(kind, paid) : null;
 			if (heldWhy && "refused" in paid) [why, whyCode] = [heldWhy, paid.code];
 		}
 		// "Plan only" for a model no plan of the agent's runs: Pay with is why, whatever the key would do.
@@ -529,6 +538,9 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	const held = new Set<HarnessId>();
 	let first: RunRefusal | undefined;
 	let blocked: RunRefusal | undefined;
+	// An agent whose connected plan of the model's vendor doesn't list the model: that, not what else could pay, is why.
+	const vendor = target ? providerOf(target) : undefined;
+	let unlisted: RunRefusal | undefined;
 	places: for (const place of placesToTry())
 		for (const agent of agents) {
 			const decided = runOf(agent, place);
@@ -536,6 +548,11 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			// An effort the model does not take is refused, not moved to another agent.
 			if (decided.code === "bad_effort") return decided;
 			first ??= decided;
+			if (
+				decided.code === "bad_model" &&
+				planProviders(agent).some(p => p === vendor && paying?.plans.some(plan => plan.provider === p))
+			)
+				unlisted ??= decided;
 			if (held.has(agent) && agents.length > 1) {
 				blocked ??= decided;
 				continue places;
@@ -543,10 +560,11 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		}
 	if (blocked) return blocked;
 	// No agent runs the model here: one sentence, with no agent named, as the person chose none.
-	if (agents.length > 1 && target && first?.code === "bad_model")
+	const offeredNot = first?.code === "bad_model" ? first : unlisted;
+	if (agents.length > 1 && target && offeredNot)
 		return {
-			...first,
-			refused: `${modelWords(target)} isn't offered ${placeWords(first.place)}${anyMore}. Pick another model.`,
+			...offeredNot,
+			refused: `${modelWords(target)} isn't offered ${placeWords(offeredNot.place)}${anyMore}. Pick another model.`,
 		};
 	return first!;
 }

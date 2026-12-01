@@ -2,7 +2,7 @@
 // Anthropic key, on Hosted, each agent's list as `modelsAt` gives it, and what pays judged by `whatPays`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ModelProvider, PayWithChoice, PlanProvider } from "../server/src/contract.js";
+import type { DefaultPlace, ModelProvider, PayWithChoice, PlanProvider } from "../server/src/contract.js";
 import type { PlaceList } from "../server/src/factory/agent-models.js";
 import {
 	type Decision,
@@ -151,12 +151,22 @@ test("the model picks the agent, Windlass first; a saved agent is kept, except b
 	assert.equal(ran(decide({ account: { model: "openai/gpt-6-sol" } })).agent, "windlass");
 	assert.deepEqual(runs(decide({ account: { model: "anthropic/opus" } })), ["claude", "opus", null, "key anthropic"]);
 	// A saved agent runs, on its own spelling of the model.
-	assert.deepEqual(runs(decide({ account: { harness: "codex", model: "openai/gpt-5.5" } })), [
+	assert.deepEqual(runs(decide({ account: { harness: "codex", model: "openai/gpt-6-sol" } })), [
 		"codex",
-		"gpt-5.5",
+		"gpt-6-sol",
 		null,
-		"key openai",
+		"plan openai",
 	]);
+	// A model the working plan doesn't list, which Codex names the same way on plan and key: refused, not put on the
+	// key; under "Key only" the key pays.
+	const codex = { account: { harness: "codex" as const, model: "openai/gpt-5.5" } };
+	refused(decide(codex), "bad_model", /^GPT-5\.5 isn't offered to Codex on Hosted.*Pick another model\.$/);
+	const codexKey = accountOf(
+		paying(["openai", "anthropic"], ["openai"], {
+			payWith: [{ harness: "codex", payWith: "key", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+		}),
+	);
+	assert.deepEqual(runs(decide(codex, "builder", {}, codexKey)), ["codex", "gpt-5.5", null, "key openai"]);
 	// Setup runs what the connections pay for, never the saved agent.
 	const claude: RunContext = { account: { harness: "claude" } };
 	const setup = ran(decide(claude, "setup"));
@@ -194,14 +204,27 @@ test("what pays follows Pay with, and spelling follows what pays: a plan's model
 });
 
 test("no substitution: a saved or chosen model the agent can't run is refused, saying to pick another", () => {
-	// Claude Code runs the family of a full id its list lacks: a spelling of the model, not another one.
-	const family = ran(decide({ account: { harness: "claude", model: "anthropic/claude-opus-4-1" } }));
-	assert.deepEqual([family.model, family.payer], ["opus", "key anthropic"]);
+	// Claude Code runs a full id only where its list names it: `opus` never stands in for a saved Opus, whatever version.
+	for (const model of ["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-1"])
+		refused(
+			decide({ account: { harness: "claude", model } }),
+			"bad_model",
+			/^Claude Opus (4\.1|5\.5) isn't offered to Claude Code on Hosted.*Pick another model\.$/,
+		);
+	// Its own id runs.
+	assert.equal(ran(decide({ account: { harness: "claude", model: "anthropic/opus" } })).model, "opus");
 	// OpenCode doesn't list the saved Opus: refused, though the Anthropic key would pay for its default.
 	const anthropic = accountOf(paying(["anthropic"], []));
 	const opus: RunContext = { account: { harness: "opencode", model: "anthropic/claude-opus-4-1" } };
 	for (const context of [opus, { item: opus.account }])
 		refused(decide(context, "builder", {}, anthropic), "bad_model", /isn't offered to OpenCode.*Pick another model/);
+	// A Claude plan alone, no key: a full id its list doesn't name isn't offered, whichever agent would run it.
+	const claudePlan = accountOf(paying([], ["anthropic"]));
+	refused(
+		decide({ account: { model: "anthropic/claude-sonnet-5-5" } }, "builder", {}, claudePlan),
+		"bad_model",
+		/^Claude Sonnet 5\.5 isn't offered on Hosted.*Pick another model\.$/,
+	);
 	refused(decide({ item: { model: "openai/gpt-gone" } }), "bad_model", /GPT-Gone.*Pick another model/);
 	refused(decide({ account: { model: "openai/gpt-gone" } }), "bad_model", /GPT-Gone.*Pick another model/);
 });
@@ -299,6 +322,39 @@ test("on a machine, its agent's own sign-in pays, and a saved model it doesn't l
 	]);
 	for (const context of [haiku, { item: haiku.account }])
 		refused(decideRun(account, context, "builder", { place }), "bad_model", /Haiku.*Pick another model/);
+});
+
+test("a plan's list binds what the plan or a key pays, never the agent's own sign-in on a machine", async () => {
+	const { caseAt, MACHINE_ID } = await import("./resolver-differential/space.js");
+	const { modelsAt, runnable } = await import("../server/src/factory/agent-models.js");
+	const place = { machine: MACHINE_ID };
+	const haiku: RunContext = { item: { harness: "claude", model: "anthropic/haiku" } };
+	// The differential's case 3351 of its extra walk: a Claude plan listing sonnet and opus, Claude Code signed in on
+	// the machine, its list not read yet; haiku chosen. The machine's sign-in pays.
+	const reading = caseAt([2, 1, 1, 5, 3, 2, 1, 1, 2, 0, 0, 0, 2, 2, 0, 1, 2, 0, 1, 0]);
+	const machines = reading.machines.map(m => ({ ...m, status: "online" as const }));
+	const unread: RunAccount = { paying: reading.account, machines, models: p => modelsAt(reading.sources, p) };
+	assert.deepEqual(runs(decideRun(unread, haiku, "builder", { place })), ["claude", "haiku", null, "machine"]);
+	// Each agent signed in there, its list read and naming haiku; the account's Claude plan lists sonnet and opus only.
+	const one = caseAt([0, 1, ...Array(14).fill(0)]);
+	assert.deepEqual(
+		one.account.plans.map(p => [p.provider, p.models]),
+		[["anthropic", ["sonnet", "opus"]]],
+	);
+	const withHaiku = (p: DefaultPlace) => {
+		const lists = modelsAt(one.sources, p);
+		const claude = runnable(lists.claude);
+		if (p === "hosted" || !claude) return lists;
+		return { ...lists, claude: { ...claude, models: [...claude.models, { id: "haiku", efforts: [] }] } };
+	};
+	const read: RunAccount = { paying: one.account, machines: one.machines, models: withHaiku };
+	assert.deepEqual(runs(decideRun(read, haiku, "builder", { place })), ["claude", "haiku", null, "machine"]);
+	// On Hosted the plan would pay, and its list doesn't name haiku: refused.
+	refused(
+		decideRun(read, haiku, "builder", { place: "hosted" }),
+		"bad_model",
+		/Haiku isn't offered.*Pick another model/,
+	);
 });
 
 test("out of memory keeps the workspace until the owner approves the size and rate", async () => {
