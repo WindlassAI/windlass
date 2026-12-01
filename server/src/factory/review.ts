@@ -8,7 +8,6 @@ import {
 	MAX_PUBLISH_TITLE_CHARS,
 	REVIEW_LIMITS as limit,
 	type SandboxPlace,
-	type SandboxProfile,
 	type WindlassEvent,
 	type ItemReview,
 	type ItemReport,
@@ -21,7 +20,6 @@ import {
 } from "../contract.js";
 import { type AgentReport, CONTROL, REPORT_TAKEN } from "../agent-publish.js";
 import { shotRequest, textOf, type TextRedactor, type ShotRequest } from "./attachments.js";
-import { commandSandbox } from "../repo-secrets.js";
 import { config } from "../config.js";
 import { createHash } from "node:crypto";
 import { NO_CHECKS_RAN, noChecksSet, verdictHeadline } from "./verdict.js";
@@ -30,8 +28,9 @@ import type { CheckReview, EarlierFinding } from "./types.js";
 import { hostCaps } from "../codehost/capabilities.js";
 import { flagWords, sectionOf } from "../verified.js";
 
-export function criticAllowed(place: SandboxPlace, profile: SandboxProfile): boolean {
-	return place.kind === "hosted" && commandSandbox(profile) === "windlass";
+/** The plan's critic runs hosted, in its restricted reviewer session (no write, edit, shell or subagent tool). */
+export function criticAllowed(place: SandboxPlace): boolean {
+	return place.kind === "hosted";
 }
 
 export const REVIEW_OFF_REASON = {
@@ -652,8 +651,6 @@ type CommentReview = CommentRepo & {
 	filed: ItemReview | null;
 	reason: string | null;
 	unfinished?: boolean;
-	/** It was handed over to merge itself (auto-merge): nobody is asked to review it. */
-	merging?: boolean;
 };
 
 /** Where a link to the item's page goes, and who can open it. */
@@ -837,8 +834,7 @@ export function itemComment(
 		throw new Error("Invalid item id for the verdict comment.");
 	const caps = hostCaps(verdict.host);
 	let headline = verdictHeadline(verdict, review?.filed?.recommendation, review?.unfinished).replace(/\.$/, "");
-	if (headline === "Ready for review")
-		headline = review?.merging ? "Checks and review passed; merging automatically" : "Ready for your review";
+	if (headline === "Ready for review") headline = "Ready for your review";
 	const paragraphs = [`<!-- windlass-item:${verdict.item} -->`];
 	if (feedback) paragraphs.push(feedbackComment(feedback.who));
 	paragraphs.push(`**${headline}** (checked at ${commentText(verdict.head.slice(0, 7), 7)})`);
@@ -1049,6 +1045,23 @@ export function reviewFixText(review: FixReview, person = false, earlier?: Earli
 	return [opening, TRUST, ...reviewQuote(review, earlier), ask, DISAGREE, "File your report and end your turn."].join(
 		"\n\n",
 	);
+}
+
+/**
+ * The builder's turn after a review that says it needs the person: the builder gets its questions first, and the person is
+ * asked only what is left when the next review still needs them. The reviewer's words are quoted data.
+ */
+export function reviewQuestionsText(review: FixReview, earlier?: EarlierFinding[]): string {
+	const sha = review.head.slice(0, 7);
+	return [
+		`The second agent reviewed your commit ${sha} (review round ${review.round}) and has open questions about it. They come to you first: the person you work for is asked only what you cannot settle.`,
+		TRUST,
+		...reviewQuote(review, earlier),
+		"Answer each question from what the code, the task, its acceptance criteria and the repository settle. Where the answer means the work should change, change it on the same branch, within this task. Fix any blocking finding too, and run your checks as usual.",
+		"Do not guess at a decision that is the person's to make. In your report's concerns, say for each question what you settled and how, and state plainly which questions you could not settle and why: the second reviewer reads your report when it reviews again, and the person is asked what is left.",
+		DISAGREE,
+		"File your report and end your turn.",
+	].join("\n\n");
 }
 
 /** A review's findings riding along with feedback from GitHub that goes first: the feedback run's text ends with them. */

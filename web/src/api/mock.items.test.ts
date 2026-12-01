@@ -254,7 +254,6 @@ describe("the mock's work items", () => {
 		expect(claude.agent).toMatchObject({ harness: "claude", tokens: "not_reported", reportedTokens: 0 });
 		expect((await user.listSessions()).find(session => session.id === claude.sessionId)).toMatchObject({
 			harness: "claude",
-			profile: "docker-hardened",
 		});
 		const windlass = await user.createItem(task);
 		expect(windlass.agent).toMatchObject({ harness: "windlass", tokens: "counted" });
@@ -520,7 +519,7 @@ describe("the mock's work items", () => {
 		online.dispose();
 	});
 
-	it("files an item on a machine as the server does: on its first available sandbox, and waiting while the machine is away", async () => {
+	it("files an item on a machine as the server does: in its one sandbox, and waiting while the machine is away", async () => {
 		const mock = paying("none", "full");
 		const user = mock.user(auth);
 		const input = {
@@ -530,24 +529,19 @@ describe("the mock's work items", () => {
 			body: "Once per run.",
 			start: true,
 		};
-		// The sandbox asked for is not the machine's: its first available one is taken.
-		const made = await user.createItem({ ...input, place: { kind: "machine", machineId: "m_nas" }, profile: "e2b" });
+		// A sandbox a client still names is not read: the machine has one.
+		const made = await user.createItem({
+			...input,
+			place: { kind: "machine", machineId: "m_nas" },
+			profile: "e2b" as never,
+		});
 		expect(made).toMatchObject({ place: { kind: "machine", machineId: "m_nas" }, state: "queued" });
 		const session = (await user.listSessions()).find(one => one.id === made.sessionId);
 		expect(session).toMatchObject({
 			place: { kind: "machine", machineId: "m_nas" },
-			profile: "docker-windlass-sandbox",
 		});
 		await tick();
 		expect((await user.item(made.id)).state).toBe("working");
-		// Asked for the machine's other sandbox, it is given that one.
-		const hardened = await user.createItem({
-			...input,
-			title: "Hardened",
-			place: { kind: "machine", machineId: "m_nas" },
-			profile: "docker-hardened",
-		});
-		expect((await user.listSessions()).find(one => one.id === hardened.sessionId)?.profile).toBe("docker-hardened");
 		// An offline machine can be chosen: the item waits for it, in the server's words, and spends nothing.
 		const away = await user.createItem({
 			...input,
@@ -589,7 +583,7 @@ describe("the mock's work items", () => {
 				'"nas" has not connected yet. Start its runner, and once the Machines page shows it online, start the agent again.',
 			],
 			// The server's rule and the machine's own reason, instead of a sentence of the mock's.
-			["docker", "m_nas", "bad_profile", "isolation can't be used on “nas” now."],
+			["docker", "m_nas", "bad_profile", "A sandbox can't be made on “nas” now."],
 			["off", "m_nas", "machines_off", "Machines are not available on this platform."],
 		];
 		for (const [machine, machineId, reason, message] of cases) {

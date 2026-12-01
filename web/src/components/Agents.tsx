@@ -24,13 +24,11 @@ function repoName(url: string): string {
 /** `grouped`: the row stands under its repository's name, so it says the branch and not the repository again. */
 function AgentRow({
 	session,
-	profileName,
 	now,
 	grouped,
 	onDelete,
 }: {
 	session: SessionSummary;
-	profileName: string;
 	now: number;
 	grouped: boolean;
 	onDelete(session: SessionSummary): void;
@@ -135,7 +133,7 @@ function AgentRow({
 					</a>
 				)}
 				<p className="agent-meta">
-					<span className="agent-harness" title={profileName}>
+					<span className="agent-harness">
 						<AgentGlyph harness={session.harness ?? "windlass"} size={11} inline />
 						{acpHarnessName(session) ?? "Windlass"}
 						<span className="agent-model"> · {sessionModelWords(session)}</span>
@@ -361,13 +359,11 @@ export function AgentList({
 	grouped: boolean;
 	now: number;
 }) {
-	const { platform } = useApp();
 	const [open, setOpen] = useState(() => unfolded.has(foldKey));
 	const [deleting, setDeleting] = useState<SessionSummary | null>(null);
 	const listId = useId();
 	const folded = foldGroup(sessions, limit);
 	const shown = open ? sessions : folded.shown;
-	const profileName = (id: string) => platform.info?.profiles.find(profile => profile.id === id)?.name ?? id;
 	const toggle = () => {
 		if (open) unfolded.delete(foldKey);
 		else unfolded.add(foldKey);
@@ -378,14 +374,7 @@ export function AgentList({
 		<>
 			<ul className="agents" aria-label={label} id={listId}>
 				{shown.map(session => (
-					<AgentRow
-						key={session.id}
-						session={session}
-						profileName={profileName(session.profile)}
-						now={now}
-						grouped={grouped}
-						onDelete={setDeleting}
-					/>
+					<AgentRow key={session.id} session={session} now={now} grouped={grouped} onDelete={setDeleting} />
 				))}
 			</ul>
 			{folded.hidden > 0 ? (

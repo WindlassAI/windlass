@@ -36,6 +36,7 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 		noun: "issue",
 		handle: "",
 		quickLabels: ["windlass:quick", "windlass-quick"],
+		assignsToPerson: true,
 		untrusted: {
 			words: (display, author) => `Jira issue ${display} by ${author}`,
 			pattern: /^Jira issue [A-Za-z0-9_]+-\d+ by /,
@@ -62,6 +63,28 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 };
 
 export const sourceCaps = (id: SourceId): SourceCaps => SOURCES[id];
+
+/** What a source established about who wrote one filing's text. */
+export interface FilingFacts {
+	/** An issue: the person who asked for it (labelled, assigned or mentioned it) is the one who opened it. */
+	author?: boolean;
+	/** An issue: its history, read after its text, shows nobody else changed its title or body. */
+	soleAuthor?: boolean;
+	/** A message: the source proved the person sent it (their linked account wrote it, or their webhook's secret signed it). */
+	verified?: boolean;
+}
+
+/**
+ * The one decision, for every source, of whether a filing's text is its person's own (`SourceBinding.origin.trusted`).
+ * A schedule's always is. An issue is when they opened it and nobody else edited it. A message is when the source
+ * proved it came from them. Everything else is text from someone else (factory/untrusted.ts).
+ */
+export function ownFiling(id: SourceId, facts: FilingFacts): boolean {
+	const caps = SOURCES[id];
+	if (!caps.untrusted) return true;
+	if (caps.noun === "issue") return facts.author === true && facts.soleAuthor === true;
+	return facts.verified === true;
+}
 
 /** One value per source, from its capabilities: the source word maps the web and the platform show. */
 export function bySource<T>(of: (caps: SourceCaps) => T): Record<SourceId, T> {

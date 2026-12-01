@@ -4,21 +4,22 @@ import {
 	PLAN_NAMES,
 	PROVIDER_NAMES,
 	isModelProvider,
-	isolationName,
 	type CredentialRef,
 	type ModelProvider,
 	type ModelProviderStatus,
 	type PlanProvider,
 } from "../contract.js";
+import { POLICY_FILES, type PolicyFilePath } from "./policy-files.js";
 import type {
 	HarnessOptions,
 	HarnessId,
 	ModelChoice,
 	ModelList,
 	PlatformToolName,
-	SandboxProfileId,
 	SessionCapabilities,
+	SessionMode,
 } from "../contract.js";
+import { CODEX_MODE } from "../contract/profiles.js";
 
 /**
  * What an agent can do: one record per agent (Windlass's below, each ACP agent's on its `AcpProfile`). The
@@ -44,8 +45,7 @@ export interface HarnessCapabilities {
 	platformTools: readonly PlatformToolName[];
 	/**
 	 * Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`): the agent has an image
-	 * built on the screenshots sandbox image. Never on a profile where its commands run in its own sandbox
-	 * (`AcpProfile.sandboxedOn`), which has no network, so no loopback server for `wlp-shot`.
+	 * built on the screenshots sandbox image.
 	 */
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
@@ -53,18 +53,32 @@ export interface HarnessCapabilities {
 	/**
 	 * How the person's own MCP servers (Settings) reach it: written into its configuration file in the sandbox
 	 * ("config-file", Windlass's, which asks before their tools as the person set); declared in its `session/new`
-	 * (ACP's `mcpServers`, acp-servers.ts), only those set to run without asking, since the agent cannot be held to
-	 * asking (`unaskedOnly`, why in one clause), and a server started by a command only where the agent's commands
-	 * are not held in a sandbox of its own (`sandboxedOn`); or not at all (`withheld`, why in one clause). Settings
-	 * and the launch form say each clause after the agent's name.
+	 * (ACP's `mcpServers`, acp-servers.ts); or not at all (`withheld`, why in one clause). In `session/new`, an agent
+	 * that cannot be held to asking gets only those set to run without asking (`unaskedOnly`, why in one clause); one
+	 * that can asks before their tools as the person set, by rules the platform writes for the session
+	 * (`AcpQuirks.serverRules`). Where the agent's image allows a server only by naming it, the platform names the
+	 * session's in a file only root can change (`AcpProfile.serverPolicy`). Settings and the launch form say each
+	 * clause after the agent's name.
 	 */
-	userServers: "config-file" | { via: "session-new"; unaskedOnly: string } | { withheld: string };
+	userServers: "config-file" | { via: "session-new"; unaskedOnly?: string } | { withheld: string };
 	/** Whether a project's own MCP servers wait for the person's approval before they start. */
 	projectServerApproval: boolean;
 	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
 	checks: "required" | "platform";
-	/** Named variables withheld from commands, and credential-looking ones passed to them (`withholdEnv`, `passEnv`). */
-	envLists: boolean;
+	/**
+	 * How a building turn's saved secrets reach its commands: in the engine's own environment, with their names for
+	 * it to pass to the commands it sandboxes ("pass-list": `passEnv`), or in the agent's environment, which its
+	 * commands inherit ("inherited").
+	 */
+	savedSecrets: "pass-list" | "inherited";
+	/**
+	 * The variables the agent reads as its own sign-in. A saved secret of such a name is not put in its environment
+	 * (`withoutOwnSignIn`, repo-secrets.ts), and the timeline says so: with it the agent would stop paying through
+	 * the platform's relay. None of
+	 * these agents has a setting that gives a variable to its commands and not to itself without writing the value
+	 * to a file or into its configuration, so its commands do not get it either.
+	 */
+	ownSignIn: readonly string[];
 	/** A home of the session's own for its commands. */
 	sessionHome: boolean;
 	/**
@@ -86,22 +100,16 @@ export interface HarnessCapabilities {
 	 * platform counting the turn's tool calls (platform-steps.ts), or nobody.
 	 */
 	steps: "engine" | "platform" | "none";
-	/**
-	 * How the agent is told which text of a turn is not the person's (factory/untrusted.ts): "taint", Windlass's
-	 * marker with the prompt (`_meta["windlass/untrusted"]`), after which the session asks again before what could
-	 * send data out; "none", the labelled prompt only.
-	 */
-	untrustedMarker: "taint" | "none";
 	/** A plan mode of the agent's own, chosen per prompt (`RunTurnInput.planMode`): Codex's collaboration plan mode. */
 	planMode: boolean;
 	/** A scripted model for a demo session (`Windlass.demoScript`). */
 	demo: boolean;
 	/**
-	 * Who decides the modes a session may be put in: the sandbox profile ("profile": Windlass's approval, Codex's
-	 * sandbox in codex-modes.ts), so a chosen mode is checked against that list before launch; a fixed list it is
+	 * Who decides the modes a session may be put in: the platform ("fixed": Windlass's `WINDLASS_MODES`, Codex's
+	 * one mode in contract/profiles.ts), so a chosen mode is checked against that list before launch; a fixed list it is
 	 * launched with until it reports its own ("launch", Claude's `CLAUDE_LAUNCH_MODES`); or only its own report ("agent").
 	 */
-	modes: "profile" | "launch" | "agent";
+	modes: "fixed" | "launch" | "agent";
 }
 
 /** The platform's tools by name (platform-tools.ts); literal here so that this file imports nothing of the server's. */
@@ -143,17 +151,19 @@ export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
 	userServers: "config-file",
 	projectServerApproval: true,
 	checks: "required",
-	envLists: true,
+	savedSecrets: "pass-list",
+	// Its key variable for each provider (hosted-keys.ts). It reads the one of the provider its turn names, so only
+	// the one a key-paid turn sets is withheld (sandbox/turn.ts); on a plan it signs in with none of them.
+	ownSignIn: ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"],
 	sessionHome: true,
 	usage: "tokens",
 	models: "account",
 	signIn: ["chatgpt", "platform-key"] as const,
 	backups: true,
 	steps: "engine",
-	untrustedMarker: "taint",
 	planMode: false,
 	demo: true,
-	modes: "profile",
+	modes: "fixed",
 });
 
 /**
@@ -174,14 +184,14 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	userServers: { withheld: "it has not been shown to take them safely" },
 	projectServerApproval: false,
 	checks: "platform",
-	envLists: false,
+	savedSecrets: "inherited",
+	ownSignIn: [],
 	sessionHome: false,
 	usage: "context",
 	models: "harness",
 	signIn: ["machine", "platform-key"] as const,
 	backups: false,
 	steps: "platform",
-	untrustedMarker: "none",
 	planMode: false,
 	demo: false,
 	modes: "agent",
@@ -195,29 +205,10 @@ export interface AcpProfile {
 	name: string;
 	command: string[];
 	leftovers: string;
-	profiles: SandboxProfileId[];
 	steering: string;
 	signedOutCodes: number[];
-	/**
-	 * The profiles a work item may run this agent in, each with the mode its session starts in, every turn:
-	 * one that never asks, since nobody answers an item's questions. The first is the one an item takes when
-	 * its filing names none (`itemProfileOf`).
-	 */
-	itemModes: Partial<Record<SandboxProfileId, string>>;
-	/**
-	 * The profiles where the agent's commands run in its own sandbox and every request to leave it is refused
-	 * (Codex on the Windlass sandbox profile). An item there does not "work without asking": a request ends
-	 * the step (acp-harness.ts). The platform runs its checks there in its own command sandbox (platform-checks.ts).
-	 */
-	sandboxedOn: SandboxProfileId[];
-	/**
-	 * What the agent's own command sandbox keeps read-only in the workspace on `sandboxedOn` (names at the
-	 * workspace's top). The platform's command sandbox for its checks keeps them read-only too, so that a check
-	 * can change no more than the agent's own commands can (platform-checks.ts, `isolatedCommand`).
-	 */
-	readOnlyInWorkspace: readonly string[];
-	/** Where, under the agent user's home, the agent keeps its sign-in and session data: hidden from the platform's checks (platform-checks.ts `HOME_MASKS`). */
-	homeData: readonly string[];
+	/** The mode a work item's session starts in, every turn: one that never asks, since nobody answers an item's questions. */
+	itemMode: string;
 	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
@@ -241,6 +232,25 @@ export interface AcpProfile {
 	 * its image pins. A server whose tools it would name over one of them is not handed to it (acp-servers.ts).
 	 */
 	ownTools?: { version: string; names: readonly string[] };
+	/**
+	 * The modes the platform holds the agent to, in the order shown (`capabilities.modes` "fixed"): a session lists
+	 * these whatever the agent reports, and a mode it did not take, or another it switched to, ends the turn.
+	 */
+	fixedModes?: readonly SessionMode[];
+	/**
+	 * The file of its managed policy that names the person's servers a session may start, for an agent whose image
+	 * allows an MCP server only by naming it exactly: written as root before each turn's process starts
+	 * (`TurnSandbox.writePolicyFile`), with exactly the servers that turn declares and nothing of their `env` or
+	 * `headers`. A turn whose file cannot be written does not run; where the sandbox cannot write one at all, the
+	 * agent gets none. `transports`: how it reaches a server at an address, known before its process starts, so that
+	 * the file names no server the session will not declare. `unnamed`: why a server cannot be named in the file, in
+	 * one clause; null where it can.
+	 */
+	serverPolicy?: {
+		file(servers: readonly PolicyServer[]): { path: PolicyFilePath; content: string; afterImage?: true };
+		transports: readonly ("http" | "sse")[];
+		unnamed(server: PolicyServer): string | null;
+	};
 	/** The providers whose Settings keys it can run on (`keyProviders`). */
 	keyProviders: readonly ModelProvider[];
 	/** The providers whose subscription plan it can run on, hosted, through the relay: Claude Code on a Claude plan, Codex on a ChatGPT plan. */
@@ -264,6 +274,79 @@ export interface AcpProfile {
 	limitGiveUp?: RegExp;
 }
 
+/** A server as a policy file names it: by its command and arguments, or by its address. */
+export type PolicyServer = { name: string; command: string; args: readonly string[] } | { name: string; url: string };
+
+/** The policy file of `POLICY_FILES` that is written whole, or after the image's own. */
+const policyPath = (afterImage: boolean): PolicyFilePath => POLICY_FILES.find(f => f.afterImage === afterImage)!.path;
+
+/** What a policy server's texts are: its name, and its address or its command and arguments. */
+const textsOf = (server: PolicyServer): readonly string[] =>
+	"url" in server ? [server.name, server.url] : [server.name, server.command, ...server.args];
+
+/**
+ * Claude Code's managed settings for one session's servers, a file of its drop-in directory that the CLI reads with
+ * the image's own (2.1.328): each server by its address or by its command with every argument, as the allowlist
+ * compares them (`env` and `headers` are not compared). The allowlist admits a server whatever file names it, so it
+ * also takes MCP servers from no file of the home's or a repository's (`strictPluginOnlyCustomization`): a
+ * repository's `.mcp.json` naming the very same server stays out, and a plugin's copy of one never runs in place of
+ * the person's. An address is a pattern there, `*` any text: one that holds a `*` is not named.
+ */
+const CLAUDE_SERVER_POLICY: NonNullable<AcpProfile["serverPolicy"]> = {
+	file: servers => ({
+		path: policyPath(false),
+		content: `${JSON.stringify({
+			strictPluginOnlyCustomization: ["mcp"],
+			...(servers.length > 0 && {
+				allowedMcpServers: servers.map(server =>
+					"url" in server ? { serverUrl: server.url } : { serverCommand: [server.command, ...server.args] },
+				),
+			}),
+		})}\n`,
+	}),
+	transports: ["http", "sse"],
+	unnamed: server =>
+		"url" in server && server.url.includes("*")
+			? "its address holds a *, which the agent's list of allowed servers reads as any text"
+			: null,
+};
+
+/** Half of a surrogate pair by itself: not a character, and not text TOML can hold. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** A string as TOML writes one: JSON's escapes are TOML's, but for the DEL character. Not for a lone surrogate (`unnamed`). */
+const toml = (text: string) => JSON.stringify(text).replace(/\x7f/g, "\\u007F");
+
+/**
+ * Codex's requirements for one session's servers, after the image's own requirements.toml, the one file Codex 0.171
+ * reads them from: each server by its exact name, as a quoted key (codex-acp 2.9.0 passes a name on unchanged but
+ * for white space, which a saved name has none of), with its address, or with its command and every argument in
+ * order. A text that is not well-formed Unicode cannot be written there and would leave the file unreadable: such a
+ * server is not named.
+ */
+const CODEX_SERVER_POLICY: NonNullable<AcpProfile["serverPolicy"]> = {
+	file: servers => ({
+		path: policyPath(true),
+		afterImage: true,
+		content: servers
+			.map(server => {
+				const identity =
+					"url" in server
+						? `url = ${toml(server.url)}`
+						: `command = { executable = ${toml(server.command)}, args = [${server.args
+								.map(arg => `{ match = "exact", value = ${toml(arg)} }`)
+								.join(", ")}] }`;
+				return `\n[mcp_servers.${toml(server.name)}.identity]\n${identity}\n`;
+			})
+			.join(""),
+	}),
+	transports: ["http"],
+	unnamed: server =>
+		textsOf(server).some(text => LONE_SURROGATE.test(text))
+			? "it holds a character the agent's list of allowed servers cannot hold"
+			: null,
+};
+
 /** The credential used by a machine agent for a turn. */
 export type SignInMethod = "api-key" | "chatgpt" | "subscription";
 
@@ -272,27 +355,31 @@ export const CLAUDE: AcpProfile = {
 	name: "Claude Code",
 	command: ["wlp-claude-acp"],
 	leftovers: "claude-agent-acp",
-	profiles: ["docker-hardened"],
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
 	// Offered where the adapter is not root (the container's agent user is uid 1000) and the managed settings do not disable it.
-	itemModes: { "docker-hardened": "bypassPermissions" },
-	sandboxedOn: [],
-	readOnlyInWorkspace: [],
-	homeData: [".claude", ".claude.json"],
+	itemMode: "bypassPermissions",
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
 	subtasks: true,
-	// Its adapter takes the platform's MCP server itself (platform-tools.ts). Its image's managed settings allow that
-	// server only (`allowManagedMcpServersOnly`, sandbox/harness/claude/managed-settings.json), so a person's are refused.
+	// Its adapter takes the platform's MCP server itself (platform-tools.ts), and the person's own in `session/new`. Its
+	// image's managed settings allow an MCP server only by naming it, so the platform names the session's servers in a
+	// drop-in file only root can change (`CLAUDE_SERVER_POLICY`): by address or by command, as saved. It is held to
+	// asking: an ask rule written for the session is asked about in every mode, with no "always", and outranks any
+	// allow rule a repository's or the home's settings hold (docs/known-limitations.md).
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		modes: "launch",
 		backups: true,
 		reportScreenshots: true,
-		userServers: { withheld: "its image allows only the platform's MCP server" },
+		userServers: { via: "session-new" },
+		// Claude Code ranks it above the plan's token.
+		ownSignIn: ["ANTHROPIC_API_KEY"],
 	}),
+	// It names a server's tool `mcp__<server>__<tool>`, which none of its own is: no name of a server can take one.
+	ownTools: { version: "0.109.0", names: [] },
+	serverPolicy: CLAUDE_SERVER_POLICY,
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -341,14 +428,10 @@ export const OPENCODE: AcpProfile = {
 	name: "OpenCode",
 	command: ["wlp-opencode-acp"],
 	leftovers: "opencode",
-	profiles: ["docker-hardened"],
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
 	// Its permission config asks before edits and commands; an item's turn answers those itself (acp-harness.ts, `unattended`).
-	itemModes: { "docker-hardened": "build" },
-	sandboxedOn: [],
-	readOnlyInWorkspace: [],
-	homeData: [".local/share/opencode", ".config/opencode"],
+	itemMode: "build",
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
@@ -363,6 +446,14 @@ export const OPENCODE: AcpProfile = {
 		backups: true,
 		reportScreenshots: true,
 		userServers: { via: "session-new", unaskedOnly: "it cannot be made to ask" },
+		// OpenCode takes a provider's key from the environment for each provider the platform pays it through.
+		ownSignIn: [
+			"ANTHROPIC_API_KEY",
+			"OPENAI_API_KEY",
+			"GEMINI_API_KEY",
+			"GOOGLE_GENERATIVE_AI_API_KEY",
+			"OPENROUTER_API_KEY",
+		],
 	}),
 	ownTools: OPENCODE_OWN_TOOLS,
 	keyProviders: MODEL_PROVIDERS,
@@ -377,34 +468,34 @@ export const CODEX: AcpProfile = {
 	name: "Codex",
 	command: ["wlp-codex-acp"],
 	leftovers: "codex",
-	profiles: ["docker-hardened", "docker-windlass-sandbox"],
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
-	// Workspace access asks before anything outside Codex's sandbox, and on this profile every such request is
-	// refused (codex-modes.ts); Container access asks nothing, the container being the boundary.
-	itemModes: { "docker-windlass-sandbox": "workspace-write", "docker-hardened": "agent-full-access" },
-	sandboxedOn: ["docker-windlass-sandbox"],
-	// Workspace access: Codex's commands can change the workspace but these (docs/codex.md).
-	readOnlyInWorkspace: [".git", ".agents", ".codex", ".aws"],
-	// CODEX_HOME is root's, outside the home (/opt/wlp-codex/home); a ~/.codex would be its default.
-	homeData: [".codex"],
+	// Container access asks nothing (contract/profiles.ts).
+	itemMode: "agent-full-access",
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
-	// chosen per prompt. Its modes are the profile's (codex-modes.ts). requirements.toml allows that server only: Codex
-	// starts an MCP server outside its command sandbox (docs/codex.md), so a person's are not handed to it.
+	// chosen per prompt. Its one mode is the platform's (`fixedModes`): its own sandbox stays off, and commands run
+	// directly in the sandbox. requirements.toml allows a server only by its exact name with its exact address or
+	// command, so the platform names the session's servers after the image's own (`CODEX_SERVER_POLICY`). In that mode
+	// Codex asks about nothing, an MCP server set to be asked about included (docs/codex.md): it gets those set to run
+	// without asking.
+	fixedModes: [CODEX_MODE],
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		planMode: true,
-		modes: "profile",
+		modes: "fixed",
 		backups: true,
 		reportScreenshots: true,
-		// Codex would start any other outside its command sandbox (docs/codex.md), which is why its image allows none.
-		userServers: { withheld: "its image allows only the platform's MCP server" },
+		userServers: { via: "session-new", unaskedOnly: "it cannot be made to ask" },
+		ownSignIn: ["OPENAI_API_KEY"],
 	}),
+	// It names a server's tool `mcp__<server>__<tool>`, which none of its own is.
+	ownTools: { version: "0.171.0", names: [] },
+	serverPolicy: CODEX_SERVER_POLICY,
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
 };
@@ -522,11 +613,20 @@ export interface ChatgptSignIn {
 }
 
 /**
+ * Whether a plan of `provider` may pay at a place, given whether plans are on for the user (`WLP_PLAN_USERS`): where
+ * they are, any plan; on the user's own machine (`onMachine`) also the ChatGPT sign-in, whose requests leave from that
+ * machine, as Windlass's there always have. credentials/plans.ts `planAllowed` and `chatgptPays` ask this.
+ */
+export function planAllowedAt(provider: PlanProvider, plansAllowed: boolean, onMachine: boolean): boolean {
+	return plansAllowed || (onMachine && provider === "openai");
+}
+
+/**
  * Whether the ChatGPT sign-in pays for Windlass's own models at a place: on Hosted where plans are allowed, on the
- * user's own machine always (`planAllowed` with `onMachine`). The default, the launch check and the turn ask this.
+ * user's own machine always (`planAllowedAt`). The default, the launch check and the turn ask this.
  */
 export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
-	return signIn.connected && (signIn.plansAllowed || onMachine);
+	return signIn.connected && planAllowedAt("openai", signIn.plansAllowed, onMachine);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };
@@ -571,6 +671,8 @@ export function machinePayerProblem(
 	itemMachine?: string,
 ) {
 	const profile = machineHarnesses[entry.id];
+	// An item's turn starts where the runner could not check the sign-in (`itemSignInMessage`).
+	if (itemMachine && entry.signIn === "unknown") return null;
 	if (entry.signIn !== "token")
 		return itemMachine
 			? itemSignInMessage(profile, itemMachine, entry.signIn)
@@ -653,16 +755,10 @@ export const machineHarnesses = { claude: CLAUDE, opencode: OPENCODE, codex: COD
 /** The machine agents a Plan-first subtask may run (`subtasks`). */
 export const SUBTASK_HARNESSES: readonly AcpProfile[] = Object.values(machineHarnesses).filter(h => h.subtasks);
 
-export const hostedProfiles: SandboxProfileId[] = ["docker-hardened", "e2b-open", "daytona"];
-
+/** The agent as Hosted runs it: paid by what the account connected, never by a sign-in of the sandbox's own. */
 export function hostedHarness(id: AcpProfile["id"]): AcpProfile {
 	const agent = machineHarnesses[id];
-	return {
-		...agent,
-		profiles: hostedProfiles,
-		sandboxedOn: [],
-		capabilities: { ...agent.capabilities, signIn: ["platform-key"] },
-	};
+	return { ...agent, capabilities: { ...agent.capabilities, signIn: ["platform-key"] } };
 }
 
 /** A fresh OpenCode session has no model catalog yet. Limit its adapter to one saved provider. */
@@ -784,7 +880,7 @@ export function hostedCatalog(
 export const unpaidTurn = (id: HarnessId) =>
 	`Nothing was handed to this ${harnessName(id)} turn to pay for its model: check what is connected on Connections.`;
 
-/** Hosted has no isolation an agent with its own models can use here, whatever pays for it. */
+/** Hosted has no sandbox an agent with its own models can use here, whatever pays for it. */
 export const NO_HOSTED_PROFILE = "This deployment has no supported hosted profile.";
 
 /** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */
@@ -835,22 +931,9 @@ export function subtaskHarnessProblem(id: HarnessId): string | null {
 	])} for now. ${machine.name} runs Quick items only.`;
 }
 
-/** The profiles a work item may run a machine harness in; the first is its default. */
-export function itemProfiles(id: HarnessId): SandboxProfileId[] {
-	return Object.keys(machineHarness(id)?.itemModes ?? {}) as SandboxProfileId[];
-}
-
-/** The mode an item's session of a machine harness runs in on a profile; undefined for Windlass or a profile it has none for. */
-export function itemModeOf(id: HarnessId | undefined, profile: SandboxProfileId): string | undefined {
-	return machineHarness(id)?.itemModes[profile === "e2b-open" || profile === "daytona" ? "docker-hardened" : profile];
-}
-
-/** Why a work item cannot run this agent in this profile, or null when it can. Windlass is the profile's to judge. */
-export function itemProfileProblem(id: HarnessId, profile: SandboxProfileId): string | null {
-	const machine = machineHarness(id);
-	if (!machine || itemModeOf(id, profile) !== undefined) return null;
-	const names: Record<string, string> = { "docker-hardened": "“Open”", "docker-windlass-sandbox": "“Strict”" };
-	return `A work item runs ${machine.name} only on ${anyOf(itemProfiles(id).map(p => names[p] ?? p)).replace(/ or /, " or on ")}.`;
+/** The mode an item's session of a machine harness runs in; undefined for Windlass. */
+export function itemModeOf(id: HarnessId | undefined): string | undefined {
+	return machineHarness(id)?.itemMode;
 }
 
 /** A sign-in method in words. */
@@ -895,9 +978,29 @@ export function itemSignInChanged(
 	return `${profile.name} on “${machine}” now pays with ${signInWords(now)}, not ${signInWords(filed)} as when this item was filed. File the work again.`;
 }
 
+/**
+ * An item's turn on the machine's own sign-in: the method its tokens count by, and why it cannot run. An item filed
+ * while the runner could not check the sign-in has no method yet: it takes the one reported at a turn, and is never
+ * refused for that change. While the runner still cannot check, nothing is compared.
+ */
+export function itemTurnSignIn(
+	profile: AcpProfile,
+	machine: string,
+	filed: SignInMethod | undefined,
+	entry: { signIn: "token" | "none" | "unknown"; method?: SignInMethod },
+): { method: SignInMethod | undefined; refusal: string | null } {
+	if (entry.signIn === "unknown") return { method: filed, refusal: null };
+	const method = filed ?? entry.method;
+	const refusal =
+		itemSignInMessage(profile, machine, entry.signIn) ?? itemSignInChanged(profile, machine, method, entry.method);
+	return { method, refusal };
+}
+
 /** How an item counts its agent's tokens, by the sign-in method it was filed with where that decides. */
 export function itemTokensOf(profile: AcpProfile, signIn: SignInMethod | undefined): "budget" | "subscription" {
 	if (profile.itemTokens !== "sign-in") return profile.itemTokens;
+	// Claude Code on a machine with no recorded sign-in is taken as its subscription. If a machine's Claude login can
+	// ever be an API key, this must change: that key's turns would be counted as a plan's and escape the budget.
 	return signIn === "subscription" || signIn === "chatgpt" || (profile.id === "claude" && !signIn)
 		? "subscription"
 		: "budget";
@@ -918,31 +1021,11 @@ export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessC
 	return machineHarness(id)?.capabilities ?? WINDLASS_CAPABILITIES;
 }
 
-/** Whether the agent files screenshots with its report on this profile (`HarnessCapabilities.reportScreenshots`). */
-export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxProfileId): boolean {
-	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
-}
-
-/** The first of `profiles` (its preferred first) where the agent files screenshots: a part that needs them runs there. */
-export function screenshotsProfile(
-	id: HarnessId | undefined,
-	profiles: readonly SandboxProfileId[],
-): SandboxProfileId | undefined {
-	return profiles.find(p => reportsScreenshots(id, p));
-}
-
-/**
- * Why the agent files no screenshots on this profile, with what to do, as a sentence without its full stop; null
- * when it files them. The isolations it does file them in come from its record.
- */
-export function profileScreenshotsProblem(id: HarnessId | undefined, profile: SandboxProfileId): string | null {
-	if (reportsScreenshots(id, profile)) return null;
-	const name = harnessName(id);
-	if (!capabilitiesOf(id).reportScreenshots) return `${name} cannot file screenshots. Choose another agent`;
-	const isolations = [
-		...new Set((machineHarness(id)?.profiles ?? []).filter(p => reportsScreenshots(id, p)).map(isolationName)),
-	];
-	return `${name} takes no screenshots in ${isolationName(profile)} isolation. Choose ${isolations.length ? `${anyOf(isolations)} isolation for this part, or ` : ""}another agent`;
+/** Why the agent files no screenshots, with what to do, as a sentence without its full stop; null when it files them. */
+export function screenshotsProblem(id: HarnessId | undefined): string | null {
+	return capabilitiesOf(id).reportScreenshots
+		? null
+		: `${harnessName(id)} cannot file screenshots. Choose another agent`;
 }
 
 /**
@@ -967,22 +1050,33 @@ export function userServersWithheld(id: HarnessId | undefined): string | null {
 /** Why an agent gets only the person's servers set to run without asking (`userServers`); null where that is not so. */
 export function userServersUnaskedOnly(id: HarnessId | undefined): string | null {
 	const reach = capabilitiesOf(id).userServers;
-	return typeof reach === "object" && "unaskedOnly" in reach ? reach.unaskedOnly : null;
+	return typeof reach === "object" && "via" in reach ? (reach.unaskedOnly ?? null) : null;
 }
+
+/** Whether the agent asks before a server's tools as the person set: Windlass, and an agent in `session/new` that can be held to it. */
+export const asksAsSet = (caps: HarnessCapabilities): boolean =>
+	caps.userServers === "config-file" ||
+	(typeof caps.userServers === "object" && "via" in caps.userServers && caps.userServers.unaskedOnly === undefined);
 
 /**
  * Which agents are handed the person's own MCP servers, which only those set to run without asking, and which none,
  * by name, with why for each of the last two (`userServers`), for the settings that save them: "every agent" would
- * promise what an agent without them never gets.
+ * promise what an agent without them never gets. `asking`: the agents that ask before a server's tools as the
+ * person set. `itemUnaskedOnly`: those of them that, in a work item's turn where nobody answers, get only the servers
+ * set to run without asking (an agent asked through `session/new`; Windlass's question in an item is the platform's).
  */
 export function userServerAgents(): {
 	given: string[];
+	asking: string[];
+	itemUnaskedOnly: string[];
 	unaskedOnly: { name: string; why: string }[];
 	withheld: { name: string; why: string }[];
 } {
 	const ids: HarnessId[] = ["windlass", ...Object.values(machineHarnesses).map(h => h.id)];
 	const out = {
 		given: [] as string[],
+		asking: [] as string[],
+		itemUnaskedOnly: [] as string[],
 		unaskedOnly: [] as { name: string; why: string }[],
 		withheld: [] as { name: string; why: string }[],
 	};
@@ -993,6 +1087,10 @@ export function userServerAgents(): {
 		if (withheld !== null) out.withheld.push({ name, why: withheld });
 		else if (unasked !== null) out.unaskedOnly.push({ name, why: unasked });
 		else out.given.push(name);
+		if (withheld === null && asksAsSet(capabilitiesOf(id))) {
+			out.asking.push(name);
+			if (takesServersInSessionNew(capabilitiesOf(id))) out.itemUnaskedOnly.push(name);
+		}
 	}
 	return out;
 }
@@ -1016,21 +1114,12 @@ export function sessionCapabilities(id: HarnessId | undefined): SessionCapabilit
 		cancelCall: caps.cancelCall,
 		usage: caps.usage,
 		checks: caps.checks,
-		envLists: caps.envLists,
 		platformTools: caps.platformTools,
 		reportScreenshots: caps.reportScreenshots,
 		models: caps.models,
 		planMode: caps.planMode,
 		projectServerApproval: caps.projectServerApproval,
 	};
-}
-
-/**
- * Whether the agent takes Windlass's marker for outside text (`_meta["windlass/untrusted"]`, factory/untrusted.ts),
- * by its record (`HarnessCapabilities.untrustedMarker`). An agent without one gets the labelled prompt only.
- */
-export function takesUntrustedMarker(id: HarnessId | undefined): boolean {
-	return capabilitiesOf(id).untrustedMarker === "taint";
 }
 
 export function initialHarnessModels(options?: HarnessOptions): ModelList {
@@ -1055,38 +1144,16 @@ export function machineLoginMessage(profile: AcpProfile, machine: string): strin
 	return `${profile.name} on “${machine}” is not signed in. Run windlass-runner login ${profile.id} there.`;
 }
 
-/** Why a work item cannot run this agent, by the machine's reported sign-in: only "token" is known to be signed in. */
+/**
+ * Why a work item cannot run this agent, by the machine's reported sign-in: refused only where the runner says it
+ * is signed out. Where the runner could not check, the turn starts, and a signed-out agent says so itself.
+ */
 export function itemSignInMessage(
 	profile: AcpProfile,
 	machine: string,
 	signIn: "token" | "none" | "unknown",
 ): string | null {
-	if (signIn === "token") return null;
-	if (signIn === "none") return machineLoginMessage(profile, machine);
-	if (profile.planProviders.length)
-		return `“${machine}” could not say whether ${profile.name} has a login of its own there, and nothing else can pay for it. ${PAY_WITH_HINT}`;
-	return `“${machine}” could not say whether ${profile.name} is signed in there, and a work item runs only where it is. Check that Docker runs there, or run windlass-runner login ${profile.id} there.`;
-}
-
-/**
- * Whether a work item's agent works without asking: every machine harness a work item may run does, since
- * nobody answers an item's questions (`itemModes`), except where its commands run in its own sandbox and
- * a request to leave it ends the step (`sandboxedOn`). Windlass asks before what its sandbox cannot contain.
- * A subtask runs on "Docker, hardened", the default here.
- */
-export function worksWithoutAsking(id: HarnessId | undefined, profile: SandboxProfileId = "docker-hardened"): boolean {
-	const machine = machineHarness(id);
-	return machine?.items === true && itemModeOf(id, profile) !== undefined && !machine.sandboxedOn.includes(profile);
-}
-
-/**
- * What the platform does with the repository's saved checks for this agent, in one sentence after a line about
- * it (`HarnessCapabilities.checks`); "" where its engine runs them.
- */
-export function checksSentence(id: HarnessId): string {
-	return capabilitiesOf(id).checks === "platform"
-		? "The platform runs your repository's saved checks when it ends a turn, and sends it back with what fails."
-		: "";
+	return signIn === "none" ? machineLoginMessage(profile, machine) : null;
 }
 
 /** The agents the account's own plans and keys pay for, wherever they run (`usesAccountModels`): Windlass. */

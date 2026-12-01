@@ -100,8 +100,8 @@ describe("a session page drawn by its agent's flags", () => {
 		expect(second()?.querySelector(".tool-stop, .tool-stoppable")).not.toBeNull();
 	}, 30_000);
 
-	it("gives Windlass, sent Claude Code's flags, the context in place of per-call tokens, no secrets and no Plan mode", async () => {
-		// One on a repository, whose saved secrets its panel would list for an agent they are handed to.
+	it("gives Windlass, sent Claude Code's flags, the context in place of per-call tokens and no Plan mode; its secrets are listed either way", async () => {
+		// One on a repository: its saved secrets are listed for every agent, by no flag.
 		const summary = await open(sessions =>
 			sessions.find(
 				one => (one.harness ?? "windlass") === "windlass" && one.item === undefined && one.turns > 0 && one.repository,
@@ -110,7 +110,7 @@ describe("a session page drawn by its agent's flags", () => {
 		expect(summary.capabilities.usage).toBe("context");
 		expect(host.querySelector("[data-usage=context]")).not.toBeNull();
 		expect(host.querySelector(".cache-calls")).toBeNull();
-		expect(host.querySelector("#panel-secrets")).toBeNull();
+		expect(host.querySelector("#panel-secrets")?.textContent).toContain("Secrets");
 		expect(host.textContent).not.toContain("Plan mode");
 	});
 });

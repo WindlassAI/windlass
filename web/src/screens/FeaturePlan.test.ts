@@ -1179,10 +1179,7 @@ describe("agents in a feature's plan", () => {
 		[...document.querySelectorAll('[role="menuitemradio"]')].find(candidate =>
 			candidate.textContent?.startsWith(name),
 		) as HTMLElement | undefined;
-	const confirmBoxes = () =>
-		[...host.querySelectorAll(".plan-unattended-confirm input[type=checkbox]")] as HTMLInputElement[];
-
-	it("names each subtask's agent, model and effort, marks one that works without asking, and holds approval until the owner confirms it", async () => {
+	it("names each subtask's agent, model and effort, and approves a Claude Code part with nothing to tick", async () => {
 		make({ items: "features" });
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await show(`/items/${feature.id}`);
@@ -1190,35 +1187,19 @@ describe("agents in a feature's plan", () => {
 		expect(pill("Agent: Claude Code", row("templates"))).toBeTruthy();
 		expect(pill("Model: Opus", row("templates"))).toBeTruthy();
 		expect(pill("Effort: high", row("templates"))).toBeTruthy();
-		expect(fact("templates", "agent")).toContain("works without asking");
 		expect(pill("Agent: Windlass", row("sender"))).toBeTruthy();
 		// No agent of its own: the part shows the model it resolves to, and where that comes from.
 		expect(pill("Model: GPT-6 Luna", row("sender"))).toBeTruthy();
 		expect(fact("sender", "agent")).toContain("— set for this repository");
-		expect(fact("sender", "agent")).not.toContain("works without asking");
-		// On the approval card: each subtask's agent, and the confirmation it needs.
+		// On the approval card: each subtask's agent, said the same way for every agent, and no box to tick.
 		const card = host.querySelector(".plan-question") as HTMLElement;
 		expect([...card.querySelectorAll(".plan-route-agent")].map(line => line.textContent)).toEqual([
-			"Claude Code · Opus · high effort works without asking",
+			"Claude Code · Opus · high effort",
 			"Windlass · GPT-6 Luna",
 		]);
-		expect(card.querySelector(".plan-unattended-note")?.textContent).toContain(
-			"It runs every command and edit in its sandbox without asking you. The planner proposed this one from the item's text, which may come from an issue anyone could file.",
-		);
-		expect(card.querySelector(".plan-unattended-row")?.textContent).toBe(
-			"Run Write the alert email templates on Claude Code, which works without asking",
-		);
-		const approve = button("Approve version 1")!;
-		expect(approve.disabled).toBe(true);
-		expect(document.getElementById(approve.getAttribute("aria-describedby")!)?.textContent).toBe(
-			"Confirm the agent that works without asking first.",
-		);
-		// The server refuses an approval that does not name it, from wherever it comes.
-		await expect(api().actOnItem(feature.id, { kind: "approve_plan", version: 1 })).rejects.toThrow(
-			"Write the alert email templates: confirm that it runs Claude Code, which works without asking.",
-		);
-		act(() => confirmBoxes()[0]!.click());
-		await settle(2);
+		expect(card.textContent).not.toContain("without asking");
+		// The one checkbox on the card is the repository's automatic approval.
+		expect(card.querySelectorAll("input[type=checkbox]")).toHaveLength(1);
 		expect(button("Approve version 1")?.disabled).toBe(false);
 		await act(async () => button("Approve version 1")?.click());
 		await settle();
@@ -1248,19 +1229,12 @@ describe("agents in a feature's plan", () => {
 		expect(menuRow("OpenCode")).toBeTruthy(); // nas offers only Claude Code.
 	});
 
-	it("reads the current default for inherited agents, Codex among them, and asks to confirm the ones that work without asking", async () => {
+	it("reads the current default for inherited agents, Codex among them", async () => {
 		make({ items: "features" });
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await api().saveRepositoryDefaults(feature.repository.id, { harness: "claude" });
 		const fresh = await api().item(feature.id);
-		expect(fresh.unattended).toEqual(["templates", "sender"]);
-		await show(`/items/${feature.id}`);
-		expect(confirmBoxes()[1]!.labels?.[0]?.textContent).toContain("Send alerts to subscribers on Claude Code");
-		act(() => root!.unmount());
-		root = null;
-		await expect(
-			api().actOnItem(feature.id, { kind: "approve_plan", version: fresh.plan!.version, agents: ["templates"] }),
-		).rejects.toThrow(/confirm that it runs Claude Code/);
+		expect(fresh.plan?.subtasks.map(t => t.resolved?.agent)).toEqual(["claude", "claude"]);
 		// Codex builds parts too: the plan stays approvable, with no other agent to choose first.
 		await api().saveRepositoryDefaults(feature.repository.id, { harness: "codex" });
 		await show(`/items/${feature.id}`);
@@ -1270,7 +1244,7 @@ describe("agents in a feature's plan", () => {
 		expect(updated.plan?.subtasks.map(t => t.resolved?.agent)).toEqual(["claude", "codex"]);
 	});
 
-	it("changes a subtask's agent among what its place offers, saves it, and asks to confirm the new one", async () => {
+	it("changes a subtask's agent among what its place offers and saves it, with nothing to confirm", async () => {
 		make({ items: "features" }, undefined, false);
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await show(`/items/${feature.id}`);
@@ -1297,16 +1271,11 @@ describe("agents in a feature's plan", () => {
 		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
 		act(() => menuRow("Claude Code")!.click());
 		await settle(2);
-		expect(fact("sender", "agent")).toContain("works without asking");
 		await act(async () => button("Save as version 2")?.click());
 		await settle();
 		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ harness: "claude" });
-		expect(confirmBoxes()).toHaveLength(2);
-		expect(document.getElementById(button("Approve version 2")!.getAttribute("aria-describedby")!)?.textContent).toBe(
-			"Confirm the 2 agents that work without asking first.",
-		);
-		// Back to Automatic for the templates: no agent is named for it, and the automatic agent there is Claude Code,
-		// which works without asking too, so it is still to confirm.
+		expect(button("Approve version 2")?.disabled).toBe(false);
+		// Back to Automatic for the templates: no agent is named for it, and the automatic agent there is Claude Code.
 		act(() => pill("Agent: Claude Code", row("templates")).click());
 		act(() => menuRow("Automatic")!.click());
 		await act(async () => button("Save as version 3")?.click());
@@ -1314,35 +1283,7 @@ describe("agents in a feature's plan", () => {
 		const saved = (await api().item(feature.id)).plan?.subtasks[0];
 		expect(saved?.agent).toBeUndefined();
 		expect(saved?.resolved?.agent).toBe("claude");
-		expect(confirmBoxes()).toHaveLength(2);
-	});
-
-	it("asks to confirm the subtasks the server counts as still to run, not the ones its children look done", async () => {
-		// A child that finished but whose work the feature has not integrated: the server still asks for it.
-		const finished = (item: ItemView): ItemView =>
-			item.plan
-				? {
-						...item,
-						children: [
-							...(item.children ?? []),
-							{
-								...item,
-								id: "it_finished",
-								mode: "single",
-								state: "done",
-								parent: { itemId: item.id, key: "templates", title: "Write the alert email templates" },
-								plan: null,
-								children: [],
-							} as ItemView,
-						],
-					}
-				: item;
-		make({ items: "features" }, finished);
-		const feature = await featureNamed("Email tide alerts to subscribers");
-		expect(feature.unattended).toEqual(["templates"]);
-		await show(`/items/${feature.id}`);
-		expect(confirmBoxes()).toHaveLength(1);
-		expect(button("Approve version 1")?.disabled).toBe(true);
+		expect(button("Approve version 3")?.disabled).toBe(false);
 	});
 
 	it("locks an approved agent when its job is queued before the child appears", async () => {
@@ -1371,14 +1312,6 @@ describe("agents in a feature's plan", () => {
 		expect(row(feature.plan!.subtasks[1]!.key).querySelector(".plan-agent button")).not.toBeNull();
 	});
 
-	it("approves without a confirmation when the server counts nothing left to confirm", async () => {
-		make({ items: "features" }, item => (item.plan ? { ...item, unattended: [] } : item));
-		const feature = await featureNamed("Email tide alerts to subscribers");
-		await show(`/items/${feature.id}`);
-		expect(confirmBoxes()).toHaveLength(0);
-		expect(button("Approve version 1")?.disabled).toBe(false);
-	});
-
 	it("can't place an agent the place does not offer, and says why before approval", async () => {
 		make({ items: "features" });
 		const feature = await featureNamed("Email tide alerts to subscribers");
@@ -1396,9 +1329,7 @@ describe("agents in a feature's plan", () => {
 		expect(card.querySelector(".plan-route-problem")?.textContent).toBe(
 			"Can't be placed: The runner on “nas” was not started with OpenCode. Restart it with --harness opencode added.",
 		);
-		await expect(
-			api().actOnItem(feature.id, { kind: "approve_plan", version: 2, agents: ["templates"] }),
-		).rejects.toThrow(
+		await expect(api().actOnItem(feature.id, { kind: "approve_plan", version: 2 })).rejects.toThrow(
 			"Write the alert email templates: The runner on “nas” was not started with OpenCode. Restart it with --harness opencode added.",
 		);
 	});

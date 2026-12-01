@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readStored } from "../contract/profiles.js";
 import { UserError } from "rivetkit";
 import type { RawAccess } from "rivetkit/db";
 import { requireUser, serviceParams } from "../auth.js";
@@ -382,9 +383,23 @@ export function fileJiraDelivery(
 		if (plan.kind === "exists") return "taken";
 		const sender = [issue.creator, issue.assignee, issue.reporter, meta.user].find(p => p && p.id === d.actorId);
 		const via = !assigned && d.label ? "label" : "assignment";
+		// Their own issue is their own text only if nobody else wrote any of it, read after the text above (Linear's
+		// rule). A changelog that cannot be read leaves it someone else's.
+		let soleAuthor = false;
+		if (issue.creator?.id === d.actorId)
+			soleAuthor = await app.writtenByCreator(token.accessToken, d.cloudId, issue.id, d.actorId).catch(() => {
+				c.log.warn({ msg: "Could not read a Jira issue's changelog" });
+				return false;
+			});
 		const decision = await file(
 			{
-				issue: { ...issue, url: `${meta.site.url}/browse/${issue.identifier}` },
+				issue: {
+					...issue,
+					// The issue names its reporter as its author where Jira kept no creator; that never makes it their own text.
+					creator: issue.creator ?? issue.reporter,
+					...(soleAuthor && { soleAuthor: true as const }),
+					url: `${meta.site.url}/browse/${issue.identifier}`,
+				},
 				plan,
 				project: { id: issue.projectId, siteId: d.cloudId },
 				repository: row.mapping.repository,
@@ -492,7 +507,7 @@ export function writeJiraItem(c: Ctx, { siteId, projectId, issueId, itemId, acti
 					itemId,
 				);
 				if (!indexed) throw new Error("item_not_indexed"); // The outbox can wake before filing commits.
-				const item: ItemSummary = JSON.parse(indexed.summary);
+				const item = readStored<ItemSummary>(indexed.summary);
 				if (
 					item.origin?.jira?.id !== issueId ||
 					item.repository.id !== row.mapping.repository.id ||

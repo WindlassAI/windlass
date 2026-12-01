@@ -15,6 +15,7 @@ import { spareRecipe, spareSetup } from "./spare-recipe.js";
 import { forwardHost, forwardPlaceholder, validProofKey } from "../../../sandbox/relay/wires.cjs";
 import { isIP } from "node:net";
 import { DEFERRED_INPUTS } from "../sandbox/snapshot-key.js";
+import { POLICY_FILES } from "../sandbox/policy-files.js";
 import { helloFields, welcomeFields } from "./frame-auth.js";
 import {
 	HARNESS_IDS,
@@ -99,12 +100,18 @@ const env = is<Record<string, string>>(
 		plain(v) &&
 		Object.entries(v).every(([k, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof value === "string"),
 );
-/** A machine serves the two Docker profiles; E2B's and the rest are the deployment's. */
-export const MACHINE_PROFILES = ["docker-hardened", "docker-windlass-sandbox"] as const;
-export type MachineProfile = (typeof MACHINE_PROFILES)[number];
-export const machineProfile = oneOf(...MACHINE_PROFILES);
-export const PROFILE_DENIED =
-	"This machine’s owner has not allowed the Windlass sandbox profile. Start the runner with --allow-profile docker-windlass-sandbox to allow it.";
+/** The profile a machine makes its sandboxes with. */
+export const MACHINE_PROFILE = "docker-hardened" as const;
+/**
+ * A profile as the wire names it. A runner or server released before every sandbox ran its commands directly
+ * may still name the former one: in a report, for a container it made then, or asking for one. It is read as
+ * `MACHINE_PROFILE` (contract/profiles.ts), and the server replaces a container made with it (runner-layer.ts).
+ * Remove once `MIN_RUNNER_VERSION` is a release that names only `MACHINE_PROFILE` (the first after this change) and
+ * no machine can still hold a container made with the former profile.
+ */
+export const FORMER_MACHINE_PROFILE = "docker-windlass-sandbox";
+export type MachineProfile = typeof MACHINE_PROFILE | typeof FORMER_MACHINE_PROFILE;
+export const machineProfile = oneOf(MACHINE_PROFILE, FORMER_MACHINE_PROFILE);
 const harness = optional(oneOf(...MACHINE_HARNESS_IDS));
 const sandbox = { id };
 const relayLease = is<string>(v => typeof v === "string" && /^[a-f0-9]{32}$/.test(v));
@@ -224,6 +231,8 @@ const operations = {
 				modelRelay: optional(oneOf(true)),
 				blockedNetwork: optional(oneOf(true)),
 				memoryEvents: optional(oneOf(true)),
+				/** The runner takes `writePolicyFile` for this sandbox, said only to a server that named `server-policy`. */
+				serverPolicy: optional(oneOf(true)),
 				/** On the first connect after its create, what making it took (SandboxHandle.runnerStart), said only to a server that named `start-times`. */
 				needsSpareSeed: optional(oneOf(true)),
 				readyKey: optional(fingerprint),
@@ -272,6 +281,16 @@ const operations = {
 		count,
 	],
 	writeSecretFile: [object({ ...sandbox, path: string, content: string }), nil],
+	/** A file of the agent's managed policy, written as root in the container (`TurnSandbox.writePolicyFile`): only by a runner whose connect said `serverPolicy`. */
+	writePolicyFile: [
+		object({
+			...sandbox,
+			path: oneOf(...POLICY_FILES.map(file => file.path)),
+			content: string,
+			afterImage: optional(oneOf(true)),
+		}),
+		nil,
+	],
 	removeFiles: [object({ ...sandbox, paths: list(string) }), nil],
 	/**
 	 * A Settings key's lease for one turn (docs/model-relay.md): Windlass's through the machine's model relay, only to a
@@ -444,6 +463,11 @@ export type Drift = [
 	Assert<Same<Value<"ask">, Answer | null>>,
 	Assert<Same<Args<"sweep">["options"], Parameters<TurnSandbox["sweep"]>[1]>>,
 	Assert<Same<Args<"signal">["sig"] | Args<"signal">["who"], Parameters<SandboxProcess["signal"]>[number]>>,
-	Assert<Same<Args<"create">["profile"], Extract<SandboxProfileId, `docker-${string}`>>>,
+	Assert<
+		Same<
+			Exclude<Args<"create">["profile"], typeof FORMER_MACHINE_PROFILE>,
+			Extract<SandboxProfileId, `docker-${string}`>
+		>
+	>,
 	Assert<Same<Args<"backupCopy">["from"], BackupOwner>>,
 ];

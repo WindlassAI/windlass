@@ -2,19 +2,14 @@
 /**
  * Text from someone else, from the inbox row to the frame Windlass reads (factory/untrusted.ts). No
  * Docker: the turn code runs against a stand-in engine in this process, which answers `initialize` as
- * Windlass 0.6.0 does (`promptMeta` lists `windlass/untrusted`) or as an older one does (it lists
- * nothing), and records every frame it is sent.
+ * Windlass does and records every frame it is sent.
  *
- *   - a marked turn's `session/prompt` carries `_meta["windlass/untrusted"].source`, with its step limit;
- *   - an older engine gets no marker, and the session is told once (`onUntrustedUnmarked`);
- *   - a turn without sources has no marker on either;
- *   - sources over 200 characters are cut, never refused;
+ *   - no prompt is marked as outside text for Windlass (its taint rule is off, windlass-config.ts);
  *   - the inbox keeps the sources of a delivery and whether the person chose to run someone else's text
  *     anyway, and a row stored before them reads as none and not;
- *   - the one rule for every agent (`untrustedTurn`), read from that row: on docker-hardened someone else's
- *     text stops the turn for Windlass, Claude Code, OpenCode and Codex until the person runs it anyway, and
- *     then goes labelled only, with no marker in the frame; on every other profile nothing stops, Windlass
- *     is told and the others get the labelled prompt, as before.
+ *   - the one rule for every agent and place (`untrustedTurn`), read from that row: someone else's text stops
+ *     a builder's turn for Windlass, Claude Code, OpenCode and Codex until the person runs it anyway, and then goes
+ *     labelled only; the run's own text goes labelled; a reviewer's turn is never stopped.
  */
 import assert from "node:assert/strict";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -22,12 +17,33 @@ import type { RunTurnInput, SandboxHandle } from "../server/src/sandbox/api.js";
 import { markTurnSandbox, type ProcessEnd, type SandboxProcess } from "../server/src/sandbox/provider.js";
 
 const { SandboxWindlass } = await import("../server/src/sandbox/turn.js");
-const { UNTRUSTED_SOURCE_MAX, untrustedTurn, agentUnmarkedNote, hardenedUnmarkedNote, thirdParty, untrustedWords } =
-	await import("../server/src/factory/untrusted.js");
-const { linearSources } = await import("../server/src/actors/issue-intake.js");
+const {
+	UNTRUSTED_SOURCE_MAX,
+	COVERS,
+	untrustedTurn,
+	labelledNote,
+	sessionWords,
+	runAnywayWords,
+	stopReason,
+	thirdParty,
+	untrustedWords,
+} = await import("../server/src/factory/untrusted.js");
+const { bindingsOf, untrustedOf } = await import("../server/src/sources/bindings.js");
+/** The sources a Linear item carries, by its stored binding, as every source's are read. */
+const linearSources = (origin: { linear: { identifier: string; author: string; trusted: boolean } }) =>
+	bindingsOf({
+		linear: {
+			origin: { linear: { id: "lin-1", url: "https://linear.app/a/issue/ENG-12", ...origin.linear }, sender: "Ada" },
+			workspaceId: "ws-1",
+			teamId: "team-1",
+			generation: 1,
+			via: "label",
+			triggeredAt: 0,
+			senderId: "u-1",
+		},
+	}).flatMap(untrustedOf);
 const { trackerName, taskOfTracker } = await import("../server/src/factory/intake.js");
-const { harnessName, machineHarness, takesUntrustedMarker } = await import("../server/src/sandbox/harnesses.js");
-const { PROFILES } = await import("../server/src/sandbox/profiles.js");
+const { harnessName, userServersWithheld } = await import("../server/src/sandbox/harnesses.js");
 const { deliveryOf, receive, inboxRow, INBOX_TABLES } = await import("../server/src/actors/session-inbox.js");
 
 let passes = 0;
@@ -124,67 +140,27 @@ const script = {
 	],
 } as RunTurnInput["script"];
 
-async function turn(promptMeta: string[] | null, input: Partial<RunTurnInput>) {
+async function turn(promptMeta: string[] | null) {
 	const { handle, frames } = standIn(promptMeta);
-	let told = 0;
-	const result = await new SandboxWindlass(host).runTurn(handle, {
-		prompt: "Fix the build.",
-		script,
-		maxSteps: 60,
-		onUntrustedUnmarked: () => {
-			told += 1;
-		},
-		...input,
-	});
+	const result = await new SandboxWindlass(host).runTurn(handle, { prompt: "Fix the build.", script, maxSteps: 60 });
 	const prompt = frames.find(frame => frame.method === "session/prompt");
-	return { result, told, meta: prompt?.params?._meta as Record<string, unknown> | undefined };
+	return { result, meta: prompt?.params?._meta as Record<string, unknown> | undefined };
 }
 
-const MARKER = "windlass/untrusted";
-const CURRENT = ["windlass/maxSteps", MARKER];
-
 {
-	const marked = await turn(CURRENT, { untrusted: ["CI logs of 1111111", "issue #42 by @someone"] });
-	expect(
-		"0.6.0: the prompt carries the sources as one, with its step limit",
-		JSON.stringify(marked.meta) ===
-			JSON.stringify({ "windlass/maxSteps": 60, [MARKER]: { source: "CI logs of 1111111; issue #42 by @someone" } }),
-		JSON.stringify(marked.meta),
-	);
-	expect(
-		"0.6.0: the session is not told the marker was missing",
-		marked.told === 0 && marked.result.failure === null,
-		`${marked.told} ${JSON.stringify(marked.result.failure)}`,
-	);
-
-	const plain = await turn(CURRENT, { untrusted: [] });
-	expect(
-		"0.6.0: a turn without sources has no marker",
-		plain.meta !== undefined && !(MARKER in plain.meta) && plain.told === 0,
-		JSON.stringify(plain.meta),
-	);
-
-	const older = await turn(null, { untrusted: ["CI logs of 1111111"] });
-	expect(
-		"an engine that does not list the marker gets none, and the session is told once",
-		older.meta !== undefined && !(MARKER in older.meta) && older.meta["windlass/maxSteps"] === 60 && older.told === 1,
-		`${JSON.stringify(older.meta)}, told ${older.told}`,
-	);
-
-	const olderPlain = await turn(null, {});
-	expect("and nothing is said for a turn without sources", olderPlain.told === 0);
-
-	const long = Array.from({ length: 10 }, (_, i) => `GitHub feedback from @a-writer-whose-name-is-long-${i}`);
-	const cut = await turn(CURRENT, { untrusted: long });
-	const source = (cut.meta?.[MARKER] as { source?: string } | undefined)?.source ?? "";
-	expect(
-		"sources over 200 characters are cut, not refused",
-		source.length === UNTRUSTED_SOURCE_MAX &&
-			source.endsWith("…") &&
-			source.startsWith(long[0]!) &&
-			cut.result.failure === null,
-		`${source.length} characters`,
-	);
+	// Windlass's taint rule is off in the file the platform writes, so a prompt is never marked as outside text,
+	// whether the engine lists the marker or not: the frame carries the step limit and nothing else.
+	for (const [name, keys] of [
+		["an engine that lists the marker", ["windlass/maxSteps", "windlass/untrusted"]],
+		["an engine that lists nothing", null],
+	] as const) {
+		const sent = await turn(keys === null ? null : [...keys]);
+		expect(
+			`${name}: the prompt carries its step limit and no marker`,
+			JSON.stringify(sent.meta) === JSON.stringify({ "windlass/maxSteps": 60 }) && sent.result.failure === null,
+			`${JSON.stringify(sent.meta)} ${JSON.stringify(sent.result.failure)}`,
+		);
+	}
 }
 
 {
@@ -304,94 +280,89 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 	const issueRow = await rowOf("i_2:1:1:1", [ISSUE], false);
 	const anywayRow = await rowOf("i_2:1:2:1", [ISSUE], true);
 	const ciRow = await rowOf("i_2:1:3:1", ["CI logs of 1111111"], false);
-	const decide = (
-		agent: "windlass" | "claude" | "opencode" | "codex",
-		profile: (typeof PROFILES)[number]["id"],
-		row: typeof issueRow,
-	) => untrustedTurn({ agent, profile, untrusted: row.untrusted, unsandboxed: row.unsandboxed });
-	expect(
-		"only Windlass takes the marker",
-		takesUntrustedMarker("windlass") &&
-			takesUntrustedMarker(undefined) &&
-			!takesUntrustedMarker("claude") &&
-			!takesUntrustedMarker("opencode") &&
-			!takesUntrustedMarker("codex"),
-	);
+	const decide = (agent: "windlass" | "claude" | "opencode" | "codex", row: typeof issueRow, reviewer = false) =>
+		untrustedTurn({ agent, reviewer, untrusted: row.untrusted, unsandboxed: row.unsandboxed });
+	// One rule for every agent, wherever it runs.
 	for (const agent of ["windlass", "claude", "opencode", "codex"] as const) {
 		const name = harnessName(agent);
-		const stop = decide(agent, "docker-hardened", issueRow);
+		// The question names the person's MCP servers only for an agent that is handed them.
+		const agentTakesServers = userServersWithheld(agent) === null;
+		const stop = decide(agent, issueRow);
 		expect(
-			`${name}, docker-hardened: someone else's issue stops the turn, naming ${name} and the source`,
+			`${name}: someone else's issue stops the turn, naming ${name} and the source, to run anyway or give up`,
 			stop.kind === "stop" &&
 				stop.sources.join() === ISSUE &&
-				stop.reason.includes(`“Open” ${name} `) &&
-				stop.reason.includes(ISSUE),
+				stop.reason.includes(
+					`If you run it, ${name} acts on that text with its commands${agentTakesServers ? " and with your MCP servers" : ""}.`,
+				) &&
+				stop.reason.includes(ISSUE) &&
+				stop.reason.includes("Run it anyway, or give up.") &&
+				stop.reason.endsWith(COVERS.item) &&
+				/covers the rest of this item/.test(stop.reason),
 			JSON.stringify(stop),
 		);
-		// Codex runs its commands in its own sandbox on "Docker + Windlass sandbox": it is filed again there as itself, not with Windlass.
-		if (stop.kind === "stop")
-			expect(
-				`${name}, docker-hardened: the refusal names where to file it again`,
-				agent === "codex"
-					? stop.reason.includes("file the work again on “Strict”, where Codex runs its commands in its own sandbox") &&
-							!stop.reason.includes("with Windlass on")
-					: agent === "windlass" || stop.reason.includes("file the work again with Windlass on “Strict”"),
-				stop.reason,
-			);
-		const anyway = decide(agent, "docker-hardened", anywayRow);
-		const note = agent === "windlass" ? hardenedUnmarkedNote([ISSUE]) : agentUnmarkedNote(name, [ISSUE]);
+		const anyway = decide(agent, anywayRow);
 		expect(
-			`${name}, docker-hardened: run anyway, it goes labelled only, said once`,
-			anyway.kind === "labelled" && anyway.note === note,
+			`${name}: run anyway, it goes labelled only, said once`,
+			anyway.kind === "labelled" && anyway.note === labelledNote(agent, [ISSUE]),
 			JSON.stringify(anyway),
 		);
+		const ci = decide(agent, ciRow);
+		expect(`${name}: the run's own text goes labelled only`, ci.kind === "labelled");
 		expect(
-			`${name}, docker-hardened: the run's own text goes labelled only`,
-			decide(agent, "docker-hardened", ciRow).kind === "labelled",
+			`${name}: the note calls the run's own CI logs the run's own, never someone else's or "not yours"`,
+			ci.kind === "labelled" &&
+				ci.note.includes("the run's own logs, reviews and reports (CI logs of 1111111)") &&
+				!/someone else|not yours/.test(ci.note),
+			JSON.stringify(ci),
 		);
-		for (const profile of PROFILES.map(p => p.id).filter(id => id !== "docker-hardened")) {
-			const got = decide(agent, profile, issueRow);
-			if (agent !== "windlass" && (profile === "e2b-open" || profile === "daytona")) {
-				expect(
-					`${name} on ${profile} asks before accepting outside text`,
-					got.kind === "stop" && got.reason.includes(ISSUE),
-				);
-				expect(
-					`${name} can run on ${profile} after confirmation`,
-					decide(agent, profile, anywayRow).kind === "labelled",
-				);
-				continue;
-			}
-			const ok =
-				agent === "windlass"
-					? got.kind === "marked"
-					: got.kind === "labelled" &&
-						got.note ===
-							agentUnmarkedNote(name, [ISSUE], machineHarness(agent)?.sandboxedOn.includes(profile) ?? false);
-			expect(
-				`${name}, ${profile}: nothing stops; ${agent === "windlass" ? "Windlass is told" : "labelled only, as before"}`,
-				ok,
-				JSON.stringify(got),
-			);
-		}
+		const mixed = untrustedTurn({
+			agent,
+			reviewer: false,
+			untrusted: [ISSUE, "CI logs of 1111111"],
+			unsandboxed: true,
+		});
+		expect(
+			`${name}: with both, the note names each as what it is`,
+			mixed.kind === "labelled" &&
+				mixed.note.includes(
+					`text from someone else (${ISSUE}) and the run's own logs, reviews and reports (CI logs of 1111111)`,
+				),
+			JSON.stringify(mixed),
+		);
+		expect(
+			`${name}: the note for someone else's text calls it that`,
+			anyway.kind === "labelled" && anyway.note.includes(`text from someone else (${ISSUE})`),
+		);
+		// A person's own session asks the same question, in the same words, and its choice covers the session.
+		const inSession = stopReason(agent, ["GitHub feedback from @ada"], "session");
+		expect(
+			`${name}: a session's question is the item's, offering to run it or leave it, for the rest of the session`,
+			inSession.includes(`If you run it, ${name} acts on that text with its commands`) &&
+				inSession.includes("Run it anyway, or leave it.") &&
+				inSession.endsWith(COVERS.session) &&
+				!/untrusted|taint|outside text/i.test(inSession),
+			inSession,
+		);
+		expect(
+			`${name}: the choice is recorded as the person's, for the item or the session`,
+			runAnywayWords(agent, [ISSUE]).startsWith(`You chose to run text from someone else (${ISSUE}) with ${name}`) &&
+				runAnywayWords(agent, [ISSUE]).endsWith("on this item runs without asking again.") &&
+				runAnywayWords(agent, [ISSUE], "labelled this issue").startsWith(
+					`You labelled this issue yourself, which is your choice to run text from someone else (${ISSUE})`,
+				) &&
+				runAnywayWords(agent, ["GitHub feedback from @ada"], undefined, "session").endsWith(
+					"in this session runs without asking again.",
+				),
+		);
+		// A reviewer reads someone else's text as its work, holds no secrets or servers of the person's, and only advises.
+		const review = decide(agent, issueRow, true);
+		expect(
+			`${name}: a reviewer's turn is not stopped for someone else's issue: it goes labelled, said once`,
+			review.kind === "labelled" && review.note === labelledNote(agent, [ISSUE]),
+			JSON.stringify(review),
+		);
 	}
-	// What reaches Windlass's frame: the sources only where the rule says marked.
-	const frameOf = async (profile: (typeof PROFILES)[number]["id"]) => {
-		const handling = decide("windlass", profile, anywayRow);
-		return (await turn(CURRENT, handling.kind === "marked" ? { untrusted: handling.sources } : {})).meta;
-	};
-	const hardenedFrame = await frameOf("docker-hardened");
-	const sandboxFrame = await frameOf("docker-windlass-sandbox");
-	expect(
-		"Windlass, docker-hardened, run anyway: the frame carries no marker",
-		hardenedFrame !== undefined && !(MARKER in hardenedFrame),
-		JSON.stringify(hardenedFrame),
-	);
-	expect(
-		"Windlass, docker-windlass-sandbox: the frame carries the source",
-		JSON.stringify(sandboxFrame?.[MARKER]) === JSON.stringify({ source: ISSUE }),
-		JSON.stringify(sandboxFrame),
-	);
 }
 
 {
@@ -412,27 +383,17 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 		linearSources({ linear: { ...outsider, trusted: true } }).length === 0,
 	);
 	for (const agent of ["windlass", "claude", "opencode", "codex"] as const) {
-		const stop = untrustedTurn({ agent, profile: "docker-hardened", untrusted: [source!], unsandboxed: false });
+		const stop = untrustedTurn({ agent, reviewer: false, untrusted: [source!], unsandboxed: false });
 		expect(
-			`${harnessName(agent)}, docker-hardened: someone else's Linear issue stops the turn until the person runs it anyway`,
+			`${harnessName(agent)}: someone else's Linear issue stops the turn until the person runs it anyway`,
 			stop.kind === "stop" && stop.sources.join() === source && stop.reason.includes(source!),
 			JSON.stringify(stop),
 		);
 		expect(
-			`${harnessName(agent)}, docker-hardened: run anyway, it goes labelled only`,
-			untrustedTurn({ agent, profile: "docker-hardened", untrusted: [source!], unsandboxed: true }).kind === "labelled",
+			`${harnessName(agent)}: run anyway, it goes labelled only`,
+			untrustedTurn({ agent, reviewer: false, untrusted: [source!], unsandboxed: true }).kind === "labelled",
 		);
 	}
-	const marked = untrustedTurn({
-		agent: "windlass",
-		profile: "docker-windlass-sandbox",
-		untrusted: [source!],
-		unsandboxed: false,
-	});
-	expect(
-		"on another profile Windlass is told the source",
-		marked.kind === "marked" && marked.sources.join() === source,
-	);
 	const task = taskOfTracker(
 		{
 			title: "Fix it",
@@ -468,4 +429,14 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 }
 
 assert.ok(passes > 0);
+{
+	// A session's turn that carries someone else's text nobody was asked about names what it carries, whatever the source.
+	const said = sessionWords.notRun(["the webhook “Sentry prod”"]);
+	expect(
+		"the session's refusal names its source, not GitHub feedback",
+		said.includes("text from someone else (the webhook “Sentry prod”)") && !said.includes("GitHub feedback"),
+		said,
+	);
+}
+
 console.log(`\n${passes} passed${process.exitCode ? ", some failed" : ""}`);

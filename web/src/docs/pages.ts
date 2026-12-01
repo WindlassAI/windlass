@@ -74,14 +74,14 @@ export const DOCS_PAGES: readonly DocsPage[] = [
 		slug: "runner",
 		title: "Runner reference",
 		description:
-			"Every runner command and option: harnesses, network modes, names, turn limits, CPU caps, allowed profiles, status, logs and pruning.",
+			"Every runner command and option: harnesses, network modes, names, turn limits, CPU caps, status, logs and pruning.",
 		section: "Your machines",
 		file: "runner.md",
 	},
 	{
 		slug: "security",
 		title: "Sandboxes and security",
-		description: "Where agents run, what Strict and Open isolation protect, what they can reach, and where secrets go.",
+		description: "Where agents run, what a sandbox protects, what its commands can reach, and where secrets go.",
 		section: "Platform",
 		file: "security.md",
 	},

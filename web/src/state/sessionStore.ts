@@ -6,6 +6,7 @@
  * view folded again from its first item. Earlier pages stay through a reconnect whose snapshot joins what is held.
  */
 import type {
+	OthersTextQuestion,
 	PendingQuestion,
 	SandboxProfile,
 	SecretRequest,
@@ -49,6 +50,15 @@ export interface SessionState {
 	machine: SessionSnapshot["machine"];
 	/** Personal sessions hold this request until the next turn. Builders ask on the item. */
 	secretRequest: (SecretRequest & { id: string }) | null;
+	/** A personal session's open question about text from someone else, until the person answers it. */
+	othersText: OthersTextQuestion | null;
+}
+
+/** The open question about text from someone else once `item` is in: asked by its line, closed by the line with the answer. */
+export function othersTextAfter(open: SessionState["othersText"], item: TimelineItem): SessionState["othersText"] {
+	if (item.kind !== "platform" || !item.othersText) return open;
+	const { answer, ...question } = item.othersText;
+	return answer ? null : question;
 }
 
 /** The open secret request once `item` is in: asked by its line, closed by a turn that starts (a message that steers leaves it). */
@@ -96,6 +106,7 @@ export function createSessionStore(api: SessionApi): SessionStore {
 		turnsEnded: 0,
 		machine: undefined,
 		secretRequest: null,
+		othersText: null,
 	};
 	const listeners = new Set<() => void>();
 	let scheduled = false;
@@ -188,6 +199,7 @@ export function createSessionStore(api: SessionApi): SessionStore {
 						question: snapshot.question ?? null,
 						machine: snapshot.machine,
 						secretRequest: snapshot.summary.item ? null : (snapshot.secretRequest ?? null),
+						othersText: snapshot.summary.item ? null : (snapshot.othersText ?? null),
 					});
 				},
 				onItem(item) {
@@ -199,6 +211,7 @@ export function createSessionStore(api: SessionApi): SessionStore {
 						view,
 						turnsEnded: item.kind === "turn.ended" ? state.turnsEnded + 1 : state.turnsEnded,
 						secretRequest: secretRequestAfter(state.secretRequest, item, state.summary),
+						othersText: othersTextAfter(state.othersText, item),
 					});
 					// Items were lost between the last one and this one: rebuild from a fresh snapshot.
 					if (view.gap && !resyncing) {

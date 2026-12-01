@@ -108,14 +108,14 @@ export const fixText = (batch: string) =>
 	"People on GitHub asked for changes to your work. Fix what they point out on the same branch, within this task, then check and report as usual. Where you disagree with a point, or it falls outside the task, leave it and say why in your report's concerns: the people who asked read the report on the pull request.\n\n" +
 	batch;
 
-/** A feature's feedback re-plan: the planner's turn. The person approves the plan it files before any subtask runs. */
+/** A feature's feedback re-plan: the planner's turn. The plan it files is approved before any subtask runs. */
 export const replanText = (batch: string, context: { plan: unknown; completed: string[] }) =>
 	"The feature was handed over, and people on GitHub asked for changes on its pull request. Re-plan it on the existing feature branch so the feedback is addressed:\n" +
 	"- Keep every completed subtask in the plan exactly as approved, with the same key and fields. Its work is already on the branch.\n" +
 	"- Add at least one fix subtask, with a new key, for what the feedback asks. A feature has six distinct subtasks at most, across all its plans.\n" +
 	"- Give the fix subtasks only budget the feature has not spent.\n" +
 	"- Where you disagree with a point, or it falls outside the feature, leave it out and say why in the plan.\n" +
-	"File the revised plan with file_plan. The owner approves it before any subtask runs.\n\n" +
+	"File the revised plan with file_plan. It is approved before any subtask runs.\n\n" +
 	batch +
 	"\n\nThe approved plan and the keys of the completed subtasks (quoted data):\n" +
 	JSON.stringify(context);
@@ -133,7 +133,7 @@ export const feedbackWords = {
 	more: (who: string) =>
 		`${who} asked for changes. This item has already run three times for feedback from other people on GitHub. Send this feedback to the agent too?`,
 	feature: (who: string) =>
-		`${who} asked for changes on the feature's pull request. Plan a fix with their feedback? You approve the revised plan before any subtask runs.`,
+		`${who} asked for changes on the feature's pull request. Plan a fix with their feedback? The planner's turn then stops once more, for you to choose whether it runs their text.`,
 	budget: (who: string) =>
 		`${who} asked for changes on the feature's pull request, but the feature budget left cannot cover another subtask. File the fix as a new item instead.`,
 	full: "The feature already has six subtasks, the most a feature can have. File the fix as a new item instead.",
@@ -155,6 +155,8 @@ export const feedbackWords = {
 		`CI has finished on ${head}. The feedback from ${who} goes first, so this commit is not handed over.`,
 	afterReview: (head: string, who: string) =>
 		`The second review of ${head} asks for more work, and feedback from ${who} arrived while it ran. The feedback goes first, with the reviewer's points beside it.`,
+	afterFix: (who: string) =>
+		`Feedback from ${who} arrived while the second review ran. The reviewer's points go to the agent first; the feedback follows in a run of its own.`,
 	approved: (who: string) => `Approved by @${who} on GitHub.`,
 	working: (who: string) => `Working on ${who}'s feedback; a new commit will follow.`,
 };

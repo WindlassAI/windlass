@@ -54,8 +54,6 @@ export async function forkSource(c: Ctx, meta: SessionMeta): Promise<ForkSource>
 					? meta.publishBranch
 					: null,
 		pull: meta.pull?.number ?? null,
-		tainted: meta.tainted === true,
-		secretRequestBlocked: meta.secretRequestBlocked === true,
 		copy: current
 			? { windlassSessionId: session, backup: { size: saved.size, sha256: saved.sha256, at: saved.at } }
 			: null,
@@ -93,8 +91,6 @@ export function continuationMeta(continuation: Continuation): Partial<SessionMet
 					backup: machineCopy.backup,
 				},
 			}),
-		...(continuation.tainted && { tainted: true }),
-		...(continuation.secretRequestBlocked && { secretRequestBlocked: true }),
 	};
 }
 

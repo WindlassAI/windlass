@@ -1,5 +1,4 @@
 import { ciState, type CiReading } from "../codehost/ci.js";
-import { mergeKindAllowed, taskKind, type TaskKind } from "../factory/readiness-track.js";
 import type { BoundHost, GitlabBinding } from "../codehost/item.js";
 import type { Pull } from "../codehost/types.js";
 
@@ -11,18 +10,15 @@ export function gitlabOf(bound: BoundHost): GitlabBound {
 	return bound as GitlabBound;
 }
 
-export async function gitlabCi(hub: GitlabBound, head: string, number: number, base: string, mergeCheck: boolean) {
+export async function gitlabCi(hub: GitlabBound, head: string, number: number, base: string) {
 	const mr = number ? await hub.pull(number) : null;
 	const reading = await hub.gitlab.pipeline(head, number || undefined);
 	const baseSha = (mr?.base === base && mr.baseSha) || null;
-	const tip = mergeCheck && baseSha ? await hub.gitlab.baseTip(base) : undefined;
 	return {
 		reading,
 		prHead: mr?.headSha || null,
 		mergeable: mr?.mergeable ?? null,
 		baseSha,
-		baseTip: tip,
-		baseAhead: tip && tip === baseSha && mr?.mergeBaseSha === tip ? 0 : undefined,
 	};
 }
 
@@ -38,7 +34,6 @@ export async function prepareGitlabMerge(
 	base: string,
 	reviewedBase: string | undefined,
 	itemId: string,
-	kinds?: TaskKind[],
 ) {
 	const mr = await hub.pull(number);
 	const reviewed = (pull: Pull) =>
@@ -73,12 +68,6 @@ export async function prepareGitlabMerge(
 		throw new Error(
 			"Someone commented on the merge request, so Windlass won't merge it by itself. Read the comments, then merge it on GitLab.",
 		);
-	if (kinds) {
-		// As on GitHub: the kind comes from the change itself, and a partial list cannot authorize a merge.
-		const paths = await hub.gitlab.app.changedPaths(hub.gitlab.token, hub.gitlab.project.id, reviewedBase!, head);
-		if (!mergeKindAllowed(kinds, paths?.length && paths.length < 300 ? taskKind(paths) : null))
-			throw new Error("Automatic merge is off for this kind of change.");
-	}
 	return async () => {
 		if (!reviewed(await hub.pull(number)))
 			throw new Error("The merge request changed while Windlass was merging it. Refresh the item and review it again.");

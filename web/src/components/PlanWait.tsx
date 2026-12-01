@@ -7,7 +7,7 @@ import { useState } from "react";
 import { errorMessage } from "../api/client";
 import { linkProps } from "../lib/router";
 
-/** The Pay-with card of the agent a plan pays for, on Connections (`PayWithCard`'s id). */
+/** The limit card of the agent a plan pays for on Connections, which lands on the plan's row where there is no card. */
 const PAY_CARD: Record<NonNullable<Wait["plan"]>["provider"], string> = {
 	anthropic: "pay-claude",
 	openai: "pay-codex",

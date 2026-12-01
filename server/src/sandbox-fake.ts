@@ -110,7 +110,6 @@
 import { machineHarnesses } from "./sandbox/harnesses.js";
 import { hostToolsMeta, sessionOpenParams, turnAgentMeta, turnHostTools } from "./sandbox/turn.js";
 import { REVIEW_TOOL } from "./factory/reviewer-task.js";
-import { untrustedSource } from "./factory/untrusted.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -168,41 +167,13 @@ const FAKE_PLAN: ListedModels = {
 const SLOW_CLONE_MS = 1_500;
 const SLOW_STOP_MS = 800;
 
-const PROFILES: SandboxProfile[] = [
-	{
-		id: "docker-windlass-sandbox",
-		name: "Strict",
-		summary: "Fake layer: stands in for a container whose commands Windlass sandboxes again.",
-		layers: ["In-memory sandbox (fake layer)", "Windlass's sandbox around each command (simulated)"],
-		approval: "auto",
-		commandNetwork: false,
-		commandsCanReadAccessToken: false,
-		available: true,
-	},
-	{
-		id: "docker-hardened",
-		name: "Open",
-		summary: "Fake layer: stands in for a container under Docker's default profiles.",
-		layers: ["In-memory sandbox (fake layer)"],
-		approval: "full",
-		commandNetwork: true,
-		commandsCanReadAccessToken: true,
-		available: true,
-	},
-	...(["e2b", "e2b-open", "daytona", "firecracker", "agentos"] as const).map(
-		(id): SandboxProfile => ({
-			id,
-			name: id,
-			summary: "Not available in the fake layer.",
-			layers: [id],
-			approval: "auto",
-			commandNetwork: true,
-			commandsCanReadAccessToken: false,
-			available: false,
-			unavailableReason: "The fake sandbox layer only stands in for the two Docker profiles.",
-		}),
-	),
-];
+const PROFILE: SandboxProfile = {
+	id: "docker-hardened",
+	summary: "Fake layer: stands in for a container under Docker's default profiles.",
+	layers: ["In-memory sandbox (fake layer)"],
+	commandNetwork: true,
+	available: true,
+};
 
 interface FakeSandbox {
 	reviewCloneFailed?: boolean;
@@ -242,8 +213,6 @@ interface FakeSession {
 	turns: number;
 	/** Bytes the session's data is larger by than the few it really has: "(big-memory)". */
 	padding: number;
-	/** The source that tainted it, as Windlass 0.6.0 records an untrusted prompt's: once, before the step it starts. */
-	tainted?: string;
 	/** The run of checks that last passed, as Windlass names it where a later run says what it rests on (`since.run`); absent until one has. */
 	passed?: { seq: number; run: number };
 }
@@ -532,20 +501,14 @@ class FakeSandboxes implements Sandboxes {
 		return this.sessionsLiveInSandbox ? (this.all.get(id)?.windlass ?? new Map()) : this.shared;
 	}
 
-	profiles(): SandboxProfile[] {
-		return PROFILES;
-	}
-
-	profile(id: SandboxProfileId): SandboxProfile {
-		const found = PROFILES.find(profile => profile.id === id);
-		if (!found) throw new Error(`unknown sandbox profile: ${id}`);
-		return found;
+	profile(): SandboxProfile {
+		return PROFILE;
 	}
 
 	async create(input: CreateSandboxInput): Promise<string> {
 		if (input.harness)
 			throw new SandboxUserError(`The fake sandbox does not run ${machineHarnesses[input.harness].name}.`);
-		if (!this.profile(input.profile).available) throw new Error(`sandbox profile ${input.profile} is not available`);
+		if (input.profile !== PROFILE.id) throw new Error(`sandbox profile ${input.profile} is not available`);
 		await delay(20);
 		const id = `fake-${randomBytes(6).toString("hex")}`;
 		this.all.set(id, {
@@ -650,7 +613,7 @@ function fixtureFor(text: string, turn: number): string {
 	if (/\b(tests?|failing|fix)\b/.test(text)) return "demo-find-and-fix-a-failing-test.jsonl";
 	if (/\bparallel\b/.test(text)) return "demo-two-parallel-tool-calls.jsonl";
 	if (/\b(checks?|verify)\b/.test(text)) return "demo-the-checks-fail-the-model-fixes-the-code-and-they-pass.jsonl";
-	return turn % 2 === 1 ? "real-scripted-bwrap.jsonl" : "demo-several-steps-in-one-turn.jsonl";
+	return turn % 2 === 1 ? "demo-find-and-fix-a-failing-test.jsonl" : "demo-several-steps-in-one-turn.jsonl";
 }
 
 function dataOf(event: WindlassEvent): Record<string, unknown> {
@@ -844,7 +807,6 @@ export class FakeWindlass implements Windlass {
 			const result = await this.runTurn(sandbox, {
 				...input,
 				prompt: input.fresh.prompt,
-				untrusted: input.fresh.untrusted,
 				windlassSessionId: undefined,
 				fresh: undefined,
 			});
@@ -966,7 +928,6 @@ export class FakeWindlass implements Windlass {
 		let ended = false;
 		let promptSeen = false;
 		/** The prompt's untrusted source once its first step started: "" for none. */
-		let untrustedAt: string | null = null;
 		let executionId: string | null = null;
 		let currentStep: string | null = null;
 		let outcome: string | null = null;
@@ -1424,26 +1385,6 @@ export class FakeWindlass implements Windlass {
 
 				// A steered message reaches the model at the next step, or just before the turn would end.
 				if (recorded.type === "step.started" || TERMINAL.has(recorded.type)) deliverSteers();
-				// A prompt marked as outside text (`_meta["windlass/untrusted"]`): Windlass taints the session before the step it starts, once.
-				// `fake.prompt_untrusted` is the fake's own record of each turn's marker, for the checks.
-				if (recorded.type === "step.started" && untrustedAt === null) {
-					untrustedAt = untrustedSource(input.untrusted) ?? "";
-					if (untrustedAt) {
-						emit({ type: "fake.prompt_untrusted", data: { source: untrustedAt }, seq: 0 });
-						if (!session.tainted) {
-							session.tainted = untrustedAt;
-							emit({
-								type: "taint.noticed",
-								data: {
-									source: { kind: "client-input", tool: untrustedAt },
-									text: `Content from ${untrustedAt} is in the conversation.`,
-								},
-								seq: 0,
-							});
-						}
-					}
-				}
-
 				// The platform's own tools the prompt names, called once before the turn ends, as a model calls a host tool: the call is the platform's to answer.
 				if (TERMINAL.has(recorded.type) && !invalidEffort && !usageLimit && !platformCalled) {
 					platformCalled = true;
@@ -1718,6 +1659,7 @@ export class FakeWindlass implements Windlass {
 					for (const [word, name] of [
 						["(fetch)", "fetch_base"],
 						["(push)", "push"],
+						["(publish)", "publish"],
 						["(report)", "report"],
 						["(ask)", "ask_person"],
 						["(secret)", "request_secret"],
@@ -1760,7 +1702,9 @@ export class FakeWindlass implements Windlass {
 												}
 											: name === "push"
 												? { message: `Push of turn ${turn}` }
-												: {},
+												: name === "publish"
+													? { title: `Publish of turn ${turn}`, description: "What the fake agent did." }
+													: {},
 						};
 						// `input` as Windlass writes it for every call, a host tool's too: the model's arguments as JSON text (its event/durable.ts, `tool.called`).
 						emit({
@@ -1773,6 +1717,12 @@ export class FakeWindlass implements Windlass {
 						const output = await Promise.resolve(run(call, signal ?? new AbortController().signal)).catch(
 							() => "The platform could not handle this call.",
 						);
+						// "(publish-many)": five more publishes, one more than a turn may ask for (agent-publish.ts, `PUBLISH_LIMIT`).
+						if (name === "publish" && text.includes("(publish-many)"))
+							for (let n = 1; n <= 5; n++)
+								await Promise.resolve(
+									run({ ...call, callId: `${call.callId}_${n}` }, signal ?? new AbortController().signal),
+								);
 						emit({
 							type: "tool.settled",
 							v: 1,

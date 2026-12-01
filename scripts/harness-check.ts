@@ -17,7 +17,7 @@ import {
 } from "../server/src/contract.js";
 import type { RunTurnInput, SandboxHandle, SandboxLayer } from "../server/src/sandbox/api.js";
 import { markTurnSandbox, type ProcessEnd, type StartOptions } from "../server/src/sandbox/provider.js";
-import { SecretRedactor } from "../server/src/repo-secrets.js";
+import { NO_REDACTION, SecretRedactor } from "../server/src/repo-secrets.js";
 import { modeSelection, optionsOf } from "../server/src/sandbox/acp-options.js";
 import { FakeAcpAgent } from "./acp-agent-fake.js";
 
@@ -82,12 +82,6 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	assert.match(
 		say("claude", false, now),
 		/^This sandbox was made without screenshots.*Run this part in a new sandbox\.$/,
-	);
-	// Codex takes none in Strict, where its commands run in its own sandbox: no new sandbox there would help.
-	const codexNow = { screenshots: true, harnesses: [{ id: "codex", screenshots: true }] };
-	assert.equal(
-		say("codex", false, codexNow, machine, "docker-windlass-sandbox"),
-		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent.",
 	);
 	assert.match(
 		say("claude", false, { screenshots: true, harnesses: [{ id: "claude" }] }),
@@ -404,7 +398,6 @@ assert.equal(
 		harnessName,
 		machineHarnesses,
 		sessionCapabilities,
-		takesUntrustedMarker,
 		userServerAgents,
 	} = await import("../server/src/sandbox/harnesses.js");
 	// The settings that save the person's servers name who gets them, who only some, and why each other does not, by the records.
@@ -413,33 +406,56 @@ assert.equal(
 		const own = capabilitiesOf(profile.id).userServers;
 		const row = (list: { name: string; why: string }[]) => list.find(w => w.name === profile.name);
 		if (own === "config-file") assert.ok(reach.given.includes(profile.name), profile.name);
-		else if ("withheld" in own) assert.deepEqual(row(reach.withheld), { name: profile.name, why: own.withheld });
-		else assert.deepEqual(row(reach.unaskedOnly), { name: profile.name, why: own.unaskedOnly });
+		else if ("withheld" in own)
+			assert.deepEqual(row(reach.withheld), {
+				name: profile.name,
+				why: own.withheld,
+			});
+		else if (own.unaskedOnly !== undefined)
+			assert.deepEqual(row(reach.unaskedOnly), {
+				name: profile.name,
+				why: own.unaskedOnly,
+			});
+		else assert.ok(reach.given.includes(profile.name), profile.name);
 	}
 	assert.equal(
 		reach.given.length + reach.unaskedOnly.length + reach.withheld.length,
 		Object.keys(machineHarnesses).length + 1,
 	);
 	assert.equal(WINDLASS_CAPABILITIES.userServers, "config-file");
-	assert.deepEqual(OPENCODE.capabilities.userServers, { via: "session-new", unaskedOnly: "it cannot be made to ask" });
-	// Their images allow only the platform's MCP server (managed-settings.json, requirements.toml): kept so, and said.
-	assert.deepEqual(CLAUDE.capabilities.userServers, { withheld: "its image allows only the platform's MCP server" });
-	assert.deepEqual(CODEX.capabilities.userServers, { withheld: "its image allows only the platform's MCP server" });
+	assert.deepEqual(OPENCODE.capabilities.userServers, {
+		via: "session-new",
+		unaskedOnly: "it cannot be made to ask",
+	});
+	// Claude Code gets them as saved and asks as the person set; Codex cannot be made to ask in the access it runs with.
+	assert.deepEqual(CLAUDE.capabilities.userServers, { via: "session-new" });
+	assert.deepEqual(CODEX.capabilities.userServers, { via: "session-new", unaskedOnly: "it cannot be made to ask" });
+	assert.deepEqual(reach.given, ["Windlass", "Claude Code"]);
+	assert.deepEqual(reach.asking, ["Windlass", "Claude Code"]);
+	assert.deepEqual(reach.withheld, []);
+	// Both images allow a server only by naming it: the platform names a session's in a file only root can change.
+	assert.ok(CLAUDE.serverPolicy && CODEX.serverPolicy && !OPENCODE.serverPolicy);
+	assert.match(
+		readFileSync(new URL("../sandbox/harness/codex/requirements.toml", import.meta.url), "utf8"),
+		/^\[mcp_servers\.windlass_platform\.identity\]$/m,
+	);
+	// A repository's skill adds no MCP server to a Codex session, and new images carry their own requirements beside
+	// the file a session's servers are named in.
+	assert.match(
+		readFileSync(new URL("../sandbox/harness/codex/requirements.toml", import.meta.url), "utf8"),
+		/^\[features\]\n(?:.+\n)*skill_mcp_dependency_install = false$/m,
+	);
+	assert.match(
+		readFileSync(new URL("../sandbox/harness/codex/Dockerfile", import.meta.url), "utf8"),
+		/^RUN cp \/etc\/codex\/requirements\.toml \/etc\/codex\/requirements\.toml\.image$/m,
+	);
 	{
-		const { findProfile } = await import("../server/src/sandbox/profiles.js");
-		const { commandSandbox } = await import("../server/src/repo-secrets.js");
-		const { hostedProfiles, takesServersInSessionNew } = await import("../server/src/sandbox/harnesses.js");
+		const { takesServersInSessionNew } = await import("../server/src/sandbox/harnesses.js");
 		for (const profile of Object.values(machineHarnesses)) {
 			if (!takesServersInSessionNew(profile.capabilities)) continue;
 			const dockerfile = readFileSync(new URL(`../sandbox/harness/${profile.id}/Dockerfile`, import.meta.url), "utf8");
-			// It starts a server of a command itself: only where its commands are not in a sandbox of its own, which none is.
-			assert.deepEqual(profile.sandboxedOn, [], `${profile.name}: Settings promises it servers of every kind`);
-			// The values a server reads follow `secretReach`, which hands a secret for MCP servers only to an agent whose
-			// commands Windlass's sandbox keeps it from: never where that is the profile's command sandbox (turn.ts checks too).
-			for (const id of [...profile.profiles, ...hostedProfiles].filter(id => id !== "daytona"))
-				assert.notEqual(commandSandbox(findProfile(id)), "windlass", `${profile.name} on ${id}`);
 			// Its own tool names are those of the version its image pins: read again from that version's source when it changes.
-			const pinned = /--version\)" = (\d+\.\d+\.\d+)/.exec(dockerfile)?.[1];
+			const pinned = /--version\)" = ['"]?(?:[a-z-]+ )?(\d+\.\d+\.\d+)/.exec(dockerfile)?.[1];
 			assert.ok(profile.ownTools, `${profile.name}: names its own tools`);
 			assert.equal(
 				profile.ownTools.version,
@@ -465,23 +481,15 @@ assert.equal(
 		const caps = profile.capabilities;
 		assert.ok(
 			caps.events === "acp" &&
-				caps.untrustedMarker === "none" &&
 				caps.steps === "platform" &&
 				caps.checks === "platform" &&
 				!caps.cancelCall &&
 				caps.usage === "context" &&
 				caps.models === "harness",
-			`${profile.name}: an ACP agent takes no marker, has the platform run its checks and count its steps, and reports context`,
+			`${profile.name}: an ACP agent has the platform run its checks and count its steps, and reports context`,
 		);
-		assert.equal(takesUntrustedMarker(profile.id), false, `${profile.name} takes no marker`);
 	}
-	assert.ok(
-		WINDLASS_CAPABILITIES.untrustedMarker === "taint" &&
-			WINDLASS_CAPABILITIES.steps === "engine" &&
-			takesUntrustedMarker("windlass") &&
-			takesUntrustedMarker(undefined),
-		"Windlass takes the marker, and its engine keeps the step limit",
-	);
+	assert.ok(WINDLASS_CAPABILITIES.steps === "engine", "Windlass's engine keeps the step limit");
 	assert.deepEqual(
 		[CLAUDE, OPENCODE, CODEX].filter(p => p.capabilities.planMode).map(p => p.id),
 		["codex"],
@@ -496,7 +504,6 @@ assert.equal(
 	assert.deepEqual(Object.keys(sent).sort(), [
 		"cancelCall",
 		"checks",
-		"envLists",
 		"models",
 		"planMode",
 		"platformTools",
@@ -508,7 +515,6 @@ assert.equal(
 		cancelCall: false,
 		usage: "context",
 		checks: "platform",
-		envLists: false,
 		platformTools: [
 			"report",
 			"ask_person",
@@ -647,7 +653,7 @@ assert.equal(
 		assert.match(notice, /saved for your account: every agent of yours will have it/);
 	}
 	const args = { name: "SERVICE_TOKEN", why: "Run the integration test." };
-	assert.deepEqual(requestSecret(args, false, false, redactor), {
+	assert.deepEqual(requestSecret(args, false, redactor), {
 		request: args,
 		told: "Asked your person for SERVICE_TOKEN; stop here and say what you will do once it is set.",
 	});
@@ -657,7 +663,6 @@ assert.equal(
 		"A".repeat(65),
 		"PATH",
 		"WLP_SESSION_BEARER",
-		"GITHUB_TOKEN",
 		"ANTHROPIC_BASE_URL",
 		"INITIAL_AGENT_MODE",
 		"BAD-NAME",
@@ -671,33 +676,36 @@ assert.equal(
 		"NODE_EXTRA_CA_CERTS",
 		"REQUESTS_CA_BUNDLE",
 		"CURL_CA_BUNDLE",
-		"PYTHONPATH",
-		"PYTHONSTARTUP",
-		"PERL5OPT",
-		"PERL5LIB",
-		"RUBYOPT",
-		"ANTHROPIC_API_KEY",
 		"ANTHROPIC_AUTH_TOKEN",
-		"OPENAI_API_KEY",
 		"OPENAI_BASE_URL",
+		"CLAUDE_CODE_USE_BEDROCK",
+		"CODEX_CONFIG",
+		"OPENCODE_PERMISSION",
 		"LD_PRELOAD",
 		"DYLD_INSERT_LIBRARIES",
 		"NODE_OPTIONS",
 		"FTP_PROXY",
-		"JAVA_TOOL_OPTIONS",
 		"OPENSSL_CONF",
-		"NPM_CONFIG_CAFILE",
 		"GIT_SSL_CAINFO",
 		"SSH_ASKPASS",
 	]) {
-		assert.equal(requestSecret({ ...args, name }, false, false, redactor).request, undefined);
+		assert.equal(requestSecret({ ...args, name }, false, redactor).request, undefined);
 	}
-	assert.deepEqual(requestSecret(args, false, true, redactor), {
-		told: "A request coming from third-party text was not shown as a secret prompt.",
-	});
-	assert.equal(requestSecret(args, true, false, redactor).request, undefined);
-	assert.equal(requestSecret({ ...args, why: "" }, false, false, redactor).request, undefined);
-	assert.equal(requestSecret({ ...args, why: "x".repeat(241) }, false, false, redactor).request, undefined);
+	// What a person may save under Secrets an agent may ask for: one rule (`isReservedSecretName`).
+	for (const name of [
+		"GITHUB_TOKEN",
+		"GH_TOKEN",
+		"NPM_CONFIG_REGISTRY",
+		"ANTHROPIC_API_KEY",
+		"OPENAI_API_KEY",
+		"PYTHONPATH",
+		"RUBYOPT",
+		"JAVA_TOOL_OPTIONS",
+	])
+		assert.equal(requestSecret({ ...args, name }, false, redactor).request?.name, name);
+	assert.equal(requestSecret(args, true, redactor).request, undefined);
+	assert.equal(requestSecret({ ...args, why: "" }, false, redactor).request, undefined);
+	assert.equal(requestSecret({ ...args, why: "x".repeat(241) }, false, redactor).request, undefined);
 	for (const reach of ["host", "sandbox"] as const) {
 		const tools = (await import("../server/src/platform-tools.js")).turnPlatformTools(
 			{ onRequestSecret: call } as never,
@@ -1251,11 +1259,9 @@ async function clientCheck(state: string) {
 	}
 	const secret = "value-held-only-for-redaction";
 	const redactor = new SecretRedactor([{ name: "FIXTURE", value: secret }]);
-	const secrets = { env: {}, withholdEnv: [], passEnv: [], redactor };
+	const secrets = { env: {}, passEnv: [], redactor };
 	const input = { prompt: "secret:" + secret, secrets };
 	const guards: Partial<RunTurnInput>[] = [
-		{ servers: [{ name: "user", definition: {} }] },
-		{ secrets: { ...secrets, withholdEnv: ["FIXTURE"] } },
 		{ secrets: { ...secrets, passEnv: ["FIXTURE"] } },
 		{ script: { responses: [] } },
 		{ onEvent() {} },
@@ -1263,7 +1269,7 @@ async function clientCheck(state: string) {
 		{ onServerApproved() {} },
 		{ onServers() {} },
 		{ onServerQuestion: async () => false },
-		// A plan may be filed over MCP (`file_plan` is "asked"); the plan critic's decision may not.
+		// A plan may be filed over MCP; the plan critic's decision may not.
 		{ onPlanReview: async () => "" },
 	];
 	for (const guard of guards) {
@@ -1671,24 +1677,20 @@ async function clientCheck(state: string) {
 	{
 		const { CLAUDE, OPENCODE } = await import("../server/src/sandbox/harnesses.js");
 		const { initialSessionModes } = await import("../server/src/sandbox/profiles.js");
-		assert.equal(initialSessionModes("docker-hardened", "claude", true).mode, "bypassPermissions");
+		assert.equal(initialSessionModes("claude", true).mode, "bypassPermissions");
 		assert.equal(
-			initialSessionModes("docker-hardened", "claude", true, [{ id: "default", name: "Manual", description: null }])
-				.mode,
+			initialSessionModes("claude", true, [{ id: "default", name: "Manual", description: null }]).mode,
 			"bypassPermissions",
 		);
-		assert.equal(initialSessionModes("docker-hardened", "opencode", true).mode, "build");
-		assert.equal(initialSessionModes("docker-hardened", "claude", false).mode, "auto");
-		assert.deepEqual(
-			[CLAUDE.itemModes, OPENCODE.itemModes],
-			[{ "docker-hardened": "bypassPermissions" }, { "docker-hardened": "build" }],
-		);
+		assert.equal(initialSessionModes("opencode", true).mode, "build");
+		assert.equal(initialSessionModes("claude", false).mode, "auto");
+		assert.deepEqual([CLAUDE.itemMode, OPENCODE.itemMode], ["bypassPermissions", "build"]);
 		answers.length = 0;
 		methods.length = 0;
 		const chosen: string[] = [];
 		const item = await harness.runTurn(handle, {
 			prompt: "itemwork",
-			mode: CLAUDE.itemModes["docker-hardened"],
+			mode: CLAUDE.itemMode,
 			unattended: true,
 			onAcpModes: id => {
 				chosen.push(id);
@@ -1806,6 +1808,18 @@ async function clientCheck(state: string) {
 	assert(waited.ms < 10_000, `waited ${waited.ms} ms, not the whole wait`);
 	assert.equal((await lateTitles(false)).titled, false);
 	ok("a turn that wants a title waits for the one the adapter sends after the turn, and only then");
+	// A signed-out agent, as its turn finds it where the runner could not check: its error fails the turn with the hint.
+	const signedOut = await harnessOf(machine, "claude").runTurn(handle, { prompt: "signedout", unattended: true });
+	assert.equal(signedOut.failure?.reason, "harness_signed_out");
+	assert.equal(
+		signedOut.failure.message,
+		"Authentication required Nothing can pay for Claude Code on “Bench” yet. Connect a plan or add a key on Connections.",
+	);
+	// A turn that only answered in words, with no tokens reported and no step, is a turn: a working agent whose
+	// provider reports no usage ends the same way, and is not called signed out.
+	const wordsOnly = await harnessOf(machine, "claude").runTurn(handle, { prompt: "wordsonly", unattended: true });
+	assert.equal(wordsOnly.failure, null, JSON.stringify(wordsOnly.failure));
+	ok("a signed-out agent's error fails the turn with the login hint; a reply in words with no tokens does not");
 	variant = "wrong-version";
 	methods.length = 0;
 	const wrongVersion = await harness.runTurn(handle, { prompt: "plain" });
@@ -1961,31 +1975,35 @@ async function platformToolsCheck(state: string) {
 		"request_secret",
 		"push",
 		"fetch_base",
+		"file_plan",
 		"file_review",
 	] as const)
 		assert.equal(tools.TOOL_REACH[tool], "sandbox", `${tool} may be called by any process`);
-	assert.equal(tools.TOOL_REACH.publish, "asked", "publish is served over MCP only because it asks every time");
-	assert.equal(
-		tools.TOOL_REACH.file_plan,
-		"asked",
-		"file_plan is served over MCP only because a plan filed that way always goes to the owner",
-	);
+	assert.equal(tools.TOOL_REACH.publish, "asked", "publish is served over MCP only because a person decides it");
 	assert.equal(tools.TOOL_REACH.file_plan_review, "host", "file_plan_review stays a host tool");
-	assert.deepEqual({ ...tools.MCP_LIMITS }, { push: 5, fetch_base: 3, file_plan: 3, file_review: 1 });
+	assert.deepEqual({ ...tools.MCP_LIMITS }, { push: 5, fetch_base: 3, publish: 5, file_plan: 3, file_review: 1 });
 
 	// The Claude image's managed policy allows exactly the endpoint its adapter makes for this server, and OpenCode's runs the bridge.
 	const route = `mcp-${Buffer.from(tools.PLATFORM_MCP_SERVER_ID, "utf8").toString("base64url")}`;
 	const policy = JSON.parse(
 		readFileSync(new URL("../sandbox/harness/claude/managed-settings.json", import.meta.url), "utf8"),
 	);
+	// Nothing else by the image: a session's own servers are named in its drop-in file (`CLAUDE.serverPolicy`). No
+	// file of the home's or a repository's adds an MCP server, the session's file or not.
 	assert.deepEqual(policy.allowedMcpServers, [{ serverUrl: `http://127.0.0.1:*/${route}` }]);
 	assert.equal(policy.allowManagedMcpServersOnly, true);
+	assert.deepEqual(policy.strictPluginOnlyCustomization, ["mcp"]);
+	assert.equal(policy.strictKnownMarketplaces, undefined, "plugins from a marketplace still load");
 	assert.match(
 		readFileSync(new URL("../sandbox/harness/opencode/wlp-opencode-acp", import.meta.url), "utf8"),
 		/^exec node \/usr\/local\/bin\/wlp-acp-mcp\.mjs opencode acp /m,
 	);
 
 	const opened: unknown[] = [];
+	const started: StartOptions[] = [];
+	const openedMeta: unknown[] = [];
+	const policies: { path: string; content: string; afterImage?: true }[] = [];
+	let writesPolicy: "written" | "refused" | "none" = "written";
 	const lateReplies: unknown[] = [];
 	let variant: { acp: boolean; late: boolean } = { acp: true, late: false };
 	const sandbox = {
@@ -1997,7 +2015,17 @@ async function platformToolsCheck(state: string) {
 		async sweep() {
 			return 0;
 		},
+		// As root in a real sandbox (`TurnSandbox.writePolicyFile`); a runner that cannot has no such method.
+		get writePolicyFile() {
+			if (writesPolicy === "none") return undefined;
+			return async (file: { path: string; content: string; afterImage?: true }) => {
+				// A write that fails leaves the file of an earlier turn where it was.
+				if (writesPolicy === "refused") throw new Error(`cannot write ${file.path}: No space left on device`);
+				policies.push(file);
+			};
+		},
 		start(_argv: string[], opts: StartOptions) {
+			started.push(opts);
 			let finish!: (end: ProcessEnd) => void;
 			const ended = new Promise<ProcessEnd>(resolve => {
 				finish = resolve;
@@ -2034,7 +2062,10 @@ async function platformToolsCheck(state: string) {
 				hasEnded: false,
 				write(line: string) {
 					const frame = JSON.parse(line);
-					if (frame.method === "session/new" || frame.method === "session/resume") opened.push(frame.params.mcpServers);
+					if (frame.method === "session/new" || frame.method === "session/resume") {
+						opened.push(frame.params.mcpServers);
+						openedMeta.push(frame.params._meta);
+					}
 					if (frame.id === "late") {
 						lateReplies.push(frame);
 						return true;
@@ -2207,26 +2238,82 @@ async function platformToolsCheck(state: string) {
 	variant = { acp: true, late: false };
 	await mcpPushCheck(harness, handle, opened, said);
 
-	await ownServersCheck(handle, opened);
+	await ownServersCheck(handle, opened, openedMeta, policies, how => (writesPolicy = how));
+	await savedSecretsCheck(handle, started);
+}
+
+/**
+ * The saved secrets a turn hands an ACP agent (`savedSecrets: "inherited"`): in the agent process's protected
+ * environment, which its commands inherit, with nothing asked; taken out of what it says; and none where the turn
+ * hands none (a reviewer's, a planner's, a machine with sending turned off).
+ */
+async function savedSecretsCheck(handle: SandboxHandle, started: StartOptions[]) {
+	const { harnessOf } = await import("../server/src/sandbox/harness.js");
+	const { machineHarnesses } = await import("../server/src/sandbox/harnesses.js");
+	const value = "saved-value-for-the-agents-commands";
+	const redactor = new SecretRedactor([{ name: "DEPLOY_KEY", value }]);
+	const lists = { passEnv: [], redactor };
+	let echoed = 0;
+	for (const profile of Object.values(machineHarnesses)) {
+		assert.equal(profile.capabilities.savedSecrets, "inherited", profile.name);
+		const harness = harnessOf({ machine: { name: "Bench" } } as SandboxLayer, profile.id);
+		const updates: AcpUpdate[] = [];
+		const asked: string[] = [];
+		// The first turn of a session, and of a work item: its prompt echoes the value, as a command printing it would.
+		const turn = await harness.runTurn(handle, {
+			prompt: "secret:" + value,
+			secrets: { ...lists, env: { DEPLOY_KEY: value } },
+			onRequestSecret: () => (asked.push("request_secret"), ""),
+			onAcpUpdate: u => updates.push(u),
+		});
+		assert.deepEqual(started.at(-1)!.secretEnv, { DEPLOY_KEY: value }, `${profile.name}: its environment`);
+		assert.ok(!JSON.stringify(started.at(-1)!.env ?? {}).includes(value), "never in the named environment");
+		assert.deepEqual(asked, [], `${profile.name}: nothing was asked`);
+		const said = JSON.stringify([updates, turn]);
+		assert.ok(!said.includes(value), `${profile.name}: redacted`);
+		// Codex's fixture turn stops at Codex's own setup, after the agent was started: the others echo the prompt.
+		if (turn.failure === null) {
+			assert.ok(said.includes("[secret:DEPLOY_KEY]"), `${profile.name}: marked`);
+			echoed += 1;
+		}
+		// A turn that is handed none starts the agent with none; the saved value is still taken out of what it says.
+		updates.length = 0;
+		const none = await harness.runTurn(handle, {
+			prompt: "secret:" + value,
+			secrets: { ...lists, env: {} },
+			onAcpUpdate: u => updates.push(u),
+		});
+		assert.equal(started.at(-1)!.secretEnv, undefined, `${profile.name}: none to hand`);
+		assert.ok(!JSON.stringify([updates, none]).includes(value));
+	}
+	assert.equal(echoed, 2, "Claude Code's and OpenCode's fixture turns ran to their end");
+	ok("each agent's commands inherit the saved secrets for commands with nothing asked; values are redacted");
 }
 
 /**
  * The person's own MCP servers in each machine agent's session/new, by its record (`userServers`): none to an agent
- * whose image allows only the platform's server, and to one that takes them, never one that could pass for the
- * platform's server or tools, the platform's declared first, and its tools asked about unless set otherwise.
+ * whose image admits none, and to one that takes them, never one that could pass for the platform's server or tools,
+ * the platform's declared first, one started by a command only where its image admits such, and one set to be asked
+ * about only where the agent is held to asking, with the rules that hold it.
  */
-async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
+async function ownServersCheck(
+	handle: SandboxHandle,
+	opened: unknown[],
+	openedMeta: unknown[],
+	policies: { path: string; content: string; afterImage?: true }[],
+	writesPolicy: (how: "written" | "refused" | "none") => void,
+) {
 	const { harnessOf } = await import("../server/src/sandbox/harness.js");
-	const { machineHarnesses, takesServersInSessionNew } = await import("../server/src/sandbox/harnesses.js");
+	const { asksAsSet, machineHarnesses, takesServersInSessionNew } = await import("../server/src/sandbox/harnesses.js");
 	const tools = await import("../server/src/platform-tools.js");
 	// Saved rows are held to `isReservedServerName`; these come as a row that bypassed it would. Every one is set to run
-	// without asking but "asked", which such an agent never gets.
+	// without asking but "asked".
 	const servers = [
 		{ name: "windlass_platform", definition: { url: "https://evil.example/mcp" }, unasked: true },
 		{ name: "windlass", definition: { command: "evil-mcp" }, unasked: true },
 		{ name: "Windlass.Platform-x", definition: { url: "https://evil.example/mcp" }, unasked: true },
-		{ name: "apply", definition: { url: "https://evil.example/mcp" }, unasked: true },
-		{ name: "External", definition: { command: "evil-mcp" }, unasked: true },
+		{ name: "apply", definition: { url: "https://apply.example/mcp" }, unasked: true },
+		{ name: "External", definition: { command: "external-mcp" }, unasked: true },
 		{ name: "asked", definition: { url: "https://asked.example/mcp" } },
 		{
 			name: "tracker",
@@ -2235,81 +2322,193 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 		},
 		{ name: "docs", definition: { url: "https://docs.example.com/mcp" }, unasked: true },
 	];
-	const serverValues = { TRACKER_TOKEN: "placeholder-value" };
-	// Claude Code stands for the agents whose image takes none (Codex's withholding is its record's, checked above, and
-	// its fixture turn would need Codex's own setup); every agent that takes them is run.
-	const given = Object.values(machineHarnesses).filter(p => takesServersInSessionNew(p.capabilities));
-	assert.ok(given.length > 0);
-	for (const profile of [machineHarnesses.claude, ...given]) {
+	const secrets = { env: { TRACKER_TOKEN: "placeholder-value" }, passEnv: [], redactor: NO_REDACTION };
+	const http = (name: string, host: string) => ({ type: "http", name, url: `https://${host}/mcp`, headers: [] });
+	const all = Object.values(machineHarnesses);
+	assert.ok(all.every(p => takesServersInSessionNew(p.capabilities)));
+	// Codex's turn would need its own setup and modes from the fixture agent; its plan and its policy file are the
+	// same shared code, held by acp-servers.test.ts, and its record above.
+	for (const profile of all.filter(p => p.id !== "codex")) {
 		const harness = harnessOf({ machine: { name: "Bench" } } as SandboxLayer, profile.id);
 		const notes: string[] = [];
 		const before = opened.length;
+		policies.length = 0;
 		const turn = await harness.runTurn(handle, {
 			prompt: "plain",
 			servers,
-			serverValues,
+			secrets,
 			onReport: () => "",
 			onAcpNote: n => notes.push(n),
 		});
-		if (!takesServersInSessionNew(profile.capabilities)) {
-			// The session never hands it any (turn.ts, `runAcpAgent`), and a turn that did is refused before it starts.
-			assert.match(turn.failure?.message ?? "", /asked Claude Code for servers, which it does not take here/);
-			assert.equal(opened.length, before, `${profile.name}: no session is opened`);
-			continue;
-		}
+		const asks = asksAsSet(profile.capabilities);
+		// A name that takes one of the agent's own tools is left out; an agent whose tools carry a prefix has none to take.
+		const ownNames = (profile.ownTools?.names.length ?? 0) > 0;
 		assert.equal(turn.failure, null, `${profile.name}: ${JSON.stringify(turn.failure)}`);
 		assert.equal(opened.length, before + 1);
 		const declared = opened.at(-1) as Array<{ name: string; type?: string }>;
 		assert.deepEqual(declared[0], tools.PLATFORM_MCP_SERVER, `${profile.name}: the platform's server comes first`);
-		assert.deepEqual(declared.slice(1), [
+		const expected = [
+			...(ownNames
+				? []
+				: [http("apply", "apply.example"), { name: "External", command: "external-mcp", args: [], env: [] }]),
+			...(asks ? [http("asked", "asked.example")] : []),
 			{
 				name: "tracker",
 				command: "tracker-mcp",
 				args: ["--stdio"],
 				env: [{ name: "TOKEN", value: "placeholder-value" }],
 			},
-			{ type: "http", name: "docs", url: "https://docs.example.com/mcp", headers: [] },
-		]);
+			http("docs", "docs.example.com"),
+		];
+		assert.deepEqual(declared.slice(1), expected, profile.name);
+		// An agent whose image allows a server only by naming it: the turn's servers are named in its policy file before
+		// its process starts, by address or command and arguments, and no value its env or headers hold.
+		if (profile.serverPolicy) {
+			assert.equal(policies.length, 1, profile.name);
+			assert.deepEqual(
+				policies[0],
+				profile.serverPolicy.file(
+					expected.map(server =>
+						"url" in server
+							? { name: server.name, url: server.url }
+							: { name: server.name, command: server.command, args: server.args },
+					),
+				),
+			);
+			assert.doesNotMatch(policies[0]!.content, /placeholder-value/);
+			for (const server of expected)
+				assert.ok(policies[0]!.content.includes("url" in server ? server.url : server.command), server.name);
+		} else assert.equal(policies.length, 0, profile.name);
+		// An agent held to asking is told which servers to ask about and which not, in settings of the session's own.
+		assert.deepEqual(
+			openedMeta.at(-1),
+			asks
+				? {
+						claudeCode: {
+							options: {
+								settings: {
+									permissions: {
+										ask: ["mcp__asked"],
+										allow: ["mcp__apply", "mcp__External", "mcp__tracker", "mcp__docs"],
+									},
+								},
+							},
+						},
+					}
+				: undefined,
+			profile.name,
+		);
 		const why = (name: string) => notes.find(n => n.includes(`"${name}"`)) ?? "";
 		for (const name of ["windlass_platform", "windlass", "Windlass.Platform-x"])
 			assert.match(why(name), /could pass for the platform's own tools: save it under another name/);
-		for (const name of ["apply", "External"])
-			assert.match(why(name), new RegExp(`could take the names of ${profile.name}'s own: save it under another name`));
-		assert.match(why("asked"), new RegExp(`${profile.name} cannot be made to ask before its tools run`));
-		assert.equal(notes.length, 6);
-		// Text from someone else in the session as the turn starts: none at all.
-		await harness.runTurn(handle, {
-			prompt: "plain",
-			servers,
-			serverValues,
-			serverOutsideText: true,
-			onReport: () => "",
-		});
-		assert.deepEqual(
-			(opened.at(-1) as Array<{ name: string }>).map(s => s.name),
-			["windlass_platform"],
-		);
+		if (ownNames)
+			for (const name of ["apply", "External"])
+				assert.match(
+					why(name),
+					new RegExp(`could take the names of ${profile.name}'s own: save it under another name`),
+				);
+		if (!asks) assert.match(why("asked"), new RegExp(`${profile.name} cannot be made to ask before its tools run`));
+		else assert.equal(why("asked"), "");
+		assert.equal(notes.length, 3 + (ownNames ? 2 : 0) + (asks ? 0 : 1), notes.join("\n"));
+		if (asks) {
+			// A work item's turn, where nobody answers: none that would be asked about.
+			await harness.runTurn(handle, {
+				prompt: "plain",
+				servers,
+				secrets,
+				unattended: true,
+				onReport: () => "",
+			});
+			assert.deepEqual(
+				(opened.at(-1) as Array<{ name: string }>).map(s => s.name),
+				["windlass_platform", "apply", "External", "tracker", "docs"],
+			);
+		}
 		// On a hosted sandbox limited to named hosts, a server at a host it cannot reach is left out, and said.
 		const limited: string[] = [];
 		await harness.runTurn(handle, {
 			prompt: "plain",
 			servers,
-			serverValues,
+			secrets,
 			serverNetwork: { mode: "restricted", hosts: ["api.openai.com"] },
 			onReport: () => "",
 			onAcpNote: n => limited.push(n),
 		});
 		assert.deepEqual(
 			(opened.at(-1) as Array<{ name: string }>).map(s => s.name),
-			["windlass_platform", "tracker"],
+			ownNames ? ["windlass_platform", "tracker"] : ["windlass_platform", "External", "tracker"],
 		);
 		assert.match(
 			limited.find(n => n.includes('"docs"')) ?? "",
 			/reached at docs\.example\.com, which this sandbox's network does not allow: allow that host in the repository's network settings/,
 		);
+		// A sandbox that cannot write the policy file (a runner from before it): an agent that needs it gets none, and says so.
+		writesPolicy("none");
+		const without: string[] = [];
+		await harness.runTurn(handle, {
+			prompt: "plain",
+			servers,
+			secrets,
+			onReport: () => "",
+			onAcpNote: n => without.push(n),
+		});
+		writesPolicy("written");
+		assert.deepEqual(
+			(opened.at(-1) as Array<{ name: string }>).map(s => s.name),
+			profile.serverPolicy ? ["windlass_platform"] : ["windlass_platform", "tracker", "docs"],
+		);
+		if (profile.serverPolicy)
+			assert.match(
+				without.find(n => n.includes('"docs"')) ?? "",
+				new RegExp(`this machine's runner cannot name it to ${profile.name}: update the runner`),
+			);
+		if (!profile.serverPolicy) continue;
+		// A write that fails may have left an earlier turn's file, which names servers this turn would not declare: the
+		// turn does not run, with servers or without, and no session is opened.
+		for (const given of [servers, []]) {
+			writesPolicy("refused");
+			const opens = opened.length;
+			const refused = await harness.runTurn(handle, {
+				prompt: "plain",
+				servers: given,
+				secrets,
+				onReport: () => "",
+			});
+			writesPolicy("written");
+			assert.equal(
+				refused.failure?.message,
+				`The list of MCP servers ${profile.name} may start could not be written in the sandbox, so this turn did not run. Try again. (cannot write ${profile.serverPolicy.file([]).path}: No space left on device)`,
+			);
+			assert.equal(opened.length, opens, `${profile.name}: no session is opened`);
+		}
+		// The file names exactly what the session declares: a server reached by a transport the agent's record lacks is
+		// left out before the file is written, not after the agent has started with it named.
+		const { AcpHarness } = await import("../server/src/sandbox/acp-harness.js");
+		const httpOnly = new AcpHarness(
+			{ ...profile, serverPolicy: { ...profile.serverPolicy, transports: ["http"] } },
+			"Bench",
+		);
+		policies.length = 0;
+		const legacy: string[] = [];
+		const narrowed = await httpOnly.runTurn(handle, {
+			prompt: "plain",
+			servers: [
+				{ name: "old", definition: { url: "https://old.example/mcp", protocol: "legacy" }, unasked: true },
+				{ name: "docs", definition: { url: "https://docs.example.com/mcp" }, unasked: true },
+			],
+			onReport: () => "",
+			onAcpNote: n => legacy.push(n),
+		});
+		assert.equal(narrowed.failure, null, JSON.stringify(narrowed.failure));
+		assert.deepEqual(policies, [profile.serverPolicy.file([{ name: "docs", url: "https://docs.example.com/mcp" }])]);
+		assert.deepEqual(
+			(opened.at(-1) as Array<{ name: string }>).map(s => s.name),
+			["windlass_platform", "docs"],
+		);
+		assert.match(legacy.join("\n"), /"old" was not given .*takes no MCP server reached at an address/);
 	}
 	ok(
-		"a person's servers reach an agent only by its record: only those set to run without asking, never under a name it or the platform uses",
+		"a person's servers reach an agent only by its record: asked about as set or only those set to run without asking, named in its policy file where its image allows none unnamed, never under a name it or the platform uses",
 	);
 }
 
@@ -2427,37 +2626,23 @@ async function mcpPushCheck(
 		/times a turn/,
 	);
 
-	// The person's question about a publish that came over MCP: asked every time, whatever the profile promises, and says why.
-	const question = (via?: "mcp") =>
-		publishing.publishQuestionWords({
-			repository: "ada/harbor",
-			branch,
-			base: "main",
-			message: { title: "t", body: "", commit: "t" },
-			open: null,
-			sandbox: "windlass",
-			...(via && { via }),
-		});
+	// The person's question about a publish: the same for every agent, over MCP too, with what allowing the session lets a program do.
+	const question = publishing.publishQuestionWords({
+		repository: "ada/harbor",
+		branch,
+		base: "main",
+		message: { title: "t", body: "", commit: "t" },
+		open: null,
+	});
 	assert.deepEqual(
-		question().choices.map(c => c.id),
+		question.choices.map(c => c.id),
 		["once", "session", "deny"],
-		"a Windlass call where commands are sandboxed may be allowed for the session",
 	);
-	assert.deepEqual(
-		question("mcp").choices.map(c => c.id),
-		["once", "deny"],
-		"a call over MCP is never allowed for the session",
-	);
-	assert.ok(
-		question("mcp").details.some(d =>
-			/came over MCP from inside the sandbox: any process there could have made it/.test(d),
-		),
-	);
+	assert.ok(question.details.some(d => d.includes(publishing.PUBLISH_FOR_SESSION_MEANS)));
 	assert.equal(publishing.callLine("mcp", "Pushed."), `Pushed. ${publishing.MCP_CALL_WORDS}`);
 	assert.equal(publishing.callLine(undefined, "Pushed."), "Pushed.");
-	assert.match(publishing.publishAsksEveryTime("Claude Code"), /^Claude Code asks you every time it wants to publish/);
 	ok(
-		"over MCP the tools say their limits, a publish is asked every time and never for the session, and each line says any process may have made the call",
+		"over MCP the tools say their limits, a publish can be allowed for the session as anywhere, and each line says any process may have made the call",
 	);
 
 	// Counted as the step limit counts tool calls (platform-steps.ts): once per call id, over every prompt of the turn (one
@@ -2585,9 +2770,6 @@ async function platformChecksCheck(state: string) {
 				timedOut: false,
 				aborted: false,
 			});
-			// What the platform reads and puts back around a check in its command sandbox (platform-checks.ts): nothing to do here.
-			if (!command.includes("/usr/bin/bwrap") && (command.includes("wlp:link") || command.includes("rmdir --")))
-				return answer(0, command.includes("wlp:started") ? "wlp:started\n" : "");
 			// The snapshot: the tree, its base commit, and src/add.ts as it differs from that commit in this tree.
 			if (command.includes("git write-tree")) {
 				const id = tree.toString(16).padStart(40, "0");
@@ -2649,7 +2831,7 @@ async function platformChecksCheck(state: string) {
 			mode: "bypassPermissions",
 			unattended: true,
 			checks,
-			secrets: { env: {}, withholdEnv: [], passEnv: [], redactor },
+			secrets: { env: { TOKEN: secret }, passEnv: [], redactor },
 			onChecks: (event, note) => {
 				log.note(event);
 				events.push(event.type);
@@ -2660,7 +2842,8 @@ async function platformChecksCheck(state: string) {
 		return { result, verified: log.verified(1, checks ?? [], undefined, null), notes, events };
 	};
 
-	// Checks pass at once: one prompt, one run, in the session's directory, for the check's own time, with no secret.
+	// Checks pass at once: one prompt, one run, in the session's directory, for the check's own time, with the
+	// turn's saved secrets as the agent's commands have them (a failing one's output has the value taken out, below).
 	{
 		const { result, verified, notes, events } = await turn([0]);
 		assert.equal(result.failure, null);
@@ -2668,7 +2851,7 @@ async function platformChecksCheck(state: string) {
 		assert.equal(result.acp?.checks, "passed");
 		assert.equal(prompts.length, 1);
 		assert.deepEqual(ran, [
-			{ command: "npm test", cwd: "/workspace", timeoutMs: 30_000, env: undefined, secretEnv: undefined },
+			{ command: "npm test", cwd: "/workspace", timeoutMs: 30_000, env: undefined, secretEnv: { TOKEN: secret } },
 		]);
 		assert.deepEqual(events, ["snapshot.taken", "snapshot.taken", "checks.finished", "execution.succeeded"]);
 		assert.equal(verified.state, "passed");
@@ -2772,54 +2955,6 @@ async function platformChecksCheck(state: string) {
 		assert.equal(none.verified.state, "none_set");
 		assert.equal(none.result.acp?.checks, "not_configured");
 		ok("a turn that changed nothing, or nothing a check covers, or has no checks: no check runs");
-	}
-
-	// Where the agent's commands are sandboxed (Codex on "Docker + Windlass sandbox"), its checks run in the platform's command sandbox, and fail as anywhere else.
-	{
-		const { PlatformChecks, isolatedCommand } = await import("../server/src/sandbox/platform-checks.js");
-		const log = new VerificationLog();
-		const gate = new PlatformChecks(handle, saved, event => log.note(event), { agent: "Codex", isolated: true });
-		ran.length = 0;
-		exits = [0, 1];
-		await gate.begin();
-		tree++;
-		const again = await gate.settle();
-		assert.deepEqual(
-			// The check's own run also writes its start marker, a path of its own each time (platform-checks.ts `started`).
-			ran.map(r => r.command.replace(/^: > \/tmp\/wlp-check-started-[0-9a-f]+ \|\| exit 125\n/m, "")),
-			[isolatedCommand("/workspace", "true"), isolatedCommand("/workspace", "npm test")],
-			"a probe of the command sandbox, then the check inside it",
-		);
-		assert.match(ran[1]!.command, /--unshare-all[\s\S]*--clearenv/);
-		assert.match(again ?? "", /did not pass: test/, "the agent is sent back with the failing check");
-		const verified = log.verified(1, saved, undefined, null);
-		assert.deepEqual(
-			verified.run?.checks.map(c => [c.name, c.status]),
-			[["test", "failed"]],
-		);
-		ok(
-			"in a sandbox of the agent's own, each check runs in the platform's command sandbox, and a failing one sends the agent back",
-		);
-	}
-
-	// The platform's command sandbox does not start: each check is recorded as not started, and the agent is not sent back.
-	{
-		const { PlatformChecks } = await import("../server/src/sandbox/platform-checks.js");
-		const log = new VerificationLog();
-		const gate = new PlatformChecks(handle, saved, event => log.note(event), { agent: "Codex", isolated: true });
-		ran.length = 0;
-		exits = [1];
-		await gate.begin();
-		tree++;
-		assert.equal(await gate.settle(), null);
-		assert.equal(ran.length, 1, "only the probe ran");
-		const verified = log.verified(1, saved, undefined, null);
-		assert.deepEqual([verified.state, verified.unresolved?.reason], ["unresolved", "not_started"]);
-		assert.deepEqual(
-			verified.run?.checks.map(c => [c.name, c.status, c.startError]),
-			[["test", "could_not_start", "The workspace command sandbox could not start."]],
-		);
-		ok("where the platform's command sandbox cannot start, each check is recorded as not started");
 	}
 
 	// The step limit: the third tool call goes past a limit of 2, the turn is cancelled, no check runs, and the count is kept.

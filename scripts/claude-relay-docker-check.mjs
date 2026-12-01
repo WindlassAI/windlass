@@ -48,12 +48,12 @@ const { containerName } = await import("../server/src/sandbox/sandboxes.ts");
 const { LABEL, LABEL_ARG } = await import("../server/src/sandbox/docker.ts");
 const cmd = async (args, opts) => (await docker(args, { check: true, timeoutMs: 45_000, ...opts })).stdout.trim();
 const ok = message => console.log("PASS  " + message);
-const executor = mode => new Executor(identity, {}, false, true, ["docker-hardened"], { mode, allow: [] });
+const executor = mode => new Executor(identity, {}, false, true, { mode, allow: [] });
 const owner = executor("restricted");
 const profile = "docker-hardened";
 const saved = new Map();
 async function create(session, machine = owner) {
-	const id = await machine.create(session, profile, false, "claude");
+	const id = await machine.create(session, false, "claude");
 	const name = containerName("claude-" + id.slice(-12));
 	const [box] = JSON.parse(await cmd(["container", "inspect", name]));
 	assert.equal(box.Mounts.length, 0);
@@ -394,8 +394,8 @@ async function check() {
 	]);
 	storePair(identity, privateKey, "https://fixture.invalid");
 	if (process.argv.includes("--settings-keys")) {
-		const id = await owner.create("key", profile, false, "claude");
-		const peer = await owner.create("peer", profile, false, "claude");
+		const id = await owner.create("key", false, "claude");
+		const peer = await owner.create("peer", false, "claude");
 		const name = containerName("claude-" + id.slice(-12));
 		await settingsTurn(name, id, () => owner.lifecycle("destroy", peer, "peer"));
 		await storeClaudeLogin(owner, token);
@@ -664,7 +664,7 @@ async function check() {
 	assert.equal(await cmd(["inspect", "-f", "{{.State.Running}}", legacy]), "false");
 	const legacyId = "m" + machineId + "-" + legacy.slice(-12);
 	await assert.rejects(restarted.lifecycle("connect", legacyId, "legacy"), /predates credential isolation/);
-	await assert.rejects(restarted.existing("legacy", profile, "claude"), /predates credential isolation/);
+	await assert.rejects(restarted.existing("legacy", "claude"), /predates credential isolation/);
 	assert.throws(() => restarted.running(legacyId, "legacy"));
 	ok("Upgrade stops legacy mounted sessions, keeps their workspace, and refuses reconnect, create and commands.");
 	execFileSync(process.execPath, [bundle, "logout", "claude"]);

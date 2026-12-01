@@ -56,7 +56,7 @@ const {
 } = await localListeners();
 const ENDPOINT = `http://127.0.0.1:${ENGINE_PORT}`;
 const API = `http://127.0.0.1:${HTTP_PORT}`;
-const PROFILE = "docker-windlass-sandbox" as const;
+const PROFILE = "docker-hardened" as const;
 /** The ceiling on a person's hosted agents working at once that this check's cases assume: its server is started with it (WLP_FACTORY_HOSTED_RUNNING). */
 const RUNNING_CEILING = 3;
 /** A prompt whose turn runs one command for a while: long enough to send a second message into. */
@@ -611,11 +611,12 @@ async function main(): Promise<void> {
 			`answers ${plain(other)}, ${bad.join(", ")}`,
 		);
 		const retried = randomUUID();
-		const refused = await outcome(create({ profile: "nope", idempotencyKey: retried }));
+		// A mode Windlass does not offer: refused before anything is made.
+		const refused = await outcome(create({ mode: "auto", idempotencyKey: retried }));
 		const taken = await outcome(create({ idempotencyKey: retried }));
 		expect(
 			"a createSession that was refused leaves its key unused",
-			plain(refused) === plain({ code: "bad_profile" }) && "value" in taken,
+			plain(refused) === plain({ code: "bad_input" }) && "value" in taken,
 			`answers ${plain(refused)} and ${"value" in taken ? taken.value.id : plain(taken)}`,
 		);
 		// The key is the user's actor's to keep: it outlives that actor's sleep, and goes with the agent it made.

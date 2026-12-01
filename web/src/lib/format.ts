@@ -164,3 +164,9 @@ export function byteSize(bytes: number): string {
 				: value.toFixed(1).replace(/\.0$/, "");
 	return `${shown} ${units[unit]}`;
 }
+
+/** Names joined as a sentence: "Windlass", "Windlass and Codex", "Claude Code, Codex and OpenCode". */
+export function andList(names: readonly string[]): string {
+	if (names.length < 2) return names[0] ?? "";
+	return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}

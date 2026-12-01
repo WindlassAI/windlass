@@ -5,10 +5,7 @@
  */
 
 import { matchesSection } from "./check-sections.js";
-import { DOCKER_BWRAP_PROBE } from "../server/src/sandbox/docker-flags.js";
 import { imageId } from "./check-image.js";
-import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -364,7 +361,9 @@ while True:
 
 /** The kinds of events a one-shot `windlass --json` turn printed for a turn like the probe: what the layer passed on before it spoke ACP. */
 function kindsBefore(): string[] {
-	const lines = readFileSync(join(root, "fixtures/windlass-events/real-scripted-bwrap.jsonl"), "utf8").split("\n");
+	const lines = readFileSync(join(root, "fixtures/windlass-events/old-timeline-sandboxed-command.jsonl"), "utf8").split(
+		"\n",
+	);
 	return [...new Set(lines.filter(line => line.trim() !== "").map(line => (JSON.parse(line) as WindlassEvent).type))];
 }
 
@@ -724,21 +723,10 @@ async function main(): Promise<void> {
 	});
 
 	await section("profiles", async () => {
-		const profiles = layer.sandboxes.profiles();
-		expect(
-			"seven profiles, two available",
-			profiles.length === 7 &&
-				profiles
-					.filter(p => p.available)
-					.map(p => p.id)
-					.join(",") === "docker-windlass-sandbox,docker-hardened",
-		);
-		expect(
-			"every unavailable profile says why",
-			profiles.every(p => p.available || (p.unavailableReason ?? "").length > 20),
-		);
-		await throwsUserError("create() refuses an unavailable profile", () =>
-			layer.sandboxes.create({ uid, sessionId: "s", profile: "e2b" }),
+		const profile = layer.sandboxes.profile();
+		expect("one profile, available", profile.id === "docker-hardened" && profile.available);
+		await throwsUserError("create() refuses another place's profile", () =>
+			layer.sandboxes.create({ uid, sessionId: "s", profile: "e2b-open" }),
 		);
 		await throwsAny("create() refuses an invalid uid", () =>
 			layer.sandboxes.create({ uid: "../etc", sessionId: "s", profile: "docker-hardened" }),
@@ -958,26 +946,23 @@ async function main(): Promise<void> {
 		};
 		const a = await make("check-own-data-a", "docker-hardened");
 		const b = await make("check-own-data-b", "docker-hardened");
-		const shared = await make("check-own-data-shared", "docker-windlass-sandbox");
 		const reviewer = await make("check-own-data-reviewer", "docker-hardened", true);
 		const mounts = {
 			a: await mountsOf(a.container),
 			b: await mountsOf(b.container),
-			shared: await mountsOf(shared.container),
 			reviewer: await mountsOf(reviewer.container),
 		};
 		expect(
-			"each hardened session mounts a data volume of its own, the Windlass sandbox profile the user's, the reviewer none",
+			"each session mounts a data volume of its own, the reviewer none",
 			mounts.a === `wlp-session-data-${uid}-${a.id}:${DATA_DIR}` &&
 				mounts.b === `wlp-session-data-${uid}-${b.id}:${DATA_DIR}` &&
-				mounts.shared === `wlp-user-${uid}:${DATA_DIR}` &&
 				mounts.reviewer === "",
 			JSON.stringify(mounts),
 		);
 		// What the session records for each sandbox when it is made (agent-session.ts `ownDataSandbox`).
 		expect(
-			"connect() says a hardened sandbox's data is its own, and the shared and the reviewer's are not",
-			a.ownData && b.ownData && !shared.ownData && !reviewer.ownData,
+			"connect() says a session's sandbox's data is its own, and the reviewer's is not",
+			a.ownData && b.ownData && !reviewer.ownData,
 		);
 		expect(
 			"an own volume's name cannot be a user's shared one, though a user id may contain \"-\"",
@@ -1010,14 +995,10 @@ async function main(): Promise<void> {
 				.join(" ");
 		await write(a, "marker-a");
 		await write(b, "marker-b");
-		await write(shared, "marker-shared");
-		const views = { a: await seen(a), b: await seen(b), shared: await seen(shared) };
+		const views = { a: await seen(a), b: await seen(b) };
 		expect(
-			"a hardened session sees only its own Windlass data: not the other hardened session's, not the shared volume's",
-			views.a === "marker-a" &&
-				views.b === "marker-b" &&
-				!views.shared.includes("marker-a") &&
-				!views.shared.includes("marker-b"),
+			"a session sees only its own Windlass data, not another session's",
+			views.a === "marker-a" && views.b === "marker-b",
 			JSON.stringify(views),
 		);
 		// A write into the path where the other session's state was before this change reaches nothing of it.
@@ -1034,12 +1015,10 @@ async function main(): Promise<void> {
 		await layer.sandboxes.destroy(a.id);
 		createdSandboxes.delete(a.id);
 		expect(
-			"destroy() removes A's own volume and leaves B's and the user's",
-			(await volumeGone(`wlp-session-data-${uid}-${a.id}`)) &&
-				!(await volumeGone(`wlp-session-data-${uid}-${b.id}`)) &&
-				!(await volumeGone(`wlp-user-${uid}`)),
+			"destroy() removes A's own volume and leaves B's",
+			(await volumeGone(`wlp-session-data-${uid}-${a.id}`)) && !(await volumeGone(`wlp-session-data-${uid}-${b.id}`)),
 		);
-		for (const box of [b, shared, reviewer]) {
+		for (const box of [b, reviewer]) {
 			await layer.sandboxes.destroy(box.id);
 			createdSandboxes.delete(box.id);
 		}
@@ -1284,68 +1263,12 @@ async function main(): Promise<void> {
 		);
 	});
 
-	await section("seccomp", async () => {
-		const profile = "docker-windlass-sandbox";
-		const id = await layer.sandboxes.create({ uid, profile, sessionId: "seccomp" });
-		createdSandboxes.add(id);
-		everySandbox.add(id);
-		const handle = (await layer.sandboxes.connect(id)) as DockerSandboxHandle;
-		const security = await docker(["inspect", "--format", "{{json .HostConfig.SecurityOpt}}", handle.container], {
-			check: true,
-		});
-		const option = (JSON.parse(security.stdout) as string[]).find(opt => opt.startsWith("seccomp="));
-		const policy = option?.startsWith("seccomp={") ? JSON.parse(option.slice(8)) : null;
-		expect("dockerd received the seccomp filter as JSON", policy?.defaultAction === "SCMP_ACT_ERRNO");
-		const [addition, ...syscalls] = policy?.syscalls ?? [];
-		const { comment: _source, ...rule } = addition ?? {};
-		// Removing our one rule reproduces the upstream seccomp/v0.1.0 default.json byte for byte,
-		// including its architecture map, capability tests, and clone3 ENOSYS rule.
-		const upstream = JSON.stringify({ ...policy, syscalls }, null, "\t");
-		expect(
-			"the daemon filter differs from Docker 29.1.3’s default by exactly five bubblewrap calls",
-			createHash("sha256").update(upstream).digest("hex") ===
-				"01536f1d1df938ae611eba20d6349e0de7a99b6ecdee1549427a0b01b8301e28" &&
-				isDeepStrictEqual(rule, {
-					names: ["clone", "unshare", "mount", "umount2", "pivot_root"],
-					action: "SCMP_ACT_ALLOW",
-				}),
-		);
-		const probe = await handle.ask(DOCKER_BWRAP_PROBE);
-		expect("the runner’s create-time probe works in the session container", probe?.code === 0, probe?.stderr);
-		// io_uring_setup is syscall 425 on arm64 and amd64. Invalid arguments cannot create a ring.
-		const filter = await handle.run(`python3 - <<'PYTHON'
-import ctypes, errno
-libc = ctypes.CDLL(None, use_errno=True)
-rc = libc.syscall(425, 0, None)
-print(rc, ctypes.get_errno())
-assert rc == -1 and ctypes.get_errno() in (errno.EPERM, errno.ENOSYS)
-PYTHON`);
-		expect("the outer container denies io_uring_setup", filter.exitCode === 0, filter.stdout);
-		const t = await turn(handle, "Probe the sandbox, please.", probeScript);
-		const result = outputOf(settled(t.events, "probe"));
-		const run = dataOf(started(t.events, "probe")).run as { mode?: string; sandbox?: unknown } | undefined;
-		expect(
-			"a full Windlass turn executes the shell tool inside bubblewrap",
-			t.result.exitCode === 0 &&
-				outcomeOf(t) === "succeeded" &&
-				endsWithSummary(t) &&
-				run?.mode === "auto" &&
-				!!run.sandbox &&
-				result.includes("DATA_DIR_HIDDEN") &&
-				result.includes("NET_BLOCKED") &&
-				(await handle.readTextFile("probe.txt")) === "probe-1\n",
-			`${t.events.length} events, exit ${t.result.exitCode}, ${outcomeOf(t)}, ${result.trim()}`,
-		);
-		await layer.sandboxes.destroy(id);
-		createdSandboxes.delete(id);
-	});
-
 	await section("reviewer commands", async () => {
-		const box = await offlineSandbox(uid, "docker-windlass-sandbox", "check-reviewer");
+		const box = await offlineSandbox(uid, "docker-hardened", "check-reviewer");
 		if (!box) throw new Error("reviewer sandbox unavailable");
 		const script: ScriptedModel = {
 			responses: [
-				shell("pnpm", 'pnpm config get store-dir && test ! -w "$HOME/.config/pnpm/config.yaml" && echo read-only'),
+				shell("pnpm", "pnpm config get store-dir"),
 				[
 					{ type: "tool_call", callId: "delegate", name: "subagent", input: { task: "Say hello." } },
 					{ type: "finish", reason: "tool_calls" },
@@ -1361,8 +1284,9 @@ PYTHON`);
 				onReview: async () => "Filed.",
 			});
 			expect(
-				`reviewer ${open}: pnpm reads the image's read-only configuration`,
-				outputOf(settled(attempt.events, "pnpm")).includes("/tmp/.cache/pnpm-store\nread-only"),
+				// The file is the agent's own to write: commands run directly, with no read-only home around them.
+				`reviewer ${open}: pnpm reads the image's configuration`,
+				outputOf(settled(attempt.events, "pnpm")).includes("/tmp/.cache/pnpm-store"),
 				outputOf(settled(attempt.events, "pnpm")),
 			);
 			const denied = outputOf(settled(attempt.events, "delegate"));
@@ -1387,7 +1311,6 @@ PYTHON`);
 				planner: true,
 				repoSetup: true,
 				reviewDirectory: box.cwd,
-				untrusted: ["setup inputs"],
 				onHostTools: names => {
 					offered = names;
 				},
@@ -1410,9 +1333,9 @@ PYTHON`);
 		}
 	});
 
-	for (const profileId of ["docker-windlass-sandbox", "docker-hardened"] as SandboxProfileId[]) {
+	for (const profileId of ["docker-hardened"] as SandboxProfileId[]) {
 		await section(`profile ${profileId}`, async () => {
-			const profile = layer.sandboxes.profile(profileId);
+			const profile = layer.sandboxes.profile();
 			// The user is signed in (a synthetic sign-in): the sandbox must hold nothing of it all the same.
 			await layer.logins.ensureUserVolume(uid);
 			await signInFake(uid, TOKEN_A, Date.now() + 3600_000);
@@ -1431,9 +1354,9 @@ PYTHON`);
 			const mounted = await mountsOf(handle.container);
 			const holds = (await handle.run(DATA_LS)).stdout.trim();
 			// A hardened session's commands run in the container: its Windlass data is its own.
-			const dataVolume = profileId === "docker-hardened" ? `wlp-session-data-${uid}-${id}` : `wlp-user-${uid}`;
+			const dataVolume = `wlp-session-data-${uid}-${id}`;
 			expect(
-				`the session's container mounts ${profileId === "docker-hardened" ? "a data volume of its own" : "the user's data volume"} only and holds no sign-in, though the user has one`,
+				`the session's container mounts a data volume of its own only and holds no sign-in, though the user has one`,
 				mounted === `${dataVolume}:${DATA_DIR}` &&
 					!/auth\.json|host-id|auth\.lock/.test(holds) &&
 					(await layer.logins.status(uid)) !== null,
@@ -1523,18 +1446,15 @@ PYTHON`);
 			info(`probe output: ${out1.trim().split("\n").join(" | ")}`);
 			const sandboxed = run1?.sandbox !== null && run1?.sandbox !== undefined;
 			expect(
-				`commands run ${profile.approval === "auto" ? "inside" : "outside"} Windlass's sandbox (approval ${profile.approval})`,
-				run1?.mode === profile.approval && sandboxed === (profileId === "docker-windlass-sandbox"),
+				"commands run outside Windlass's sandbox (approval full)",
+				run1?.mode === "full" && !sandboxed,
 				JSON.stringify(run1),
 			);
 			expect(
 				`commands ${profile.commandNetwork ? "have" : "have no"} network`,
 				out1.includes(profile.commandNetwork ? "NET_OK" : "NET_BLOCKED"),
 			);
-			expect(
-				`commands ${profile.commandsCanReadAccessToken ? "can" : "cannot"} read Windlass's data directory`,
-				out1.includes(profile.commandsCanReadAccessToken ? "DATA_DIR_READABLE" : "DATA_DIR_HIDDEN"),
-			);
+			expect("commands can read Windlass's data directory", out1.includes("DATA_DIR_READABLE"));
 			expect(
 				"the command ran as the non-root user and wrote the workspace",
 				out1.startsWith("agent\n") && (await handle.readTextFile("probe.txt")) === "probe-1\n",
@@ -1563,203 +1483,8 @@ PYTHON`);
 				`timing: a turn with one command and one answer took ${t2.durationMs} ms (first event after ${t2.arrivals[0]} ms, the summary after ${t2.arrivals[t2.arrivals.length - 1]} ms); one with an answer only ${t2b.durationMs} ms (first event ${t2b.arrivals[0]} ms, summary ${t2b.arrivals[t2b.arrivals.length - 1]} ms)`,
 			);
 
-			// Questions. Where commands are sandboxed, one that asks for the network is a question to the user.
-			if (profile.approval === "auto") {
-				// Allow once: the call runs with the network, and nothing is remembered.
-				const q1 = await turn(
-					handle,
-					"Two networked commands.",
-					{ responses: [net("n1"), net("n2"), say("Done.")] },
-					{ onQuestion: async () => ({ choice: "once" }) },
-				);
-				const asked = q1.questions[0];
-				expect(
-					"a command that asks for the network is put to onQuestion, as Windlass asks it",
-					asked !== undefined &&
-						asked.callId === "n1" &&
-						asked.messageId === dataOf(ofType(q1.events, "approval.requested")[0]).messageId &&
-						/network/i.test(asked.title) &&
-						asked.subject === netCommand("n1") &&
-						asked.details.length > 0 &&
-						asked.choices.map(choice => `${choice.id}:${choice.approve}`).join(",") ===
-							"once:true,session:true,deny:false" &&
-						asked.choices[1]?.remembers !== null &&
-						asked.subagent === null,
-					JSON.stringify({
-						title: asked?.title,
-						choices: asked?.choices.map(choice => choice.id),
-						remembers: asked?.choices[1]?.remembers,
-					}),
-				);
-				const answers1 = ofType(q1.events, "approval.answered").map(e => dataOf(e));
-				expect(
-					"allow once: the command runs with the network, and the next one asks again",
-					q1.questions.length === 2 &&
-						answers1.length === 2 &&
-						answers1.every(a => a.choice === "once" && a.approve === true) &&
-						outputOf(settled(q1.events, "n1")).includes("NET_OK") &&
-						outputOf(settled(q1.events, "n2")).includes("NET_OK") &&
-						outcomeOf(q1) === "succeeded",
-					`${q1.questions.length} questions, outputs ${outputOf(settled(q1.events, "n1")).trim()} / ${outputOf(settled(q1.events, "n2")).trim()}`,
-				);
-				const qSession = q1.result.windlassSessionId ?? undefined;
-
-				// Deny with a note: the call is refused and the model is given the note.
-				const q3 = await turn(
-					handle,
-					"One more networked command.",
-					{ responses: [net("n3"), say("Done.")] },
-					{ windlassSessionId: qSession, onQuestion: async () => ({ choice: "deny", note: "not on this network" }) },
-				);
-				const answer3 = dataOf(ofType(q3.events, "approval.answered")[0]);
-				expect(
-					"deny with a note: the call is refused, the model reads the note, and the turn goes on",
-					answer3.choice === "deny" &&
-						answer3.approve === false &&
-						answer3.note === "not on this network" &&
-						dataOf(settled(q3.events, "n3")).outcome === "error" &&
-						/declined/.test(outputOf(settled(q3.events, "n3"))) &&
-						outputOf(settled(q3.events, "n3")).includes("not on this network") &&
-						started(q3.events, "n3") === undefined &&
-						outcomeOf(q3) === "succeeded",
-					outputOf(settled(q3.events, "n3")),
-				);
-
-				// A rejection, and a choice the question does not offer: both decline.
-				let nth = 0;
-				const q4 = await turn(
-					handle,
-					"Two more.",
-					{ responses: [net("n4"), net("n5"), say("Done.")] },
-					{
-						windlassSessionId: qSession,
-						onQuestion: async () => {
-							nth += 1;
-							if (nth === 1) throw new Error("the answerer failed");
-							return { choice: "always" };
-						},
-					},
-				);
-				expect(
-					"a rejected onQuestion and a choice the question does not offer both decline the call",
-					q4.questions.length === 2 &&
-						ofType(q4.events, "approval.answered").every(e => dataOf(e).approve === false) &&
-						["n4", "n5"].every(
-							id => dataOf(settled(q4.events, id)).outcome === "error" && started(q4.events, id) === undefined,
-						) &&
-						outcomeOf(q4) === "succeeded",
-					ofType(q4.events, "approval.answered")
-						.map(e => `${String(dataOf(e).choice)}:${String(dataOf(e).approve)}`)
-						.join(", "),
-				);
-
-				// Nobody to ask: refused at once as unattended.
-				const q5 = await turn(
-					handle,
-					"And one with nobody there.",
-					{ responses: [net("n6"), say("Done.")] },
-					{ windlassSessionId: qSession },
-				);
-				const denied5 = dataOf(ofType(q5.events, "approval.denied")[0]);
-				expect(
-					"without onQuestion the call is refused at once as unattended, and the model is told",
-					denied5.reason === "unattended" &&
-						ofType(q5.events, "approval.requested").length === 0 &&
-						dataOf(settled(q5.events, "n6")).outcome === "error" &&
-						/no one to approve/.test(outputOf(settled(q5.events, "n6"))) &&
-						outcomeOf(q5) === "succeeded",
-					outputOf(settled(q5.events, "n6")),
-				);
-
-				// An abort while the question is pending withdraws it.
-				{
-					const controller = new AbortController();
-					let withdrawn = false;
-					let abortedAt = 0;
-					const q6 = await turn(
-						handle,
-						"A question nobody answers.",
-						{ responses: [net("n7"), say("Done.")] },
-						{
-							windlassSessionId: qSession,
-							signal: controller.signal,
-							onQuestion: (_question, signal) =>
-								new Promise<TurnAnswer>(() => {
-									signal.addEventListener("abort", () => (withdrawn = true));
-									setTimeout(() => {
-										abortedAt = Date.now();
-										controller.abort();
-									}, 600);
-								}),
-						},
-					);
-					const stopMs = Date.now() - abortedAt;
-					expect(
-						"an abort while a question is pending withdraws it: its signal aborts and the turn ends as interrupted",
-						withdrawn &&
-							q6.result.aborted &&
-							outcomeOf(q6) === "interrupted" &&
-							endsWithSummary(q6) &&
-							q6.result.failure === null &&
-							stopMs < 4000,
-						`${stopMs} ms after the abort, exit ${q6.result.exitCode}`,
-					);
-					expect(
-						"the withdrawn question is in the events as a call that did not start, with no answer recorded",
-						ofType(q6.events, "approval.requested").length === 1 &&
-							ofType(q6.events, "approval.answered").length === 0 &&
-							ofType(q6.events, "approval.denied").length === 0 &&
-							dataOf(settled(q6.events, "n7")).outcome === "not_started" &&
-							ofType(q6.events, "execution.interrupted").length === 1,
-						kindsOf(q6.events.slice(q6.events.findIndex(e => e.type === "approval.requested"))).join(" "),
-					);
-					const after = await turn(handle, "Is the file still there?", continueScript, { windlassSessionId: qSession });
-					expect(
-						"the next turn works after a withdrawn question",
-						outcomeOf(after) === "succeeded" &&
-							after.result.exitCode === 0 &&
-							(await strayProcesses(handle.container)).length === 0,
-					);
-				}
-
-				// Allow for the session, in a session nothing has tainted yet. The first networked command's output is
-				// content from outside, and Windlass documents (docs/safety.md, "Taint") that an approval given before
-				// such content arrived does not count after it: the second call asks once more, and the approval given
-				// then holds, for the rest of this turn and in the next turn's process.
-				const q7 = await turn(
-					handle,
-					"Three networked commands.",
-					{ responses: [net("s1"), net("s2"), net("s3"), say("Done.")] },
-					{ onQuestion: async () => ({ choice: "session" }) },
-				);
-				const grants = ofType(q7.events, "approval.answered").map(
-					e => (dataOf(e).grants as unknown[] | undefined)?.length ?? 0,
-				);
-				expect(
-					"allow for the session: remembered once the conversation holds the first command's output, then a networked call does not ask",
-					q7.questions.map(question => question.callId).join(",") === "s1,s2" &&
-						q7.questions[1]!.details.some(detail => /do not apply/.test(detail)) &&
-						grants.join(",") === "1,1" &&
-						ofType(q7.events, "taint.noticed").length === 1 &&
-						["s1", "s2", "s3"].every(id => outputOf(settled(q7.events, id)).includes("NET_OK")) &&
-						outcomeOf(q7) === "succeeded",
-					`asked for ${q7.questions.map(question => question.callId).join(", ")}; the second question says: ${q7.questions[1]?.details.slice(1).join(" ")}`,
-				);
-				const q8 = await turn(
-					handle,
-					"And one in the next turn.",
-					{ responses: [net("s4"), say("Done.")] },
-					{ windlassSessionId: q7.result.windlassSessionId ?? undefined },
-				);
-				expect(
-					"the session's approval holds in the next turn's process: the call runs with nobody to ask",
-					ofType(q8.events, "approval.requested").length === 0 &&
-						ofType(q8.events, "approval.denied").length === 0 &&
-						outputOf(settled(q8.events, "s4")).includes("NET_OK") &&
-						outcomeOf(q8) === "succeeded",
-					outputOf(settled(q8.events, "s4")).trim(),
-				);
-			} else {
+			// Commands that use the network run without a question.
+			{
 				const q1 = await turn(
 					handle,
 					"Two networked commands.",
@@ -2068,7 +1793,7 @@ PYTHON`);
 					sessionId: session,
 					cwd: "/workspace",
 					mcpServers: [],
-					_meta: { windlass: { approval: profile.approval, attended: false, unattended: "deny" } },
+					_meta: { windlass: { approval: "full", attended: false, unattended: "deny" } },
 				});
 				holder
 					.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: "Hold the session." }] })
@@ -2125,7 +1850,7 @@ PYTHON`);
 						td.result.failure === null &&
 						summary?.steps === planned &&
 						(name === "failThenCorrect" ? errors.length === 1 : errors.length === 0) &&
-						td.questions.length === (name === "askForNetwork" && profile.approval === "auto" ? 1 : 0) &&
+						td.questions.length === 0 &&
 						td.durationMs > 4000 &&
 						td.durationMs < (name === "longCommand" ? 26000 : 16000) &&
 						(summary?.usage?.inputTokens ?? 0) > 0,
@@ -2136,8 +1861,8 @@ PYTHON`);
 					info(`closing text: ${JSON.stringify(dataOf(last).text)}`);
 				if (name === "askForNetwork")
 					expect(
-						"the question scenario's second command reports that the request ran",
-						/The request ran: \d+ header lines saved/.test(outputOf(settled(td.events, `call_${n + 1}_2`))),
+						"the question scenario's second step reads the headers the request saved",
+						/HTTP\/[\d.]+ \d{3}/.test(outputOf(settled(td.events, `call_${n + 1}_2`))),
 						outputOf(settled(td.events, `call_${n + 1}_2`)).split("\n")[0],
 					);
 				if (name === "longCommand")
@@ -2192,10 +1917,7 @@ PYTHON`);
 				const errors = td.events
 					.filter(e => e.type === "tool.settled" && dataOf(e).outcome !== "success")
 					.map(e => outputOf(e).split("\n")[0]);
-				const expected =
-					(name === "failThenCorrect" ? 1 : 0) +
-					(name === "askForNetwork" && profile.approval === "auto" ? 1 : 0) +
-					(name === "longCommand" ? 1 : 0);
+				const expected = (name === "failThenCorrect" ? 1 : 0) + (name === "longCommand" ? 1 : 0);
 				const texts = ofType(td.events, "text.ended");
 				expect(
 					`demo scenario ${name} ends well when steered three times`,
@@ -2209,12 +1931,6 @@ PYTHON`);
 						errors.length === expected,
 					`${td.durationMs} ms, ${summary?.steps} steps for ${planned} planned, steers ${admitted.join(", ")}, tool errors: ${errors.length === 0 ? "none" : errors.join(" / ")}; last words: ${JSON.stringify(String(dataOf(texts[texts.length - 1]).text).slice(0, 60))}`,
 				);
-				if (name === "askForNetwork" && profile.approval === "auto")
-					expect(
-						"the question scenario's second command reports that the declined request did not run",
-						/did not run/.test(outputOf(settled(td.events, `call_${n + 1}_2`))) && td.questions.length === 1,
-						outputOf(settled(td.events, `call_${n + 1}_2`)).trim(),
-					);
 				if (name === "longCommand") {
 					const answer = await (stopped as Promise<{ stopped: boolean; message: string | null }> | null);
 					const first = settled(td.events, `call_${n + 1}_1`);
@@ -2272,7 +1988,7 @@ PYTHON`);
 			);
 
 			// run(): stdin, env, separate stderr, multi-byte output, timeout and abort.
-			if (profileId === "docker-windlass-sandbox") {
+			{
 				let streamed = "";
 				const r = await handle.run(
 					'cat; echo "$GREETING"; echo "to stderr" >&2; printf "\\xc3\\xa9t\\xc3\\xa9\\n"; exit 7',
@@ -2352,16 +2068,7 @@ PYTHON`);
 			);
 			await layer.sandboxes.destroy(id);
 			createdSandboxes.delete(id);
-			if (profileId === "docker-hardened")
-				expect("destroy() removes the sandbox's own data volume with it", await volumeGone(dataVolume));
-			else {
-				const kept = await lsVolume(`wlp-user-${uid}`);
-				expect(
-					"the user's data volume outlives the sandbox and holds Windlass's sessions, no sign-in and no token file",
-					kept.includes("sessions") && !/auth\.json|host-id|access-token/.test(kept),
-					kept,
-				);
-			}
+			expect("destroy() removes the sandbox's own data volume with it", await volumeGone(dataVolume));
 			expect(
 				"none of these scripted turns asked for the user's access token",
 				layer.tokens.asked === askedBefore,
@@ -2376,7 +2083,7 @@ PYTHON`);
 		const id = await layer.sandboxes.create({
 			uid: uid3,
 			sessionId: "check-failures",
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 		});
 		createdSandboxes.add(id);
 		everySandbox.add(id);
@@ -2818,7 +2525,7 @@ PYTHON`);
 			"the pre-upgrade file is on the user's volume",
 			(await lsVolume(`wlp-user-${uidH}`)).includes("access-token-old-check.json"),
 		);
-		const second = await offlineSandbox(uidH, "docker-windlass-sandbox", "isolation-second");
+		const second = await offlineSandbox(uidH, "docker-hardened", "isolation-second");
 		if (!second) throw new Error("Could not isolate the second test container");
 		expect(
 			"connect clears pre-upgrade files before setup can run",
@@ -2860,20 +2567,16 @@ PYTHON`);
 			incomplete.cleanupPending === true && incomplete.state === "failed",
 		);
 		for (const box of [first, second]) {
-			// A plan turn's file holds only its relay's placeholder; even so, sandboxed commands cannot read it.
-			const sandboxed = box.profile === "docker-windlass-sandbox";
+			// A plan turn's file holds only its relay's placeholder, which commands can read.
 			await box.writeSecretFile(
 				tokenFilePath(box.id),
 				JSON.stringify({ accessToken: "wlp-plan.placeholder", expiresAt: Date.now() + 3_600_000 }),
 			);
 			const completed = await turn(box, "Check file visibility", {
-				responses: [
-					shell("visibility", `test ${sandboxed ? "!" : ""} -r ${tokenFilePath(box.id)} && echo expected-visibility`),
-					say("Done."),
-				],
+				responses: [shell("visibility", `test -r ${tokenFilePath(box.id)} && echo expected-visibility`), say("Done.")],
 			});
 			expect(
-				`${box.profile} gives sandboxed commands the expected visibility of the turn's token file`,
+				`${box.profile} lets commands read the turn's token file`,
 				outcomeOf(completed) === "succeeded" &&
 					outputOf(settled(completed.events, "visibility")).includes("expected-visibility"),
 				completed.result.failure?.message ?? "",

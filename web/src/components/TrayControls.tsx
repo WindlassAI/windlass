@@ -1,9 +1,8 @@
 import { effortChoices } from "../lib/models";
-import { ChevronDownIcon, CloudIcon, MachineIcon, ShieldIcon, SlidersIcon } from "./Icons";
+import { ChevronDownIcon, CloudIcon, MachineIcon, SlidersIcon } from "./Icons";
 import { RepoTile } from "./RepoTile";
 import type { MenuGroup, TriggerProps } from "./ui/Menu";
 import { AgentGlyph } from "./ui/Pill";
-import { Tooltip } from "./ui/Tooltip";
 
 /** An effort as bars, filled to its level. */
 export function EffortBars({ level, of }: { level: number; of: number }) {
@@ -178,10 +177,9 @@ export function WherePill({
 	required?: boolean;
 	dot: Dot;
 	dotLabel?: string;
-	changed: boolean;
+	changed?: boolean;
 	reading: boolean;
 	"data-value": string;
-	"data-sandbox": string;
 	"data-repo": string;
 }) {
 	return (
@@ -250,28 +248,5 @@ export function OptionsButton({
 			<SlidersIcon size={15} />
 			{dot ? <span className={`tray-icon-dot tray-icon-dot-${dot}`} aria-hidden="true" /> : null}
 		</button>
-	);
-}
-
-/** The lock: what the sandbox lets its commands do, in a tooltip (and in words for assistive technology). The same sentence is in the options. */
-/**
- * The isolation at rest, in the user's word ("Strict" or "Open") and plain ink: Open is the user's own choice, not
- * something that needs attention, so it is never amber. Its tooltip says what it means and where it runs; it opens Where.
- */
-export function IsolationChip({ name, sentence, onOpen }: { name: string; sentence: string; onOpen(): void }) {
-	return (
-		<Tooltip content={sentence}>
-			<button
-				type="button"
-				className="tray-isolation"
-				aria-label={`Isolation: ${sentence}`}
-				data-picker="isolation"
-				data-value={name}
-				onClick={onOpen}
-			>
-				<ShieldIcon size={13} />
-				<span>{name}</span>
-			</button>
-		</Tooltip>
 	);
 }

@@ -42,7 +42,7 @@ import {
 	MAX_NOTE_CHARS,
 	MAX_TITLE_CHARS,
 } from "./contract.js";
-import { spellUsd } from "./factory/budget.js";
+import { countedSpend, spellUsd } from "./factory/budget.js";
 import type { ItemsApi } from "./items-api.js";
 import { isRecord } from "./util.js";
 
@@ -134,9 +134,10 @@ export function summaryOf(item: ItemSummary, linkOf: (id: string) => string) {
 	};
 }
 
-/** What the item's work came to at API prices, against its budget: in dollars, as its page says it. */
+/** What API keys paid for the item's turns, against its budget: in dollars, as its page says it. A plan's turns count none. */
 function costOf(item: ItemSummary) {
-	const { spent, budget } = item;
+	const { budget } = item;
+	const spent = countedSpend(item.spent);
 	// An item without a dollar budget and with nothing priced has no dollar figure to give.
 	if (budget.usd === undefined && spent.usd === undefined) return { spent: "Not reported", budget: null };
 	return {
@@ -177,10 +178,6 @@ export function pageView(view: ItemView, linkOf: (id: string) => string) {
 		plan: plan && {
 			version: plan.version,
 			status: plan.status,
-			...(view.unattended?.length && {
-				approve_on_page:
-					"Some parts run an agent that works without asking. Approving them is confirmed on the item's page.",
-			}),
 			from_agent: {
 				goal: clip(plan.spec.goal, 1_000),
 				parts: plan.subtasks.map(part => ({

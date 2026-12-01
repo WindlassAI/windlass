@@ -29,8 +29,14 @@ export interface SourceCaps {
 	/** Labels that ask for Quick mode. */
 	quickLabels: readonly string[];
 	/**
+	 * Set where assigning an issue "to Windlass" is assigning it to the person's own account there (Jira): they may
+	 * only be taking the issue as ordinary work, so the assignment is no choice to run someone else's text.
+	 */
+	assignsToPerson?: true;
+	/**
 	 * Someone else's filing as the agent's turn names it (`untrustedWords.source`), and the pattern that recognizes it
-	 * as third-party text. Null where a filing is always its owner's own text.
+	 * as third-party text. Null where a filing is always its owner's own text. Whether one filing is its person's own
+	 * is `ownFiling` (registry.ts).
 	 */
 	untrusted: { words(display: string, author: string): string; pattern: RegExp } | null;
 }

@@ -12,7 +12,7 @@
  * key; a stale key changes nothing. No clock is read: every time is a fact's `at`.
  */
 import { defaultPlaceRetryAt } from "./default-place.js";
-import { criticPrompt, mergeCandidate, smallPlanProblem } from "./autonomy.js";
+import { criticPrompt, smallPlanProblem } from "./autonomy.js";
 import { MAX_SECRET_REQUESTS, secretRequestLimit } from "../repo-secrets.js";
 import { isDeepStrictEqual } from "node:util";
 import type { FeatureRepository, HarnessId, ItemAgent, Verified, VerifiedCheck } from "../contract.js";
@@ -20,7 +20,6 @@ import { ciPollEvery } from "../codehost/ci.js";
 import { spellSeconds } from "../usage.js";
 import { contextAtPlace, partRun, resolveRun, runPlace } from "./resolve-run.js";
 import {
-	hostedTerms,
 	reviewPart,
 	bindRoute,
 	choosePlacement,
@@ -42,8 +41,6 @@ import {
 	editablePartAgents,
 	subtaskHarness,
 	unsupportedParts,
-	unattendedKeys,
-	agentProfileProblem,
 	agentOf,
 } from "./feature-plan.js";
 import {
@@ -59,7 +56,17 @@ import {
 	repoOf,
 } from "./cross-repo.js";
 import { refusalMessage } from "../provider-refusal.js";
-import { budgetStop, itemAgent, newAgent, noSpend, retryAt, spellTokens, spellUsd, unmeasuredTurn } from "./budget.js";
+import {
+	budgetStop,
+	countedSpend,
+	itemAgent,
+	newAgent,
+	noSpend,
+	retryAt,
+	spellTokens,
+	spellUsd,
+	unmeasuredTurn,
+} from "./budget.js";
 import { environmentFailure, outputExcerpt, type EnvironmentFailure } from "./check-environment.js";
 import type {
 	ChoiceId,
@@ -76,10 +83,11 @@ import type {
 	TurnPlan,
 	TurnStepKind,
 } from "./types.js";
-import { runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted.js";
-import { harnessName, worksWithoutAsking } from "../sandbox/harnesses.js";
+import { COVERS, plannerStopReason, thirdParty, untrustedWords } from "./untrusted.js";
+import { harnessName } from "../sandbox/harnesses.js";
 import { gateFingerprint, gateResult } from "./verdict.js";
 import {
+	choseToRun,
 	CHECK_TITLES,
 	activeJob,
 	ask,
@@ -168,6 +176,7 @@ import {
 	watchingParts,
 } from "./feature-flow.js";
 import {
+	AUTO_MERGE_REMOVED,
 	autoMergeHandedOver,
 	fixAfterReview,
 	keptReview,
@@ -347,7 +356,7 @@ function askRunPlace(c: Change, reason: string) {
 	const hosted = !c.item.awaitingReviewer && run?.place !== "hosted" && run?.fallback === "hosted" && !c.item.useHosted;
 	// A recovered run keeps its filed place, even if no machine is available yet.
 	const choices: Question["choices"] = [choice("wait")];
-	if (hosted) choices.push(hostedChoice(run?.agent));
+	if (hosted) choices.push(hostedChoice());
 	choices.push(choice("give_up"));
 	ask(c, "run_place", reason, choices, null, null);
 }
@@ -592,7 +601,7 @@ function apply(c: Change, fact: Fact): boolean {
 			return refreshPlan(c, fact.inventory) !== null;
 		case "approve_plan":
 			if (!planQuestion(item) || item.featurePlan?.version !== fact.version) return false;
-			return approveFeature(c, fact.inventory, fact.agents, fact.bases);
+			return approveFeature(c, fact.inventory, fact.bases);
 		case "set_subtask_agent": {
 			const plan = item.featurePlan;
 			if (
@@ -611,8 +620,6 @@ function apply(c: Change, fact: Fact): boolean {
 			const next = { ...task, agent };
 			reviewPart(next, item.context, item.place, !!plan.overflow, fact.inventory);
 			if (!agent) delete next.agent;
-			const problem = agentProfileProblem(next);
-			if (problem) throw new PlanError(problem);
 			if (next.placementProblem) throw new PlanError(next.placementProblem);
 			for (const p of [plan, item.approvedPlan]) {
 				const kept = p?.subtasks.find(s => s.key === fact.key);
@@ -662,6 +669,9 @@ function apply(c: Change, fact: Fact): boolean {
 		case "start":
 			if (item.state !== "draft") return false;
 			c.say("Started.");
+			// Asking for someone else's issue oneself, or pressing Start on a draft of someone else's text, is the choice.
+			if ((fact.chose || fact.person) && thirdParty(item.untrusted).length)
+				choseToRun(c, thirdParty(item.untrusted), fact.chose ?? "started this item");
 			if (item.awaitingPlace) {
 				askRunPlace(c, item.awaitingPlace);
 				return true;
@@ -820,23 +830,6 @@ function stepFact(c: Change, fact: StepFact): boolean {
 			const fit = choosePlacement(job.task, job.route, { ...fact.inventory, defaults: c.item.context }, job.warm, c.at);
 			if (fit.decision) {
 				delete job.placementWaitSince;
-				const run = job.task.resolved;
-				if (repair(job) && run && worksWithoutAsking(run.agent)) {
-					const place = fit.decision;
-					job.repairOffer = place;
-					const agent = [harnessName(run.agent), run.model, run.effort].filter(Boolean).join(" · ");
-					run.place = runPlace(place.place);
-					run.payer = place.payer ?? run.payer;
-					const hosted = place.hostedSize && hostedTerms(run.size, place.hostedSize, fact.inventory);
-					job.task.review = {
-						inherited: run,
-						places: [{ place: place.place, name: place.name, sendSecrets: place.sendSecrets, payer: run.payer }],
-						...(hosted && { hosted }),
-					};
-					const size = hosted ? `, ${hosted.size} at ${hosted.rate}× the standard hosted rate` : "";
-					job.placementRefusal = `Run this repair with ${agent} on ${place.name}${size}? It works without asking and ${place.sendSecrets ? "gets" : "does not get"} repository secrets.`;
-					return askPlacement(c, job);
-				}
 				job.placement = fit.decision;
 				delete job.wait;
 				dispatchJob(c, job);
@@ -923,26 +916,10 @@ function stepFact(c: Change, fact: StepFact): boolean {
 				fact.head !== c.item.head
 			)
 				return false;
-			if (fact.behind && run.ci.secondReview && mergeCandidate(c.item, run.ci.secondReview) && updateFromBase(c)) {
-				delete run.ci.autoMergeKey;
-				run.endedAt = null;
-				return true;
-			}
-			if (fact.reason !== null) {
-				delete run.ci.autoMergeKey;
-				c.say("Automatic merge handed over: " + fact.reason);
-				autoMergeHandedOver(c, run.ci, run.ci.secondReview ?? skippedReview(PERSON_HANDOVER));
-			} else {
-				prRead(c, {
-					mergedByApp: true,
-					kind: "pr_read",
-					key,
-					at: c.at,
-					state: "merged",
-					prHead: fact.head,
-					webhooks: !!run.ci?.webhooks,
-				});
-			}
+			// A merge an earlier server started for this item: nothing merges by itself now, so it goes to its person.
+			delete run.ci.autoMergeKey;
+			c.say(fact.reason ?? AUTO_MERGE_REMOVED);
+			autoMergeHandedOver(c, run.ci, run.ci.secondReview ?? skippedReview(PERSON_HANDOVER));
 			return true;
 		case "ci_rerun_started":
 			if (c.item.ciReruns?.[rerunKey(fact)]) return false;
@@ -1229,12 +1206,17 @@ function branchPushed(c: Change, fact: Extract<Fact, { kind: "branch_push" }>): 
 		text: fromPush(head) + "Continue the task.",
 		...marked(item.untrusted, [push.own ? "your push of " + shortSha(head) : untrustedWords.push(head, push.pusher)]),
 	};
+	// Continuing from someone else's commit runs it: said here, so that the turn does not stop to ask again.
+	const theirs =
+		push.own || item.runsOthers?.length
+			? ""
+			: ` Continuing runs text from someone else (${untrustedWords.push(head, push.pusher)}) with ${harnessName(itemAgent(item).harness)}, which acts on it with its commands. ${COVERS.item}`;
 	ask(
 		c,
 		"branch_push",
-		`@${push.pusher} pushed to the branch. How should the work continue?`,
+		`@${push.pusher} pushed to the branch. How should the work continue?${theirs}`,
 		[
-			{ id: "send_back", label: "Continue from your push" },
+			{ id: "send_back", label: push.own ? "Continue from your push" : `Continue from @${push.pusher}'s push` },
 			{ id: "hand_over", label: "Take it over" },
 			choice("give_up"),
 		],
@@ -1357,23 +1339,15 @@ function turnEnded(c: Change, fact: Extract<Fact, { kind: "turn_ended" }>): void
 		});
 	if (unmeasured) return ask(c, "budget", unmeasured, [...handOver(item), choice("give_up")], "tokens", null);
 
-	if (fact.escaped)
-		return ask(
-			c,
-			"turn_refused",
-			sandboxEscapeQuestion(item, fact.escaped),
-			[...handOver(item), choice("give_up")],
-			null,
-			null,
-		);
 	const result = gateResult(fact.outcome, fact.verified, kind === "run_checks");
-	// Refused on "Docker, hardened" for someone else's text: the person may run that very turn anyway, labelled only.
+	// Refused for someone else's text: the person may run that very turn anyway, labelled only.
 	if (fact.refused && fact.untrustedRefusal?.sources.length) {
 		const resume: TurnPlan = { ...IMPLEMENT, kind, ...fact.untrustedRefusal.retry, newStep: false };
+		const reason = kind === "refine" && fact.autoApprovePlans ? plannerStopReason(fact.refused) : fact.refused;
 		return ask(
 			c,
 			"turn_refused",
-			`The agent's turn could not start. ${fact.refused}`,
+			`The agent's turn could not start. ${reason}`,
 			[...handOver(item), choice("give_up"), choice("run_anyway")],
 			null,
 			resume,
@@ -1537,19 +1511,6 @@ function finishGate(
 /** Keep the agent's words in Question.asked, separate from the platform message. */
 const AGENT_ASKS = "The agent stopped to ask you a question before it goes on.";
 
-/**
- * The question when the agent asked to leave its sandbox in "Strict" (`sandboxedOn`). A part of a Plan-first item
- * runs as a child item placed when it started, and cannot move to another isolation: it is given up, and the
- * feature filed again on "Open" (a part takes Open unless Strict is chosen, availability.ts `unattendedProfiles`).
- */
-export function sandboxEscapeQuestion(item: Pick<FactoryItem, "agent" | "parent">, note: string): string {
-	const name = harnessName(item.agent?.harness ?? "windlass");
-	const open = `“Open”, where ${name}'s commands run in the container without asking`;
-	return item.parent
-		? `${name} asked to leave its sandbox, which “Strict” never allows, so this part was stopped. ${note} A part cannot move to another isolation once it has started: give up, and file the feature again on ${open}.`
-		: `${name} asked to leave its sandbox, which “Strict” never allows, so the step was stopped. ${note} File the work again on ${open}, or give up.`;
-}
-
 const answeredText = (note: string) => `The person answered your question:\n\n${note}\n\nGo on with the task.`;
 
 function environmentChecks(verified: Verified): Array<{ check: VerifiedCheck; failure: EnvironmentFailure }> {
@@ -1664,8 +1625,6 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 				if (!approved) continue;
 				if (approved.agent) task.agent = structuredClone(approved.agent);
 				else delete task.agent;
-				const problem = agentProfileProblem(task);
-				if (problem) throw new PlanError(task.title + ": " + problem);
 			}
 		if (approvedPlan && planScope(plan) !== planScope(approvedPlan)) {
 			plan.questions = plan.questions.filter(q => q.id !== "scope-change");
@@ -1716,8 +1675,6 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 	item.featurePlan = proposed;
 	if (fact.kind === "file_plan") {
 		item.filedTurn = fact.key;
-		if (fact.via) item.filedVia = fact.via;
-		else delete item.filedVia;
 	} else askPlan(c);
 	return true;
 }
@@ -1742,18 +1699,10 @@ export function singlePlanAlternative(item: FactoryItem) {
 		return { id: "run_single" as const, label: "Use the current session as one implementer" };
 }
 
-function trustedPlanInputs(item: FactoryItem): boolean {
-	return item.run?.planInputsTrusted === true && !thirdParty(item.untrusted).length;
-}
-
 function considerCritic(c: Change) {
 	const { item } = c,
 		plan = item.featurePlan;
-	if (!trustedPlanInputs(item)) return askPlan(c, "Automatic approval requires a plan based on trusted inputs.");
 	if (!plan || item.filedTurn !== c.key) return askPlan(c, "The planner did not file a plan for this turn.");
-	// A plan filed over MCP may have come from any process in the planner's container: its owner approves it.
-	if (item.filedVia === "mcp")
-		return askPlan(c, "Automatic approval requires a plan filed by a planner whose tools only it can call.");
 	if (unsupportedParts(plan, completedKeys(item)).length) return askPlan(c);
 	// A part whose agent cannot run where it may be placed (nothing pays for it there, a machine that cannot run it)
 	// is the owner's to fix before anyone reviews the plan: named here, its reason said once in the plan's list of
@@ -1762,11 +1711,7 @@ function considerCritic(c: Change) {
 	const done = completedKeys(item);
 	const stuck = plan.subtasks.find(s => !done.has(s.key) && s.placementCannotRun && s.placementProblem);
 	if (stuck) return askPlan(c, `The part “${stuck.key}” can't run as placed.`);
-	if (
-		plan.singleSuggested &&
-		item.context &&
-		(resolveRun(item.context, "builder").agent !== "windlass" || item.useHosted)
-	)
+	if (plan.singleSuggested && item.useHosted)
 		return askPlan(c, "Confirm the current session before it implements this item.");
 	const context = item.context;
 	if (
@@ -1783,11 +1728,13 @@ function considerCritic(c: Change) {
 	if (!item.singleBudget) return askPlan(c, "The item has no budget to check the plan against.");
 	const problem = smallPlanProblem(plan, item.singleBudget, aliases(item));
 	if (problem) return askPlan(c, problem);
-	if (unattendedKeys(plan, completedKeys(item)).length)
-		return askPlan(c, "You need to confirm the subtasks whose agents work without asking.");
 	if (backstopTurns(item) >= RULES.turnBackstop)
 		return askPlan(c, "The item reached its turn limit before the reviewer could start.");
-	const stop = budgetStop({ ...item.budget, tokens: ownTokens(item) }, ownSpent(item, item.spent), item.place);
+	const stop = budgetStop(
+		{ ...item.budget, tokens: ownTokens(item) },
+		ownSpent(item, countedSpend(item.spent)),
+		item.place,
+	);
 	if (stop) return askPlan(c, stop.sentence);
 	c.enter("plan_review");
 	item.filedTurn = c.key;
@@ -1817,7 +1764,6 @@ function finishCritic(c: Change, fact: Extract<Fact, { kind: "review_ended" }>) 
 				? "The reviewer approved, but the plan still needs your decision. " + reason
 				: reason,
 		);
-	if (!trustedPlanInputs(c.item)) return needsOwner("Automatic approval requires a plan based on trusted inputs.");
 	if (fact.refused) return needsOwner(fact.refused);
 	if (fact.providerRefusal) return needsOwner(refusalMessage(fact.providerRefusal));
 	if (fact.sandboxFailed) return needsOwner("The reviewer’s sandbox failed. " + fact.sandboxFailed);
@@ -1879,11 +1825,10 @@ function placementRefused(
 	c: Change,
 	job: FeatureJob,
 	reason: string,
-	options: Pick<FeatureJob, "askMachine" | "offerHosted" | "hostedProfile">,
+	options: Pick<FeatureJob, "askMachine" | "offerHosted">,
 ): true {
 	job.askMachine = options.askMachine;
 	job.offerHosted = options.offerHosted;
-	job.hostedProfile = options.hostedProfile;
 	job.placementRefusal = reason;
 	// Other children keep their places and may finish integration before the feature asks.
 	if (!c.item.jobs!.some(j => j !== job && activeJob(j) && !j.placementRefusal))
@@ -2039,13 +1984,10 @@ function takeChoice(
 				item.jobs?.find(j => j.placementRefusal && activeJob(j)) ??
 				item.jobs?.at(-1))
 			: undefined;
-	if (refused?.repairOffer && fact.choice === "approve") {
-		const place = refused.repairOffer;
-		refused.route = { preferred: place.place, alternatives: [] };
-		refused.placement = place;
-		delete refused.repairOffer;
+	// A repair's question from before repairs stopped asking is still open on some items: its Approve starts the repair.
+	if (refused && fact.choice === "approve") {
 		delete refused.placementRefusal;
-		c.state("waiting", { reason: "children", sentence: "Running the approved repair.", retryAt: null });
+		c.state("waiting", { reason: "children", sentence: "Running the repair.", retryAt: null });
 		dispatchJob(c, refused);
 		return true;
 	}
@@ -2070,11 +2012,9 @@ function takeChoice(
 			refused.route = { preferred: { kind: "hosted" }, alternatives: [] };
 			refused.task = { ...refused.task, place: { prefer: "hosted", reason: "The owner chose Hosted for this part." } };
 			refused.task.resolved = shownPartRun(item.context ?? {}, refused.task, item.windlassModels);
-			if (refused.hostedProfile) refused.task.resolved.profile = refused.hostedProfile;
 		}
 		delete refused.askMachine;
 		delete refused.offerHosted;
-		delete refused.hostedProfile;
 		delete refused.placement;
 		delete refused.placementRefusal;
 		c.state("waiting", { reason: "children", sentence: "Checking the selected place.", retryAt: null });
@@ -2134,6 +2074,11 @@ function takeChoice(
 			stopPendingChecks(c);
 			if (crossRepo(item)) recordIntegrated(item, question.repo, head);
 			else item.head = head;
+			// Continuing from someone else's push is the choice to run it: the turn does not stop again for the commit.
+			const known = thirdParty(item.untrusted);
+			const pushed = thirdParty(resumeWithNote.untrusted).filter(source => !known.includes(source));
+			// Only the person's own answer chooses: a token's continues, and the turn then stops for them.
+			if (pushed.length && fact.person) choseToRun(c, pushed);
 			if (resumeWithNote.untrusted) item.untrusted = resumeWithNote.untrusted;
 			if (item.mode === "orchestrate") {
 				if (branch.featureCi && item.jobs?.some(activeJob)) branch.featureCi = { head, since: c.at, afterParts: true };
@@ -2236,7 +2181,7 @@ function takeChoice(
 			break;
 		case "approve":
 			if (item.mode !== "orchestrate") throw new PlanError("Only a planned feature has a plan to approve.");
-			return approveFeature(c, fact.inventory, fact.agents);
+			return approveFeature(c, fact.inventory);
 		case "revise":
 			if (question.kind === "placement_refused") {
 				for (const job of item.jobs!.filter(activeJob)) job.state = "cancelled";
@@ -2317,11 +2262,9 @@ function takeChoice(
 			fixAfterReview(c, resumeWithNote);
 			break;
 		case "run_anyway": {
-			// Approval covers only these named sources on subsequent turns.
 			const outside = thirdParty(resume?.untrusted);
-			if (question.kind !== "turn_refused" || !resumeWithNote || !outside.length) return false;
-			item.unsandboxed = sources(item.unsandboxed, outside);
-			c.say(runAnywayWords(itemAgent(item).harness, outside));
+			if (question.kind !== "turn_refused" || !resumeWithNote || !outside.length || !fact.person) return false;
+			choseToRun(c, outside);
 			nextTurn(c, resumeWithNote);
 			break;
 		}
@@ -2376,7 +2319,7 @@ function takeChoice(
 const RAISED: Record<keyof ItemBudget, (n: number) => string> = {
 	tokens: n => `The budget is now ${spellTokens(n)} tokens.`,
 	hostedSeconds: n => `The hosted time budget is now ${spellSeconds(n)}.`,
-	usd: n => `The budget is now ${spellUsd(n)} of work.`,
+	usd: n => `The budget is now ${spellUsd(n)}.`,
 };
 
 /** Stored round-cap causes resume like a repeated failure. */

@@ -9,9 +9,10 @@
 
 import type { HostCaps } from "../codehost/capabilities.js";
 import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
-import { CHOICES } from "../factory/answered.js";
+import { CHOICES, REVIEW_ASKS } from "../factory/answered.js";
 import { spellUsd } from "../factory/budget.js";
 import { openPlanQuestions } from "../factory/feature-plan.js";
+import { COVERS } from "../factory/untrusted.js";
 import { sourceCaps } from "./registry.js";
 import type { Resolution } from "./updates.js";
 import { stopWords } from "./wording.js";
@@ -102,7 +103,9 @@ export function askWords(
 			};
 		case "review_question":
 			return words(
-				`The code review has questions only you can answer. Read them in the review on ${request}, then decide in Windlass.`,
+				question.text.includes(REVIEW_ASKS.tried)
+					? `The code review ${REVIEW_ASKS.tried}. Read what is left in the review on ${request}, then decide in Windlass.`
+					: `The code review ${REVIEW_ASKS.first}. Read them in the review on ${request}, then decide in Windlass.`,
 			);
 		case "budget":
 			return safe && specifics(question.text)
@@ -114,7 +117,12 @@ export function askWords(
 		}
 		case "branch_push":
 			return words(
-				`${safe && question.push?.author ? `${safe(question.push.author)} pushed` : "Someone pushed"} to the branch Windlass works on. Decide how the work goes on.`,
+				`${safe && question.push?.author ? `${safe(question.push.author)} pushed` : "Someone pushed"} to the branch Windlass works on. Decide how the work goes on.${
+					// The item's own question says so for someone else's push (blueprint.ts `branchPushed`).
+					question.text.endsWith(COVERS.item)
+						? ` Continuing runs their commit, text from someone else. ${COVERS.item}`
+						: ""
+				}`,
 			);
 		case "push_ci":
 			return words(`${capital(ci)} failed after a push to ${request}. Decide whether the agent fixes it.`);
@@ -234,8 +242,8 @@ export const planHeadings = {
 	parts: (count: number) => (count === 1 ? "1 part:" : `${count} parts:`),
 	checks: "Checks:",
 	budget: "Budget:",
-	/** The budget's amount, after its heading. */
-	upTo: (usd: string) => `up to about ${usd}.`,
+	/** The budget's amount, after its heading: it holds only what API keys pay for. */
+	upTo: (usd: string) => `up to about ${usd} on API keys. Work your plan pays for doesn't count.`,
 	/** Under the notice that says they hold the approval (wording.ts `questionsFirst`): only where they are answered. */
 	questions: (n: number) => (n === 1 ? "Question to answer in Windlass:" : "Questions to answer in Windlass:"),
 	single: (count: number) =>

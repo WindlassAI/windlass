@@ -14,6 +14,7 @@ import {
 	lineWords,
 	payerAmount,
 	payerLabel,
+	planValue,
 	sandboxRows,
 	sessionPayerRows,
 	summaryCost,
@@ -141,5 +142,42 @@ describe("a session's cost by who paid", () => {
 		);
 		expect(turnPayerLabel({ provider: "openai", generation: "g", tokens: 10 })).toBe("Paid with your OpenAI key");
 		expect(turnPayerLabel(undefined)).toBeNull();
+	});
+});
+
+describe("what plan-paid work was worth", () => {
+	const turn = (more: Partial<Parameters<typeof turnMeter>[0]>) =>
+		turnMeter({
+			harness: "claude",
+			model: "anthropic/claude-sonnet-4-5",
+			key: { provider: "anthropic", generation: "g", plan: true },
+			usage: { inputTokens: 1_000_000, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 },
+			size: null,
+			...more,
+		});
+	const cost = (...meters: ReturnType<typeof turnMeter>[]) => {
+		const usage = noUsage();
+		for (const meter of meters) addTurn(usage, meter);
+		return itemCost(usage, RATES);
+	};
+	it("says the value at API prices and who paid, whole dollars from $10", () => {
+		expect(planValue(cost(turn({})))).toBe("About $3.00 of work at API prices, paid by your Claude plan");
+		const big = turn({ usage: { inputTokens: 5_000_000, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 } });
+		expect(planValue(cost(big))).toBe("About $15 of work at API prices, paid by your Claude plan");
+	});
+	it("never invents dollars: the known part, else turns and tokens, else turns", () => {
+		expect(planValue(cost(turn({}), turn({ model: "anthropic/claude-new" })))).toBe(
+			"At least $3.00 of work at API prices, paid by your Claude plan",
+		);
+		expect(planValue(cost(turn({ model: "anthropic/claude-new" })))).toBe(
+			"1 turn and 1M tokens, paid by your Claude plan",
+		);
+		const silent = turn({ key: undefined, signIn: "subscription", usage: null });
+		expect(planValue(cost(silent, silent))).toBe("2 turns, paid by your machine's plan");
+	});
+	it("leaves a key's dollars out, and says nothing where no plan paid", () => {
+		const key = turn({ key: { provider: "anthropic", generation: "g" } });
+		expect(planValue(cost(turn({}), key))).toBe("About $3.00 of work at API prices, paid by your Claude plan");
+		expect(planValue(cost(key))).toBeNull();
 	});
 });

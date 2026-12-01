@@ -154,8 +154,6 @@ export function readHostedSettings(env: NodeJS.ProcessEnv, provider: "e2b" | "da
 		idleTimeoutMs: wholeNumber(env, name("IDLE_TIMEOUT_MS"), 120_000, 30_000, 30 * 60_000),
 		turnLimitMs: Number.isFinite(turnLimit) && turnLimit >= 1000 ? turnLimit : 45 * 60_000,
 		pause: idleAction === "pause",
-		windlassSandbox: flag(env, name("INNER_SANDBOX", "WINDLASS_SANDBOX"), false),
-		openProfile: flag(env, name("OPEN_PROFILE"), provider === "daytona"),
 		windlassVersion: env[name("WINDLASS_VERSION")]?.trim() || null,
 	};
 }

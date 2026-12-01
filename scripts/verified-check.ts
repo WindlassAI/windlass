@@ -46,7 +46,13 @@ import {
 	withVerifiedSection,
 	workFlags,
 } from "../server/src/verified.js";
-import { PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig, projectChecks } from "../server/src/windlass-config.js";
+import {
+	PLATFORM_APPROVAL,
+	PLATFORM_WAKE,
+	TURN_TIME_HOOK,
+	platformConfig,
+	projectChecks,
+} from "../server/src/windlass-config.js";
 import { OkReport } from "./check-report.js";
 /** The platform's own hooks, which every configuration it writes has (windlass-config.ts `TURN_TIME_HOOK`). */
 const HOOKS = { beforeTool: [TURN_TIME_HOOK] };
@@ -166,7 +172,7 @@ expect(
 	"with none to hand over, the file has no checks, and a file that held nothing else keeps only the platform's wake-ups off",
 	!("checks" in JSON.parse(withdrawn?.config ?? "{}")) &&
 		platformConfig(JSON.stringify({ checks: [{ name: "a", command: "b" }] }), null, [])?.config ===
-			`${JSON.stringify({ hooks: HOOKS, wake: PLATFORM_WAKE }, null, 2)}\n`,
+			`${JSON.stringify({ hooks: HOOKS, wake: PLATFORM_WAKE, approval: PLATFORM_APPROVAL }, null, 2)}\n`,
 );
 expect("a file that is not Windlass's is left alone", platformConfig("not json", null, []) === null);
 const strays = platformConfig(
@@ -181,7 +187,8 @@ const strays = platformConfig(
 );
 expect(
 	"where the checks are named when the session is opened the file gets none, and required checks or a verify setting a command left there go too",
-	strays?.config === `${JSON.stringify({ model: "gpt-6-luna", hooks: HOOKS, wake: PLATFORM_WAKE }, null, 2)}\n` &&
+	strays?.config ===
+		`${JSON.stringify({ model: "gpt-6-luna", hooks: HOOKS, wake: PLATFORM_WAKE, approval: PLATFORM_APPROVAL }, null, 2)}\n` &&
 		strays.changed,
 );
 expect(
@@ -1246,7 +1253,7 @@ if (process.argv.includes("--docker")) {
 			const id = await layer.sandboxes.create({
 				uid: user,
 				sessionId: `s-${name}`,
-				profile: "docker-windlass-sandbox",
+				profile: "docker-hardened",
 			});
 			created.push(id);
 			const handle = (await layer.sandboxes.connect(id)) as Handle;
@@ -1423,46 +1430,6 @@ if (process.argv.includes("--docker")) {
 				!everything.includes(TOKEN) && everything.includes("app.txt is not fixed"),
 			);
 
-			// Where commands are sandboxed and no sandbox can run: bubblewrap is taken away in this container.
-			const f = await sandbox("f");
-			const gone = await docker([
-				"exec",
-				"-u",
-				"0",
-				f.container,
-				"sh",
-				"-c",
-				'mv "$(command -v bwrap)" /root/bwrap.off',
-			]);
-			const noSandbox = await turn(
-				f,
-				scripted(write("c1", "fixed\n"), say("Done."), say("Giving up."), say("Giving up."), say("Giving up.")),
-				[OWN_CHECK],
-			);
-			expect(
-				"where no sandbox can run, the user's required check is recorded as not started and the turn ends at once, the agent not sent back: nothing was verified, and Windlass's reason is what the platform shows as the thing to fix",
-				gone.code === 0 &&
-					noSandbox.verified.state === "unresolved" &&
-					noSandbox.verified.unresolved?.reason === "not_started" &&
-					// Windlass tells the agent once, in the message it sends failing checks with, that the check was not started and that nothing is asked of it.
-					reports(noSandbox.events) === 1 &&
-					plain(
-						noSandbox.verified.run?.checks.map(check => [
-							check.whose,
-							check.required,
-							check.status,
-							check.sentBack,
-							(check.startError ?? "").includes("the sandbox is unavailable"),
-						]),
-					) === plain([["user", true, "could_not_start", 0, true]]) &&
-					section(noSandbox.verified).includes("Nothing checked: the check that applied was not started.") &&
-					section(noSandbox.verified).includes(
-						"ada's required check: was not started: the checks run only in the sandbox in this mode",
-					) &&
-					verifiedWords(noSandbox.verified, [], null) === "nothing verified, 1 check not started",
-				plain(noSandbox.verified),
-			);
-
 			// (g) A check fails in a turn, the agent puts the file back as it was when the checks last passed, and nothing more runs.
 			const g = await sandbox("g");
 			const passed = await turn(g, fixes(), [OWN_CHECK]);
@@ -1540,15 +1507,18 @@ if (process.argv.includes("--docker")) {
 				`${plain(answered.verified)} ${plain(beside.verified)}`,
 			);
 
-			// (j) One check fails on the code and another cannot be started: the program that starts a command is taken away while the first runs, and put back when the run has ended.
+			// (j) One check fails on the code and another cannot be started: the shells Windlass starts a command with are taken away while the first runs, and put back when the run has ended.
 			const j = await sandbox("j");
 			let taken: Promise<unknown> | null = null;
-			const asRoot = (script: string) => docker(["exec", "-u", "0", j.container, "sh", "-c", script]);
+			// Without a shell in the container: each program is named, not a script.
+			const asRoot = (...argv: string[]) => docker(["exec", "-u", "0", j.container, ...argv]);
+			const SHELLS = ["bash", "sh"];
 			const mixed = await turn(
 				j,
 				scripted(write("c1", "still broken\n"), say("Done."), say("Giving up."), say("Giving up."), say("Giving up.")),
 				[
-					{ name: "test", command: "sleep 4; sh test.sh" },
+					// Fails as test.sh does, without starting another shell: there is none by then.
+					{ name: "test", command: 'sleep 4; grep -q fixed app.txt || { echo "app.txt is not fixed"; exit 1; }' },
 					{ name: "lint", command: "true" },
 				],
 				undefined,
@@ -1556,9 +1526,13 @@ if (process.argv.includes("--docker")) {
 				null,
 				one => {
 					if (one.type === "checks.started" && taken === null)
-						taken = new Promise(done => setTimeout(done, 1500)).then(() => asRoot("mv /usr/bin/env /root/env.off"));
+						taken = new Promise(done => setTimeout(done, 1500)).then(async () => {
+							for (const shell of SHELLS) await asRoot("mv", `/usr/bin/${shell}`, `/root/${shell}.off`);
+						});
 					if (one.type === "checks.finished")
-						void Promise.resolve(taken).then(() => asRoot("mv /root/env.off /usr/bin/env"));
+						void Promise.resolve(taken).then(async () => {
+							for (const shell of SHELLS) await asRoot("mv", `/root/${shell}.off`, `/usr/bin/${shell}`);
+						});
 				},
 			);
 			const lint = mixed.verified.run?.checks.find(check => check.name === "lint");
@@ -1571,7 +1545,7 @@ if (process.argv.includes("--docker")) {
 							["test", "failed", 1, 3],
 							["lint", "could_not_start", null, 0],
 						]) &&
-					(lint?.startError ?? "").includes("/usr/bin/env") &&
+					/\/sh\b/.test(lint?.startError ?? "") &&
 					section(mixed.verified).includes(
 						"The agent finished with a check still failing: the agent had been sent back as many times as allowed. Another check was not started, which says nothing about the code",
 					) &&

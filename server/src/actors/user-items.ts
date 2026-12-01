@@ -42,7 +42,7 @@ import {
 import type { Connections } from "../sandbox/connected-default.js";
 import { type DefaultDestination, checkRunPlace, placeMachines } from "../factory/default-place.js";
 import { isBranchName } from "../github/git.js";
-import type { SessionRepository } from "../contract.js";
+import { readStored, type SessionRepository } from "../contract.js";
 import {
 	windlassProvider,
 	hostedProvider,
@@ -170,7 +170,14 @@ import {
 import { createItem, RULES } from "../factory/blueprint.js";
 import { finishedItems } from "../factory/usage-summary.js";
 import { sources, thirdParty, untrustedWords } from "../factory/untrusted.js";
-import { bindingsOf, legacyBindings, submissionIdentity, untrustedOf } from "../sources/bindings.js";
+import {
+	askedBy,
+	bindingsOf,
+	legacyBindings,
+	originBinding,
+	submissionIdentity,
+	untrustedOf,
+} from "../sources/bindings.js";
 import {
 	keptFull,
 	makeSandboxRoom,
@@ -313,7 +320,7 @@ export async function loadItems(db: RawAccess): Promise<ItemsState> {
 	for (const row of await db.execute<{ summary: string; key: string | null; sent: string | null; changed: number }>(
 		"SELECT summary, key, sent, changed FROM items",
 	)) {
-		const summary = JSON.parse(row.summary) as ItemSummary;
+		const summary = readStored<ItemSummary>(row.summary);
 		changed.set(summary.id, row.changed);
 		summary.origin ??= null;
 		summary.mode ??= "single";
@@ -563,17 +570,26 @@ async function noteItem(c: ItemsCtx, given: ItemSummary): Promise<void> {
 	if (releaseAt(summary) !== releaseAt(held)) queueChanged(c);
 }
 
-// The one path for a person's action, from the web or from Slack.
+/**
+ * The one path for an action on an item. `person`: the signed-in person made it, on the item's page or with their
+ * verified Slack account. An API token's or an MCP client's is never the person's (`Fact.person`).
+ */
 async function act(
 	c: ItemsCtx,
 	uid: string,
 	id: string,
 	action: ItemAction,
 	slack?: { user: string; question: string },
+	person = slack !== undefined,
 ): Promise<ItemView> {
 	enabled();
 	knownItem(c, id);
-	const view = await itemActor(c, uid, id).internalAct({ action, by: `person:${uid}`, ...(slack && { slack }) });
+	const view = await itemActor(c, uid, id).internalAct({
+		action,
+		by: `person:${uid}`,
+		...(slack && { slack }),
+		...(person && { person: true as const }),
+	});
 	await noteItem(c, view);
 	return view;
 }
@@ -981,24 +997,16 @@ async function defaultBuilder(
 		child && typeof run.place === "object"
 			? {
 					place: { kind: "machine", machineId: run.place.machine },
-					profile: run.profile ?? undefined,
 					harness: run.agent,
 				}
 			: checkRunPlace(run, machines, models);
 	// Explicit filing choices fail at the call site. A saved default or a retry can wait for availability.
 	const filedChoice =
-		phase === "file" &&
-		[run.sources.place, run.sources.agent, run.sources.profile, run.sources.model, run.sources.effort].includes("item");
+		phase === "file" && [run.sources.place, run.sources.agent, run.sources.model, run.sources.effort].includes("item");
 	if (filedChoice && destination.refusal)
 		throw new UserError(destination.refusal.message, { code: destination.refusal.code });
 	if (destination.wait && !child) return { session: null, destination };
-	let profile = destination.profile;
-	if (!profile) {
-		const available = (await getLayer()).sandboxes.profiles().filter(p => p.available);
-		profile = (run.agent === "windlass" ? available[0] : (available.find(p => p.platformKeys) ?? available[0]))?.id;
-	}
 	try {
-		if (!profile) throw new UserError("Choose an available sandbox profile.", { code: "bad_profile" });
 		// A Plan-first item's own session is its builder's from the start, on the build model held to its place
 		// (`placedRun`): its planner has a session of its own (user.ts `internalPlanner`), made when it first plans.
 		const built =
@@ -1020,7 +1028,6 @@ async function defaultBuilder(
 				title: job.title,
 				repository: job.repository,
 				place: destination.place,
-				profile,
 				harness: run.agent,
 				...(destination.place.kind === "hosted" &&
 					(run.sources.size !== "deployment" || job.context.deployment?.hostedSize) && { hostedSize: run.size }),
@@ -1070,7 +1077,6 @@ async function bindReviewer(
 				{
 					title: session.title,
 					place: session.place,
-					profile: run.profile ?? session.profile,
 					harness: run.agent,
 					repository: { id, branch },
 				},
@@ -1141,7 +1147,7 @@ export async function accountConnections(
 	c: { db: ItemsCtx["db"]; vars: { machines: ItemsCtx["vars"]["machines"] } },
 	uid: string,
 ): Promise<Connections> {
-	const hosted = (await getLayer()).sandboxes.profiles();
+	const hosted = (await getLayer()).sandboxes.profile();
 	return readConnections(c.db, uid, { machines: itemMachines(c.vars.machines), hosted });
 }
 
@@ -1187,6 +1193,7 @@ async function makeItem(
 		budget: ItemSummary["budget"];
 		untrusted?: string[];
 		unsandboxed?: string[];
+		runsOthers?: string[];
 	},
 ): Promise<ItemSummary> {
 	const input = cleanItemInput(raw);
@@ -1225,8 +1232,6 @@ async function makeItem(
 			reviewModel: input.reviewModel,
 			harness: input.harness,
 			hostedSize: input.hostedSize,
-			profile: input.profile,
-			machineProfile: input.profile,
 		};
 	}
 	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
@@ -1304,7 +1309,6 @@ async function makeItem(
 			? {
 					...ran,
 					model: ran.model ?? session.model,
-					profile: ran.profile ?? session.profile,
 					size: session.hostedSize ?? ran.size,
 					place: ran.place === "any-machine" ? runPlace(session.place) : ran.place,
 				}
@@ -1373,15 +1377,21 @@ async function makeItem(
 			item.placement = child.placement;
 		}
 		// An issue someone else wrote is not the person's own text: every turn that hands the agent the task says where it came from.
-		const outside = sources(child?.untrusted, gitlab?.sources, bindingsOf(meta).flatMap(untrustedOf));
+		const origin = originBinding(meta);
+		const outside = sources(child?.untrusted, bindingsOf(meta).flatMap(untrustedOf));
 		if (outside.length) item.untrusted = outside;
 		const allowed = thirdParty(child?.unsandboxed).filter(source => outside.includes(source));
 		if (allowed.length) item.unsandboxed = allowed;
+		// A feature's choice to run text from someone else covers its parts.
+		if (child?.runsOthers?.length) item.runsOthers = child.runsOthers;
+		// The person's own label, assignment or comment on someone else's issue is their choice to run its text.
+		const chose = origin && !origin.origin.trusted ? askedBy(origin) : null;
 		await createItemActor(c, uid, itemId, {
 			item,
 			meta,
 			placeNote: destination.wait,
 			startedBy: input.start ? `person:${uid}` : null,
+			...(chose && { chose }),
 		});
 		summary = await itemActor(c, uid, itemId).internalSummary();
 	} catch (error) {
@@ -2127,7 +2137,7 @@ export async function placementInventory(
 	snapshotRepository?: GithubId,
 ): Promise<PlacementInventory> {
 	const { sandboxes } = await getLayer();
-	const profiles = sandboxes.profiles().filter(p => p.available);
+	const hosted = sandboxes.profile();
 	const machines = plannerMachines([...c.vars.machines.values()]);
 	const personal = [...c.vars.sessions.values()].filter(s => !s.item && s.status !== "idle");
 	for (const m of machines)
@@ -2166,8 +2176,7 @@ export async function placementInventory(
 		),
 		hostedSizes: sizes.map(size => size.id),
 		hostedRates: Object.fromEntries(sizes.map(size => [size.id, size.usdPerHour])),
-		hostedProfiles: profiles.map(p => p.id),
-		keyProfiles: profiles.filter(p => p.platformKeys).map(p => p.id),
+		hosted: hosted.available ? hosted : null,
 		hostedEgress: sandboxes.egress?.(),
 	};
 }
@@ -2179,15 +2188,13 @@ async function childLaunch(
 	task: PlanSubtask,
 	route: PlacementRoute,
 	warm: string[],
-	defaultProfile: SandboxProfileId,
 	agentModels: () => Promise<AgentModels>,
 	repositoryId: GithubId,
 ): Promise<ReturnType<typeof choosePlacement>> {
 	const [row] = await c.db.execute<{ placement: string }>("SELECT placement FROM child_launch WHERE id=?", id);
-	const pinned: ChildPlacement | undefined = row && JSON.parse(row.placement);
+	const pinned = row && readStored<ChildPlacement>(row.placement);
 	const inventory = await placementInventory(c, agentModels, { [task.repo ?? ""]: repositoryId }, repositoryId);
 	inventory.defaults = context;
-	inventory.defaultProfile = pinned?.profile ?? defaultProfile;
 	const selected = choosePlacement(
 		task,
 		pinned ? { preferred: pinned.place, alternatives: [], names: { [placeKey(pinned.place)]: pinned.name } } : route,
@@ -2196,9 +2203,9 @@ async function childLaunch(
 	);
 	if (!selected.decision) return selected;
 	if (pinned) {
-		if (pinned.units !== selected.decision.units || pinned.profile !== selected.decision.profile)
+		if (pinned.units !== selected.decision.units)
 			return {
-				refused: "The original sandbox size or profile is no longer available on ‘" + pinned.name + "’.",
+				refused: "The original sandbox size is no longer available on ‘" + pinned.name + "’.",
 				permanent: true,
 				larger: undefined,
 				cannotRun: false,
@@ -2338,7 +2345,7 @@ export const itemActions = {
 					return null;
 				const session = c.vars.sessions.get(request.sessionId);
 				if (!session) throw new Error("The feature session is unavailable.");
-				const { job, feature, context, untrusted, unsandboxed } = request;
+				const { job, feature, context, untrusted, unsandboxed, runsOthers } = request;
 				// A cross-repo feature's child is on its subtask's repository; any other on the feature's.
 				const target = request.repository ?? { id: feature.repository.id, base: feature.repository.branch };
 				const role = job.ciFix || job.conflictFix || job.reviewFix ? "repair" : "part";
@@ -2346,17 +2353,7 @@ export const itemActions = {
 				const task = { ...job.task, resolved: run };
 				const route =
 					job.route ?? bindRoute(task, feature.place, false, plannerMachines([...c.vars.machines.values()]));
-				const fit = await childLaunch(
-					c,
-					job.id,
-					request.settings,
-					task,
-					route,
-					job.warm ?? [],
-					session.profile,
-					agentModels,
-					target.id,
-				);
+				const fit = await childLaunch(c, job.id, request.settings, task, route, job.warm ?? [], agentModels, target.id);
 				if (!fit.decision) {
 					if (job.dispatchKey)
 						await parentActor.internalFact({
@@ -2367,7 +2364,6 @@ export const itemActions = {
 							sentence: fit.refused ?? fit.wait,
 							askMachine: fit.askMachine,
 							offerHosted: fit.offerHosted,
-							hostedProfile: fit.hostedProfile,
 							dailyCap: fit.dailyCap,
 							providerUntil: fit.providerUntil,
 							accountKey: fit.accountKey,
@@ -2410,7 +2406,6 @@ export const itemActions = {
 					...atPlace,
 					place: runPlace(placement.place),
 					payer: placement.payer ?? atPlace.payer,
-					profile: placement.profile ?? null,
 					size: placement.hostedSize ?? run.size,
 				};
 				try {
@@ -2421,7 +2416,6 @@ export const itemActions = {
 							mode: "single",
 							repository: { id: target.id, branch: featureBranch(input.parent) },
 							place: placement.place,
-							profile: placement.profile,
 							title: job.task.title,
 							body: body.slice(0, MAX_ITEM_BODY_CHARS),
 							acceptance: job.task.acceptance,
@@ -2450,6 +2444,7 @@ export const itemActions = {
 							parent: { itemId: input.parent, title: feature.title, key: job.task.key },
 							untrusted: sources(untrusted, handoff ? [untrustedWords.earlier] : []),
 							unsandboxed,
+							runsOthers,
 						},
 					);
 				} catch (error) {
@@ -2677,7 +2672,7 @@ export const itemActions = {
 
 	actOnItem: async (c: ItemsCtx, input: { id: string; action: ItemAction }): Promise<ItemView> => {
 		const profile = requireUser(c);
-		return await attachmentStates(c, await act(c, profile.uid, input?.id, input?.action));
+		return await attachmentStates(c, await act(c, profile.uid, input?.id, input?.action, undefined, true));
 	},
 
 	/** A press in the item's Slack thread, by the member linked to this account. */
@@ -2800,11 +2795,11 @@ export const itemActions = {
 		const profile = await apiCaller(c, input?.token, merge ? "items:merge" : "items:act");
 		knownItem(c, input.id);
 		const asked = apiInput(() => readAction(input.body));
-		// Running someone else's text outside the sandbox is a choice the person makes on the item's page, signed in: never
+		// Running text from someone else is a choice the person makes on the item's page, signed in: never
 		// a token's, which a model reading that same text may hold.
 		if (asked.kind === "act" && asked.action.kind === "answer" && asked.action.choice === "run_anyway")
 			throw new UserError(
-				"\"Run it anyway\" runs someone else's text outside the sandbox, so choose it on the item's page in Windlass, signed in.",
+				'"Run it anyway" runs text from someone else for the rest of the item, so choose it on the item\'s page in Windlass, signed in.',
 				{ code: "web_only" },
 			);
 		return apiAct(c, profile.uid, input.id, asked, input.idempotencyKey);

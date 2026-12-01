@@ -16,18 +16,16 @@ If you have no spare computer, you can [run agents on a cheap cloud VM](/docs/ch
 
 **Name the machine.** The runner names the machine after the host it sees. Under Docker Desktop that is Docker's VM, so every such machine is called `docker-desktop`. Give it a name of your own with `--name`, for example `--name "my-mac"`, in the setup command.
 
-**Allow Windlass's command sandbox.** A new machine offers only **Hardened Docker on your machine**: the agent's commands run directly in the session's container, with the container's network. Setup allows it unless you choose otherwise at its **Profile** step; with the Docker commands, add `--allow-profile docker-windlass-sandbox` to also offer **Docker + Windlass sandbox on your machine**, which puts a second wall around each command: Windlass (or Codex, with its own sandbox) runs every command in a sandbox without network that cannot read the session's token file. To let that sandbox run, the session's container is started with AppArmor and system paths unconfined, and with user namespaces and mounts allowed; the command sandbox inside is the boundary. It is recommended for Windlass and Codex, which use it. Claude Code and OpenCode run only on the hardened profile. See [Allowed profiles](/docs/runner#allowed-profiles).
-
 An account can connect up to 3 machines by default, or 10 on Pro where plans are offered.
 
 ## Where work runs
 
-At the top of the Machines page, **Runs on** chooses your default place: **Hosted** or one of your machines. Work items and the agents you start use it unless a repository overrides it or you choose another for one item. For a machine, choose its **Isolation** and what happens **When it's offline**:
+At the top of the Machines page, **Runs on** chooses your default place: **Hosted** or one of your machines. Work items and the agents you start use it unless a repository overrides it or you choose another for one item. For a machine, choose what happens **When it's offline**:
 
 - **Wait for it**: the item waits until the machine is back.
 - **Offer Hosted**: the item asks whether to wait or run on Hosted.
 
-Where Hosted can be used, choose its size and isolation here too. The agent and model are in [Settings → Models](/docs/settings#where-each-choice-lives).
+Where Hosted can be used, choose its size here too. The agent and model are in [Settings → Models](/docs/settings#where-each-choice-lives).
 
 ## Add a machine
 
@@ -43,7 +41,7 @@ npx @windlassai/cli connect --machine
 
 It checks that Docker is installed and running, and says what to do if it is not. Then it fetches the runner image, pairs the machine and opens a page here to approve it. The page and your terminal show the same pairing code and **machine key**: check that they match, then choose **Approve**. Choose **Deny** if they differ or you did not run the command yourself; nothing is connected and the terminal stops. The dialog on the Machines page notices the new machine by itself.
 
-After you approve, it starts the runner in the background with the defaults: every agent in the runner image offered, the recommended profiles (see [What you need](#what-you-need)), **Restricted** [network access](#network-access) and limits sized for the computer. The machine's agents use the plans and keys connected on **Connections**.
+After you approve, it starts the runner in the background with the defaults: every agent in the runner image offered, **Restricted** [network access](#network-access) and limits sized for the computer. The machine's agents use the plans and keys connected on **Connections**.
 
 Last, it asks one question in the terminal: "Claude Code on this machine: use your Claude plan from Windlass (recommended), or keep a login on this machine only?" Press Enter for the plan. Choose the second to [keep Claude Code's own login on this machine](#claude-codes-own-login-on-this-machine) now. `--local-claude` chooses it without asking; without a terminal, the plan it is.
 
@@ -70,11 +68,10 @@ Setup asks one thing at a time. Use the arrow keys and Enter; Space ticks an age
 2. **Pair.** It shows the code, the address to enter it at and the **machine key**. Enter the code as in [step 2](#2-enter-the-code) and check the key as in [step 3](#3-connect-it). Setup waits until you choose **Connect**. A code lasts ten minutes; if it runs out, setup offers a new one.
 3. **Machine name.** It suggests the name Docker gives the computer. Docker Desktop calls every computer `docker-desktop`, so give it a name you will know it by. See [Name it](#name-it).
 4. **Agents.** Tick the agents the machine should offer. Windlass is always offered. Claude Code and Codex need no sign-in on the machine: they pay with your plan or key. For OpenCode, setup offers to [sign it in](#sign-opencode-in) now. If that fails or you skip it, setup says so and carries on: sign it in later.
-5. **Profile.** Whether agents may also use **Docker + Windlass sandbox** besides hardened Docker. Setup recommends it and has it chosen, and says what it loosens. See [Allowed profiles](/docs/runner#allowed-profiles).
-6. **Network.** **Restricted**, the recommended mode, **Only some public hosts**, or **Open**. See [Network access](#network-access).
-7. **Limits.** The turn slots, the disk for setup snapshots and the free disk to keep, with defaults sized for the computer. See [Run options](/docs/runner#run-options).
-8. **Summary.** Everything you chose, and the command setup is about to run.
-9. **Start.** Setup starts the runner in the background, in the `windlass-runner` container, and waits until it says **Online**. If a `windlass-runner` container is already there, setup asks before it replaces it. The volume stays, so the machine stays paired.
+5. **Network.** **Restricted**, the recommended mode, **Only some public hosts**, or **Open**. See [Network access](#network-access).
+6. **Limits.** The turn slots, the disk for setup snapshots and the free disk to keep, with defaults sized for the computer. See [Run options](/docs/runner#run-options).
+7. **Summary.** Everything you chose, and the command setup is about to run.
+8. **Start.** Setup starts the runner in the background, in the `windlass-runner` container, and waits until it says **Online**. If a `windlass-runner` container is already there, setup asks before it replaces it. The volume stays, so the machine stays paired.
 
 The runner keeps its key and its state in the `windlass-runner` volume. Keep that volume: it is what keeps the machine paired. Setup keeps your answers there too.
 
@@ -87,25 +84,24 @@ docker run -it --rm -v /var/run/docker.sock:/var/run/docker.sock \
   -v windlass-runner:/var/lib/windlass-runner <runner image> setup network
 ```
 
-The parts are `name`, `agents`, `opencode`, `profile`, `network` and `limits`. `setup --quick` asks only what is missing, such as OpenCode not being signed in. Each ends by offering to replace the running runner with the new settings.
+The parts are `name`, `agents`, `opencode`, `network` and `limits`. `setup --quick` asks only what is missing, such as OpenCode not being signed in. Each ends by offering to replace the running runner with the new settings.
 
 #### Other ways
 
 Under **Other ways** the dialog has the Docker commands themselves. Use them where you cannot run the script, in PowerShell for example, or to choose the options yourself.
 
-**Set it up with Docker** is the setup command. With no agent ticked it opens the same setup as the one-line install. Tick **Enable Claude Code**, **Enable Codex** or **Enable OpenCode** for the agents the machine should offer, and setup asks in the terminal line by line instead. With Claude Code and OpenCode ticked, and the sandbox allowed, it reads:
+**Set it up with Docker** is the setup command. With no agent ticked it opens the same setup as the one-line install. Tick **Enable Claude Code**, **Enable Codex** or **Enable OpenCode** for the agents the machine should offer, and setup asks in the terminal line by line instead. With Claude Code and OpenCode ticked, it reads:
 
 ```sh
 docker run -it --rm \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v windlass-runner:/var/lib/windlass-runner \
-  <runner image> setup --platform <platform address> --harness claude --harness opencode \
-  --allow-profile docker-windlass-sandbox
+  <runner image> setup --platform <platform address> --harness claude --harness opencode
 ```
 
 It pairs the machine, asking in the terminal as it goes. First it prints the pairing code: enter it as in steps 2 and 3. Then, with OpenCode ticked, it asks to [sign OpenCode in](#sign-opencode-in). Last, it prints `Start the runner on this machine:` and the command that starts the runner in the background, with the same options. Run that command.
 
-A box is shown only for an agent the platform's runner image includes. **Allow Windlass's command sandbox** is ticked unless you untick it: both commands then end with `--allow-profile docker-windlass-sandbox` (see [What you need](#what-you-need)). Unticked, they end with `--allow-profile docker-hardened`, and setup starts with the sandbox turned off at its **Profile** step. Add `--name` and a name of your own to the setup command on a Mac or Windows PC.
+A box is shown only for an agent the platform's runner image includes. Add `--name` and a name of your own to the setup command on a Mac or Windows PC.
 
 **Or start the runner in the background** starts the runner at once, and you read the pairing code from its log:
 
@@ -158,21 +154,18 @@ A name has 1 to 64 printable characters. The runner saves it and uses it again w
 A machine runs the agents you start on it. It receives what they need, and nothing once it is removed:
 
 - your repository's files;
-- the saved secrets each agent is allowed, while **Send saved secrets to this machine** is on;
+- your saved secrets, while **Send saved secrets to this machine** is on;
 - a plan's token for each turn a plan pays for: a Claude plan's, or a ChatGPT access token, which lasts about an hour. It goes to a relay on the machine for that turn and never into the agent's container or onto the disk. See [Plans on your machine](#plans-on-your-machine).
 
 The platform does not control this machine. What a session there shows of checks and changes is what the machine reports. See [Sandboxes and security](/docs/security#on-your-machine) for what the platform can and cannot do there.
 
 ### Saved secrets
 
-Each machine has the switch **Send saved secrets to this machine**. It is on for a new machine. When it is on, each turn of an agent there gets the saved secrets it is allowed, the repository's and the account's. Turned off, none are sent, and whatever needs one fails on this machine. A change holds from each agent's next turn.
+Each machine has the switch **Send saved secrets to this machine**. It is on for a new machine. When it is on, each turn of an agent there gets the saved secrets, the repository's and the account's. Turned off, none are sent, and whatever needs one fails on this machine. A change holds from each agent's next turn.
 
 ## Run agents on it
 
-When you start an agent, choose the machine under **on**. Each machine offers two Docker profiles:
-
-- **Hardened Docker on your machine "…"**, always.
-- **Docker + Windlass sandbox on your machine "…"**, only if you allow it when you start the runner, and only where Windlass's sandbox can start in a container there. See [Allowed profiles](/docs/runner#allowed-profiles).
+When you start an agent, choose the machine under **on**. Every agent there runs in a hardened Docker container of its own, and its commands run directly in it.
 
 ### Turn limit and queueing
 
@@ -284,7 +277,7 @@ When you choose **Hardened Docker on your machine "…"**, the sandbox rows of t
 | `open` | "commands can reach the internet and the local network" |
 | `none` | "commands have no network" |
 
-In **Docker + Windlass sandbox on your machine "…"**, commands have no network whatever the mode. A repository's setup command uses the machine's mode in both profiles.
+A repository's setup command uses the machine's mode too.
 
 ## Say when to use it
 
@@ -323,38 +316,35 @@ An agent runs only on a machine whose runner was started with its flag: `--harne
 
 The runner does not save `--harness`. Give it each time you start the runner, or the agent is no longer offered.
 
-Claude Code and OpenCode run only in the hardened profile, **Hardened Docker on your machine "…"**. Either can run a Quick item or an approved Plan-first subtask on this machine, without asking (see [Choose the agent](/docs/factory#choose-the-agent)).
+Claude Code and OpenCode can run a Quick item or an approved Plan-first subtask on this machine, without asking (see [Choose the agent](/docs/factory#choose-the-agent)).
 
-Codex runs in both profiles, with different modes:
+Codex has one mode, **Container access**: commands run as `agent` in the session's container, under the machine's egress setting, and Codex asks for nothing.
 
-- **Hardened Docker: Container access.** Commands run as `agent` in the session's container, under the machine's egress setting, and Codex asks for nothing. The container is the boundary.
-- **Windlass sandbox: Read-only or Workspace access (the default).** Every command runs in Codex's own sandbox, without network. Workspace access can change files in the workspace. Codex is offered here only once the runner has checked that its sandbox works on this machine. A request to go outside the sandbox is refused, even if you would allow it. The timeline then notes "Codex asked to run a command outside its sandbox; refused on this profile." or "Codex asked to edit files outside its sandbox; refused on this profile."
+Codex ignores a repository's own Codex settings (`.codex/`), and a repository's setup command cannot change Codex's settings. Codex builds Quick work items: see [Codex items](/docs/factory#codex-items).
 
-On either profile Codex ignores a repository's own Codex settings (`.codex/`), and a repository's setup command cannot change Codex's settings. Codex builds Quick work items, on either profile: see [Codex items](/docs/factory#codex-items).
-
-None of these agents has a tool to publish: open the pull request from the session panel. None gets your saved secrets.
+None of these agents has a tool to publish: open the pull request from the session panel. Each gets your saved secrets while **Send saved secrets to this machine** is on.
 
 ## What pays on your machine
 
-Claude Code and Codex follow **Connections → Pay with**, as hosted agents do. With a key, the machine receives a temporary relay credential: the saved key stays on the platform, and the provider bills the key owner. Claude Code and Codex work items count API-key tokens toward their budget. Plan turns show token usage separately. The Machines page says what pays for each agent and links to its cell on **Connections**. Where neither a plan nor a key is connected, it says "no plan or key connected": connect one on **Connections**.
+Claude Code and Codex follow **Connections → Pay with**, as hosted agents do. With a key, the machine receives a temporary relay credential: the saved key stays on the platform, and the provider bills the key owner. Claude Code and Codex work items count API-key tokens toward their budget. Plan turns show token usage separately. The Machines page says what pays for each agent and links to that agent's line in the machine's block on **Connections**. Where neither a plan nor a key is connected, it says "no plan or key connected": connect one on **Connections**.
 
 ### Claude Code's own login on this machine
 
-Instead of your plan from Windlass, Claude Code on one machine can use a Claude login kept on that machine only. It never leaves the machine: Windlass never receives it. On **Connections**, the machine's Claude Code cell offers two ways: **Your Claude plan, from Windlass** (the default) and **This machine's own login — it never leaves this machine**. Choose the second, then run the command it shows in a terminal on that machine, once it is paired:
+Instead of your plan from Windlass, Claude Code on one machine can use a Claude login kept on that machine only. It never leaves the machine: Windlass never receives it. On **Connections**, Claude Code's line in the machine's block offers two ways: **Your Claude plan, from Windlass** (the default) and **This machine's own login — it never leaves this machine**. Choose the second, then run the command it shows in a terminal on that machine, once it is paired:
 
 ```sh
 npx @windlassai/cli connect claude --this-machine
 ```
 
-It runs `claude setup-token` there. Sign in to Claude, and the command hands the token straight to the machine's runner, which keeps it in its Claude login volume. Nothing goes to Windlass: the runner reports that it has a login, and the cell turns to **This machine's own login · stays on this machine** by itself. Without a runner on the computer, the command says "Pair this machine first: npx @windlassai/cli connect --machine".
+It runs `claude setup-token` there. Sign in to Claude, and the command hands the token straight to the machine's runner, which keeps it in its Claude login volume. Nothing goes to Windlass: the runner reports that it has a login, and the line turns to **This machine's own login · Stays on this machine** by itself. Without a runner on the computer, the command says "Pair this machine first: npx @windlassai/cli connect --machine".
 
-While the login is kept, it pays for Claude Code on that machine, whatever **Pay with** says. Your plan and keys on Windlass still pay for Claude Code on Hosted and on your other machines. If nothing on Windlass pays for Claude Code, the Hosted cell says "Hosted Claude Code needs your plan or a key on Windlass."
+While the login is kept, it pays for Claude Code on that machine, whatever **Pay with** says. Your plan and keys on Windlass still pay for Claude Code on Hosted and on your other machines. If nothing on Windlass pays for Claude Code, Hosted Claude Code needs your Claude plan or an Anthropic key on Windlass.
 
-**Switch back to your plan** in the cell removes the login from the machine; its runner must be online. Claude Code there then pays through **Pay with** again. On the machine itself, `docker exec windlass-runner windlass-runner logout claude` does the same.
+**Switch back to your plan** on that line removes the login from the machine; its runner must be online. Claude Code there then pays through **Pay with** again. On the machine itself, `docker exec windlass-runner windlass-runner logout claude` does the same.
 
 ## Sign OpenCode in
 
-OpenCode keeps its own logins on the machine. A key in **Settings → Model providers** serves the providers it is not signed in to. The Machines page shows **signed in**, **sign in needed** or **couldn't check the sign-in**, with the runner's reason when it gives one. The last is the runner's check failing, not a sign-out: turns still run if OpenCode is signed in, and the runner checks again after 10 s, 30 s and 60 s, then every minute. Beside it is the command that signs it in, with a copy button:
+OpenCode keeps its own logins on the machine. A key in **Settings → Model providers** serves the providers it is not signed in to. The Machines page shows **signed in**, **sign in needed** or **couldn't check the sign-in**, with the runner's reason when it gives one. The last is the runner's check failing, not a sign-out: work items and turns still start, a signed-out agent then says so itself, and the runner checks again after 10 s, 30 s and 60 s, then every minute. Beside it is the command that signs it in, with a copy button:
 
 ```sh
 docker exec -it windlass-runner windlass-runner login opencode
@@ -484,7 +474,6 @@ OpenCode checks which providers are available at the start of each turn. Adding,
 Each machine on the page shows its state: **Online**, **Offline since** a time, **Waiting for the runner**, or **Needs an update**. Choose **Details** to see:
 
 - **Sandboxes**: the agents' sandboxes on it;
-- **Commands sandboxed by Windlass**: whether Windlass's own sandbox can start there, and why not;
 - **Capacity**: the turns running and queued, the CPUs given to sandboxes and the memory free;
 - **Free disk**;
 - **Sandbox limit**: the limits set on the machine with `--max-running` and `--max-sandboxes`;

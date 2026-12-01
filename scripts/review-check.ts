@@ -640,12 +640,8 @@ test("the handoff comment names the review in a line and does not repeat it", ()
 	assert.doesNotMatch(handover, /Missing 0|Ready for/);
 	assert.match(handover, /for the full review/);
 });
-test("a hand-off to merge itself says it is being merged, not that it waits for review", () => {
+test("an approved hand-off asks the person for their review: nothing merges by itself", () => {
 	const approved = { ...reviewer, recommendation: "approve" as const };
-	const body = itemComment(verdict, null, { filed: approved, reason: null, merging: true, ...repo });
-	assert.equal(body.split("\n")[2], "**Checks and review passed; merging automatically** (checked at abc1234)");
-	assert.doesNotMatch(body, /Ready for/);
-	// Handed back to the person (the merge was refused): their review is asked for again.
 	assert.match(itemComment(verdict, null, { filed: approved, reason: null, ...repo }), /\*\*Ready for your review\*\*/);
 });
 test("the findings have a heading of their own, so a summary that ends in a list does not take them in", () => {

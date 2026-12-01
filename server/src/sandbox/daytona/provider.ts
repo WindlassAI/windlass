@@ -27,7 +27,8 @@ import { capReached, META } from "../e2b/sandboxes.js";
 import type { HostedSandboxProvider } from "../hosted.js";
 import { machineHarnesses } from "../harnesses.js";
 import { offeredSize } from "../hosted-settings.js";
-import { PROFILES } from "../profiles.js";
+import { relayPlaceholderSentences } from "../profiles.js";
+import { openLine } from "../../contract/profiles.js";
 import { NAME } from "../provider.js";
 import { diskGiB, type DaytonaSettings } from "./config.js";
 import { DaytonaGuest, type OpenPty } from "./guest.js";
@@ -103,7 +104,6 @@ export function snapshotName(base: string, size: HostedSize, screenshots: boolea
 }
 
 export class DaytonaProvider implements HostedSandboxProvider {
-	readonly openProfileId = "daytona";
 	readonly supportsAllowList = false;
 	get network() {
 		return this.settings.network;
@@ -119,26 +119,19 @@ export class DaytonaProvider implements HostedSandboxProvider {
 		this.version = settings.windlassVersion;
 	}
 
-	profiles(): SandboxProfile[] {
-		return PROFILES.map(profile => {
-			if (profile.id !== "daytona")
-				return {
-					...profile,
-					available: false,
-					unavailableReason: "This Daytona deployment offers only Open isolation.",
-				};
-			const { unavailableReason: _, ...open } = profile;
-			return {
-				...open,
-				available: this.settings.openProfile,
-				modelRelay: true,
-				accessTokenReadable: false,
-				platformKeys: true,
-				...(!this.settings.openProfile && {
-					unavailableReason: "WLP_HOSTED_OPEN_PROFILE=0 disables the Open profile.",
-				}),
-			};
-		});
+	profile(): SandboxProfile {
+		return {
+			id: "daytona",
+			summary: openLine("open"),
+			details:
+				"Commands run directly in a private Daytona Linux VM with network access. " +
+				relayPlaceholderSentences("Commands", "VM"),
+			layers: ["Private Daytona Linux VM, commands run as a non-root user"],
+			commandNetwork: true,
+			modelRelay: true,
+			platformKeys: true,
+			available: true,
+		};
 	}
 	private rate(size: HostedSize) {
 		const spec = HOSTED_SIZE_SPECS[size],
@@ -224,8 +217,7 @@ export class DaytonaProvider implements HostedSandboxProvider {
 		return new DaytonaGuest(vm, size, { ...this.settings, windlassVersion: this.version });
 	}
 	async provision(input: CreateSandboxInput) {
-		if (input.profile !== "daytona" || !this.settings.openProfile)
-			throw new SandboxUserError("Daytona requires the Open profile.");
+		if (input.profile !== "daytona") throw new Error(`unknown sandbox profile: ${String(input.profile)}`);
 		if (!NAME.test(input.uid) || !input.sessionId) throw new Error("Missing session or invalid owner");
 		if (input.environmentBuild) throw new SandboxUserError("Daytona prepared environments are unavailable.");
 		await this.checkCapacity();

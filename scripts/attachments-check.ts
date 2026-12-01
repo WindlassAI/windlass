@@ -345,7 +345,7 @@ async function cases() {
 		itemId = "i_fixture",
 		sessionId = "s_fixture",
 		key = itemId + ":1:build:1";
-	const id = await layer.sandboxes.create({ uid, sessionId, profile: layer.sandboxes.profiles()[0].id });
+	const id = await layer.sandboxes.create({ uid, sessionId, profile: layer.sandboxes.profile().id });
 	const handle = (await layer.sandboxes.connect(id))! as SandboxHandle & {
 		sandbox: { shots: Map<string, Buffer | "outside" | "not_regular">; copies: Map<string, Buffer> };
 	};

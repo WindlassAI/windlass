@@ -530,7 +530,7 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 			{ preferred: { kind: "machine", machineId: machine.machineId }, alternatives: [] },
 			{
 				machines: plannerMachines([machine]),
-				hostedProfiles: [],
+				hosted: null,
 				limited: limitedAccounts(await providerAccounts(context.db as never, Date.now())),
 			},
 		);

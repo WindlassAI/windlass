@@ -7,8 +7,12 @@ import { harnessOf } from "../server/src/sandbox/harness.js";
 import type { SandboxLayer } from "../server/src/sandbox/api.js";
 import type { CredentialRef } from "../server/src/contract.js";
 import type { ProcessEnd, StartOptions, TurnSandbox } from "../server/src/sandbox/provider.js";
+import { NO_REDACTION } from "../server/src/repo-secrets.js";
 
-/** An ACP adapter stand-in makes the same HTTP request as its pinned CLI, through the real relay route. */
+/**
+ * An ACP adapter stand-in makes the same HTTP request as its pinned CLI, through the real relay route. `saved` are
+ * the turn's saved secrets: the stand-in ranks an API key in its environment above a plan's token, as Claude Code does.
+ */
 export async function checkHostedTurn(
 	id: AcpProfile["id"],
 	key: CredentialRef,
@@ -16,7 +20,9 @@ export async function checkHostedTurn(
 	handle: TurnSandbox,
 	sessionId: string,
 	relay: (request: Request) => Promise<Response>,
+	saved: Record<string, string> = {},
 ) {
+	const withheld: string[] = [];
 	const agent = harnessOf({} as SandboxLayer, id);
 	const mode = id === "codex" ? "agent-full-access" : id === "opencode" ? "build" : "auto";
 	let request: Request | undefined;
@@ -42,15 +48,27 @@ export async function checkHostedTurn(
 			assert.deepEqual(command, ["wlp-" + id + "-acp"]);
 			assert.ok(!JSON.stringify(opts).includes(real));
 			const env = opts.secretEnv!;
+			for (const [name, value] of Object.entries(saved))
+				assert.equal(env[name], agent.id === id && withheld.includes(name) ? undefined : value, name);
 			const headers: Record<string, string> = { "content-type": "application/json" };
 			let url: string;
 			if (id === "claude") {
 				url = env.ANTHROPIC_BASE_URL + "/v1/messages?beta=true";
-				Object.assign(headers, {
-					"x-api-key": env.ANTHROPIC_API_KEY,
-					"x-app": "cli",
-					"anthropic-beta": "claude-code-20250219,interleaved-thinking-2025-05-14,thinking-display-updates-2026-08-18",
-				});
+				Object.assign(
+					headers,
+					env.ANTHROPIC_API_KEY
+						? {
+								"x-api-key": env.ANTHROPIC_API_KEY,
+								"x-app": "cli",
+								"anthropic-beta":
+									"claude-code-20250219,interleaved-thinking-2025-05-14,thinking-display-updates-2026-08-18",
+							}
+						: {
+								authorization: "Bearer " + env.CLAUDE_CODE_OAUTH_TOKEN,
+								"anthropic-version": "2023-06-01",
+								"anthropic-beta": "oauth-2025-04-20,claude-code-20250219",
+							},
+				);
 			} else if (id === "codex") {
 				url = env.WLP_CODEX_BASE_URL + "/responses";
 				Object.assign(headers, {
@@ -144,6 +162,10 @@ export async function checkHostedTurn(
 	const result = await agent.runTurn(sandbox, {
 		prompt: "hello",
 		modelKey: { sessionId, key },
+		...(Object.keys(saved).length && {
+			secrets: { env: saved, passEnv: [], redactor: NO_REDACTION },
+			onOwnSignIn: (names: string[]) => void withheld.push(...names),
+		}),
 		onAcpUpdate: update => timeline.recorder.update(update),
 	});
 	await delay(450);
@@ -164,5 +186,8 @@ export async function checkHostedTurn(
 	assert.equal(result.acp?.tokens?.inputTokens, 13);
 	assert.equal(result.acp?.tokens?.outputTokens, 7);
 	assert.equal((await relay(request!)).status, 401, "turn close revokes the placeholder");
-	console.log(`ok    hosted ${id}/${key.provider} turn, missing key, credential isolation and revocation`);
+	console.log(
+		`ok    hosted ${id}/${key.provider}${key.plan ? " plan" : ""} turn, missing key, credential isolation and revocation${withheld.length ? `; not handed ${withheld.join(", ")}` : ""}`,
+	);
+	return withheld;
 }

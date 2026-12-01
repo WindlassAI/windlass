@@ -19,8 +19,7 @@
  * before packing, and one that imports it after unpacking (`beforePack`, `afterUnpack`). The archive is one object per agent session, `<prefix>sessions/<uid>/<session>.tgz`,
  * replaced every time.
  *
- * The commands run through the sandbox's handle, so beside Windlass and not under it: Windlass's
- * bubblewrap sandbox gives the agent's own commands no network, and these need the bucket. The server
+ * The commands run through the sandbox's handle, so beside Windlass and not under it. The server
  * signs a link and the sandbox's curl uses it, so the archive never passes through the server:
  *
  *   save      1. `PACK`: tar and gzip to a file under /tmp, its size and SHA-256 printed. Over the

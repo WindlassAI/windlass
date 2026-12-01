@@ -31,19 +31,13 @@ import type { SnapshotSource } from "./snapshot-key.js";
 import { backupConfig, config } from "../config.js";
 import { isActorGone } from "../actors/internal.js";
 import type { Attachment, MachineFacts, TurnSlot } from "../actors/machine.js";
-import {
-	isolationName,
-	type RelaySeen,
-	type SandboxProfile,
-	type SandboxProfileId,
-	type SessionSnapshot,
-} from "../contract.js";
+import { type RelaySeen, type SandboxProfile, type SandboxProfileId, type SessionSnapshot } from "../contract.js";
 import type { LocalModelRelay } from "./plan-relay.js";
-import { harnessName, machineHarness, machineScreenshots } from "./harnesses.js";
+import { harnessName, machineScreenshots } from "./harnesses.js";
 import { describeError, serviceParams } from "../auth.js";
 import { type ChannelSocket, type ConversationRecord, ConversationLost, ServerChannel } from "../runner/channel.js";
-import { machineProfiles } from "../machines/profiles.js";
-import { PROFILE_DENIED, type Args, type Name, type Value } from "../runner/protocol.js";
+import { machineProfile } from "../machines/profiles.js";
+import { MACHINE_PROFILE, type Args, type Name, type Value } from "../runner/protocol.js";
 import { AttachTickets } from "../machines/ticket.js";
 import {
 	type ConnectOptions,
@@ -59,7 +53,6 @@ import {
 	SandboxUserError,
 } from "./api.js";
 import { MachineSessionBackups } from "./machine-backups.js";
-import { SESSION_VOLUME_PROFILES, findProfile } from "./profiles.js";
 import { forwardKeyLease } from "./relay-leases.js";
 import {
 	type Answer,
@@ -641,7 +634,6 @@ const PLAN_SEEN_MS = 15_000;
 const planRelayExpiry = () => Date.now() + config.turnTimeoutMs + 60_000;
 
 class RunnerHandle implements TurnSandbox {
-	readonly approval: "auto" | "full";
 	readonly profile: SandboxProfileId;
 	readonly cwd: string;
 	readonly runnerScreenshots: boolean;
@@ -652,13 +644,14 @@ class RunnerHandle implements TurnSandbox {
 	readonly readySetup?: TurnSandbox["readySetup"];
 	readonly image?: string;
 	readonly memoryEvents?: TurnSandbox["memoryEvents"];
+	readonly writePolicyFile?: TurnSandbox["writePolicyFile"];
 
 	constructor(
 		private readonly link: RunnerLink,
 		readonly id: string,
 		found: NonNullable<Value<"connect">>,
 	) {
-		this.profile = found.profile;
+		this.profile = MACHINE_PROFILE;
 		this.cwd = found.cwd;
 		this.runnerScreenshots = found.screenshots === true;
 		this.snapshot = found.snapshot;
@@ -667,10 +660,18 @@ class RunnerHandle implements TurnSandbox {
 		this.readyKey = found.readyKey;
 		this.readySetup = found.readySetup;
 		this.image = found.image;
-		this.approval = findProfile(found.profile).approval;
 		markTurnSandbox(this);
 		if (found.memoryEvents)
 			this.memoryEvents = () => link.request("memoryEvents", { id }, { signal: AbortSignal.timeout(5_000) });
+		if (found.serverPolicy)
+			this.writePolicyFile = async file => {
+				await link.again("writePolicyFile", {
+					id,
+					path: file.path,
+					content: file.content,
+					...(file.afterImage && { afterImage: true as const }),
+				});
+			};
 		if (found.blockedNetwork)
 			this.blockedNetwork = (turn, retained) =>
 				link.request("blockedNetwork", { id, turn, retained }, { signal: AbortSignal.timeout(5_000) });
@@ -858,12 +859,11 @@ class RunnerSandboxes implements Sandboxes {
 	constructor(private readonly link: RunnerLink) {}
 
 	/**
-	 * Except in a hardened sandbox, where a runner that reports `sessionVolumes` gives each its own. Only a
+	 * A runner that reports `sessionVolumes` gives each sandbox its own. Only a
 	 * guess, for words (`Sandboxes.privateSessionData`): the runner may be another by the time a sandbox is
 	 * made, and what that one has is what its connect says (`RunnerHandle.ownData`).
 	 */
-	async privateSessionData(profile: SandboxProfileId): Promise<boolean> {
-		if (!SESSION_VOLUME_PROFILES.includes(profile)) return false;
+	async privateSessionData(): Promise<boolean> {
 		const facts = this.link.known ?? (await this.link.facts().catch(() => null));
 		return facts?.report?.sessionVolumes === true;
 	}
@@ -872,15 +872,13 @@ class RunnerSandboxes implements Sandboxes {
 		return null;
 	}
 
-	/** From the machine's last report, with availability unknown while the actor cannot answer. */
-	profiles(): SandboxProfile[] {
+	/**
+	 * The machine's one profile, from its last report, with availability unknown while the actor cannot answer.
+	 * Never throws: a session must stay readable whatever its machine reports.
+	 */
+	profile(): SandboxProfile {
 		const facts = this.link.known;
-		return machineProfiles(facts?.name || this.link.who.machineName, facts?.report ?? null);
-	}
-
-	/** Never throws for a profile the platform knows: a session must stay readable whatever its machine reports. */
-	profile(id: SandboxProfileId): SandboxProfile {
-		return this.profiles().find(profile => profile.id === id) ?? findProfile(id);
+		return machineProfile(facts?.name || this.link.who.machineName, facts?.report ?? null);
 	}
 
 	async list(uid: string): Promise<ListedSandbox[]> {
@@ -893,16 +891,9 @@ class RunnerSandboxes implements Sandboxes {
 		const { link } = this;
 		if (input.uid !== link.who.uid || input.sessionId !== link.who.sessionId)
 			throw new Error("A machine's sandbox is made only for the session whose socket asks for it.");
-		if (input.profile !== "docker-windlass-sandbox" && input.profile !== "docker-hardened")
-			throw new SandboxUserError("That sandbox does not run on a machine of yours: choose Strict or Open.");
+		if (input.profile !== MACHINE_PROFILE) throw new Error(`unknown sandbox profile: ${String(input.profile)}`);
 		// A `create` lost with its conversation may have made the sandbox: the runner answers the repeat with that one.
-		const agent = input.harness ? machineHarness(input.harness) : null;
-		if (agent && !agent.profiles.includes(input.profile))
-			throw new SandboxUserError(
-				`${agent.name} requires the ${agent.profiles.map(isolationName).join(" or ")} profile.`,
-			);
 		const report =
-			input.profile === "docker-windlass-sandbox" ||
 			input.environmentBuild ||
 			input.spareRecipe ||
 			input.mirrorRepo ||
@@ -913,8 +904,6 @@ class RunnerSandboxes implements Sandboxes {
 				: null;
 		if ((input.size ?? 1) > 1 && !report?.slots)
 			throw new SandboxUserError("This runner does not support sizing beyond one slot.");
-		if (report?.allowedProfiles && !report.allowedProfiles.includes(input.profile))
-			throw new SandboxUserError(PROFILE_DENIED);
 		if (input.harness && !report?.harnesses?.some(h => h.id === input.harness))
 			throw new SandboxUserError(
 				`This machine's runner does not offer ${harnessName(input.harness)}. Update it and start it with --harness ${input.harness}.`,
@@ -975,6 +964,20 @@ class RunnerSandboxes implements Sandboxes {
 	async connect(id: string, options?: ConnectOptions): Promise<TurnSandbox | undefined> {
 		const { link } = this;
 		const found = await link.again("connect", { id });
+		if (found && found.profile !== MACHINE_PROFILE) {
+			// Made with the former profile: a container loosened so that a command sandbox could start inside it
+			// (user namespaces, mounts, no AppArmor profile). Commands now run directly in the container, which is
+			// not what that one was made to hold. It is removed, after the caller copied out what it keeps
+			// (`replacing`), and the session goes on in a new sandbox.
+			try {
+				await options?.replacing?.(new RunnerHandle(link, id, found));
+			} catch (error) {
+				console.warn(`[wlp] sandbox.former_profile_not_saved id=${id}: ${describeError(error)}`);
+			}
+			console.log(`[wlp] sandbox.removed_former_profile id=${id}`);
+			await this.destroy(id);
+			return undefined;
+		}
 		if (found?.needsSpareSeed && link.channel.authenticated && options?.spareSeed) {
 			// Fetch the authorized base off the turn's path. A later create wins over a late reply.
 			void options

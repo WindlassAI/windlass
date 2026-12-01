@@ -50,7 +50,6 @@ export function needsWords(needs: PlacementNeeds | undefined): string[] {
 	if (needs.memoryGiB) words.push(`${needs.memoryGiB} GiB memory`);
 	if (needs.screenshots) words.push("screenshots");
 	if (needs.egress) words.push(`${needs.egress} egress`);
-	if (needs.profile) words.push(needs.profile);
 	for (const tag of needs.tags ?? []) words.push(`tag ${tag}`);
 	return words;
 }

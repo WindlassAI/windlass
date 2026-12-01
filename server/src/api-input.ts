@@ -146,8 +146,8 @@ export const ACTION_FIELDS: Record<
 	update_feature: { required: [], optional: [] },
 	note: { required: ["note"], optional: [] },
 	send_back: { required: ["note"], optional: [] },
-	answer: { required: ["question", "choice"], optional: ["note", "budget", "agents"] },
-	approve_plan: { required: ["version"], optional: ["agents", "bases"] },
+	answer: { required: ["question", "choice"], optional: ["note", "budget"] },
+	approve_plan: { required: ["version"], optional: ["bases"] },
 	edit_plan: { required: ["version", "plan"], optional: [] },
 	cancel_subtask: { required: ["key"], optional: [] },
 	set_subtask_agent: { required: ["key", "agent"], optional: [] },
@@ -162,7 +162,6 @@ export const ACTION_FIELD_SHAPES = {
 	head: { type: "string", minLength: 1, maxLength: 255 },
 	key: { type: "string", minLength: 1, maxLength: 255 },
 	version: { type: "integer" },
-	agents: { type: "array", items: { type: "string" } },
 	bases: { type: "object" },
 	budget: { type: "object" },
 	plan: { type: "object" },
@@ -191,12 +190,6 @@ export function readAction(raw: unknown): ApiAction {
 		if (!fits(value)) throw new ApiInputProblem(field, `"${field}" must be ${what}.`);
 		return value as T;
 	};
-	const agents = () =>
-		optional<string[]>(
-			"agents",
-			value => Array.isArray(value) && value.every(key => typeof key === "string"),
-			"a list of subtask keys",
-		);
 	const act = (action: ItemAction): ApiAction => ({ kind: "act", action });
 	switch (raw.action) {
 		case "start":
@@ -211,23 +204,19 @@ export function readAction(raw: unknown): ApiAction {
 		case "answer": {
 			const answerNote = optional<string>("note", value => typeof value === "string", "text");
 			const budget = optional<Record<string, number>>("budget", isRecord, "an object of the budget's new figures");
-			const confirmed = agents();
 			return act({
 				kind: "answer",
 				question: text("question", 'the "id" of the item\'s open question'),
 				choice: text("choice", 'the "id" of one of the question\'s choices') as never,
 				...(answerNote !== undefined && { note: answerNote }),
 				...(budget && { budget }),
-				...(confirmed && { agents: confirmed }),
 			});
 		}
 		case "approve_plan": {
-			const confirmed = agents();
 			const bases = optional<Record<string, string>>("bases", isRecord, "an object of repository alias to commit");
 			return act({
 				kind: "approve_plan",
 				version: version(),
-				...(confirmed && { agents: confirmed }),
 				...(bases && { bases }),
 			});
 		}

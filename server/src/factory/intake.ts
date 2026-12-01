@@ -11,7 +11,7 @@ import {
 	type GithubId,
 } from "../contract.js";
 import type { SlackDelivery } from "../slack/webhook.js";
-import { sourceCaps } from "../sources/registry.js";
+import { ownFiling, sourceCaps } from "../sources/registry.js";
 import type { ModeReason } from "../sources/types.js";
 
 /** Text without what a reader cannot see: control and direction characters, and HTML comments. */
@@ -94,8 +94,7 @@ export function taskOfIssue(input: {
 		from: `From issue #${number} of ${repo}. ${url}`,
 		by: `@${author.login}`,
 		tracker: "GitHub",
-		// The sender's own text only if they opened the issue and nobody else edited it.
-		trusted: author.id === sender.id && input.authorOnly,
+		trusted: ownFiling("github", { author: author.id === sender.id, soleAuthor: input.authorOnly }),
 		note: input.note,
 	});
 }
@@ -186,6 +185,8 @@ export interface SlackBinding {
 	generation: string;
 	/** The linked Slack member who asked. */
 	filer?: import("../contract.js").ItemFiler;
+	/** The request is its person's own text: their linked Slack account wrote it (sources/registry.ts `ownFiling`). */
+	trusted: boolean;
 	/** Why it runs as it does (Quick or Plan first). */
 	modeReason?: ModeReason | null;
 }
@@ -197,6 +198,8 @@ export interface WebhookBinding {
 	/** The alert's key within the webhook (hooks/task.ts `dedupe`). */
 	alert: string;
 	generation: number;
+	/** The delivery was signed with the webhook's secret: its owner's own text, like a schedule's run. */
+	signed: boolean;
 	/** The GitLab project the webhook files on; a GitHub repository is resolved from the item's input, as the web's is. */
 	project?: import("../contract.js").SessionRepository;
 }
@@ -225,7 +228,8 @@ export function sessionBinding(bindings: {
 	};
 }
 
-export function taskOfSlack(raw: string) {
+/** `trusted`: the linked person's own request, taken as they wrote it; anyone else's is quoted. */
+export function taskOfSlack(raw: string, trusted: boolean) {
 	const text = plain(raw).replace(/\r\n?|[\u2028\u2029]/g, "\n");
 	const description = text.replace(quickToken, "").trim();
 	if (!description) return null;
@@ -236,7 +240,7 @@ export function taskOfSlack(raw: string) {
 		from: "Filed from a Slack message.",
 		by: "a Slack member",
 		tracker: "Slack",
-		trusted: false,
+		trusted,
 		note: "",
 	});
 	return { quick: quickToken.test(text), task };
@@ -252,9 +256,13 @@ export interface GitlabBinding {
 	sender: string;
 	/** What asked Windlass: the label, or a `/windlass` note. */
 	via: "label" | "note";
+	/** When the filing took the label or note, and the GitLab user who added or wrote it. */
+	triggeredAt: number;
+	senderId: string;
 	/** The issue's nth filing: an ended item lets it be filed again. */
 	generation: number;
-	sources: string[];
+	/** The issue is its person's own text: they opened it and nobody else edited it (sources/registry.ts `ownFiling`). */
+	trusted: boolean;
 	/** The linked GitLab user who labelled the issue or wrote the command. */
 	filer?: import("../contract.js").ItemFiler;
 }

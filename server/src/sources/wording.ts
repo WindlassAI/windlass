@@ -9,7 +9,7 @@
  */
 
 import type { HostCaps } from "../codehost/capabilities.js";
-import { spellUsd } from "../factory/budget.js";
+import { countedSpend, spellUsd } from "../factory/budget.js";
 import { openPlanQuestions } from "../factory/feature-plan.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { ModeReason } from "./types.js";
@@ -72,8 +72,6 @@ export type Status =
 	| { kind: "question_waiting" }
 	| { kind: "pull_request"; pr: number }
 	| { kind: "ready"; pr: number; cost: number | null }
-	/** Handed over to merge itself (auto-merge): nobody needs to review it. */
-	| { kind: "merging"; pr: number }
 	| { kind: "done"; pr: number | null; cost: number | null }
 	| { kind: "failed"; stop: string | null; by: string | null }
 	| { kind: "cancelled"; by: string | null; why: string | null }
@@ -82,9 +80,11 @@ export type Status =
 /** What the update that ended or reopened the item said of who and why (updates.ts `EndCause`), with the person as the place writes them. */
 export type StatusNote = { kind: "failed" | "cancelled" | "reopened"; by: string | null; why: string | null };
 
-/** The item's dollars so far, when every part of it could be priced. */
-export const costOf = (item: FactoryItem) =>
-	item.spent.usdUnknown || item.spent.usd === undefined ? null : item.spent.usd;
+/** What API keys paid for the item so far, when every part of it could be priced; none where a plan carried it all. */
+export function costOf(item: FactoryItem): number | null {
+	const spent = countedSpend(item.spent);
+	return spent.usdUnknown || !spent.usd ? null : spent.usd;
+}
 
 /** How many of the item's plan questions are still to answer: none can approve the plan until they are. */
 export const planQuestionsOpen = (item: FactoryItem) =>
@@ -114,8 +114,7 @@ export function statusOf(item: FactoryItem, note: StatusNote | null = null): Sta
 	}
 	if (item.question)
 		return asksPlan(item) ? { kind: "plan_waiting", questions: planQuestionsOpen(item) } : { kind: "question_waiting" };
-	if (item.state === "review" && pr)
-		return item.run?.ci?.autoMergeKey ? { kind: "merging", pr } : { kind: "ready", pr, cost: costOf(item) };
+	if (item.state === "review" && pr) return { kind: "ready", pr, cost: costOf(item) };
 	if (note?.kind === "reopened") return { kind: "running_again", by: note.by };
 	if (pr) return { kind: "pull_request", pr };
 	return { kind: "working", planning: item.mode === "orchestrate" && !item.approvedPlan };
@@ -201,8 +200,6 @@ export function statusLine(status: Status, place: Place, _owner: string): string
 			return `${capital(changeName(place, status.pr))} is open; ${place.host.ci.named} and review are running.`;
 		case "ready":
 			return `${capital(changeName(place, status.pr))} is ready for review.${cost(status.cost)}`;
-		case "merging":
-			return `${capital(changeName(place, status.pr))} passed its checks and review, and is being merged.`;
 		case "done":
 			return (status.pr === null ? "Done." : `Done: ${changeName(place, status.pr)} was merged.`) + cost(status.cost);
 		case "failed":
@@ -289,8 +286,6 @@ export function cardLine(status: Status): string {
 	switch (status.kind) {
 		case "ready":
 			return "Ready for review";
-		case "merging":
-			return "Passed its checks and review; being merged";
 		case "done":
 			return "Merged";
 		case "failed":

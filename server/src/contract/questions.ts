@@ -145,9 +145,4 @@ export interface SessionServers {
 	servers: SessionServer[];
 	/** What forgetting an approval does and does not do where this session runs, in a sentence or two. */
 	forgetting: string;
-	/**
-	 * Set where this session's sandbox hands MCP servers only some of the account's secrets, and says
-	 * which and why: a server of the user's own that reads another one does not start there.
-	 */
-	accountSecrets?: string | null;
 }

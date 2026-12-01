@@ -70,9 +70,9 @@ test("an action's body becomes the web's item action, or the page's Merge", () =
 		kind: "act",
 		action: { kind: "answer", question: "q1", choice: "revise", note: "Split it." },
 	});
-	assert.deepEqual(readAction({ action: "approve_plan", version: 2, agents: ["api"] }), {
+	assert.deepEqual(readAction({ action: "approve_plan", version: 2 }), {
 		kind: "act",
-		action: { kind: "approve_plan", version: 2, agents: ["api"] },
+		action: { kind: "approve_plan", version: 2 },
 	});
 	assert.deepEqual(readAction({ action: "set_subtask_agent", key: "api", agent: null }), {
 		kind: "act",
@@ -94,7 +94,6 @@ test("an action's body that cannot be read names its field", () => {
 		["note", { action: "answer", question: "q1", choice: "reply", note: 3 }],
 		["version", { action: "approve_plan" }],
 		["version", { action: "approve_plan", version: "2" }],
-		["agents", { action: "approve_plan", version: 2, agents: "api" }],
 		["plan", { action: "edit_plan", version: 2 }],
 		["key", { action: "cancel_subtask" }],
 		["agent", { action: "set_subtask_agent", key: "api" }],

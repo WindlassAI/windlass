@@ -1,4 +1,4 @@
-// Offline Responses API for codex-sandbox-escape-check.mjs. The first turn request answers with the
+// Offline Responses API for codex-docker-check.mjs. The first turn request answers with the
 // `exec` tool call in env WLP_SCRIPT; later requests end the turn. Each request's tool outputs are
 // appended to /tmp/tool-outputs.jsonl and each turn request's body to /tmp/requests.jsonl.
 const fs = require('node:fs');

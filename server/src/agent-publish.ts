@@ -20,18 +20,17 @@
  * Every tool here is declared `read`, each for its own reason (`platformTools`), and the one that
  * needs the person, `publish`, asks them itself, inside the call. Two questions about one publish,
  * Windlass's and the platform's, would be one too many; and only the platform's can be trusted
- * where it matters. Where commands run directly in the sandbox machine they run as Windlass's user
- * and can write on the engine's own connection: a command there can make a call in the agent's
- * name without Windlass having decided anything, so Windlass's question would guard nothing. That
- * is why such a session's agent is never let publish unasked (`publishUnaskedProblem`): there every
- * request is put to the user, whoever made it. docs/github-and-repositories.md, "The agent's own tools", says the same.
+ * where it matters. Commands run directly in the sandbox machine, as Windlass's user, and can write
+ * on the engine's own connection: a command can make a call in the agent's name without Windlass
+ * having decided anything, so Windlass's question would guard nothing. So every request is put to the
+ * user, whoever made it, until the user allows the rest of the session, knowing what that lets a command
+ * do (`PUBLISH_FOR_SESSION_MEANS`). docs/github-and-repositories.md, "The agent's own tools", says the same.
  *
  * This file has what is the same everywhere: the tools' declarations, what a request may hold, and
  * the words of the question, of the timeline's lines and of what the agent is told. Windlass takes the
  * tools as host tools. Claude Code, OpenCode and Codex take the sandbox tools, including file_review,
  * over MCP on their ACP connection, where any process in the container may make a
- * call: so a publish that came that way is always put to the person (`publishQuestionWords`, `via`), and
- * a push or a fetch is limited per turn. platform-tools.ts maps a turn's callbacks to the tools for either
+ * call: so a push or a fetch that came that way is limited per turn. platform-tools.ts maps a turn's callbacks to the tools for either
  * transport, and says why each may be served from inside the sandbox.
  */
 
@@ -48,7 +47,7 @@ import {
 	type QuestionChoice,
 	type QuestionPublish,
 } from "./contract.js";
-import { unavailableSecretName, validRequestedSecretName, type CommandSandbox, type Redactor } from "./repo-secrets.js";
+import { unavailableSecretName, validRequestedSecretName, type Redactor } from "./repo-secrets.js";
 import { isRecord } from "./util.js";
 
 export { PUBLISH_SERVER } from "./personal-server-definition.js";
@@ -90,12 +89,16 @@ const HOST_CALL_LIMIT_SECONDS = 3600;
  * What the model reads about the tool. Windlass's list shows the first sentence, at most 160
  * characters; the rest is there when the model looks the tool up.
  */
+/** How many publishes one turn may ask for, by either transport (agent-session/publish.ts, platform-tools.ts `MCP_LIMITS`). */
+export const PUBLISH_LIMIT = 5;
+
 const DESCRIPTION = [
 	"Publish this session's work to GitHub: commit and push it to the session's own branch and open or update the session's pull request.",
 	"You have no GitHub credential and `git push` does not work here: this tool and `push` are the only ways to get the work out, and the platform that runs this session does the work.",
 	"It commits whatever is uncommitted in the workspace with your commit message, pushes the session's branch (the platform names it; you cannot choose another, and never the repository's default branch), and opens a pull request into the branch the session started from, with your title and description.",
 	"When the session's pull request is open already, it pushes to that one and gives it the title and description of this call.",
 	"The user may be asked to allow it first, which can take minutes: wait for the result.",
+	`At most ${PUBLISH_LIMIT} times a turn.`,
 	"The result says what was published and gives the pull request's address, or says why nothing was published. Tell the user what it says, and do not try another way to publish.",
 ].join(" ");
 
@@ -293,10 +296,9 @@ export interface PlatformToolOffer {
  *               Windlass would ask in `auto` and refuse it in an item's unattended turn.
  *   fetch_base  reads the base branch into `origin/<base>` in the workspace, and changes nothing else.
  *   publish     opens or updates a pull request under the person's name: the person is asked, by the
- *               platform, inside the call (agent-session.ts, `agentPublish`), unless they let the
- *               agent publish unasked where commands cannot make the call. Declared `write`, Windlass
- *               would ask too in `auto` and not at all in `full`, and an approval it kept for the
- *               session would stand beside the panel's own switch, which is the one the person sees.
+ *               platform, inside the call (agent-session.ts, `agentPublish`), unless they allowed the
+ *               rest of the session. Declared `write`, Windlass would not ask at all in `full`, and an
+ *               approval it kept would stand beside the panel's own switch, which is the one the person sees.
  *               Never offered in an item's turn.
  *
  * What each answers is the platform's own sentence (with the person's own note, or GitHub's refusal,
@@ -417,7 +419,7 @@ export function platformTools(offer: PlatformToolOffer, questionTimeoutMs: numbe
 					.replace(
 						/, ([^,]*)$/,
 						" and $1",
-					)} run on the owner's machines or hosted, paid by a connected plan or a Settings key. On hosted choose their default model. They work without asking: the owner confirms each one before it runs, so propose one only where the subtask needs it. Overflow defaults to false and waits for the preferred place. Only approved alternatives may be used when overflow is true. To suggest single mode, give singleSuggested and an empty subtask list.` +
+					)} run on the owner's machines or hosted, paid by a connected plan or a Settings key. On hosted choose their default model. Propose one only where the subtask needs it. Overflow defaults to false and waits for the preferred place. Only approved alternatives may be used when overflow is true. To suggest single mode, give singleSuggested and an empty subtask list.` +
 					(offer.crossRepo
 						? " For a feature over two repositories (the prompt names them), also give repos[], each subtask's repo alias, mergeOrder [{repo, prerequisite[], intermediate, evidence, fallback}], releaseGate request and finalIntegration {runFrom, command, inputs[], profile: actions, timeoutSeconds, requiredCases[], artifactOutputs[]}."
 						: ""),
@@ -471,7 +473,6 @@ export function platformTools(offer: PlatformToolOffer, questionTimeoutMs: numbe
 											tags: { type: "array", items: { type: "string" } },
 											screenshots: { type: "boolean" },
 											egress: { enum: ["open", "restricted"] },
-											profile: { enum: ["docker-hardened", "docker-windlass-sandbox", "e2b-open", "daytona"] },
 											hostedSize: { enum: ["small", "standard", "large"] },
 											cpus: { type: "number", description: "More than 0." },
 											memoryGiB: { type: "number", description: "More than 0." },
@@ -700,17 +701,15 @@ export function secretRequestNotice(sandbox: boolean, account: boolean): string 
 		: "This request came through the agent's host tool connection.";
 	const scope = account
 		? "If supplied, this will be saved for your account: every agent of yours will have it."
-		: "If supplied, this will be saved for this repository with agent scope.";
+		: "If supplied, this will be saved for this repository: its agents will have it.";
 	return source + "\n" + scope;
 }
 
 export function requestSecret(
 	given: Record<string, unknown>,
 	already: boolean,
-	untrusted: boolean,
 	redactor: Redactor,
 ): { request?: SecretRequest; told: string } {
-	if (untrusted) return { told: "A request coming from third-party text was not shown as a secret prompt." };
 	if (already) return { told: ASK_AGAIN };
 	const { name, why } = given;
 	if (!validRequestedSecretName(name) || redactor.text(name) !== name)
@@ -823,23 +822,45 @@ export const PUBLISH_SESSION = "session";
 export const PUBLISH_DENY = "deny";
 
 /**
- * Why an agent cannot be let publish unasked in a sandbox whose commands are not held in Windlass's
- * sandbox, or not known to be: a command there could ask in the agent's name, and with nobody asked
- * that would be a publish a command made by itself. Null where Windlass sandboxes every command.
+ * What allowing the rest of the session lets happen, said where that is chosen: a command in the sandbox
+ * can make the call in the agent's name, so with nobody asked it can publish too. The branch and base are
+ * the session's, merging is the person's, and mentions in what nobody read are neutralised (`unmention`).
  */
-export function publishUnaskedProblem(sandbox: CommandSandbox): string | null {
-	if (sandbox === "windlass") return null;
-	return sandbox === "none"
-		? "In this sandbox the agent's commands run outside Windlass's sandbox and could ask in the agent's name, so you are asked each time the agent wants to publish."
-		: "In this sandbox it is not established that Windlass's sandbox holds the agent's commands, which could then ask in the agent's name, so you are asked each time the agent wants to publish.";
+export const PUBLISH_FOR_SESSION_MEANS =
+	"With it on, a program in the sandbox could open or update a pull request from this session's branch in your name, with its own title and description, which starts the repository's CI. It cannot merge it or touch another branch, and its @mentions notify nobody.";
+
+/** The switch's name, in the launch form and the session's panel. */
+export const PUBLISH_UNASKED_LABEL = "Let the agent publish without asking";
+
+/** Why a session cannot have the switch on, or null where it can. Launch and the panel ask the same. */
+export function publishUnaskedProblem(session: {
+	repo: { provider?: string } | null;
+	item: boolean;
+	publishTool: boolean;
+}): string | null {
+	if (session.item || session.repo?.provider === "gitlab")
+		return "A work item's own steps publish its work: its agent never asks to publish.";
+	if (!session.repo) return NOWHERE_TO_PUBLISH;
+	if (!session.publishTool) return "This agent has no publish tool. Publish from the panel.";
+	return null;
 }
 
+export const NOWHERE_TO_PUBLISH =
+	"This agent does not work on a repository of your GitHub connection, so it has nowhere to publish to.";
+
+/** The timeline's line when the panel turns the switch on or off. */
+export const publishUnaskedNote = (unasked: boolean) =>
+	unasked
+		? "You let the agent publish this session's work without asking, in the session's panel."
+		: "You turned off publishing without asking in the session's panel: the agent's next request to publish is put to you.";
+
 /**
- * Why an agent that takes the platform's tools over MCP (Claude Code, OpenCode, Codex) cannot be let
- * publish unasked: any process in its container may make the call, so every request is put to the user.
+ * Text nobody was asked about, made to mention nobody on GitHub: a zero-width space after each "@" that
+ * starts a user or team mention, so GitHub links and notifies no one. It reads the same.
  */
-export const publishAsksEveryTime = (agent: string) =>
-	`${agent} asks you every time it wants to publish: its publish tool is reached from inside the sandbox, where any process could call it, so it cannot publish without asking.`;
+export function unmention(text: string): string {
+	return text.replace(/(^|[^\w`])@(?=[A-Za-z0-9])/g, "$1@\u200b");
+}
 
 /** Said in the timeline of each push, fetch and publish that came over MCP (`TurnPublishRequest.via`). */
 export const MCP_CALL_WORDS =
@@ -855,10 +876,6 @@ export interface PublishQuestionInput {
 	message: PublishMessage & { commit: string };
 	/** The session's pull request when it is open: the push goes to it. */
 	open: PullRequestInfo | null;
-	/** What the session's profile promises about the agent's commands: where they are not sandboxed the question says so, and cannot be answered for the whole session. */
-	sandbox: CommandSandbox;
-	/** "mcp": the request came over MCP (`TurnPublishRequest.via`), so the question says any process may have made it, and cannot be answered for the whole session. */
-	via?: "mcp";
 }
 
 /** The question about a request of the agent's, as the session's question box shows it. */
@@ -870,8 +887,6 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 	publish: QuestionPublish;
 } {
 	const { open } = input;
-	// "For this session" only where no command can make the call: Windlass's sandbox holds them, and the call came by Windlass.
-	const forSession = input.sandbox === "windlass" && input.via !== "mcp";
 	return {
 		title: open
 			? `Allow the agent to push to pull request #${open.number}?`
@@ -883,28 +898,16 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 				: "The platform commits what is uncommitted in the workspace with this message, pushes it to the session's branch, and opens the pull request under this title and description.",
 			"What is in the workspace and not yet at GitHub goes there as it is: Changes, in the session's panel, lists it.",
 			"The agent is given no GitHub access: the platform pushes, and tells the agent the pull request's address.",
-			...(input.via === "mcp"
-				? [
-						"This request came over MCP from inside the sandbox: any process there could have made it in the agent's name, so it is asked every time.",
-					]
-				: input.sandbox === "windlass"
-					? []
-					: [
-							"In this sandbox a command the agent ran could have asked this in the agent's name: its commands are not held in Windlass's sandbox.",
-						]),
+			`"Allow for this session" turns on "${PUBLISH_UNASKED_LABEL}" in the session's panel. ${PUBLISH_FOR_SESSION_MEANS}`,
 		],
 		choices: [
 			{ id: PUBLISH_ONCE, label: "Allow once", approve: true, remembers: null },
-			...(forSession
-				? [
-						{
-							id: PUBLISH_SESSION,
-							label: "Allow for this session",
-							approve: true,
-							remembers: "publishing for the agent without asking, for the rest of this session",
-						},
-					]
-				: []),
+			{
+				id: PUBLISH_SESSION,
+				label: "Allow for this session",
+				approve: true,
+				remembers: "publishing for the agent without asking, for the rest of this session",
+			},
 			{ id: PUBLISH_DENY, label: "Don't allow", approve: false, remembers: null },
 		],
 		publish: {
@@ -930,7 +933,7 @@ export type PublishAllowed = "unasked" | "once" | "session";
 export function publishAllowedWords(allowed: PublishAllowed): string {
 	if (allowed === "once") return "The agent asked to publish, and you allowed it once.";
 	if (allowed === "session")
-		return "The agent asked to publish, and you allowed it for the rest of this session: it is not asked about again, unless Pull request in the session's panel says otherwise.";
+		return "The agent asked to publish, and you allowed it for the rest of this session: it is not asked about again.";
 	return "The agent asked to publish, which this session allows without asking.";
 }
 
@@ -973,7 +976,7 @@ export function publishDeclined(note: string | undefined): { said: string; told:
 /** Nobody answered in time. `title` is the question's, `waited` how long it stood ("10 minutes"). */
 export function publishUnanswered(title: string, waited: string): { said: string; told: string } {
 	return {
-		said: `Nobody answered "${title}" within ${waited}, so it was declined. Nothing was published; Pull request, in the session's panel, can let the agent publish without asking.`,
+		said: `Nobody answered "${title}" within ${waited}, so it was declined. Nothing was published. To stop being asked, turn on "${PUBLISH_UNASKED_LABEL}" under Pull request in the session's panel.`,
 		told: `Not published. Nobody answered the platform's question within ${waited}, so it was declined for the user.\nThe work is still in the workspace. Say in your answer that it is not published yet and that the user can publish it from the session's panel, or allow you to publish without asking there.`,
 	};
 }

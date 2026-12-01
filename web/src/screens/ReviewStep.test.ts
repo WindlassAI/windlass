@@ -6,7 +6,7 @@
  * item, and offers no prompt box and nothing to publish, which the server refuses it; its prompts are
  * the platform's and stand as such. Also the sentence about what the agent's own push does on GitHub.
  */
-import { type AuthResult, type ItemSummary, type ItemView, publishRefusal, type SandboxProfile } from "@contract";
+import { type AuthResult, type ItemSummary, type ItemView, publishRefusal } from "@contract";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -15,11 +15,11 @@ import { createMockClient, type MockClient } from "../api/mock";
 import { PlatformPrompts, platformPromptLabel, Turn } from "../components/Blocks";
 import {
 	AGENT_PUSH_MEANS,
-	PUBLISH_UNASKED_MEANS,
+	PUBLISH_UNASKED_ALSO,
 	PublishUnaskedCheck,
-	publishAskedOverMcp,
 	REVIEWER_PUBLISHES_NOTHING,
 } from "../components/PullRequest";
+import { PUBLISH_FOR_SESSION_MEANS, PUBLISH_UNASKED_LABEL } from "../../../server/src/agent-publish.js";
 import { saveAuth } from "../lib/authStore";
 import { ZERO_USAGE, type TurnView } from "../lib/timeline";
 import { AppProvider } from "../state/app";
@@ -287,47 +287,25 @@ describe("a prompt of the platform's in the reviewer's timeline", () => {
 });
 
 describe("what the agent's own push does on GitHub", () => {
-	const sandboxed = {
-		id: "docker-windlass-sandbox",
-		name: "Windlass sandbox",
-		approval: "sandboxed",
-		commandNetwork: false,
-		commandsCanReadAccessToken: false,
-	} as unknown as SandboxProfile;
-	const open = { ...sandboxed, approval: "full" } as SandboxProfile;
-
 	it("is said in one sentence: it runs the repository's CI on the agent's changes, with the CI's secrets", () => {
 		expect(AGENT_PUSH_MEANS).toBe("It can push its own branch at any time, which runs your CI with its secrets.");
-		expect(PUBLISH_UNASKED_MEANS).not.toContain("branch");
 	});
 
-	it("stands behind the setting's ⓘ in the panel, whichever way the setting can be", () => {
-		for (const profile of [sandboxed, open]) {
-			const html = renderToStaticMarkup(
-				createElement(PublishUnaskedCheck, { checked: false, disabled: false, onChange: () => undefined, profile }),
-			);
+	it("stands behind the setting's ⓘ with what the setting lets a program in the sandbox do, on or off", () => {
+		for (const checked of [false, true]) {
 			const host = document.createElement("div");
-			host.innerHTML = html;
-			expect(host.querySelector(".info-dot")?.getAttribute("aria-label"), profile.approval).toContain(AGENT_PUSH_MEANS);
+			host.innerHTML = renderToStaticMarkup(
+				createElement(PublishUnaskedCheck, { checked, disabled: false, onChange: () => undefined }),
+			);
+			expect((host.querySelector("input") as HTMLInputElement | null)?.checked).toBe(checked);
+			expect(host.querySelector(".check-name")?.textContent).toBe(`${PUBLISH_UNASKED_LABEL} `);
+			expect(host.querySelector(".info-dot")?.getAttribute("aria-label")).toBe(
+				`${PUBLISH_UNASKED_ALSO} ${PUBLISH_FOR_SESSION_MEANS} ${AGENT_PUSH_MEANS}`,
+			);
 		}
 	});
 
-	it("for an agent that reaches its tools over MCP, says it is asked every time, with no setting, in the Windlass sandbox profile too", () => {
-		const html = renderToStaticMarkup(
-			createElement(PublishUnaskedCheck, {
-				checked: false,
-				disabled: false,
-				onChange: () => undefined,
-				profile: sandboxed,
-				agent: "Codex",
-			}),
-		);
-		const host = document.createElement("div");
-		host.innerHTML = html;
-		expect(host.querySelector("input")).toBeNull();
-		expect(host.querySelector(".check-name")?.textContent).toBe("You're asked each time it publishes ");
-		expect(host.querySelector(".info-dot")?.getAttribute("aria-label")).toBe(
-			`${publishAskedOverMcp("Codex")} ${AGENT_PUSH_MEANS}`,
-		);
+	it("says the same for every agent, naming none", () => {
+		expect(PUBLISH_FOR_SESSION_MEANS).not.toMatch(/Windlass|Claude Code|OpenCode|Codex/);
 	});
 });
