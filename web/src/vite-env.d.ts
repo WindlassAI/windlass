@@ -18,6 +18,8 @@ interface ImportMetaEnv {
 	readonly VITE_WLP_SITE_URL?: string;
 	/** Where the public pages' "Request access" leads; unset, they offer "Sign in" alone (src/site/config.ts). */
 	readonly VITE_WLP_ACCESS_URL?: string;
+	/** "1" shows the plans and their prices on the public pages; off by default (src/site/config.ts). */
+	readonly VITE_WLP_SHOW_PRICING?: string;
 }
 
 interface ImportMeta {

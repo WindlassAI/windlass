@@ -30,7 +30,7 @@ import {
 } from "../components/Icons";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { Wordmark } from "../components/Wordmark";
-import { ACCESS_URL } from "./config";
+import { ACCESS_URL, SHOW_PRICING } from "./config";
 import {
 	AGENTS,
 	type AgentId,
@@ -65,7 +65,7 @@ export function Landing({ onToggleTheme, signIn }: { onToggleTheme?: () => void;
 				<AgentsSection />
 				<SetupSection />
 				<SteerSection />
-				<PricingSection />
+				{SHOW_PRICING ? <PricingSection /> : null}
 				<Questions />
 				<Closing />
 			</main>
@@ -114,7 +114,7 @@ function SiteBar({ onToggleTheme }: { onToggleTheme?: () => void }) {
 					<a href="#proof">Proof</a>
 					<a href="#security">Security</a>
 					<a href="#agents">Agents</a>
-					<a href="#pricing">Pricing</a>
+					{SHOW_PRICING ? <a href="#pricing">Pricing</a> : null}
 					<a href="#questions">FAQ</a>
 					<a href="/docs">Docs</a>
 				</nav>
@@ -824,7 +824,7 @@ function Questions() {
 				<div className="lp-faq-side">
 					<Head
 						id="questions"
-						number="08"
+						number={SHOW_PRICING ? "08" : "07"}
 						kicker="Questions"
 						title="What people"
 						dim="ask first."
