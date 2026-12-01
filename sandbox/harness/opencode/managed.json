@@ -1,3 +1,19 @@
 {
-  "permission": { "bash": "ask", "edit": "ask", "external_directory": "ask" }
+  "permission": { "bash": "ask", "edit": "ask", "external_directory": "ask" },
+  "agent": {
+    "build": { "description": "Asks before commands and edits." },
+    "full": {
+      "mode": "primary",
+      "description": "Runs and edits without asking.",
+      "permission": {
+        "bash": "allow",
+        "edit": "allow",
+        "external_directory": "allow",
+        "read": "allow",
+        "doom_loop": "allow",
+        "question": "allow",
+        "plan_enter": "allow"
+      }
+    }
+  }
 }

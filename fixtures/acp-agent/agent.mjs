@@ -36,14 +36,15 @@ function config(id, name, category, values, currentValue) {
 	};
 }
 
-function choices(session) {
-	return {
-		modes: { currentModeId: session.mode, availableModes },
-		configOptions: [
-			config("model", "Model", "model", Object.keys(modelEfforts), session.model),
-			config("effort", "Effort", "thought_level", modelEfforts[session.model], session.effort),
-		],
-	};
+// `optionModes`: an agent that reports its modes as a config option and none in `modes`, as OpenCode does.
+function sessionChoices(session, optionModes) {
+	const configOptions = [
+		config("model", "Model", "model", Object.keys(modelEfforts), session.model),
+		config("effort", "Effort", "thought_level", modelEfforts[session.model], session.effort),
+	];
+	if (!optionModes) return { modes: { currentModeId: session.mode, availableModes }, configOptions };
+	const options = optionModes.map((mode) => ({ value: mode.id, name: mode.name, description: mode.description }));
+	return { configOptions: [{ id: "mode", name: "Session Mode", category: "mode", type: "select", currentValue: session.mode, options }, ...configOptions] };
 }
 
 function promptText(prompt) {
@@ -51,7 +52,8 @@ function promptText(prompt) {
 }
 
 export class FixturePeer {
-	constructor(say, table, stateDir = process.env.WLP_FAKE_ACP_STATE ?? "/tmp") {
+	constructor(say, table, stateDir = process.env.WLP_FAKE_ACP_STATE ?? "/tmp", optionModes) {
+		this.optionModes = optionModes;
 		this.say = say;
 		this.table = table;
 		this.stateDir = stateDir;
@@ -127,10 +129,12 @@ export class FixturePeer {
 		const { sessionId } = params;
 		const unknown = () => fail(-32002, "Resource not found");
 		if (method === "initialize") return reply(initialize);
-		if (method === "session/options") return reply(choices({ mode: "default", model: "default", effort: "default" }));
+		const firstMode = this.optionModes?.[0].id ?? "default";
+		const choices = (session) => sessionChoices(session, this.optionModes);
+		if (method === "session/options") return reply(choices({ mode: firstMode, model: "default", effort: "default" }));
 		if (method === "session/new") {
 			const key = randomUUID();
-			const session = { mode: "default", model: "default", effort: "default", resumes: 0 };
+			const session = { mode: firstMode, model: "default", effort: "default", resumes: 0 };
 			this.save(key, session);
 			this.servers.set(key, params.mcpServers ?? []);
 			return reply({ sessionId: key, ...choices(session) });
@@ -164,7 +168,7 @@ export class FixturePeer {
 			case "session/prompt": {
 				if (!session) return unknown();
 				if (running) return fail(-32600, "A prompt is already running");
-				const turn = { sessionId, id, script: scriptFor(promptText(params.prompt), this.table) };
+				const turn = { sessionId, id, script: scriptFor(promptText(params.prompt), this.table, session) };
 				this.turns.set(sessionId, turn);
 				return this.advance(turn);
 			}

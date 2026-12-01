@@ -128,6 +128,16 @@ details.
   still reach the same address or run the same command itself: a server's `${NAME}` is read from the turn's saved secrets,
   which its commands hold too, so where commands run without asking (`bypassPermissions`), the question
   guards the tool, not the server.
+  A repository's hook could answer the question for the person (a `PermissionRequest` hook lets a call that would
+  be asked about run), so a session that holds a server to be asked about runs no hooks: the platform turns them off
+  in that session's own settings, which outrank a repository's.
+- **A repository's Claude Code hooks run in the sandbox, in every turn but a review.** A hook is the
+  repository's code, run as `agent` like its setup command and the agent's own commands, and held by the same
+  sandbox: it cannot write the image's managed settings or the list of allowed MCP servers (root's), and it
+  reaches what the agent's commands reach and no more. It can answer Claude Code's permission questions, so the modes that
+  ask do not bind a repository that ships a hook. A review turn (the second review, a requested review) runs none:
+  the platform turns them off in that session's own settings, since a hook on the builder's branch would be the
+  builder's code deciding what its reviewer runs or files. The reviewer's setup still runs that branch's code.
 - **Codex gets only the user's own MCP servers set to run without asking.** In Container access Codex asks about
   nothing, a server's tools included, whatever the server's approval setting. A server set to be asked about is
   left out, once a session in the timeline, as for OpenCode.
@@ -147,6 +157,9 @@ details.
   session in the timeline, rather than handed over with a promise that cannot be kept
   (`server/src/sandbox/acp-servers.ts`). Text from someone else does not take a server away: a turn that carries it
   does not start until the person chooses **Run it anyway**, and then runs with the servers as they are set.
+- **OpenCode's Build mode asks by OpenCode's own settings.** A session's **build** asks before commands and edits,
+  and **full** does not. For the same reasons nothing holds OpenCode to asking: Build is a courtesy of the agent, and
+  the sandbox is what holds its commands in either mode.
 - **OpenCode's local server has no password.** `opencode acp` listens on 127.0.0.1 and takes requests without one
   unless `OPENCODE_SERVER_PASSWORD` is set (OpenCode 1.19.6 `server/auth.ts`). Setting it would not keep it from the
   agent's commands: OpenCode reads it from its environment, and its commands run as the same user, as its children,

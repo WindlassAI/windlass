@@ -56,7 +56,7 @@ export interface HarnessCapabilities {
 	 * (ACP's `mcpServers`, acp-servers.ts); or not at all (`withheld`, why in one clause). In `session/new`, an agent
 	 * that cannot be held to asking gets only those set to run without asking (`unaskedOnly`, why in one clause); one
 	 * that can asks before their tools as the person set, by rules the platform writes for the session
-	 * (`AcpQuirks.serverRules`). Where the agent's image allows a server only by naming it, the platform names the
+	 * (`AcpQuirks.sessionRules`). Where the agent's image allows a server only by naming it, the platform names the
 	 * session's in a file only root can change (`AcpProfile.serverPolicy`). Settings and the launch form say each
 	 * clause after the agent's name.
 	 */
@@ -210,6 +210,11 @@ export interface AcpProfile {
 	/** The mode a work item's session starts in, every turn: one that never asks, since nobody answers an item's questions. */
 	itemMode: string;
 	/**
+	 * The mode a person's session starts in where the agent offers it (`initialSessionModes`): for every agent, the
+	 * one that runs commands in the sandbox without asking first, or decides that itself (Claude Code's Auto).
+	 */
+	sessionMode: string;
+	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
 	 * token; the item's turns and active time bound it instead. "sign-in": by the machine's sign-in method,
@@ -359,6 +364,7 @@ export const CLAUDE: AcpProfile = {
 	signedOutCodes: [-32000],
 	// Offered where the adapter is not root (the container's agent user is uid 1000) and the managed settings do not disable it.
 	itemMode: "bypassPermissions",
+	sessionMode: "auto",
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
@@ -367,7 +373,8 @@ export const CLAUDE: AcpProfile = {
 	// image's managed settings allow an MCP server only by naming it, so the platform names the session's servers in a
 	// drop-in file only root can change (`CLAUDE_SERVER_POLICY`): by address or by command, as saved. It is held to
 	// asking: an ask rule written for the session is asked about in every mode, with no "always", and outranks any
-	// allow rule a repository's or the home's settings hold (docs/known-limitations.md).
+	// allow rule a repository's or the home's settings hold; a repository's hooks, which could answer it, are off in
+	// such a session, and in a review turn (acp-harness.ts, `claudeSessionRules`; docs/known-limitations.md).
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		modes: "launch",
@@ -430,8 +437,12 @@ export const OPENCODE: AcpProfile = {
 	leftovers: "opencode",
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
-	// Its permission config asks before edits and commands; an item's turn answers those itself (acp-harness.ts, `unattended`).
+	// Build asks before edits and commands, by the image's permission config; an item's turn answers those itself
+	// (acp-harness.ts, `unattended`), so an item runs on an image from before `full` too.
 	itemMode: "build",
+	// An agent of the image's own (sandbox/harness/opencode/managed.json) whose permissions allow what Build asks about.
+	// An image without it does not report it, and the session stays in Build (`initialSessionModes`).
+	sessionMode: "full",
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
@@ -472,6 +483,7 @@ export const CODEX: AcpProfile = {
 	signedOutCodes: [-32000],
 	// Container access asks nothing (contract/profiles.ts).
 	itemMode: "agent-full-access",
+	sessionMode: CODEX_MODE.id,
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,

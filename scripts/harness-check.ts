@@ -1295,7 +1295,27 @@ async function clientCheck(state: string) {
 		| "adapter-default"
 		| "config-modes"
 		| "late-title"
-		| "codex-signed-out" = "normal";
+		| "codex-signed-out"
+		| "opencode"
+		| "opencode-old" = "normal";
+	// OpenCode's modes as its image reports them, as a config option: with `full`, and from an image before it.
+	const OPENCODE_MODES = [
+		{ id: "build", name: "build", description: "Asks before commands and edits." },
+		{ id: "full", name: "full", description: "Runs and edits without asking." },
+		{ id: "plan", name: "plan", description: "Plan mode. Disallows all edit tools." },
+	];
+	const opencodeModes = () =>
+		variant === "opencode"
+			? OPENCODE_MODES
+			: variant === "opencode-old"
+				? OPENCODE_MODES.filter(mode => mode.id !== "full")
+				: undefined;
+	const adapter = () =>
+		variant === "codex-signed-out"
+			? { command: "wlp-codex-acp", leftovers: "codex" }
+			: opencodeModes()
+				? { command: "wlp-opencode-acp", leftovers: "opencode" }
+				: { command: "wlp-claude-acp", leftovers: "claude-agent-acp" };
 	const configMode = (currentValue: string) => ({
 		id: "agent-mode",
 		category: "mode",
@@ -1317,7 +1337,7 @@ async function clientCheck(state: string) {
 		profile: "docker-hardened",
 		cwd: "/workspace",
 		async stopLeftovers(name: string) {
-			assert.equal(name, variant === "codex-signed-out" ? "codex" : "claude-agent-acp");
+			assert.equal(name, adapter().leftovers);
 			return 0;
 		},
 		async sweep(tag: string) {
@@ -1325,7 +1345,7 @@ async function clientCheck(state: string) {
 			return 0;
 		},
 		start(argv: string[], opts: StartOptions) {
-			assert.deepEqual(argv, [variant === "codex-signed-out" ? "wlp-codex-acp" : "wlp-claude-acp"]);
+			assert.deepEqual(argv, [adapter().command]);
 			assert.deepEqual(opts.env, {});
 			assert.ok(
 				expectSecret ? opts.secretEnv?.FIXTURE === secret : opts.secretEnv === undefined,
@@ -1338,98 +1358,102 @@ async function clientCheck(state: string) {
 			});
 			const emit = (frame: unknown) => opts.onStdout!(JSON.stringify(frame) + "\n");
 			let lastSessionId: string | undefined;
-			const agent = new FakeAcpAgent(line => {
-				const frame = JSON.parse(line);
-				lastSessionId = frame.result?.sessionId ?? lastSessionId;
-				if (frame.result?.agentCapabilities) {
-					if (variant === "load") delete frame.result.agentCapabilities.sessionCapabilities.resume;
-					if (variant === "no-load") {
-						delete frame.result.agentCapabilities.sessionCapabilities.resume;
-						delete frame.result.agentCapabilities.loadSession;
+			const agent = new FakeAcpAgent(
+				line => {
+					const frame = JSON.parse(line);
+					lastSessionId = frame.result?.sessionId ?? lastSessionId;
+					if (frame.result?.agentCapabilities) {
+						if (variant === "load") delete frame.result.agentCapabilities.sessionCapabilities.resume;
+						if (variant === "no-load") {
+							delete frame.result.agentCapabilities.sessionCapabilities.resume;
+							delete frame.result.agentCapabilities.loadSession;
+						}
+						if (variant === "wrong-version") frame.result.protocolVersion = 2;
+						// A real adapter titles its session after the turn, unlike the fixture.
+						if (variant === "late-title") delete frame.result._meta["windlass-platform/noTitles"];
 					}
-					if (variant === "wrong-version") frame.result.protocolVersion = 2;
-					// A real adapter titles its session after the turn, unlike the fixture.
-					if (variant === "late-title") delete frame.result._meta["windlass-platform/noTitles"];
-				}
-				if (frame.result?.modes && variant === "load")
-					frame.result.modes.availableModes = [
-						{ id: "plan", name: "Plan on this machine", description: "A description from the load reply." },
-						{ id: "auto", name: "Automatic" },
-					];
-				if (frame.result?.modes && variant === "without-auto") {
-					frame.result.modes.availableModes = frame.result.modes.availableModes.filter(
-						(m: { id: string }) => m.id !== "auto",
-					);
-					frame.result.modes.currentModeId = "plan";
-				}
-				if (variant === "adapter-default" && frame.result?.modes)
-					frame.result.configOptions = [
-						{
-							id: "model",
-							category: "model",
-							type: "select",
-							currentValue: "opus",
-							options: [{ value: "opus", name: "Opus" }],
-						},
-					];
-				if (frame.result?.modes && variant === "config-modes") {
-					delete frame.result.modes;
-					frame.result.configOptions.push(configMode("build"));
-				}
-				const update = frame.params?.update;
-				if (update?.sessionUpdate === "agent_message_chunk" && update.content.text === secret) {
-					for (const part of [secret.slice(0, 8), secret.slice(8)]) {
-						update.content.text = part;
-						emit(frame);
+					if (frame.result?.modes && variant === "load")
+						frame.result.modes.availableModes = [
+							{ id: "plan", name: "Plan on this machine", description: "A description from the load reply." },
+							{ id: "auto", name: "Automatic" },
+						];
+					if (frame.result?.modes && variant === "without-auto") {
+						frame.result.modes.availableModes = frame.result.modes.availableModes.filter(
+							(m: { id: string }) => m.id !== "auto",
+						);
+						frame.result.modes.currentModeId = "plan";
 					}
-				} else if (update?.sessionUpdate === "tool_call_update" && update.content?.[0]?.content.text === secret) {
-					const part = (id: string, text: string, status: string) =>
-						emit({
-							...frame,
-							params: {
-								...frame.params,
-								update: {
-									...update,
-									toolCallId: id,
-									status,
-									rawOutput: [{ type: "text", text }],
-									content: [{ type: "content", content: { type: "text", text } }],
+					if (variant === "adapter-default" && frame.result?.modes)
+						frame.result.configOptions = [
+							{
+								id: "model",
+								category: "model",
+								type: "select",
+								currentValue: "opus",
+								options: [{ value: "opus", name: "Opus" }],
+							},
+						];
+					if (frame.result?.modes && variant === "config-modes") {
+						delete frame.result.modes;
+						frame.result.configOptions.push(configMode("build"));
+					}
+					const update = frame.params?.update;
+					if (update?.sessionUpdate === "agent_message_chunk" && update.content.text === secret) {
+						for (const part of [secret.slice(0, 8), secret.slice(8)]) {
+							update.content.text = part;
+							emit(frame);
+						}
+					} else if (update?.sessionUpdate === "tool_call_update" && update.content?.[0]?.content.text === secret) {
+						const part = (id: string, text: string, status: string) =>
+							emit({
+								...frame,
+								params: {
+									...frame.params,
+									update: {
+										...update,
+										toolCallId: id,
+										status,
+										rawOutput: [{ type: "text", text }],
+										content: [{ type: "content", content: { type: "text", text } }],
+									},
 								},
+							});
+						part("first", "before " + secret.slice(0, 8), "in_progress");
+						part("other", "other output", "completed");
+						part("first", secret.slice(8) + " after", "completed");
+						part("unfinished", "ordinary " + secret.slice(0, 3), "in_progress");
+					} else emit(frame);
+					if (frame.result?.stopReason)
+						emit({
+							method: "session/update",
+							params: {
+								sessionId: lastSessionId,
+								update: { sessionUpdate: "notice", text: "after prompt reply" },
 							},
 						});
-					part("first", "before " + secret.slice(0, 8), "in_progress");
-					part("other", "other output", "completed");
-					part("first", secret.slice(8) + " after", "completed");
-					part("unfinished", "ordinary " + secret.slice(0, 3), "in_progress");
-				} else emit(frame);
-				if (frame.result?.stopReason)
-					emit({
-						method: "session/update",
-						params: {
-							sessionId: lastSessionId,
-							update: { sessionUpdate: "notice", text: "after prompt reply" },
-						},
-					});
-				if (variant === "late-title" && frame.result?.stopReason) {
-					const sessionId = lastSessionId;
-					setTimeout(
-						() =>
-							emit({
-								method: "session/update",
-								params: { sessionId, update: { sessionUpdate: "session_info_update", title: "Late title" } },
-							}),
-						300,
-					);
-				}
-				if (variant === "load" && frame.result?.sessionId)
-					emit({
-						method: "session/update",
-						params: {
-							sessionId: frame.result.sessionId,
-							update: { sessionUpdate: "notice", text: "after load" },
-						},
-					});
-			}, state);
+					if (variant === "late-title" && frame.result?.stopReason) {
+						const sessionId = lastSessionId;
+						setTimeout(
+							() =>
+								emit({
+									method: "session/update",
+									params: { sessionId, update: { sessionUpdate: "session_info_update", title: "Late title" } },
+								}),
+							300,
+						);
+					}
+					if (variant === "load" && frame.result?.sessionId)
+						emit({
+							method: "session/update",
+							params: {
+								sessionId: frame.result.sessionId,
+								update: { sessionUpdate: "notice", text: "after load" },
+							},
+						});
+				},
+				state,
+				opencodeModes(),
+			);
 			return {
 				tag: "fixture",
 				ended,
@@ -1691,6 +1715,8 @@ async function clientCheck(state: string) {
 		);
 		assert.equal(initialSessionModes("opencode", true).mode, "build");
 		assert.equal(initialSessionModes("claude", false).mode, "auto");
+		assert.equal(initialSessionModes("codex", false).mode, "agent-full-access");
+		assert.equal(initialSessionModes("windlass", false).mode, "full");
 		assert.deepEqual([CLAUDE.itemMode, OPENCODE.itemMode], ["bypassPermissions", "build"]);
 		answers.length = 0;
 		methods.length = 0;
@@ -1754,6 +1780,73 @@ async function clientCheck(state: string) {
 		});
 		assert.equal(limitedStart.acp?.fiveHourAtStart, 93);
 		ok("prompt usage is read defensively and the 5h window is kept from the turn's first update");
+	}
+
+	// A person's OpenCode session: Full where the image has it, which asks nothing; Build asks, as before; an image
+	// from before Full is not offered it, and a session that wanted it runs in Build and says so once.
+	{
+		const { OPENCODE } = await import("../server/src/sandbox/harnesses.js");
+		const { initialSessionModes } = await import("../server/src/sandbox/profiles.js");
+		const old = OPENCODE_MODES.filter(mode => mode.id !== "full");
+		assert.equal(OPENCODE.sessionMode, "full");
+		assert.equal(initialSessionModes("opencode", false, OPENCODE_MODES).mode, "full");
+		assert.equal(initialSessionModes("opencode", false, old).mode, "build");
+		assert.deepEqual(initialSessionModes("opencode", false, old).availableModes, old);
+		// A hosted session lists no modes before its first turn: it asks for Full, and the turn decides (below).
+		assert.deepEqual(initialSessionModes("opencode", false), { mode: "full", availableModes: [] });
+		assert.equal(initialSessionModes("opencode", true, OPENCODE_MODES).mode, "build");
+		const opencode = harnessOf(machine, "opencode");
+		const run = async (mode: string | undefined) => {
+			const asked: string[] = [];
+			const reported: string[] = [];
+			const seen: AcpUpdate[] = [];
+			answers.length = 0;
+			const result = await opencode.runTurn(handle, {
+				prompt: "modework",
+				mode,
+				onQuestion: async question => {
+					asked.push(question.title);
+					return { choice: "allow-once" };
+				},
+				onAcpModes: (chosen, offered, fallback) => {
+					reported.push(`${chosen}/${offered.map(m => m.id).join(",")}/${fallback ?? ""}`);
+				},
+				onAcpUpdate: u => seen.push(u),
+			});
+			assert.equal(result.failure, null, JSON.stringify(result.failure));
+			const ran = seen.some(u => u.sessionUpdate === "tool_call_update" && u.status === "completed");
+			const said = seen.flatMap(u =>
+				u.sessionUpdate === "agent_message_chunk" && u.content.type === "text" ? [u.content.text] : [],
+			);
+			return { asked, reported, ran, said: said.join(""), answered: answers.length };
+		};
+		variant = "opencode";
+		assert.deepEqual(await run("full"), {
+			asked: [],
+			reported: ["full/build,full,plan/"],
+			ran: true,
+			said: "Answered: not-asked.",
+			answered: 0,
+		});
+		ok("an OpenCode session in Full runs its command and no question reaches the person");
+		assert.deepEqual(await run("build"), {
+			asked: ["npm test"],
+			reported: ["build/build,full,plan/"],
+			ran: true,
+			said: "Answered: allow-once.",
+			answered: 1,
+		});
+		ok("an OpenCode session in Build still asks the person before its command");
+		variant = "opencode-old";
+		assert.deepEqual(await run("full"), {
+			asked: ["npm test"],
+			reported: ["build/build,plan/full"],
+			ran: true,
+			said: "Answered: allow-once.",
+			answered: 1,
+		});
+		ok("an image from before Full does not offer it: a session that asked for it runs in Build, asks, and says so");
+		variant = "normal";
 	}
 
 	variant = "without-auto";
@@ -2242,6 +2335,14 @@ async function platformToolsCheck(state: string) {
 	);
 	ok("a plain session and the plan critic get no server, a planner gets one; an older adapter is noted");
 
+	// A review turn's own settings turn the repository's hooks off: the builder's branch does not decide what its
+	// reviewer runs or files. A builder's turn carries no such settings, and its hooks run.
+	assert.equal((await harness.runTurn(handle, { prompt: "plain", onReview: async () => "" })).failure, null);
+	assert.deepEqual(openedMeta.at(-1), { claudeCode: { options: { settings: { disableAllHooks: true } } } });
+	assert.equal((await harness.runTurn(handle, { prompt: "plain", ...builder })).failure, null);
+	assert.equal(openedMeta.at(-1), undefined);
+	ok("a reviewer turn's session settings turn hooks off; a builder turn's do not");
+
 	variant = { acp: true, late: false };
 	await mcpPushCheck(harness, handle, opened, said);
 
@@ -2394,6 +2495,7 @@ async function ownServersCheck(
 						claudeCode: {
 							options: {
 								settings: {
+									disableAllHooks: true,
 									permissions: {
 										ask: ["mcp__asked"],
 										allow: ["mcp__apply", "mcp__External", "mcp__tracker", "mcp__docs"],

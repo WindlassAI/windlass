@@ -45,7 +45,7 @@ export async function channelTurn(owner, session, id, model, expectedFailure, co
 		const offered = owner.report().harnesses.find(entry => entry.id === harness.id);
 		assert.ok(offered, `runner did not report ${harness.id}`);
 		let previous;
-		for (const mode of (codex ? ['agent-full-access'] : session === 'third' ? ['build', 'plan'] : ['plan'])) {
+		for (const mode of (codex ? ['agent-full-access'] : session === 'third' ? ['build', 'full', 'plan'] : ['plan'])) {
 			let reply = '', selected;
 			const ctx = {vars:{runner:link}, client:() => ({user:{get:() => ({
 				internalModelKeys:async () => providers.map(provider => ({provider, generation:'fixture'})),
@@ -61,7 +61,7 @@ export async function channelTurn(owner, session, id, model, expectedFailure, co
 				...(credential.key && { modelKey: { sessionId: session, key:credential.key } }), windlassSessionId: previous,
 				signal: AbortSignal.timeout(expectedFailure ? 150000 : 90000),
 				onAcpModes(current, choices) {
-					assert.deepEqual(choices.map(c => c.id), codex ? ['agent-full-access'] : ['build','plan']);
+					assert.deepEqual(choices.map(c => c.id), codex ? ['agent-full-access'] : ['build','full','plan']);
 					selected = current;
 				},
 				onAcpUpdate(update) {

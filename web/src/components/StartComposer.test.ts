@@ -754,6 +754,67 @@ describe("each picker of the start composer", () => {
 		expect(created[0]?.model).toBeUndefined();
 	});
 
+	/** The modes the options offer, by name. */
+	const offeredModes = () => {
+		open("options");
+		const names = [...pop().querySelectorAll('[role="menuitemradio"] .ui-item-label')].map(label => label.textContent);
+		act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		return names;
+	};
+	/** OpenCode chosen on a machine that offers it; `old`: the machine's image is from before Full, and reports Build and Plan. */
+	const chooseOpenCode = async (old = false) => {
+		await show({
+			mock: { machine: "fresh" },
+			before: async client => {
+				if (!old) return;
+				const user = client.user.bind(client);
+				(client as { user: (auth: AuthResult) => UserApi }).user = who => {
+					const api = user(who);
+					return {
+						...api,
+						machineCatalog: async input => {
+							const options = await api.machineCatalog(input);
+							return options && { ...options, modes: options.modes.filter(mode => mode.id !== "full") };
+						},
+					};
+				};
+			},
+		});
+		open("on");
+		pick("m_workshop");
+		await settle();
+		open("agent");
+		switchAgent("OpenCode");
+		pick("opencode:openai/gpt-5.4");
+	};
+
+	it("starts OpenCode on a machine in Full, which runs commands without asking", async () => {
+		await chooseOpenCode();
+		expect(value("mode")).toBe("full");
+		expect(offeredModes()).toEqual(["build", "full", "plan"]);
+		write("Add the test command to the README");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "opencode", mode: "full" });
+	});
+
+	it("sends Build for OpenCode on a machine when that is chosen, so that it asks first", async () => {
+		await chooseOpenCode();
+		mode("build");
+		expect(value("mode")).toBe("build");
+		write("Add the test command to the README");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "opencode", mode: "build" });
+	});
+
+	it("does not offer Full for OpenCode on a machine whose image is from before it, and starts in Build", async () => {
+		await chooseOpenCode(true);
+		expect(value("mode")).toBe("build");
+		expect(offeredModes()).toEqual(["build", "plan"]);
+		write("Add the test command to the README");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "opencode", mode: "build" });
+	});
+
 	it("switches agent in one press from the logo row below the models in the agent's menu", async () => {
 		await show();
 		open("on");

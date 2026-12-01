@@ -7,8 +7,13 @@ import { scenarios } from "../fixtures/acp-agent/scenarios.mjs";
 export class FakeAcpAgent {
 	private readonly peer: { input(chunk: string): void; stop(): void };
 
-	constructor(say: (line: string) => void, stateDir?: string) {
-		this.peer = new FixturePeer(say, scenarios, stateDir);
+	/** `optionModes`: the agent reports these modes as a config option, as OpenCode does, in place of the fixture's own. */
+	constructor(
+		say: (line: string) => void,
+		stateDir?: string,
+		optionModes?: { id: string; name: string; description?: string }[],
+	) {
+		this.peer = new FixturePeer(say, scenarios, stateDir, optionModes);
 	}
 
 	input(chunk: string): void {

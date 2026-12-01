@@ -94,10 +94,7 @@
 		"id === \"windlass\"": 1
 	},
 	"server/src/sandbox/profiles.ts": {
-		"harness !== \"windlass\"": 1,
-		"harness === \"claude\"": 1,
-		"harness === \"codex\"": 1,
-		"harness === \"opencode\"": 1
+		"harness !== \"windlass\"": 1
 	},
 	"server/src/sandbox/sandboxes.ts": {
 		"harness === \"codex\"": 1
