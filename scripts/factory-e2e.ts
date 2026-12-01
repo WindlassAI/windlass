@@ -5815,13 +5815,15 @@ async function machineChecks(): Promise<void> {
 			},
 		);
 
+		// `keysOnly` marks how the item counts, not something it spent.
+		const nothingSpent = (spent: object) => Object.values(spent).every(n => typeof n !== "number" || n === 0);
 		await check("machine: offline at launch waits without spend and resumes to review", async () => {
 			await runner.setOffline(true);
 			await waitFor("offline in the index", async () => (await user.machines())[0]?.status === "offline", 15_000);
 			const item = await user.createItem({ ...task, start: true });
 			const waiting = await untilItem(user, item.id, "machine decision", view => view.question?.kind === "run_place");
 			assert(
-				waiting.question?.text.includes("offline") && Object.values(waiting.spent).every(n => n === 0),
+				waiting.question?.text.includes("offline") && nothingSpent(waiting.spent),
 				JSON.stringify(waiting),
 			);
 			await user.actOnItem({ id: item.id, action: { kind: "answer", question: waiting.question!.id, choice: "wait" } });
@@ -5863,7 +5865,7 @@ async function machineChecks(): Promise<void> {
 			const view = await untilItem(user, waiting.id, "the unanswered attach", v => v.wait?.reason === "machine");
 			assert(
 				view.wait?.sentence === 'Waiting for your machine "Test machine" to come back online.' &&
-					Object.values(view.spent).every(n => n === 0),
+					nothingSpent(view.spent),
 				JSON.stringify(view.spent),
 			);
 			await user.removeMachine({ machineId: place.machineId, removeSandboxes: false });
