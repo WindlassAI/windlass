@@ -27,6 +27,7 @@ import {
 	wiringDraftLines,
 	wiringPrompt,
 } from "../server/src/repo-setup/wiring.js";
+import { GUIDE_CHECK, postGuideCheckOff } from "../server/src/repo-setup/freshness.js";
 import type { RunTurnInput, RunTurnResult } from "../server/src/sandbox/api.js";
 import { setupGuide } from "./setup-guide-fixture.js";
 import { emptyRow, environmentInputs, ENVIRONMENT_TABLE, writeEnvironment } from "../server/src/environments.js";
@@ -2075,4 +2076,37 @@ test("a running setup shows its latest step, and a late earlier step does not mo
 	await recordSetupProgress(db, "attempt", "guide");
 	assert.deepEqual([(await view()).run, (await view()).phase], ["finished", null]);
 	sqlite.close();
+});
+
+test("with Repo setup off, a head gets one neutral guide check that says nothing was checked", async () => {
+	const created: { name: string; update: Record<string, unknown> }[] = [];
+	let found: string | null = null;
+	const app = {
+		findCheckRun: async () => found,
+		createCheckRun: async (
+			_token: string,
+			_owner: string,
+			_name: string,
+			_sha: string,
+			update: Record<string, unknown>,
+			name: string,
+		) => {
+			created.push({ name, update });
+			return "9";
+		},
+		repositoryUrl: (owner: string, name: string) => `https://github.com/${owner}/${name}`,
+	} as unknown as import("../server/src/github/app.js").GithubApp;
+	const repo = { owner: "team", name: "project" } as import("../server/src/github/app.js").Repository;
+	const head = "a".repeat(40);
+	await postGuideCheckOff(app, "token", repo, head);
+	assert.equal(created.length, 1);
+	assert.equal(created[0].name, GUIDE_CHECK);
+	assert.equal(created[0].update.status, "completed");
+	assert.equal(created[0].update.conclusion, "neutral");
+	assert.equal(created[0].update.external_id, "guides:" + head);
+	assert.match((created[0].update.output as { summary: string }).summary, /Repo setup is turned off/);
+	// A second delivery for the same head finds the run and posts no other.
+	found = "9";
+	await postGuideCheckOff(app, "token", repo, head);
+	assert.equal(created.length, 1);
 });
