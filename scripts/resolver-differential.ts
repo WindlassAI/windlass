@@ -166,8 +166,10 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 			const found = main.filed(layers, connections, role, choice, lists);
 			return { ...found, run: yields(found.run, lists) };
 		},
-		placed: (context, role, lists, at) => yields(main.placed(context, role, lists, at), lists),
-		part: (context, task, role, lists, at) => yields(main.part(context, task, role, lists, at), lists),
+		placed: (context, role, lists, at, connections) =>
+			yields(main.placed(context, role, lists, at, connections), lists),
+		part: (context, task, role, lists, at, connections) =>
+			yields(main.part(context, task, role, lists, at, connections), lists),
 	};
 	const gave = compare(some, was, outcomesOf(givesWay, some), encode);
 	assert.ok(gave.length > 0, "the stand-in that gives way changed nothing");
@@ -226,8 +228,10 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 			const found = main.filed(layers, connections, role, choice, lists);
 			return { ...found, run: change(found.run, found.context, role, lists) };
 		},
-		placed: (context, role, lists, at) => change(main.placed(context, role, lists, at), context, role, lists),
-		part: (context, task, role, lists, at) => change(main.part(context, task, role, lists, at), context, role, lists),
+		placed: (context, role, lists, at, connections) =>
+			change(main.placed(context, role, lists, at, connections), context, role, lists),
+		part: (context, task, role, lists, at, connections) =>
+			change(main.part(context, task, role, lists, at, connections), context, role, lists),
 	});
 	const listOf = (run: Run, lists: Lists) => lists(run.place === "hosted" ? "hosted" : "any-machine")[run.agent];
 	/** A saved id as the list spells it: as saved, without its provider, or with OpenAI's. */

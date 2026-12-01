@@ -44,9 +44,16 @@ export interface Resolver {
 		lists: Lists,
 	): { context: RunContext; run: Run };
 	/** A run of settings already filed, at a kind of place (`runFor`): the builder's, the reviewer's, the critic's, setup's. */
-	placed(context: RunContext, role: RunRole, lists: Lists, at: PlacedAt): Run;
+	placed(context: RunContext, role: RunRole, lists: Lists, at: PlacedAt, connections: Connections): Run;
 	/** A part's or a repair's run at the place it was given (user-items.ts, `partRunFor`). */
-	part(context: RunContext, task: Task, role: "part" | "repair", lists: Lists, at: PlacedAt): Run;
+	part(
+		context: RunContext,
+		task: Task,
+		role: "part" | "repair",
+		lists: Lists,
+		at: PlacedAt,
+		connections: Connections,
+	): Run;
 	/** Repository setup's settings and the place they resolve to before anything is placed (user.ts `runRepositorySetup`). */
 	setup(layers: RunContext, connections: Connections): { context: RunContext; unplaced: ResolvedRun };
 }

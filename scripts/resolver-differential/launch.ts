@@ -248,7 +248,7 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 		const destination = checkRunPlace(unplaced, one.machines);
 		if (destination.wait) return none("refused", "place_unavailable", unplaced, destination.place.kind);
 		const at = destination.place.kind;
-		const run = resolver.placed(context, "setup", lists, at);
+		const run = resolver.placed(context, "setup", lists, at, one.connections);
 		if (destination.place.kind === "hosted") {
 			const verdict = availability({
 				agent: run.agent,
@@ -284,14 +284,20 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 	if (role === "planner") return launch(one, filed.run, where, "planner", "item");
 
 	// The steps made once the builder's session exists: its agent and place are the item's from then on (`startedOn`).
-	const builder = resolver.placed(filed.context, "builder", lists, where.kind);
+	const builder = resolver.placed(filed.context, "builder", lists, where.kind, one.connections);
 	const started = startedOn(filed.context, { place: where, harness: builder.agent });
 	if (role === "reviewer")
-		return launch(one, resolver.placed(started, "reviewer", lists, where.kind), where, "reviewer", "item");
+		return launch(
+			one,
+			resolver.placed(started, "reviewer", lists, where.kind, one.connections),
+			where,
+			"reviewer",
+			"item",
+		);
 	if (role === "critic") {
 		// The plan's second check runs hosted, and only where Windlass is paid for there (user.ts `internalCriticProblem`).
 		if (!criticAllowed(where)) return none("refused", "critic_on_machine", undefined, where.kind);
-		const run = resolver.placed(started, "critic", lists, "hosted");
+		const run = resolver.placed(started, "critic", lists, "hosted", one.connections);
 		const list = lists("hosted")[run.agent];
 		const paying = windlassCredentials(one.connections, false, true);
 		if (list && criticUnpaid(paying, list, run.model)) return none("refused", "critic_unpaid", run, "hosted");
@@ -307,5 +313,5 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 		: undefined;
 	const prefer = where.kind === "hosted" ? "hosted" : where.machineId;
 	const task = { ...(agent && { agent }), place: { prefer, reason: "" } };
-	return launch(one, resolver.part(started, task, role, lists, where.kind), where, role, "item");
+	return launch(one, resolver.part(started, task, role, lists, where.kind, one.connections), where, role, "item");
 }
