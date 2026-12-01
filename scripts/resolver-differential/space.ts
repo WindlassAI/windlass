@@ -108,9 +108,10 @@ const REPORTED: Record<Exclude<HarnessId, "windlass">, string[]> = {
 	opencode: ["openai/gpt-6.1-sol", "anthropic/claude-sonnet-5-5", "opencode/zen"],
 };
 type Reported = NonNullable<MachineSummary["harnesses"]>[number];
-type Raw = Omit<Reported, "paysWith" | "platformKeys" | "machineSignIns">;
+/** A runner's report with the catalog its digest names already read (user-machines.ts `machineModelLists`). */
+type Raw = Omit<Reported, "paysWith" | "platformKeys" | "machineSignIns"> & { catalog?: HarnessOptions | null };
 const raw = (id: keyof typeof REPORTED, signIn: Raw["signIn"], extra: Partial<Raw> = {}): Raw =>
-	({ id, adapter: "", image: "", signIn, options: options(REPORTED[id]), ...extra }) as Raw;
+	({ id, adapter: "", image: "", signIn, optionsDigest: `d-${id}`, catalog: options(REPORTED[id]), ...extra }) as Raw;
 const MACHINES: { name: string; report: Raw[] }[] = [
 	{
 		name: "each agent signed in there",
@@ -122,7 +123,7 @@ const MACHINES: { name: string; report: Raw[] }[] = [
 	},
 	{
 		name: "one agent there, its model list not read yet",
-		report: [raw("claude", "token", { options: undefined, optionsDigest: "d1" })],
+		report: [raw("claude", "token", { catalog: undefined, optionsDigest: "d1" })],
 	},
 ];
 

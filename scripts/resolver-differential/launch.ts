@@ -5,7 +5,7 @@
 // (after.ts) is swapped by the step this check guards.
 import { ModelProblem, checkItemEffort, chosenModel } from "../../server/src/account-models.js";
 import type { DefaultPlace, HarnessId, MachineSummary, PlanSubtask, TurnOrigin } from "../../server/src/contract.js";
-import { modelsAt } from "../../server/src/factory/agent-models.js";
+import { modelsAt, runnable } from "../../server/src/factory/agent-models.js";
 import { checkRunPlace } from "../../server/src/factory/default-place.js";
 import type { AgentModels } from "../../server/src/factory/placement.js";
 import { type PlacedAt, type RunContext, startedOn } from "../../server/src/factory/resolve-run.js";
@@ -142,7 +142,9 @@ function launch(one: Case, run: Run, where: Where, role: Role, origin: TurnOrigi
 		repo: false,
 	});
 	if (!verdict.ok) return refused(verdict.code);
-	const list = modelsAt(one.sources, machine ? { machine: machine.machineId } : "hosted")[agent];
+	const listed = modelsAt(one.sources, machine ? { machine: machine.machineId } : "hosted")[agent];
+	if (listed && "none" in listed) return refused(`no_model_${listed.none}`);
+	const list = runnable(listed);
 	if (!list) return refused("model_list_unread");
 	let runs: string;
 	if (account) {
@@ -187,7 +189,7 @@ function launch(one: Case, run: Run, where: Where, role: Role, origin: TurnOrigi
 function destinationOf(one: Case, run: Run): { where: Where } | Outcome {
 	let models: AgentModels | undefined;
 	if (run.place !== "hosted" && !usesAccountModels(run.agent) && (run.model || run.effort)) {
-		const list = modelsAt(one.sources, { machine: MACHINE_ID })[run.agent];
+		const list = runnable(modelsAt(one.sources, { machine: MACHINE_ID })[run.agent]);
 		models = { machines: list ? { [MACHINE_ID]: { [run.agent]: list } } : {} };
 	}
 	const placed = (given: Run) => checkRunPlace(given as Parameters<typeof checkRunPlace>[0], one.machines, models);
@@ -220,7 +222,8 @@ function destinationOf(one: Case, run: Run): { where: Where } | Outcome {
 
 /** The case's outcome under `resolver`, by the path the server takes for its role. */
 export function outcomeOf(one: Case, resolver: Resolver): Outcome {
-	const lists: Lists = (place: DefaultPlace) => modelsAt(one.sources, place);
+	const lists: Lists = (place: DefaultPlace) =>
+		Object.fromEntries(Object.entries(modelsAt(one.sources, place)).map(([agent, list]) => [agent, runnable(list)]));
 	const { role, chosen } = one;
 	const named = one.place === "hosted" || (one.place && typeof one.place === "object") ? one.place : undefined;
 

@@ -2,8 +2,7 @@
 // answered here by main's own functions as its call sites call them. This file is the one seam: the step that makes
 // the resolver read one saved model points these answers at the new function and changes nothing else in the check.
 // "Before" is not computed from this file: it is frozen data (before.json.gz).
-import type { DefaultPlace, HarnessId, PlanSubtask } from "../../server/src/contract.js";
-import type { PlaceModels } from "../../server/src/factory/agent-models.js";
+import type { DefaultPlace, HarnessId, ModelList, PlanSubtask } from "../../server/src/contract.js";
 import {
 	type PlacedAt,
 	type ResolvedRun,
@@ -23,8 +22,8 @@ import { DEFAULT_AGENT } from "../../server/src/sandbox/harnesses.js";
 /** What this file answers with: "main" while it is main's resolver. Freezing "before" is refused for anything else. */
 export const AFTER: string = "main";
 
-/** Every agent's models at a place (`modelsAt`), as the caller has them. */
-export type Lists = (place: DefaultPlace) => PlaceModels;
+/** Every agent's models at a place (`modelsAt`), as the server reads them (`runnable`): null where none runs. */
+export type Lists = (place: DefaultPlace) => Partial<Record<HarnessId, ModelList | null>>;
 type Task = Pick<PlanSubtask, "agent" | "needs" | "repo" | "place">;
 /** A run as the launch reads it: the placed run's values and where each came from. */
 export type Run = Pick<ResolvedRun, "agent" | "place" | "model" | "effort" | "sources">;
