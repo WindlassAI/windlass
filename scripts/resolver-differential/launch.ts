@@ -300,7 +300,9 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 	if (role === "quick") return launch(one, filed.run, where, "quick", "item");
 	// Every other step needs the item's own session first, which is its builder's, on the build model (user-items.ts
 	// `defaultBuilder`): a builder the launch refuses leaves no item for the step.
-	const builder = planFirst ? resolver.placed(filed.context, "builder", lists, where.kind, one) : filed.run;
+	// A run made once the item has its place is held to that place: the machine it is on, where it is on one.
+	const machine = where.kind === "machine" ? { machine: where.machineId } : undefined;
+	const builder = planFirst ? resolver.placed(filed.context, "builder", lists, where.kind, one, machine) : filed.run;
 	// Where its planner runs another model than it builds with, the place is asked about the build model too.
 	if (planFirst && where.kind === "machine") {
 		const builds = destinationOf(one, { ...builder, place: { machine: where.machineId } });
@@ -313,7 +315,13 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 	// The steps made once the builder's session exists: its agent and place are the item's from then on (`startedOn`).
 	const started = startedOn(filed.context, { place: where, harness: builder.agent });
 	if (role === "reviewer")
-		return launch(one, resolver.placed(started, "reviewer", lists, where.kind, one), where, "reviewer", "item");
+		return launch(
+			one,
+			resolver.placed(started, "reviewer", lists, where.kind, one, machine),
+			where,
+			"reviewer",
+			"item",
+		);
 	if (role === "critic") {
 		// The plan's second check runs hosted, and only where Windlass is paid for there (user.ts `internalCriticProblem`).
 		if (!criticAllowed(where)) return none("refused", "critic_on_machine", undefined, where.kind);

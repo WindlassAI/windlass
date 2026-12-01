@@ -41,6 +41,8 @@
 // 8. "a wait with no end is a refusal said at once, for the same reason", and "not launched both times, for the same
 //    reason". Where a run launches neither before nor after, at the same step with the same code, the model it would
 //    have run may differ: nobody sees one.
+// 9. "a part is placed by its own agent's list". Placement judged a part's or a repair's model against Windlass's list
+//    whatever agent ran it, so another agent's own model was not placed; it now reads that agent's list at the place.
 // Money, held on every difference whatever its class: what pays moves from a plan to a key only by the person's word
 // (a Pay with choice they saved, or a model they saved in a key's own spelling); a key's pick does not leave its key;
 // and no run moves to a dearer model than it ran unless the person saved that model for that agent.
@@ -181,7 +183,7 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		assert.ok(gave.length > 0, "the stand-in that gives way changed nothing");
 		if (gave.some(d => d.class === null || d.breaks.length)) report(gave, line => console.log(line));
 		const names = new Set(gave.map(d => d.class));
-		const allowed = [CLASSES[0]!.name, CLASSES[1]!.name, CLASSES[2]!.name, CLASSES.at(-1)!.name];
+		const allowed = [CLASSES[0]!.name, CLASSES[1]!.name, CLASSES[2]!.name, CLASSES[6]!.name];
 		assert.ok(names.has(CLASSES[0]!.name), "nothing gave way");
 		assert.deepEqual(
 			[...names].filter(name => name === null || !allowed.includes(name)),

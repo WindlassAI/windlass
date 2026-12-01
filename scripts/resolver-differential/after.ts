@@ -11,17 +11,17 @@ import {
 	filedAgentSettings,
 	partRunFor,
 	resolveRun,
+	rulesAt,
 	runFor,
 	runsOnMachine,
 	setupContext,
 	withConnectedDefault,
 } from "../../server/src/factory/resolve-run.js";
 import type { PayingAccount } from "../../server/src/paying.js";
-import { DEFAULT_AGENT } from "../../server/src/sandbox/harnesses.js";
 import { type Connections, connectedDefault } from "../../server/src/sandbox/connected-default.js";
 
 /** What this file answers with: "main" while it is main's resolver. Freezing "before" is refused for anything else. */
-export const AFTER: string = "main";
+export const AFTER: string = "one saved model";
 
 /** Every agent's models at a place (`modelsAt`), as the server reads them (`runnable`): null where none runs. */
 export type Lists = (place: DefaultPlace) => Partial<Record<HarnessId, ModelList | null>>;
@@ -60,9 +60,14 @@ export interface Resolver {
 	setup(layers: RunContext, connections: Connections): { context: RunContext; unplaced: ResolvedRun };
 }
 
-/** Main reads one list: Windlass's at the kind of place (signin.ts `modelsOf`). */
-const rules = (_known: Known, lists: Lists, place: DefaultPlace) =>
-	lists(place === "hosted" ? "hosted" : "any-machine")[DEFAULT_AGENT]!;
+/** The place's rules as the launch has them (user.ts `placeRules`): every agent's list there, Pay with, and what pays. */
+const rules = ({ connections, account }: Known, lists: Lists, place: DefaultPlace) =>
+	rulesAt(
+		account,
+		lists(place),
+		place,
+		typeof place === "object" ? connections.machines.find(m => m.machineId === place.machine) : undefined,
+	);
 /** The place a run of `context` is held to, of the kind it is placed for: a machine named for it comes first. */
 const placeOf = (context: RunContext, role: RunRole, at: PlacedAt, machine?: { machine: string }): DefaultPlace => {
 	const { place } = resolveRun(context, role);
