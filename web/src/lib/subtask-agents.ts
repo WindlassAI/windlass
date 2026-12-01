@@ -8,11 +8,7 @@
  */
 import type { HarnessId, MachineSummary, ModelList, PayWithChoice, PlanSubtask, SubtaskAgent } from "@contract";
 import type { AgentModels } from "../../../server/src/factory/placement.js";
-import {
-	ACCOUNT_AGENTS,
-	subtaskHarnessProblem,
-	usesAccountModels,
-} from "../../../server/src/sandbox/harnesses.js";
+import { ACCOUNT_AGENTS, subtaskHarnessProblem, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "./acp";
 import { hostedAgentPayProblem, partAgentProblem } from "./availability";
 import { machineLabel } from "./machines";
