@@ -41,7 +41,7 @@ import { hostedItemAgentProblem, sessionAgentProblem } from "../lib/availability
 import { workspaceNetwork } from "../lib/machines";
 import { chatgptPlanUsable, connectionsOf } from "../lib/connections";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
-import { setupReport } from "../../../server/src/factory/readiness";
+import { SETUP_PROGRESS, setupReport } from "../../../server/src/factory/readiness";
 import type { SetupDiagnosis } from "../../../server/src/repo-setup/types";
 import { mockEnvironments, mockRebuild, mockSchedule } from "./mock-environments";
 import { initialSessionModes, profileFor } from "../../../server/src/sandbox/profiles.js";
@@ -718,7 +718,6 @@ const MOCK_SETUP_DIAGNOSIS: SetupDiagnosis = {
 };
 
 /** The steps a running setup reports, in order (RepositoryReadiness.phase). */
-const SETUP_PHASES = ["install", "checks", "learn", "guide"] as const;
 
 const GITHUB_REPOSITORIES: MockRepository[] = [
 	mockRepository(7101, "acme", "harbor", "private", 2, ["fix/tide-tables", "release/2.4", "release/2.3"]),
@@ -5051,8 +5050,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				run: assessment?.running ? "running" : assessment?.finished ? "finished" : "new",
 				// A playing run walks through the four steps evenly over its few seconds.
 				phase: assessment?.running
-					? SETUP_PHASES[
-							Math.min(3, Math.floor((now() - (assessment.runningSince ?? now())) / (2000 * Math.max(pace, 0.001))))
+					? SETUP_PROGRESS[
+							Math.min(
+								SETUP_PROGRESS.length - 1,
+								Math.floor((now() - (assessment.runningSince ?? now())) / (2000 * Math.max(pace, 0.001))),
+							)
 						]!
 					: null,
 				error: assessment?.running ? null : (assessment?.error ?? null),
