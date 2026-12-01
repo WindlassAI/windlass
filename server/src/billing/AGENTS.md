@@ -20,7 +20,7 @@ The check is in the `rules` group of `scripts/ci-groups.json` (key `billing`). [
 - `./route.ts` serves `POST /billing/webhook` (`BILLING_WEBHOOK_PATH`, wired in `server/src/index.ts`). It verifies the request, resolves the owner and hands each event to that account's `user` actor.
 - `./customer-index.ts` is the service-only `billingCustomers` actor. It maps provider customer ids to uids, and a claimed customer never changes owner.
 - `./account.ts` keeps one account's billing tables inside the `user` actor (`BILLING_TABLES`). It applies events, sets the cap, opens checkouts (`AccountCheckout`) and reports overage.
-- `./prices.ts` keeps Pro's prices as the provider's products charge them (`PlanPrices`, `BillingConfig.prices`): read at start and hourly in the background, the last good ones kept on failure, plans.ts's constants before any read works. Served plans come from `billing()?.prices.plans()`, not `PLAN_LIST`. Its unit test: `cd server && npx tsx --test src/billing/prices.test.ts`.
+- `./prices.ts` keeps Pro's prices as the provider's products charge them (`PlanPrices`, held on the billing config as its `prices`): read at start and hourly in the background, the last good ones kept on failure, the constants in `./plans.ts` before any read works. Served plans come from that object's `plans()`, not `PLAN_LIST`. Its unit test: `cd server && npx tsx --test src/billing/prices.test.ts`.
 - `./plans.ts` defines `PLANS`, `BillingState`, `effectivePlan` and the cap and overage arithmetic.
 - `./meter.ts` covers hosted-minute weights (`SIZE_WEIGHT`) and meter periods (`meterPeriod`, `shiftMonths`).
 
