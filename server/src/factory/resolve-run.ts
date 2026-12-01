@@ -45,6 +45,8 @@ export interface RunSettings extends ItemPlaceDefaults {
 	model?: string | null;
 	effort?: string | null;
 	hostedSize?: HostedSize | null;
+	/** The default's agents at its place, its own agent first: the saved model picks among them (`agentFor`). */
+	agents?: readonly HarnessId[];
 	/**
 	 * Read from older filings and ignored: what pays is Pay with's answer at the turn (pay-with.ts), or a login kept on
 	 * the machine, never a choice saved on the item.
@@ -207,7 +209,7 @@ export function withConnectedDefault(
 	const harness = agentLayerOf(above)?.[1].harness;
 	const place = [...above].reverse().find(([, settings]) => settings.place != null)?.[1].place;
 	const found = connectedDefault(connections, { harness, place }, DEFAULT_ROLES[role]);
-	const deployment = { ...context.deployment, harness: found.harness, place: found.place };
+	const deployment = { ...context.deployment, harness: found.harness, agents: found.agents, place: found.place };
 	return { ...context, deployment };
 }
 
@@ -221,8 +223,8 @@ export function withConnectedDefault(
  */
 export function setupContext(context: RunContext, connections: Connections | null): RunContext {
 	const place = resolveRun(context, "setup").place;
-	const harness = connections ? connectedDefault(connections, { place }, DEFAULT_ROLES.setup).harness : undefined;
-	return { ...context, deployment: { ...context.deployment, harness } };
+	const found = connections && connectedDefault(connections, { place }, DEFAULT_ROLES.setup);
+	return { ...context, deployment: { ...context.deployment, harness: found?.harness, agents: found?.agents } };
 }
 
 /**
@@ -244,12 +246,8 @@ export function drafterRefusal(
  * so a reviewer made later, and the defaults kept, follow the builder, whatever the account connects meanwhile.
  */
 export function startedOn(context: RunContext, builder: { place: SandboxPlace; harness?: HarnessId }): RunContext {
-	const deployment = {
-		...context.deployment,
-		harness: builder.harness ?? DEFAULT_AGENT,
-		place: runPlace(builder.place),
-	};
-	return { ...context, deployment };
+	const harness = builder.harness ?? DEFAULT_AGENT;
+	return { ...context, deployment: { ...context.deployment, harness, agents: [harness], place: runPlace(builder.place) } };
 }
 
 /** What the rule reads of an agent's model list at a place (`modelsAt`, agent-models.ts). */
@@ -412,6 +410,26 @@ export function savedModelOf(layer: RunSettings, scope: HarnessId): SavedModel[]
 	return [...one(layer.model, "account"), ...one(layer.machineModel, scope)];
 }
 
+/**
+ * The agent that runs `model` where no agent is saved or chosen: the first of `agents` (the default's at the place,
+ * Windlass first) whose list there runs it, in a spelling something pays for as the person asked; else the first of
+ * them, and the model gives way (`gaveWay`). One rule for every role and for sessions.
+ */
+export function agentFor(
+	model: string | null | undefined,
+	agents: readonly HarnessId[],
+	held: Held,
+): Pick<ResolvedRun, "agent" | "model"> {
+	for (const agent of model ? agents : []) {
+		const run = shownRun({ deployment: { harness: agent, agents: [] }, account: { model } }, "builder", held);
+		const at = atOf(held);
+		const list = at?.lists[agent];
+		const paid = !at?.paidBy || at.paidBy(agent, run.model) !== null;
+		if (list && !list.standIn && run.model !== null && !run.gaveWay && paid) return run;
+	}
+	return { agent: agents[0] ?? DEFAULT_AGENT, model: null };
+}
+
 /** Whether `model` of `list` takes `effort`, as the launch judges an item's (`checkItemEffort`). */
 function takes(list: PlaceList, model: string | null, effort: string, harness: boolean): boolean {
 	const id = model ?? list.defaultModel;
@@ -470,7 +488,11 @@ export function shownRun(
 				? agentLayerOf(layers.slice(0, 1))
 				: undefined;
 	const place = placeLayer?.[1].place ?? "hosted";
-	const agent = agentLayer?.[1].harness ?? DEFAULT_AGENT;
+	// No agent saved or chosen: the saved build model picks among the default's agents, so every role runs the same one.
+	const candidates = agentLayer?.[0] === "deployment" ? agentLayer[1].agents : undefined;
+	const savedModel = priority.find(([, settings]) => settings.model != null)?.[1].model;
+	const picked = candidates?.length && at ? agentFor(savedModel, candidates, at) : undefined;
+	const agent = picked?.agent ?? agentLayer?.[1].harness ?? DEFAULT_AGENT;
 	const account = usesAccountModels(agent);
 	const values: RunValues = {
 		place,
@@ -498,6 +520,8 @@ export function shownRun(
 	// The agent's list at the place; none where it is not known, or is a stand-in.
 	const known = at?.lists[agent];
 	const list = known && !known.standIn ? known : null;
+	// An agent picked for the saved model reads it as its own, as does `agentFor`'s trial of it (no other agents).
+	const byDefault = (!!picked?.model || candidates?.length === 0) && !!list;
 	const listed = (id: string) => !!list?.models.some(model => model.id === id);
 	// A Pay with choice the person saved for the agent orders its spellings of a model; with none, a model runs as saved.
 	const choice = at?.payWith?.find(one => one.harness === agent && one.updatedAt !== null)?.payWith;
@@ -507,7 +531,7 @@ export function shownRun(
 	const scopes = layers.map(([, layer]) => (scope = layer.harness ?? scope));
 	/** The model a layer saved for the run's agent: the account's own agent reads `model`, another its `machineModel`. */
 	const own = (layer: RunSettings, i: number) =>
-		savedModelOf(layer, scopes[i]!).find(saved => (saved.of === "account" ? account : saved.of === agent));
+		savedModelOf(layer, scopes[i]!).find(saved => (saved.of === "account" ? account || byDefault : saved.of === agent));
 	// The effort the person chose, which a saved model must take to run.
 	const wanted = layers.reduce<string | null>((found, [source, layer], i) => {
 		if (source !== "item") return found;

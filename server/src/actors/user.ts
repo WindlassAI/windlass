@@ -19,6 +19,7 @@ import {
 	resolveRun,
 	checkPlacedFor,
 	rulesAt,
+	agentFor,
 	runFor,
 	runPlace,
 	setupContext,
@@ -1415,7 +1416,13 @@ async function makeSession(
 	const place =
 		named ??
 		(connected?.place ? { kind: "machine" as const, machineId: connected.place.machine } : { kind: "hosted" as const });
-	const harness = asked ?? connected?.harness ?? DEFAULT_AGENT;
+	// A model named with no agent picks the agent among those the connections run there, spelled for it (`agentFor`).
+	const picked =
+		connected && !asked && input.model
+			? agentFor(input.model, connected.agents, await placeRules(c, false, runPlace(place)))
+			: null;
+	if (picked?.model) input = { ...input, model: picked.model };
+	const harness = asked ?? picked?.agent ?? connected?.harness ?? DEFAULT_AGENT;
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);
 	const caps = capabilitiesOf(harness);

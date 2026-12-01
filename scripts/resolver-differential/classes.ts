@@ -72,11 +72,14 @@ const savedNotTaken = (o: Outcome) =>
 
 /** The steps that plan or review: the planning model, saved at any layer, comes before a build model, chosen or not. */
 const plans = (one: Case) => one.role === "planner" || one.role === "reviewer" || one.role === "critic";
-/** The fields this agent's kind already read a model from. */
+/** Whether the resolver picks the agent: none was saved or chosen for this step (setup and the critic take none). */
+const picksAgent = (one: Case) =>
+	one.role === "setup" || one.role === "critic" || !(one.role === "session" ? one.chosen.agent : one.override);
+/** The fields this agent's kind already read a model from; an agent picked for the saved model reads `model` too. */
 const ownField = (one: Case, agent: HarnessId): string[] =>
 	usesAccountModels(agent)
 		? ["model", `chosen for ${agent}`, ...(plans(one) ? ["reviewModel"] : [])]
-		: ["machineModel", `chosen for ${agent}`];
+		: ["machineModel", `chosen for ${agent}`, ...(picksAgent(one) ? ["model"] : [])];
 /** Refusals that are about the model the run had: it was not listed, did not take the effort, or nothing paid for it. */
 const ABOUT_THE_MODEL = ["bad_model", "bad_effort", "harness_signed_out", "critic_unpaid"];
 /**
@@ -187,6 +190,19 @@ export const CLASSES: readonly Class[] = [
 			a.stage === b.stage &&
 			a.agent === b.agent &&
 			a.place === b.place,
+	},
+	{
+		// No agent was saved or chosen, and the agent is now picked for the saved model (Windlass first): "after" is
+		// another agent, launched on the model saved in \`model\`, or not launched both times for the same reason at
+		// the same place and step. What pays is held by the global invariants like any other difference.
+		name: "with no agent saved or chosen, the agent is picked for the saved model",
+		fits: (one, b, a) =>
+			picksAgent(one) &&
+			a.agent !== b.agent &&
+			(launched(a)
+				? savedModels(one).some(s => s.field === "model" && sameModel(s.id, runsId(a)))
+				: !launched(b) && a.code === b.code && a.stage === b.stage && a.place === b.place),
+		toPlan: true,
 	},
 	{
 		// A part or a repair on another agent than Windlass that placement refused because it judged the agent's model

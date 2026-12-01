@@ -43,6 +43,8 @@ export interface Fixed {
 
 export interface ConnectedDefault {
 	harness: HarnessId;
+	/** Every agent that can do the work there, in this order (`harness` first): the saved model picks among them (`agentFor`). */
+	agents: readonly HarnessId[];
 	/** The machine to run on, where the place was not fixed and it is not Hosted. */
 	place?: { machine: string };
 }
@@ -78,7 +80,8 @@ export function connectedDefault(
 	const { credentials, chatgpt, machines, hosted, payWith } = connections;
 	const work: readonly Role[] = typeof roles === "string" ? [roles] : roles;
 	const agents = fixed.harness ? [fixed.harness] : PREFERRED;
-	let fallback = { harness: agents[0] ?? DEFAULT_AGENT };
+	const only = (harness: HarnessId) => ({ harness, agents: [harness] });
+	let fallback = only(agents[0] ?? DEFAULT_AGENT);
 	const place = fixed.place ?? null;
 	const doesAll = (judge: (role: Role) => boolean) => work.every(judge);
 	// Windlass is paid for at a place where its list there has a model something pays for, as its launch judges it
@@ -99,11 +102,11 @@ export function connectedDefault(
 				}).ok,
 		);
 	if (place === null || place === "hosted") {
-		const paid = agents.find(agent => runsOnHosted(agent));
-		if (paid) return { harness: paid };
+		const paid = agents.filter(agent => runsOnHosted(agent));
+		if (paid[0]) return { harness: paid[0], agents: paid };
 		// Where only a saved Pay with choice keeps an agent from running, that agent's refusal says what to change.
 		const narrowed = fixed.harness ? undefined : agents.find(agent => runsOnHosted(agent, []));
-		if (narrowed) fallback = { harness: narrowed };
+		if (narrowed) fallback = only(narrowed);
 		if (place === "hosted") return fallback;
 	}
 	const runsOn = (agent: HarnessId, machine: MachineSummary) => {
@@ -124,8 +127,9 @@ export function connectedDefault(
 		fixedMachine ? m.machineId === fixedMachine : !work.includes("session") || m.status === "online",
 	);
 	for (const machine of [...candidates].sort(byPreference)) {
-		const agent = agents.find(candidate => runsOn(candidate, machine));
-		if (agent) return place === null ? { harness: agent, place: { machine: machine.machineId } } : { harness: agent };
+		const able = agents.filter(candidate => runsOn(candidate, machine));
+		const found = { harness: able[0]!, agents: able };
+		if (able.length) return place === null ? { ...found, place: { machine: machine.machineId } } : found;
 	}
 	return fallback;
 }
