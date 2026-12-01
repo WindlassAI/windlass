@@ -131,6 +131,22 @@ describe("the turn's network.blocked row", () => {
 		expect(host.querySelectorAll('button[aria-label="Allow cdn.example.org for this repository"]')).toHaveLength(1);
 	});
 
+	it("keeps the line that names the repository's network setting as the cause, with its link, though the row lists the host", () => {
+		const view = fold([
+			user,
+			{ ...hostLine(2, "registry.yarnpkg.com"), networkSetting: "listed" } as TimelineItem,
+			row(4, 1, { hosts: [repository], overflow: 0 }),
+		]);
+		const shown = shownBlocks(view.turns[0]!.blocks);
+		expect(
+			shown
+				.filter(block => block.kind === "platform")
+				.map(block => block.kind === "platform" && block.blocked?.setting),
+		).toEqual(["listed"]);
+		renderTurn(view);
+		expect(host.textContent).toContain("Change the network setting (Only this list)");
+	});
+
 	it("offers Allow for this repository on a repository host, names a hosted lookup without a port, and sends the host", async () => {
 		const allowHost = vi.fn(
 			async (): Promise<HostAllowed> => ({ network: {} as HostAllowed["network"], applied: true }),

@@ -24,6 +24,7 @@ import type {
 	PartScreenshots,
 	RepositoryAutonomy,
 	RepositoryCheck,
+	RepositoryNetworkSetting,
 	RepositorySetup,
 	SandboxPlace,
 	SandboxProfileId,
@@ -51,6 +52,8 @@ export interface SessionCreateInput {
 		draft?: import("../repo-setup/types.js").DraftRequest;
 	};
 	size?: number;
+	/** Hosted: its repository's narrower network setting when it is made (`SessionMeta.networkSetting`); each turn and reconnect reads it again. */
+	networkSetting?: RepositoryNetworkSetting;
 	/** Hosted only, where the layer offers sizes (`Sandboxes.sizes`): the sandbox's size. */
 	hostedSize?: HostedSize;
 	mode?: string;
@@ -381,11 +384,16 @@ export interface UserInternal {
 	internalEnvironmentPushed(repositoryId: GithubId): Promise<void>;
 	internalSetupCommand(project: string): Promise<RepositorySetup>;
 	/** "Allow for this repository" from a session: `by` is who asked. Someone who may change the repository's settings allows the host; anyone else would file a request, but today only the session's own user calls it (repository-network.ts). */
-	internalAllowHost(input: {
-		sessionId: string;
-		host: string;
-		by: string;
-	}): Promise<{ allowed: boolean; hosts: string[]; network: import("../contract.js").RepositoryNetwork }>;
+	internalAllowHost(input: { sessionId: string; host: string; by: string }): Promise<{
+		allowed: boolean;
+		hosts: string[];
+		setting: RepositoryNetworkSetting | null;
+		network: import("../contract.js").RepositoryNetwork;
+	}>;
+	/** What the session's sandbox is given now, as a turn's start combines it; null for a session this user does not have. */
+	internalSessionNetwork(
+		sessionId: string,
+	): Promise<{ setting: RepositoryNetworkSetting | null; hosts: string[] } | null>;
 	/** Hosts a session's sandbox could not reach, filed as requests on its repository's network list; `full` are those not filed because its requests are full. */
 	internalNetworkRequests(input: { sessionId: string; hosts: string[] }): Promise<{ filed: string[]; full: string[] }>;
 	/** Takes a hold of the user's sandbox time for the session, and a place among the kept sandboxes when it needs one: both, or neither. */
@@ -432,6 +440,12 @@ export interface SealedSecrets {
 	 * no secret either. Absent from a server that does not know of lists.
 	 */
 	network?: string[];
+	/**
+	 * How far the repository's owner narrowed the deployment's network for its hosted sandboxes
+	 * (repository-network.ts); for a cross-repository item's own session, the tightest of its
+	 * repositories'. Absent: as the deployment.
+	 */
+	networkSetting?: RepositoryNetworkSetting;
 	secrets: Array<{ name: string; sealed: string }>;
 	/** The checks the user saved for that repository (repository-checks.ts); none without one. They are no secret: they come with the secrets because a turn needs both before it starts. */
 	checks: RepositoryCheck[];
@@ -467,6 +481,8 @@ export interface SessionInternal {
 	internalAssessRepository(prompt: string, continuation?: NonNullable<SessionCreateInput["readiness"]>): Promise<void>;
 	internalDisconnectRevoked(generation: number): Promise<void>;
 	internalSummary(): Promise<SessionSummary>;
+	/** Its repository's network setting or list changed: read it again and apply it to a running sandbox at once (repository-network.ts). */
+	internalNetworkChanged(): Promise<"applied" | "kept" | "next" | "failed">;
 	/** What a new session continuing this one starts from. Refused (`UserError`) while a turn runs, and for a session that cannot be continued. */
 	internalForkSource(): Promise<ForkSource>;
 	internalRename(title: string): Promise<SessionSummary>;

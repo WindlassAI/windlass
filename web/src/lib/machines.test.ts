@@ -1,6 +1,7 @@
 /** A machine whose runner reported a container's id for its host name is called by what it is. */
 import { describe, expect, it } from "vitest";
-import { isMachineIdName, machineHostNote, machineLabel, workspaceNetwork } from "./machines";
+import { profileFor } from "../../../server/src/sandbox/profiles.js";
+import { hostedSessionNetwork, isMachineIdName, machineHostNote, machineLabel, workspaceNetwork } from "./machines";
 
 describe("machineLabel", () => {
 	it("keeps a name a person gave the host", () => {
@@ -50,4 +51,42 @@ it("describes a hosted sandbox's network in the deployment's words, and nothing 
 	);
 	expect(workspaceNetwork("none", true)).toBe("The workspace can reach only the model API.");
 	expect(workspaceNetwork(undefined, true)).toBe(workspaceNetwork());
+});
+
+it("follows a repository's narrower setting in a hosted session's facts and setup note", () => {
+	// The one hosted profile (E2B), on a restricted deployment.
+	const profile = profileFor("e2b", "restricted");
+	const listed = hostedSessionNetwork(profile, "restricted", "listed");
+	expect(listed.egress).toBe("restricted");
+	expect(listed.profile.commandNetworkText).toBe(
+		"commands can reach only the model API, GitHub and the hosts this repository allows",
+	);
+	const none = hostedSessionNetwork(profile, "restricted", "none");
+	expect(none.egress).toBe("none");
+	expect(none.profile.commandNetwork).toBe(true);
+	expect(none.profile.commandNetworkText).toContain("only GitHub and the model API");
+	expect(workspaceNetwork(none.egress, true, undefined, "none")).toContain("installs from package registries fail");
+	expect(workspaceNetwork(none.egress, true, undefined, "none")).toContain("set to GitHub and the model only");
+	expect(workspaceNetwork("restricted", true, undefined, "listed")).toBe(
+		"The workspace can reach only the model API, GitHub and the hosts this repository allows.",
+	);
+	// Unset, or a setting that would not narrow, leaves the deployment's words and profile as they were.
+	expect(hostedSessionNetwork(profile, "restricted", undefined).profile).toBe(profile);
+	expect(hostedSessionNetwork(profile, "restricted", "restricted").profile).toBe(profile);
+	expect(hostedSessionNetwork(profile, "none", "listed")).toEqual({
+		egress: "none",
+		profile,
+		network: "The model API only, by the deployment",
+	});
+	// The network on a line of its own: the repository's setting by its name, else the deployment's.
+	expect(listed.network).toBe("Only this list, your setting for this repository");
+	expect(none.network).toBe("GitHub and the model only, your setting for this repository");
+	expect(hostedSessionNetwork(profile, "restricted", undefined).network).toBe("Restricted by the deployment");
+	expect(hostedSessionNetwork(profile, undefined, undefined).egress).toBeUndefined();
+	// An open deployment narrowed by its repository.
+	const open = profileFor("e2b");
+	expect(hostedSessionNetwork(open, undefined, "restricted").egress).toBe("restricted");
+	expect(hostedSessionNetwork(open, undefined, "restricted").profile.commandNetworkText).toContain(
+		"default package registries",
+	);
 });
