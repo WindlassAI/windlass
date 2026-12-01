@@ -63,8 +63,8 @@ const fieldOf = <T extends HTMLElement>(dialog: HTMLElement, label: string) =>
 	)!;
 
 const radio = (dialog: HTMLElement, name: string) =>
-	[...dialog.querySelectorAll<HTMLLabelElement>(".secret-choice")]
-		.find(one => one.querySelector(".secret-choice-name")?.textContent === name)!
+	[...dialog.querySelectorAll<HTMLLabelElement>(".automation-signer")]
+		.find(one => one.querySelector(".automation-signer-name")?.textContent === name)!
 		.querySelector<HTMLInputElement>("input")!;
 
 /** Opens "New webhook…" and fills its name and repository. */

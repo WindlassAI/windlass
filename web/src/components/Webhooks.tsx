@@ -290,10 +290,13 @@ function SignerField({
 }) {
 	const name = useId();
 	return (
-		<fieldset className="secret-scopes automation-signers">
+		<fieldset className="automation-signers">
 			<legend className="label">Who signs its deliveries</legend>
 			{SIGNERS.filter(one => choices.includes(one.signer)).map(one => (
-				<label key={one.signer} className={`secret-choice${value === one.signer ? " secret-choice-chosen" : ""}`}>
+				<label
+					key={one.signer}
+					className={`automation-signer${value === one.signer ? " automation-signer-chosen" : ""}`}
+				>
 					<input
 						className="secret-radio"
 						type="radio"
@@ -303,10 +306,10 @@ function SignerField({
 						onChange={() => onChange(one.signer)}
 						disabled={disabled}
 					/>
-					<span className="secret-pick" aria-hidden="true" />
-					<span className="secret-choice-text">
-						<span className="secret-choice-name">{one.name}</span>
-						<span className="secret-choice-means"> — {one.means}</span>
+					<span className="automation-signer-pick" aria-hidden="true" />
+					<span className="automation-signer-text">
+						<span className="automation-signer-name">{one.name}</span>
+						<span className="automation-signer-means"> — {one.means}</span>
 					</span>
 				</label>
 			))}
