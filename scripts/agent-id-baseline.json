@@ -180,7 +180,7 @@
 		"task.resolved.agent === \"windlass\"": 1
 	},
 	"web/src/screens/Items.tsx": {
-		"agent === \"windlass\"": 3
+		"agent === \"windlass\"": 2
 	},
 	"web/src/screens/Machines.tsx": {
 		"info.runnerHarnesses?.includes(\"claude\")": 1,

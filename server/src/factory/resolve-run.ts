@@ -13,8 +13,6 @@ import type {
 	HarnessId,
 	HostedSize,
 	ItemPlaceDefaults,
-	ModelChoice,
-	ModelList,
 	PlanSubtask,
 	SandboxPlace,
 } from "../contract.js";
@@ -22,6 +20,7 @@ import { DEFAULT_AGENT, usesAccountModels, windlassProvider } from "../sandbox/h
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import type { Role } from "../sandbox/availability.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
+import type { PlaceList } from "./agent-models.js";
 
 export type RunRole = "builder" | "planner" | "part" | "repair" | "reviewer" | "critic" | "setup" | "environment";
 type Source = "deployment" | "account" | "repository" | "item";
@@ -223,13 +222,8 @@ export function startedOn(context: RunContext, builder: { place: SandboxPlace; h
 	return { ...context, deployment };
 }
 
-/**
- * What the rule reads of a Windlass model list at a place: each model's id and efforts, the default, and whether it is
- * a stand-in (`standInModels`), which knows nothing of the account and so judges nothing. A `ModelList` is one.
- */
-export type PlaceList = Pick<ModelList, "defaultModel" | "standIn"> & {
-	readonly models: readonly Readonly<Pick<ModelChoice, "id" | "efforts">>[];
-};
+/** What the rule reads of an agent's model list at a place (`modelsAt`, agent-models.ts). */
+export type { PlaceList };
 
 /** A saved layer held to `list`: a model it does not offer is left out, with the effort saved beside it. */
 function offeredLayer(settings: RunSettings | undefined, list: PlaceList): RunSettings | undefined {
