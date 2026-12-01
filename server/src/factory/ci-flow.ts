@@ -82,6 +82,8 @@ export function published(c: Change, fact: Extract<Fact, { kind: "published" }>)
 		return;
 	}
 	delete run.updateFromBase;
+	// Work pushed after all: a claim of no change no longer stands.
+	delete run.noChange;
 	item.head = fact.head;
 	item.pr = fact.pr;
 	c.say(

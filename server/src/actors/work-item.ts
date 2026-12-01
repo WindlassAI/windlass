@@ -148,6 +148,7 @@ import {
 	prPollKey,
 	turnCheckEffect,
 	upgradeSubtaskQuestion,
+	noChangeReviewable,
 } from "../factory/blueprint.js";
 import {
 	commentText,
@@ -780,6 +781,19 @@ async function autoApprovePlans(c: Ctx, { item, meta }: Stored) {
 async function takeSessionFact(c: Ctx, stored: Stored, fact: Fact): Promise<void> {
 	if (fact.kind === "turn_ended" || fact.kind === "review_ended") {
 		const { item, meta } = stored;
+		// The builder says the task needs no change: a second agent checks that at the base branch's commit as it is now.
+		// Unread (GitHub out of reach, another host), the person is asked as before.
+		if (
+			fact.kind === "turn_ended" &&
+			currentKey(item) === fact.key &&
+			!fact.changes &&
+			typeof fact.report === "object" &&
+			fact.report?.noChangeNeeded &&
+			noChangeReviewable(item)
+		) {
+			const baseHead = await baseBranchHead(c, meta, item.task.base).catch(() => null);
+			if (baseHead) fact = { ...fact, baseHead };
+		}
 		if (currentKey(item) === fact.key && (item.run?.step.kind === "refine" || item.run?.step.kind === "plan_review")) {
 			const enabled = await autoApprovePlans(c, stored);
 			if (fact.kind === "turn_ended") fact = { ...fact, autoApprovePlans: enabled === true };
@@ -1991,6 +2005,17 @@ async function targetStatus(c: Ctx, stored: Stored): Promise<TargetStatus | null
 	}).catch(() => null);
 	return (
 		snapshot && { ...snapshot, branch, available: canUpdateFeature(item) && item.question?.kind !== "feature_update" }
+	);
+}
+
+/** The commit a GitHub repository's `branch` is at now. */
+async function baseBranchHead(c: Ctx, meta: ItemMeta, branch: string): Promise<string> {
+	const hub = await appHost(c, meta);
+	return hub.app.withToken(
+		hub.installationId,
+		{ repositoryId: meta.repository.id, permissions: { metadata: "read", contents: "read" } },
+		token => refHead(hub.app, token, hub.owner, hub.name, branch),
+		{ reuse: true },
 	);
 }
 
@@ -3976,12 +4001,14 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			}
 			let checkout: ReviewDelivery | null = null;
 			if (effect.to === "review") {
-				if (
-					!effect.checkout ||
-					!effect.reviewerInput ||
-					!meta.reviewBase ||
-					meta.reviewBase.head !== effect.checkout.head
-				) {
+				// A claim of no change is checked at the base branch's commit, which is its own base: no pull request pins one.
+				const claim = effect.checkout?.pr === null;
+				const baseSha = claim
+					? effect.checkout!.head
+					: meta.reviewBase?.head === effect.checkout?.head
+						? meta.reviewBase?.sha
+						: undefined;
+				if (!effect.checkout || !effect.reviewerInput || !baseSha) {
 					await take(c, {
 						kind: "review_ended",
 						key: effect.key,
@@ -4001,7 +4028,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					risk = report?.blocks.find(b => b.kind === "risk");
 				checkout = {
 					...effect.reviewerInput,
-					baseSha: meta.reviewBase.sha,
+					baseSha,
 					report: report
 						? {
 								title: report.title,

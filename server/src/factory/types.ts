@@ -107,6 +107,11 @@ export interface Run extends ItemRun {
 	confirmFeatureCi?: true;
 	/** Read CI once before the owner takes the branch. */
 	takingPush?: true;
+	/**
+	 * The builder changed nothing and said why (its report's `no_change_needed`): a second agent checks that claim at
+	 * `head`, the base branch's commit, with no pull request. Cleared when the builder pushes work after all.
+	 */
+	noChange?: { reason: string; head: string };
 	/** Ordered policy positions taken and the evidence that prompted each one. */
 	autoHistory?: Record<string, { position: number; fingerprint: string }[]>;
 	/** Delivery and original commit of the automatic local verification attempt. */
@@ -439,11 +444,11 @@ export interface Question extends ItemQuestion {
 }
 
 /** base is the target branch. The actor supplies its pinned SHA to reviewerTask. */
-export type ReviewCheckout = { head: string; base: string; pr: number };
+export type ReviewCheckout = { head: string; base: string; pr: number | null };
 export type ReviewerInput = Pick<
 	ReviewerTaskInput,
 	"round" | "task" | "pr" | "head" | "previousHead" | "verdictWords" | "records" | "filings" | "decisions" | "questions"
-> & { verdictId: string; earlier: EarlierFinding[] };
+> & { verdictId: string; earlier: EarlierFinding[]; claim?: string };
 export type CheckReview = { recommendation: ReviewRecommendation; blocking: number };
 export type HandoffReview =
 	| { review: string; reviewNone: null; assessment?: CheckReview }
@@ -746,6 +751,8 @@ export type StepFact =
 	| { kind: "machine_away"; deadline?: number; at: number; key: string; since: number; machine: string | null }
 	| {
 			kind: "turn_ended";
+			/** With a report saying no change is needed: the base branch's commit now, for a second agent to check it at. */
+			baseHead?: string;
 			taskKind?: import("./readiness-track.js").TaskKind;
 			/** What the work's changed paths are (usage-summary.ts `workType`); absent where git named none. */
 			workType?: import("../contract.js").WorkType;

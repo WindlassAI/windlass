@@ -71,9 +71,10 @@ export function githubConnection(c: Ctx, meta: SessionMeta): Promise<StoredConne
 }
 
 export function itemPrompt(row: InboxRow): string {
-	return row.checkout && !row.text
-		? `Review pull request #${row.checkout.pr} at ${row.checkout.head.slice(0, 7)} against the task and its acceptance criteria.`
-		: row.text;
+	if (!row.checkout || row.text) return row.text;
+	return row.checkout.pr === null
+		? `Check the claim that the task needs no change, at ${row.checkout.head.slice(0, 7)}.`
+		: `Review pull request #${row.checkout.pr} at ${row.checkout.head.slice(0, 7)} against the task and its acceptance criteria.`;
 }
 
 /** Waits for `promise`, but no longer than `ms`. Never rejects. */

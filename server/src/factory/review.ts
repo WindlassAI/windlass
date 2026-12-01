@@ -18,7 +18,7 @@ import {
 	type ReviewRef,
 	type Verdict,
 } from "../contract.js";
-import { type AgentReport, CONTROL, REPORT_TAKEN } from "../agent-publish.js";
+import { type AgentReport, CONTROL, NO_CHANGE_CHARS, REPORT_TAKEN } from "../agent-publish.js";
 import { shotRequest, textOf, type TextRedactor, type ShotRequest } from "./attachments.js";
 import { config } from "../config.js";
 import { createHash } from "node:crypto";
@@ -533,7 +533,7 @@ export function reportOf(
 	if (raw) return { ok: false, problems: [raw] };
 	if (!isRecord(input)) return { ok: false, problems: ["the report must be an object"] };
 	const read = new Fields(redactor);
-	read.keys(input, "report", ["title", "description", "concerns", "look_at", "screenshots"]);
+	read.keys(input, "report", ["title", "description", "concerns", "look_at", "screenshots", "no_change_needed"]);
 	const title = read.text(input.title, "title", MAX_PUBLISH_TITLE_CHARS);
 	if (typeof input.title === "string" && !title.trim()) read.problem("title", "the report needs a title");
 	if (title.includes("\n")) read.problem("title", "must be one line");
@@ -547,6 +547,8 @@ export function reportOf(
 		concerns: optional("concerns", MAX_PUBLISH_BODY_CHARS),
 		lookAt: optional("look_at", limit.lookAtChars),
 	};
+	const noChange = optional("no_change_needed", NO_CHANGE_CHARS).trim();
+	if (noChange) report.noChangeNeeded = noChange;
 	return read.problems.length || "problems" in shots
 		? { ok: false, problems: read.problems }
 		: { ok: true, report, shots };
@@ -591,6 +593,9 @@ export function fileReport(
 	});
 }
 
+/** The heading of a report's `no_change_needed` on the item's page. */
+export const NO_CHANGE_HEADING = "Why no change is needed";
+
 /** Only the parts the builder filed become blocks. Its concerns have the builder's 4,000-character allowance. */
 export function reportBlocks(
 	report: Omit<AgentReport, "screenshots"> & Partial<Pick<AgentReport, "screenshots">>,
@@ -599,6 +604,8 @@ export function reportBlocks(
 	if (report.description) blocks.push({ kind: "text", heading: "What it did", text: report.description, refs: [] });
 	if (report.lookAt) blocks.push({ kind: "text", heading: "Where to look", text: report.lookAt, refs: [] });
 	if (report.concerns) blocks.push({ kind: "risk", text: report.concerns, at: [] });
+	if (report.noChangeNeeded)
+		blocks.push({ kind: "text", heading: NO_CHANGE_HEADING, text: report.noChangeNeeded, refs: [] });
 	for (const shot of report.screenshots ?? []) blocks.push({ kind: "screenshot", attachment: shot.id });
 	return blocks;
 }

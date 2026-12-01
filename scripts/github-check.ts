@@ -4291,7 +4291,7 @@ async function verifyReviewCheckout(box: SandboxHandle) {
 		app.withToken(
 			adaInstallation.id,
 			{ repositoryId: harbor.id, permissions: { contents: "read", metadata: "read" } },
-			token => checkoutReview(box, app.cloneUrl(harbor.owner, harbor.name), token, ".", 987, head),
+			token => checkoutReview(box, app.cloneUrl(harbor.owner, harbor.name), token, ".", { pr: 987 }, head),
 			{ revokeAfter: true },
 		);
 	await fetch();

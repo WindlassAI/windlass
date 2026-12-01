@@ -107,6 +107,9 @@ export const BUILDER_ASSUMPTIONS =
 export const ASK_WHEN_BLOCKED =
 	"Use ask_person only when blocked on a product decision you cannot settle from the repository, the task or its acceptance criteria.";
 
+/** The longest `no_change_needed` a report may carry. */
+export const NO_CHANGE_CHARS = 1000;
+
 const reportDescription = (screenshots: boolean, push: boolean) =>
 	[
 		"File your report on this turn's work, for the person who reviews it: a title and a description for the pull request, where the reader should look, and what you are unsure of.",
@@ -199,6 +202,11 @@ const REPORT_SCHEMA = {
 			type: "string",
 			description:
 				"What you are unsure of, did not finish, or did differently from what was asked; left out when there is nothing.",
+		},
+		no_change_needed: {
+			type: "string",
+			maxLength: NO_CHANGE_CHARS,
+			description: `Only when the task is already done or needs no change, and you changed nothing: why, and what you checked to know it (files, commands, their results), at most ${NO_CHANGE_CHARS} characters. A second agent checks this claim. Leave it out whenever you changed something.`,
 		},
 	},
 	required: ["title"],
@@ -571,6 +579,8 @@ export interface AgentReport {
 	description: string;
 	lookAt: string;
 	concerns: string;
+	/** Why the task needs no change, and what the builder checked; only with a turn that changed nothing. */
+	noChangeNeeded?: string;
 }
 
 /** What the agent is told when its report was taken. */

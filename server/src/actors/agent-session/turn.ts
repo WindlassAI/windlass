@@ -1425,7 +1425,16 @@ export async function prepareReview(c: Ctx, t: TurnScope, l: TurnLaunch, item: I
 		await app.withToken(
 			resolved.installation.id,
 			scope,
-			token => checkoutReview(sandbox, app.cloneUrl(owner, name), token, directory, checkout.pr, checkout.head, signal),
+			token =>
+				checkoutReview(
+					sandbox,
+					app.cloneUrl(owner, name),
+					token,
+					directory,
+					checkout.pr === null ? { branch: repo.branch } : { pr: checkout.pr },
+					checkout.head,
+					signal,
+				),
 			{ revokeAfter: true },
 		);
 	if (caps.events === "windlass") {
