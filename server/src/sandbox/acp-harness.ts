@@ -551,8 +551,6 @@ export class AcpHarness implements Harness {
 		// The model's errors in this prompt (`AcpQuirks.modelError`), and the agent's text since the last of them.
 		let modelError = null as { status?: number; final: boolean } | null;
 		let modelErrorText = "";
-		// What the agent said in this prompt: all there is to go by when it ends having reached no model.
-		let words = "";
 		let run: SandboxProcess | undefined;
 		let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
 		// "checking": a prompt was answered with `end_turn` and the platform runs the repository's checks (platform-checks.ts), maybe to prompt again.
@@ -622,8 +620,6 @@ export class AcpHarness implements Harness {
 						else if (update.sessionUpdate !== "session_info_update" && update.sessionUpdate !== "usage_update")
 							modelError = null;
 					}
-					if (phase === "running" && update.sessionUpdate === "agent_message_chunk")
-						words = (words + text(object(update.content).text)).slice(-2000);
 					// The agent's first output after the prompt: text, thinking, or a tool call.
 					if (
 						phase === "running" &&
@@ -966,20 +962,15 @@ export class AcpHarness implements Harness {
 					!(acp.tokens && acp.tokens.inputTokens + acp.tokens.outputTokens > 0)
 						? modelError
 						: null;
-				// It answered `end_turn` reporting no tokens at all and no step: it reached no model, as a signed-out agent
-				// that only says "log in" does. The turn fails as a refused sign-in does, with what it said.
-				const silent =
-					!failedModel &&
-					steps.steps === 0 &&
-					acp.tokens !== null &&
-					acp.tokens.inputTokens + acp.tokens.outputTokens === 0;
-				if (acp.stopReason === "end_turn" && (failedModel || silent)) {
-					const said = redactor.text((failedModel ? modelErrorText : words).trim()).slice(0, 500);
-					const status = failedModel?.status;
+				// A turn that only answered in words and reported no tokens is not taken as signed out: a working agent
+				// whose provider reports no usage ends the same way.
+				if (acp.stopReason === "end_turn" && failedModel) {
+					const said = redactor.text(modelErrorText.trim()).slice(0, 500);
+					const status = failedModel.status;
 					const reason =
 						status === 429
 							? "usage_limit"
-							: status === 401 || silent
+							: status === 401
 								? "harness_signed_out"
 								: status !== undefined && status >= 400 && status < 500
 									? "provider_rejected"

@@ -1808,19 +1808,18 @@ async function clientCheck(state: string) {
 	assert(waited.ms < 10_000, `waited ${waited.ms} ms, not the whole wait`);
 	assert.equal((await lateTitles(false)).titled, false);
 	ok("a turn that wants a title waits for the one the adapter sends after the turn, and only then");
-	// A signed-out agent, as its turn finds it where the runner could not check: the error, or only a message and no tokens.
-	for (const [prompt, said] of [
-		["signedout", "Authentication required"],
-		["loggedout", "Not logged in. Please run /login."],
-	] as const) {
-		const out = await harnessOf(machine, "claude").runTurn(handle, { prompt, unattended: true });
-		assert.equal(out.failure?.reason, "harness_signed_out", prompt);
-		assert.equal(
-			out.failure.message,
-			`${said} Nothing can pay for Claude Code on “Bench” yet. Connect a plan or add a key on Connections.`,
-		);
-	}
-	ok("a signed-out agent's error, or its bare message with no tokens, fails the turn with the login hint");
+	// A signed-out agent, as its turn finds it where the runner could not check: its error fails the turn with the hint.
+	const signedOut = await harnessOf(machine, "claude").runTurn(handle, { prompt: "signedout", unattended: true });
+	assert.equal(signedOut.failure?.reason, "harness_signed_out");
+	assert.equal(
+		signedOut.failure.message,
+		"Authentication required Nothing can pay for Claude Code on “Bench” yet. Connect a plan or add a key on Connections.",
+	);
+	// A turn that only answered in words, with no tokens reported and no step, is a turn: a working agent whose
+	// provider reports no usage ends the same way, and is not called signed out.
+	const wordsOnly = await harnessOf(machine, "claude").runTurn(handle, { prompt: "wordsonly", unattended: true });
+	assert.equal(wordsOnly.failure, null, JSON.stringify(wordsOnly.failure));
+	ok("a signed-out agent's error fails the turn with the login hint; a reply in words with no tokens does not");
 	variant = "wrong-version";
 	methods.length = 0;
 	const wrongVersion = await harness.runTurn(handle, { prompt: "plain" });

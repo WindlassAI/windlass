@@ -222,8 +222,9 @@ take their subtask's agent choice, or the feature's (see [Subtask agents](#subta
 turn checks the machine's report again before its sandbox opens (`itemSignInRefusal` in
 `agent-session/turn.ts`): a signed-out agent refuses the turn, and the item asks with the login hint.
 Where the runner could not check (`"unknown"`), the item is filed and its turn starts; an agent that is
-in fact signed out fails that one turn as `harness_signed_out`, by its own error or by ending with no
-tokens and no step (`acp-harness.ts`), and the item asks with the same hint.
+in fact signed out fails that one turn as `harness_signed_out`, by its own error (`acp-harness.ts`), and
+the item asks with the same hint. A turn that only answers in words and reports no tokens is not taken as
+signed out: a working agent whose provider reports no usage ends the same way.
 A machine harness runs Quick items and Plan-first subtasks ([Subtask agents](#subtask-agents)),
 never a planner, only on a machine. It starts every turn in its item mode (`itemMode`), which never
 asks (Claude Code `bypassPermissions`, OpenCode `build`, Codex `agent-full-access`), and the ACP

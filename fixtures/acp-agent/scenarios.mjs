@@ -187,9 +187,9 @@ export const scenarios = {
 	*refuse() { return "refusal"; },
 	*maxtokens() { return "max_tokens"; },
 	*signedout() { return { error: { code: -32000, message: "Authentication required" } }; },
-	// A signed-out agent that says so as an ordinary message and ends its turn, having reached no model.
-	*loggedout() {
-		yield message("Not logged in. Please run /login.");
+	// A reply in words alone from a provider that reports no usage: a turn that worked, with no tokens and no step.
+	*wordsonly() {
+		yield message("Here is the answer.");
 		return { stopReason: "end_turn", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
 	},
 	*garbage() {

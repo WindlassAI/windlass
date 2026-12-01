@@ -5470,28 +5470,22 @@ async function machineChecks(): Promise<void> {
 				try {
 					await reported("unknown");
 					// The runner could not check: the item is filed and its turn starts. A signed-out agent then says so itself,
-					// by its error or by a bare message with no tokens, and the item asks once with what to do.
-					const unchecked: string[] = [];
-					for (const [word, said] of [
-						["signedout", "Authentication required"],
-						["loggedout", "Not logged in. Please run /login."],
-					] as const) {
-						const filed = await user.createItem({
-							...task,
-							title: "Claude, sign-in unknown",
-							body: `Fix the program (${word}).`,
-							harness: "claude",
-						});
-						const from = runner.acpInput.length;
-						if (filed.state === "draft") await user.actOnItem({ id: filed.id, action: { kind: "start" } });
-						const stopped = await untilItem(user, filed.id, `the sign-in question (${word})`, view => !!view.question);
-						assert(stopped.question!.text.includes(said), stopped.question!.text);
-						assert(/Connect a plan or add a key on Connections\./.test(stopped.question!.text), stopped.question!.text);
-						const prompts = runner.acpInput.slice(from).join("").split('"session/prompt"').length - 1;
-						assert(prompts === 1, `${word}: ${prompts} prompts reached the agent before the item asked`);
-						unchecked.push(stopped.question!.text);
-						await user.actOnItem({ id: filed.id, action: { kind: "cancel" } });
-					}
+					// by its error, and the item asks once with what to do.
+					const filed = await user.createItem({
+						...task,
+						title: "Claude, sign-in unknown",
+						body: "Fix the program (signedout).",
+						harness: "claude",
+					});
+					const from = runner.acpInput.length;
+					if (filed.state === "draft") await user.actOnItem({ id: filed.id, action: { kind: "start" } });
+					const stopped = await untilItem(user, filed.id, "the sign-in question", view => !!view.question);
+					assert(stopped.question!.text.includes("Authentication required"), stopped.question!.text);
+					assert(/Connect a plan or add a key on Connections\./.test(stopped.question!.text), stopped.question!.text);
+					const prompts = runner.acpInput.slice(from).join("").split('"session/prompt"').length - 1;
+					assert(prompts === 1, `${prompts} prompts reached the agent before the item asked`);
+					const unchecked = [stopped.question!.text];
+					await user.actOnItem({ id: filed.id, action: { kind: "cancel" } });
 					await reported("token");
 					const draft = await user.createItem({
 						...task,
@@ -5822,10 +5816,7 @@ async function machineChecks(): Promise<void> {
 			await waitFor("offline in the index", async () => (await user.machines())[0]?.status === "offline", 15_000);
 			const item = await user.createItem({ ...task, start: true });
 			const waiting = await untilItem(user, item.id, "machine decision", view => view.question?.kind === "run_place");
-			assert(
-				waiting.question?.text.includes("offline") && nothingSpent(waiting.spent),
-				JSON.stringify(waiting),
-			);
+			assert(waiting.question?.text.includes("offline") && nothingSpent(waiting.spent), JSON.stringify(waiting));
 			await user.actOnItem({ id: item.id, action: { kind: "answer", question: waiting.question!.id, choice: "wait" } });
 			await runner.setOffline(false);
 			const pushed = await untilItem(user, item.id, "push after reconnection", view => !!view.pullRequest);
