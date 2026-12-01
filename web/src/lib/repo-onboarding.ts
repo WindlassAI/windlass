@@ -12,6 +12,7 @@
  *   (the guides on the default branch were already up to date).
  */
 import type { GithubId, RepositoryView } from "@contract";
+import { SETUP_PROGRESS, type SetupProgress } from "../../../server/src/factory/readiness";
 
 export type OnboardingStage = "new" | "running" | "review" | "failed" | "closed" | "ready";
 
@@ -40,13 +41,15 @@ export const STAGE_CHIP: Record<OnboardingStage, { label: string; tone: "warn" |
 	ready: { label: "Ready", tone: "ok" },
 };
 
-/** The steps the card lists, in order; `current` is the one a running setup is on (unknown steps show as waiting). */
-export const ONBOARDING_STEPS = [
-	{ id: "install", title: "Install on a fresh checkout" },
-	{ id: "checks", title: "Run the checks" },
-	{ id: "learn", title: "Learn how the code fits together" },
-	{ id: "guide", title: "Write the guide and open a pull request" },
-] as const;
+const STEP_TITLES: Record<SetupProgress, string> = {
+	install: "Install on a fresh checkout",
+	checks: "Run the checks",
+	learn: "Learn how the code fits together",
+	guide: "Write the guide and open a pull request",
+};
+
+/** The steps the card lists: the ones a running setup reports (`SETUP_PROGRESS`), in its order, each with its title. */
+export const ONBOARDING_STEPS = SETUP_PROGRESS.map(id => ({ id, title: STEP_TITLES[id] }));
 
 const DISMISSED = "wlp.onboarding.dismissed";
 
