@@ -28,10 +28,10 @@ CI runs this check in the `actors` group of `scripts/ci-groups.json`.
 - `./commands.ts` defines `WindlassSignIns`: the `token` and `models` steps over material, which store nothing.
 - `./holder.ts` defines `SignInHolder`: one user's stored sign-in and the only place that asks for their access token. Its generation is new at each adopt or logout, never at a refresh.
 - `./directory.ts` finds a user's holder: `ActorSignInDirectory` calls the `user` actor; `MemorySignInDirectory` is for checks only.
-- `./facade.ts` implements `ChatgptLogins` and `AccessTokens` from `server/src/sandbox/api.ts` over a directory (`actorSignIns`, `memorySignIns`). Turns take the plan's token through `chatgptPlanToken`; the holder still refreshes it.
+- `./facade.ts` implements `ChatgptLogins` and `AccessTokens` from `server/src/sandbox/api.ts` (`SignInLogins`, `SignInTokens`) over a directory (`actorSignIns`, `memorySignIns`). Plan-paid turns and relays instead take the token from the user actor's `chatgptPlanToken` (`server/src/actors/user/signin.ts`); the holder refreshes it either way.
 - `./index.ts` builds the per-process `SignIns` (`getSignIns`) from `WLP_WINDLASS_BIN`, `WLP_SIGNIN_RUNNER` and `WLP_SIGNIN_TMPDIR`.
 - `./seal.ts` defines `Sealer` and `serverSealer`: AES-256-GCM blobs (`wlps1.`) bound to a `SealPurpose` and a subject.
-- `./secret-rows.ts` re-seals stored secret rows under the current key before a session gets them.
+- `./secret-rows.ts` re-seals stored secret rows under the current key before a session gets them (`refreshSecretRows`).
 
 Callers: [user sign-in](../actors/user/signin.ts) owns the holder, and `server/src/sandbox/logins.ts` is the Docker form of the runner for development. The platform [login actor](../actors/login.ts) seals its OAuth attempts with the `attempt` purpose.
 

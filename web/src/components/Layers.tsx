@@ -189,7 +189,7 @@ export function ProfileFacts({ profile, claude = null }: { profile: SandboxProfi
 				{claude ? (
 					<span className="fact-value">
 						{claude.hosted ? (
-							"Commands can use the turn’s relay placeholder. Your Settings key stays on the platform."
+							"Commands can use the turn’s relay placeholder. Your plan or key stays on the platform."
 						) : claude.codex ? (
 							"Commands can use the Codex model relay. OpenAI credentials stay on the machine."
 						) : claude.opencode ? (

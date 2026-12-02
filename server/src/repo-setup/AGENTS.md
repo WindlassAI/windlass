@@ -30,7 +30,7 @@ The checks are the `repo-setup` and `setup-commit-git` keys of the `rules` group
 - `./freshness.ts` posts the guides check run (`GUIDE_CHECK`) when the repository enables it, rerunning `checkGuide` against the GitHub tree.
 - `./types.ts` defines `SkillFiling`, `SetupDiagnosis`, `DraftRequest`, `SetupNote`, `NoteDecision` and `SetupPublication`.
 
-Callers: `server/src/actors/agent-session.ts` (the setup turn), `server/src/actors/user.ts` (notes), `server/src/actors/github-repository.ts` (freshness) and `server/src/factory/readiness-filing.ts` (structure).
+Callers: `server/src/actors/agent-session/turn.ts` (the setup turn: filing, wiring, review, publish), `server/src/actors/user-readiness.ts` (publishing and review state), `server/src/actors/user.ts` (notes and the branch check at launch), `server/src/actors/github-repository.ts` (freshness) and `server/src/factory/readiness-filing.ts` (structure).
 
 ## Non-obvious patterns
 

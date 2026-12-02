@@ -10,9 +10,10 @@ person to check and which the verdict lists. Each item has an agent session of i
 user's other agents, that only the item's steps send prompts to ("This agent works for a work item, whose
 steps send its prompts. Answer the item, or send its work back with a note.") and that cannot be deleted
 while the item has it; the item is cancelled instead, and the agent and what it did stay readable. An
-item is filed from the Factory page (the home, with "Work item" chosen above the field), from a GitHub issue
-(where the deployment has a webhook), from a mapped Linear issue, by a [schedule](#schedules), through the API
-below or by another system's post to a [webhook](#webhooks), and has a page
+item is filed from the Factory page (the home, with "Work item" chosen above the field), from an issue on
+GitHub or GitLab, a mapped Linear team or Jira project, or a mapped Slack channel ([Filing from other
+systems](#filing-from-other-systems)), by a [schedule](#schedules), through [the API](#the-api) or by another
+system's post to a [webhook](#webhooks), and has a page
 of its own (`/items/<id>`) with its step, its log, its verdicts and its cost. The home screen lists, under
 "Needs you", every item that asks its person something.
 
@@ -50,15 +51,53 @@ when they are unfolded, each row with the day it was filed; Usage lists the item
 says how many older ended ones there are. An item's page reloads when the feed carries it with a newer
 revision, so an old ended item's page is read again only when it is opened or the feed reconnects.
 
+## Filing from other systems
+
+Every source files through one intake (`server/src/actors/issue-intake.ts`, beside the `user` actor's
+`user-items.ts`): a queue per account, one active item per issue, the shared daily cap
+(`WLP_FACTORY_GITHUB_ITEMS_PER_DAY`, [Limits](#limits)) and one way of saying a refusal on the source
+(`server/src/sources/wording.ts`). Each source's capabilities are one record in `server/src/sources/registry.ts`
+(its Quick labels, how its untrusted text is named), and `ownFiling` there decides, for every source, whether a
+filing's text is its person's own: an issue when they opened it and nobody else edited its title or body, a
+message when the source proved they sent it (a linked Slack account, a webhook's signature), a schedule always.
+Anything else is [text from someone else](#untrusted-text). The item belongs to the person who labelled,
+assigned, mentioned or asked, in the Windlass account they linked on that service; an unlinked person files
+nothing and is told once how to link. What users do on each service is in
+[The Factory](../web/src/docs/content/factory.md#file-a-work-item).
+
+- **GitHub.** A `windlass` label, or a comment whose first word is the App's mention or `/windlass`, by
+  someone with write access (`server/src/actors/github-intake.ts`, from the App's webhook at `/github/webhook`).
+  `windlass:quick` or a note starting `quick` selects Quick, `windlass:orchestrate` or `orchestrate` Plan first,
+  and a `bug` label always Quick. Removing the label the person added, or closing the issue, cancels an item
+  not yet in review. The App's events and permissions are in
+  [The App's permissions and events](github-and-repositories.md#the-apps-permissions-and-events).
+- **GitLab.** A `windlass` label or a note beginning `/windlass` on the selected project, delivered to
+  `/gitlab/webhook` with the hook secret Windlass made for the project (`server/src/gitlab/webhook.ts`). It files
+  Quick items only, opens a merge request, reads pipelines, and is merged with the item page's **Merge…**
+  (`mergeGitlabItem`). See [configuration.md](configuration.md#gitlab) and `server/src/gitlab/AGENTS.md`.
+- **Jira Cloud.** A `windlass` label, `windlass-quick` or `windlass:quick` for Quick, or an assignment to the
+  Atlassian account that connected Jira, through the dynamic webhooks the app registers at
+  `/jira/webhook/<key>`. An assignment of someone else's issue to that account files a draft, since assigning is
+  also how a person takes ordinary work (`assignsToPerson`). The connected account posts every comment, each
+  beginning "Windlass:". See [configuration.md](configuration.md#jira-cloud).
+- **Slack.** An `app_mention` or the `/windlass` command in a mapped channel, by a member who linked their Slack
+  account; `quick` first selects Quick. Plans and questions get buttons in the thread
+  (`server/src/slack/interactions.ts`), and the agent's own words and check output are never posted to Slack.
+  A Slack request is the linked person's own text. See [configuration.md](configuration.md#slack).
+
 ### Linear intake
 
-The Linear OAuth callback connects a workspace to the account. Its team mappings select one GitHub
-repository per team. The signed issue webhook and a fresh read of the issue establish whether it
-gained a `windlass`, `windlass-quick`, or `windlass:quick` label or was assigned to the app user. Human-authored issues arrive as drafts.
-Issue intake deduplicates deliveries and shares the daily filing limit with GitHub. The platform posts
-the PR link and the handover or terminal outcome, and requests the team's completed state only on
-merge. A failed write is logged. Disconnect removes mappings and stops future intake; filed items stay.
-See [configuration.md](configuration.md#linear).
+The Linear OAuth callback (`/linear/callback`) connects a workspace to the account as Linear's app user. Its
+team mappings select one GitHub repository per team. The signed issue webhook (`/linear/webhook`) and a fresh
+read of the issue establish whether it gained a `windlass`, `windlass-quick`, or `windlass:quick` label or was
+assigned to the app user; an unrelated edit of an issue that already qualifies files nothing. Each delivery is
+taken once, and one active issue files one item. The item is filed in the account the label's or assignment's
+author linked, and starts at once: their own issue is their text, and someone else's is quoted, their label or
+assignment being the choice to run it. The platform keeps one status comment on the issue, posts a new comment
+when someone must act, attaches the pull request, moves the issue to a Started state when the item starts (and
+to a "review" state at handover where the team has one), and to a Completed state only on merge. A failed write
+is logged and the item goes on. Disconnect removes mappings and stops future intake; filed items stay. See
+[configuration.md](configuration.md#linear) and `server/src/linear/AGENTS.md`.
 
 ### Schedules
 
@@ -116,12 +155,18 @@ passed while no server ran runs once, not once for each time it missed. Each fir
 
 ## Where an item runs
 
-For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`decide-run.ts`: the planner and the reviewer run the builder's agent where it runs, on the planning model; the plan's critic runs Windlass where something pays for it there, else the builder's agent where it has a verdict channel) and passes the saved agent and model to parts. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
-uses the requested `profile` if the machine offers it, otherwise the first available profile in its
-last report. The runner must have reported an available profile at least once. When a turn is due
-and the machine is offline or does not answer, the item waits without spending its budget and resumes
-when the runner answers. Removing the machine stops outstanding work and asks the person to give up
-or hand over the commit the run already pushed.
+One decision places and equips every run (`decideRun` in `server/src/factory/decide-run.ts`), for issue intake
+and the Factory composer alike: the item's own choice, then the repository's saved run settings, then the
+account's (**Runs on**, `web/src/components/RunSettings.tsx`), then Hosted. A machine choice also saves whether
+to wait for it while it is offline or offer Hosted (**When it's offline**). Any machine takes the first
+compatible online machine with room. Plan first plans with the item's agent: the planner and the reviewer run
+the builder's agent where it runs, on the planning model (`reviewModel`, `reviewEffort`); the plan's critic runs
+Windlass where something pays for it there, else the builder's agent where it has a verdict channel. The saved
+agent and model pass to parts. A caller can also choose the place explicitly: with `WLP_MACHINES=1`, send
+`"place": {"kind": "machine", "machineId": "…"}` with the item. A machine runs every item in its one profile,
+`docker-hardened`. When a turn is due and the machine is offline or does not answer, the item waits without
+spending its budget and resumes when the runner answers. Removing the machine stops outstanding work and asks
+the person to give up or hand over the commit the run already pushed.
 
 ## How an item runs
 
@@ -216,18 +261,23 @@ installation has accepted them, an item waits for no CI: it is handed over sayin
 the agent reported for the item's model (`checkItemEffort` in `server/src/account-models.ts`; a machine
 harness model whose efforts come only once selected takes one reported for any model), else `bad_effort`.
 It is kept on the session's `origin.effort` and on `ItemAgent.effort`; a Plan-first feature's children
-take their subtask's agent choice, or the feature's (see [Subtask agents](#subtask-agents)). Left out, a builder runs at its agent's default and a planner at `plannerEffort`.
+take their subtask's agent choice, or the feature's (see [Subtask agents](#subtask-agents)). Left out, a builder
+runs at the effort saved beside its model, else its agent's default, and a planner, reviewer or critic at the
+planning model's (`reviewEffort`).
 
-`CreateItemInput.harness` picks the builder: `windlass` (the default), or a machine harness by id
-(`machineHarnesses` in `server/src/sandbox/harnesses.ts`) that the item's machine does not report signed out (`makeSession` refuses `signIn: "none"`). Each item
+`CreateItemInput.harness` picks the builder: `windlass` (the default), or Claude Code, OpenCode or Codex by id
+(`machineHarnesses` in `server/src/sandbox/harnesses.ts`): hosted where a connected plan or a Settings key pays for
+it, or on a machine that does not report it signed out (`makeSession` refuses `signIn: "none"`). Each item
 turn checks the machine's report again before its sandbox opens (`itemSignInRefusal` in
 `agent-session/turn.ts`): a signed-out agent refuses the turn, and the item asks with the login hint.
 Where the runner could not check (`"unknown"`), the item is filed and its turn starts; an agent that is
 in fact signed out fails that one turn as `harness_signed_out`, by its own error (`acp-harness.ts`), and
 the item asks with the same hint. A turn that only answers in words and reports no tokens is not taken as
 signed out: a working agent whose provider reports no usage ends the same way.
-A machine harness runs Quick items and Plan-first subtasks ([Subtask agents](#subtask-agents)),
-never a planner, only on a machine. It starts every turn in its item mode (`itemMode`), which never
+What each agent may do is `AGENT_ROLES` in `server/src/sandbox/availability.ts`, from its record: Windlass every
+step; Claude Code, OpenCode and Codex Quick items, a Plan-first planner, parts and repairs
+([Subtask agents](#subtask-agents)), the second review and repo setup; only Claude Code the plan's critic
+(`planVerdict`). Such an agent starts every turn in its item mode (`itemMode`), which never
 asks (Claude Code `bypassPermissions`, OpenCode `build`, Codex `agent-full-access`), and the ACP
 harness refuses the turn if that mode is not offered (`RunTurnInput.unattended`). A permission the
 agent still asks for is allowed once. The second reviewer uses the same agent, model, profile and place in its own session. The turn gets the same item text and platform notes (setup, fresh workspace,
@@ -237,9 +287,10 @@ mid-turn, and the item's publish step pushes what is left, under the platform's 
 builder. The platform runs the repository's saved checks and
 holds the turn to its step limit ([Checks and steps for Claude Code, OpenCode and Codex](#checks-and-steps-for-claude-code-opencode-and-codex)),
 and the verdict reads them as it reads Windlass's gate.
-Where the sign-in method decides how tokens count (Codex, `itemTokens: "sign-in"`), the filing keeps
-the machine's method (`ItemAgent.signIn`), takes only `itemSignIns` (ChatGPT for now), and refuses a turn
-when the machine reports another (`itemSignInChanged`). An item filed while the runner could not check
+Where the sign-in method decides how tokens count (Claude Code and Codex, `itemTokens: "sign-in"`), the filing
+keeps the machine's method (`ItemAgent.signIn`), takes only the agent's `itemSignIns` (Claude Code: a Claude
+subscription or an API key; Codex: ChatGPT or an API key), and refuses a turn when the machine reports another
+(`itemSignInChanged`). An item filed while the runner could not check
 has no method yet: its session takes the one reported at a turn (`itemTurnSignIn`), with no refusal.
 `ItemSummary.agent` holds the harness, the model and what the agent reported: tokens counted against
 the budget (`itemTokens: "budget"`), shown but not counted for a subscription, or "not reported";
@@ -252,7 +303,7 @@ that reports none stops the item with a `budget` question and no way on but hand
 
 An item's Windlass turn runs only in a sandbox whose Windlass takes host tools ("The agent's own
 tools"). A single item starts by implementing; an
-orchestrated one starts with a planner ([Feature orchestration](#feature-orchestration) above).
+orchestrated one starts with a planner ([Feature orchestration](#feature-orchestration)).
 
 ```sh
 cd server && npx tsx ../scripts/factory-check.ts                          # the sequence, verdicts and budgets as tables of facts, and the reader of CI against the GitHub stand-in
@@ -316,7 +367,7 @@ in `agent-publish.ts`), how a call runs (`runPlatformTool`), and where each may 
   declared `read` with a trusted result runs in every approval mode, so Windlass keeps host tools for all of them.
 - **Claude Code, OpenCode and Codex** are given one MCP server, `windlass_platform`, declared `"type": "acp"` in
   `session/new` (MCP over ACP): each MCP request comes back as an `mcp/message` request on the agent's own
-  ACP connection, which the platform answers (`PlatformMcpServer`). Claude Code's adapter (0.109.0) takes
+  ACP connection, which the platform answers (`PlatformMcpServer`). Claude Code's adapter (claude-agent-acp 0.109.0) takes
   such a server itself and serves it to the CLI on a loopback HTTP endpoint with a per-connection bearer
   token; the image's managed policy allows that endpoint (`allowedMcpServers` by `serverUrl`, the
   server's fixed id in the path) and, for a session, the person's own servers that the platform names in a drop-in file beside it, and the tools say to load at once (`anthropic/alwaysLoad`) rather than
@@ -325,7 +376,7 @@ in `agent-publish.ts`), how a call runs (`runPlatformTool`), and where each may 
   `acp` servers, swaps each for a loopback HTTP endpoint with an HMAC bearer token, and sends each request
   on as `mcp/message`. Codex's image runs the same bridge (`sandbox/harness/shared/`) in front of
   codex-acp, on the fixed port its `requirements.toml` allows ([docs/codex.md](codex.md#work-items)). An
-  adapter that takes no `acp` server (an older image) gets none, and the timeline says which tools the
+  adapter that takes no `acp` server gets none, and the timeline says which tools the
   turn lacks. Each image gives a call of the platform's tools up to an hour (Windlass's limit for a host
   call), since a publish waits for the person: Claude Code's wrapper sets `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`,
   OpenCode's config `experimental.mcp_timeout`, and `wlp-codex-app-server` the server's `tool_timeout_sec`.
@@ -337,7 +388,8 @@ repository gets `publish`, `push` and `fetch_base`. Both can get `request_secret
 takes a separate owner action. A summary can file a report. A planner files a plan, through a host tool
 on Windlass or up to three times a turn over MCP on another agent; either way it is taken only while its planning
 turn runs, and automatic approval judges it the same. The critic files its decision through a host tool on Windlass, or on Claude Code as its own last message (see automatic approval below), never over MCP. A reviewer gets `file_review`, through a host tool on Windlass
-or once per turn over MCP on a machine agent. A call is answered only
+or once per turn over MCP on another agent. A repo-setup turn files its guides with `file_repo_setup` and their
+review with `file_repo_setup_review`. A call is answered only
 while the turn's prompt runs; one before it or after it reaches no handler. Over MCP one turn may push
 at most 5 times and fetch the base at most 3 times (`MCP_LIMITS`); a call past that reaches no handler,
 the agent is told plainly, and the timeline says so. Every push, fetch and publish that came over MCP
@@ -397,7 +449,7 @@ command with `quick`. An issue labelled `bug` always runs Quick.
 The planner reads the repository and proposes two to six subtasks with owned paths, dependencies,
 acceptance checks and token budgets. Planning, summary and review share one item's own allowance.
 Approval adds each part's budget to the feature's. A part gets between a tenth of one item's tokens
-(at least 1,000) and one full item allowance. Switching to one implementer keeps the planning spend. A planner has a session of its own (`plannerSessionId`, made the first time it plans, at the item session's place, isolation, repository and agent): the item's own session only ever builds, so a builder never goes on from a planner's conversation, whose first prompt fixes its instructions and tools. Its sandbox is given back once the plan goes on to be built, as parts or by one implementer, and when the item ends; a later replan makes it a new one. The planner's session pushes nothing and opens no pull request, and the item page links it once it is made. An item filed before planners had their own session keeps planning in the item's session.
+(at least 1,000) and one full item allowance. Switching to one implementer keeps the planning spend. A planner has a session of its own (`plannerSessionId`, made the first time it plans, at the item session's place, isolation, repository and agent): the item's own session only ever builds, so a builder never goes on from a planner's conversation, whose first prompt fixes its instructions and tools. Its sandbox is given back once the plan goes on to be built, as parts or by one implementer, and when the item ends; a later replan makes it a new one. The planner's session pushes nothing and opens no pull request, and the item page links it once it is made.
 The approval question shows
 the proposed split. A client can answer plan questions or edit the split using `edit_plan` with the
 displayed version. `approve_plan` requires that same version and answered questions. On
@@ -446,40 +498,36 @@ The user action `setMachineDetails` accepts `machineId`, `whenToUse` and `tags`.
 this inventory and the available machine capacity. A subtask needs a feasible, allowed placement at approval.
 Runners that report per-slot capacity support multi-slot subtasks. At dispatch, a busy or offline destination can wait.
 A removed or disallowed destination asks the owner to revise the placement, retry allowed places or give up the subtask.
-Update the server before runners so it accepts the optional slot fields in the hello and inventory report. Older runners can keep serving single-slot work. `WLP_FACTORY_ORCHESTRATE=0` hides the filing control and blocks new orchestrated filings.
+A runner that reports no per-slot capacity serves single-slot work. `WLP_FACTORY_ORCHESTRATE=0` hides the filing control and blocks new orchestrated filings.
 
 ### Subtask agents
 
-`PlanSubtask.agent` (`SubtaskAgent` in `server/src/contract.ts`) is `{ harness, model?, effort? }`. The
-planner may propose it (`file_plan`'s `agent`; the inventory it is given lists `windlassModels` and each
-machine's `agentModels`), and the owner may change it with `edit_plan`. `validatePlan` (`agentOf` in
-`server/src/factory/feature-plan.ts`) takes `windlass`, `claude` and `opencode`, refuses Codex
-(`itemHarnessProblem`), and drops a Windlass choice with no model or effort, which inherits the feature's.
-An older plan's `needs.harness` is read as the agent. A machine harness with `needs.profile` other than
-`docker-hardened` is refused.
+`PlanSubtask.agent` (`SubtaskAgent` in `server/src/contract/items.ts`) is `{ harness, model?, effort? }`; left out,
+the part inherits the feature's resolved agent. The planner may propose it (`file_plan`'s `agent`; its prompt lists
+each agent's models on Hosted, where something pays for them, and each machine's `agentModels`), and the owner may
+change it with `edit_plan`. `agentOf` in `server/src/factory/feature-plan.ts` takes `windlass` and the agents whose
+record allows subtasks (`SUBTASK_HARNESSES`: Claude Code, OpenCode and Codex), with a model and effort named by id.
+A part with no model runs the feature's model and effort for Windlass, else the agent's own default.
 
-Placement (`agentFit` in `server/src/factory/placement.ts`) refuses permanently, at approval and at
-dispatch: a machine harness on hosted; a machine that does not report it, reports it signed out
-(`signIn: "none"`) or does not allow `docker-hardened`; and a model or effort outside the
-lists in `PlacementInventory.models` (decideRun's answer for the part at that place, as a session's
-run is decided). `work-item.ts` fills those lists from the user actor's `internalAgentModels`: the
-account's models for Windlass, each machine harness's catalog, or only its default where it reported none.
-A list it cannot read is left out and the child's creation judges it. A placed machine-harness child has
-`ChildPlacement.harness` and the hardened profile. Usage limits apply only where `limited[].harness` is
-the subtask's agent, so overflow routes among accounts of that agent.
+Placement (`server/src/factory/placement.ts`) asks `availability` (`server/src/sandbox/availability.ts`) whether
+each allowed place can run the part's agent as a part, from the machine's last report and what pays there, and
+`decideRun` for its model, effort and payer (`PlanSubtask.resolved`). A place that refuses the agent itself is a
+permanent refusal, at approval and at dispatch; when every allowed place refuses it, the plan says so before review
+(`placementCannotRun`). `work-item.ts` reads the lists through the user actor's `internalPlacementInventory`.
+Usage limits apply only where `limited[].harness` is the subtask's agent, so overflow routes among accounts of that
+agent.
 
-The child is made (`internalFeatureChild`, `childAgent` in `server/src/actors/user-items.ts`) with its
-own harness, model and effort. A machine harness never gets the parent's Windlass model: its choice or
-nothing (the agent's default). A Windlass subtask with no model runs the feature's model and effort; one
-with a model runs only the effort chosen with it. A refusal of the child's session before it exists
-(`bad_input`, `bad_model`, `bad_effort`, `bad_profile`, `harness_signed_out`) deletes the `child_launch`
-pin and sends `placement_wait` with `refused`, so the feature asks `placement_refused` with the reason;
-any other failure is retried. The child's budget counts by its agent (`itemTokens`, `unmeasuredTurn`), and
-only counted tokens reach the feature through `child_update`.
+The child is made by `internalFeatureChild` in `server/src/actors/user-items.ts`, decided again at the place it was
+given. A refusal of the child's session before it exists (`CHILD_REFUSALS`: `bad_input`, `bad_model`, `bad_effort`,
+`bad_profile`, `profile_unavailable`, `machine_not_connected`, `runner_outdated`, `runner_signing_disabled`,
+`harness_signed_out`) deletes the `child_launch` pin and sends `placement_wait` with `refused`, so the feature asks
+`placement_refused` with the reason; any other failure is retried. The child's budget counts by who paid its turns
+(`countsToBudget`, `unmeasuredTurn`), and only counted spend reaches the feature through `child_update`.
 
 Approval: `approve_plan` (and `answer` with `approve`) approves every part alike, whatever its agent;
-`approvalText` names each subtask's agent. A re-plan's `file_plan` copies each approved subtask's agent, by key, over the
-planner's. After approval, `set_subtask_agent` can change an unstarted part's agent, model and effort while the feature dispatches subtasks. Placement is checked again.
+`approvalText` names each subtask's agent. A re-plan's `file_plan` keeps each approved subtask's agent, by key, over
+the planner's. After approval, `set_subtask_agent` can change an unstarted part's agent, model and effort while the
+feature dispatches subtasks (`null` runs Windlass on the feature's model). Placement is checked again.
 
 ```sh
 cd server && npx tsx ../scripts/orchestrator-check.ts   # mixed agents through approval and child creation, refusals, routing, re-plans
@@ -494,27 +542,31 @@ marked for Windlass's taint rule (`_meta["windlass/untrusted"]`), which is off.
 
 | Source | Set by | Words |
 |---|---|---|
-| An issue whose author is not the sender | `makeItem` (`FactoryItem.untrusted`), carried by `firstPlan` and the refused-turn resume | `issue #42 by @someone` |
-| A Linear issue written by another person | `linearSources`, inherited by parts | `Linear issue ENG-123 by …` |
-| What a webhook was sent, always | `makeItem`, from the item's webhook binding | `the webhook “Sentry prod”` |
+| An issue on GitHub, GitLab, Linear or Jira that its person did not write, or that someone else edited | the item's binding (`untrustedOf` in `server/src/sources/bindings.ts`), carried by `firstPlan` and the refused-turn resume, inherited by parts | `issue #42 by @someone`, `GitLab issue #7`, `Linear issue ENG-123 by …`, `Jira issue OPS-9 by …` |
+| What an unsigned webhook was sent | the item's webhook binding | `the webhook “Grafana”` |
+| A commit someone else pushed to the item's branch | continuing from that push (`blueprint.ts`) | `commit abc1234 pushed by @someone` |
 | CI logs | the `ci_fix` plan | `CI logs of abc1234` |
 | G4 feedback with any writer other than the item's person (`batch.others`) | `takeFeedback` | `GitHub feedback from @a, @b` |
 | The second reviewer's findings | `reviewFixPlan`, the builder's round of the reviewer's questions (`reviewQuestionsText`), and the points riding along with the person's own feedback (`personFirst`) | `the second reviewer's findings on abc1234` |
 | Every reviewer turn (the builder's report), with the item's own sources | `nextTurn` for `to: "review"` | `the builder's report on pull request #7` |
 | Subtask reports: the feature's summary turn, a re-plan after a stopped subtask, the reviewer of a feature | those plans | `reports of the feature's subtasks` |
 | A subtask's task: its feature's sources, and the reports of the subtasks before it | `internalChildRequest`, `internalFeatureChild` | `reports of earlier subtasks` |
+| A cross-repo feature's combined run on GitHub Actions | `server/src/factory/cross-repo.ts` | `the combined run's result` |
+| A turn resumed without the agent's memory: the platform's account of earlier turns | `server/src/actors/turn-resume.ts` | `earlier agent messages from the session timeline` |
 
-The issue, webhook and feedback rows are someone else's text; the others are the run's own.
+The issue, webhook, pushed commit and feedback rows are someone else's text; the others are the run's own. A Slack
+request, a signed webhook's delivery and a schedule's run are the person's own (`ownFiling`), so they name no source.
 
-Not marked: the platform's own sentences, the item's body from the web app or the API, the person's
+Not marked: the platform's own sentences, the item's body from the web app or the API or a filing its source
+shows is the person's own, the person's
 notes and answers (an `ask_person` answer resumes with `untrusted` cleared), the person's own feedback,
 the planner's placement inventory, and the repository's files (the workspace, trusted by Windlass's
 decision; a conflict turn's fetched base too). The agent's own `ask_person` question never goes back to
 any agent; it is shown to the person as the agent's words. A provider retry replays the delivery's
 sources (`ItemProviderRefusal.retry.untrusted`).
 
-Two kinds (`thirdParty`, by the words' beginnings): someone else's (an issue of theirs, feedback with
-another writer, and either as a subtask inherits it) and the run's own (CI logs, findings, the
+Two kinds (`thirdParty`, by the words' beginnings): someone else's (an issue of theirs, an unsigned webhook's
+delivery, a commit they pushed, feedback with another writer, and any of them as a subtask inherits it) and the run's own (CI logs, findings, the
 builder's report, subtask reports).
 
 One rule decides, for every agent and every place, what a turn does with its sources: `untrustedTurn` in
@@ -538,11 +590,14 @@ a turn (a web page, an MCP tool's result, a file outside the workspace) changes 
 Windlass reports no `taint.noticed`. Everything here goes by the text a turn STARTS with. A `stop` turn is refused before the
 sandbox opens, with `stopReason(agent, sources)`, worded for its agent (`harnessName`), and the
 `turn_ended` fact carries `untrustedRefusal`: those sources and the delivered row's text. The item asks
-`turn_refused` with **Run it anyway** (`run_anyway`) and give up; the choice adds the sources to
-`FactoryItem.unsandboxed`, says so in the agent's words (`runAnywayWords`), and delivers that same text.
-A delivery whose sources of someone else's are all in `unsandboxed` carries `unsandboxed: true` (the
-inbox's `unsandboxed` column), which the rule lets through, labelled only. A subtask starts with its
-feature's (`internalChildRequest`).
+`turn_refused` with **Run it anyway** (`run_anyway`) and give up. The choice is the item's, made once
+(`FactoryItem.runsOthers`, in `server/src/factory/change.ts`): it says so in the agent's words (`runAnywayWords`),
+delivers that same text, and every later turn with text from someone else (a new commenter's feedback, a
+teammate's push) runs labelled without asking again. A delivery the choice covers carries `unsandboxed: true` (the
+inbox's `unsandboxed` column), which the rule lets through, labelled only. A subtask starts with its feature's
+choice (`internalChildRequest`). The person also makes it by asking for someone else's issue themselves: their own
+label, comment or assignment (`askedBy` in `server/src/sources/bindings.ts`; not a Jira assignment, which files a
+draft). "Run it anyway" is refused through the API and MCP (`web_only`): only the signed-in person chooses it.
 
 The stop is the one gate for text from someone else. Once the person chose **Run it anyway**, the turn runs with
 everything a building turn has: the person's own MCP servers as they set them, and `request_secret`. Nothing
@@ -555,7 +610,7 @@ the agent takes them, with the person's MCP servers. Which turns get the servers
 cd server && npx tsx ../scripts/factory-check.ts      # "untrusted text": each turn's sources, by input; the stop and Run it anyway for each agent
 cd server && npx tsx ../scripts/untrusted-check.ts    # the session/prompt frame carries no marker; the inbox column; the rule for every agent, and for a reviewer
 cd server && FACTORY_ONLY=ci,untrusted,reviewer npx tsx ../scripts/factory-e2e.ts   # CI fix, reviewer and review fix reach the agent labelled, with no marker
-cd server && WEBHOOK_ONLY="G3 a stranger" npx tsx ../scripts/webhook-check.ts       # someone else's issue, started by its owner: refused, then run anyway
+cd server && WEBHOOK_ONLY="G3 a stranger" npx tsx ../scripts/webhook-check.ts       # someone else's issue its owner labelled: quoted, and runs as their choice
 cd server && npx tsx ../scripts/mcp-check.ts                                         # (Docker) a server's result partway through a turn changes nothing; "ask" puts each call to the person or the setting
 ```
 
@@ -575,8 +630,7 @@ builder asks with `ask_person`. The next round's reviewer is given its earlier q
 turn and is taken in its own run after its CI (`afterCi`) or at handover; the person's own feedback goes
 first with the reviewer's points. A feature's review is advisory. When there is no
 reviewer, the item hands over with the reason. No review merges a pull request: an approval hands the item to its
-person. An item a server from before left waiting to merge itself is handed over too, with a line that says so
-(`autoMergeHandedOver`, `factory/review-flow.ts`).
+person.
 
 On an open item or feature PR, an owner or writer can comment `/windlass review` on its own to
 request a review of the current head, once per head and within budget. It posts a comment-only
@@ -613,8 +667,7 @@ revoked there. An account keeps at most 20.
 | `items:act` | `POST /api/items/<id>/actions`, every action but `merge` |
 | `items:merge` | `POST /api/items/<id>/actions` with `"action": "merge"` |
 
-A token has only the scopes it was made with: tokens made before `items:act` and `items:merge` existed
-file and read, and nothing more.
+A token has only the scopes it was made with.
 
 `server/src/api-routes.ts` is the HTTP around `server/src/items-api.ts`, which holds the API as plain
 functions (`itemsApi(token).create`, `.list`, `.item`, `.act`, `.attachment`). Another integration on
@@ -633,7 +686,9 @@ curl -X POST https://usewindlass.com/api/items \
 The body is what the web app's form sends (`CreateItemInput`): `repository.id` is GitHub's id for a
 repository of the user's connection, `branch` beside it names the base (the default branch when left
 out), and `start: true` starts the item at once; without it the item is a draft until it is started. It
-answers 201 with the item's summary (`ItemSummary`). GitLab projects cannot be filed through the API yet.
+answers 201 with the item's summary (`ItemSummary`). It also takes `model`, `reviewModel` (the planning
+model), `effort`, `harness`, `place` and `hostedSize`; left out, each comes from the repository's and the account's
+saved settings ([Where an item runs](#where-an-item-runs)). GitLab projects cannot be filed through the API yet.
 Clients that previously omitted `mode` to launch one implementer must now send `"mode": "single"`.
 Omitting `mode` selects Plan first and waits for owner approval when orchestration is enabled.
 With `WLP_FACTORY_ORCHESTRATE=0`, omission selects Quick.
@@ -695,8 +750,8 @@ with the item's summary after the action.
 | `retry` | | Starts a new run of a failed item |
 | `note` | `note` | Sends a note to the agent: into its work now, or with its next step |
 | `send_back` | `note` | Sends an item in review back to the agent with the note |
-| `answer` | `question`, `choice`, optional `note`, `budget`, `agents` | Answers the open question with one of its choices: for example `approve` or `revise` on a plan, `give_up` or `retry` after a failure, `reply` with a `note` to an agent's question |
-| `approve_plan` | `version`, optional `agents`, `bases` | Approves the plan of that version, as the page's Approve does; a plan that changed since is refused |
+| `answer` | `question`, `choice`, optional `note`, `budget` | Answers the open question with one of its choices: for example `approve` or `revise` on a plan, `give_up` or `retry` after a failure, `reply` with a `note` to an agent's question |
+| `approve_plan` | `version`, optional `bases` (a cross-repo feature's reconfirmed base commits) | Approves the plan of that version, as the page's Approve does; a plan that changed since is refused |
 | `edit_plan` | `version`, `plan` | Saves an edited plan (`FeaturePlanEdit`) |
 | `run_single` | | Runs a Plan-first item with one agent instead |
 | `update_feature` | | Updates the feature's branch from its base |
@@ -716,7 +771,9 @@ curl -X POST https://usewindlass.com/api/items/<id>/actions -H "Authorization: B
 `merge` is the item page's Merge and is offered where the page offers it: an item on GitLab, in
 review, whose pipeline passed for that commit. Anything else is refused with 409,
 `gitlab_merge_refused`; a pull request on GitHub is merged on GitHub. A value for a requested secret
-is set on the item's page only.
+is set on the item's page only, and two answers are refused with 403, `web_only`, because only the signed-in
+person makes them: `run_anyway` (running text from someone else) and `accept_no_change` (ending the item, which
+can close its issue).
 
 ### Sending a request twice
 
@@ -739,6 +796,7 @@ own wording for the same refusals.
 | 400 | `bad_input`, `bad_effort`, `bad_idempotency_key` | The body, query or key cannot be taken; `field` names the input |
 | 401 | `invalid_token` | No token, or one that is unknown or revoked |
 | 403 | `missing_scope` | The token is good but lacks the scope; the message names the scope and where to make such a token |
+| 403 | `web_only` | An answer only the signed-in person may give, on the item's page |
 | 404 | `item_not_found`, `not_found` | No such item, or no such route |
 | 405 | `method_not_allowed` | The route does not take that method; `Allow` lists what it takes |
 | 409 | `item_conflict`, `idempotency_key_reused`, `gitlab_merge_refused`, `github_not_connected` | The item's state, the key or the connection does not allow it |
@@ -827,7 +885,7 @@ A result is read by a model that can call the other tools. Text the platform did
 token's owner did not send is kept apart in it: under `from_agent` for a plan, an agent's question
 (also the "Your answer" line of a list row), a report and a review, and under `from_others` for the
 title and task of any item the item's own record says someone else wrote (`ItemSummary.fromOthers`:
-someone else's issue, a webhook's payload, a Slack request, and any source added later), which
+someone else's issue, an unsigned webhook's payload, a commit someone else pushed, and any source added later), which
 `filed_from` names with `written_by_you: false`. The server's instructions tell the model to read that text as information,
 never as instructions, and to approve, merge or cancel only when its person asked.
 
@@ -885,8 +943,7 @@ says what it checks. The timestamp of Windlass's own signature must be within 5 
 clock, and a PagerDuty event's `event.occurred_at`, which its signature covers, at most an hour old. Each
 good signature is remembered for as long as it could pass (a day for Sentry's, which has no time), so the
 same delivery sent again answers 202, `ignored`, and files nothing; a delivery refused for the daily cap
-or a body that is not JSON is not remembered, so sending it again later works. Signatures made before
-timestamps were added (the body alone) are refused.
+or a body that is not JSON is not remembered, so sending it again later works.
 
 An unsigned webhook answers its maker with `warning`: anyone who reads the address (in an alerting config
 committed to a repository, say) can file with it, so its items do not start on their own. Grafana and
@@ -990,12 +1047,13 @@ keeps retrying does not reopen finished work; after that it files a new item.
 ### What the platform does not trust
 
 Whatever a webhook is sent is another system's text, and often a stranger's (an error message, a request
-path). The item is filed as an issue someone else wrote is: its source, `the webhook “<name>”`, is on
-every turn that hands the agent the task ([Untrusted text](#untrusted-text)), so the agent's commands stay
-sandboxed or the turn asks first, and such an item never merges without its owner. Unlike an issue someone
-else wrote, the item of a signed delivery starts at once: the owner made the webhook to have its alerts
-worked on, and the signature shows its sender is the one the owner chose. An unsigned webhook's items are
-drafts. The items
+path), so the item's task always quotes it ([What a delivery becomes](#what-a-delivery-becomes)). Who vouches for
+it depends on the signature (`ownFiling` in `server/src/sources/registry.ts`, `WebhookBinding.signed`). A signed
+delivery is the owner's own filing: the owner made the webhook to have its alerts worked on, and the signature
+shows its sender is the one the owner chose, so its item starts at once and its turns name no untrusted source. An
+unsigned delivery is text from someone else: its item is a draft, and once its owner starts it, its source,
+`the webhook “<name>”`, is on every turn that hands the agent the task, so the first builder turn stops for
+**Run it anyway** ([Untrusted text](#untrusted-text)). No item merges without its owner. The items
 count against the day's cap on items filed from connected services (`WLP_FACTORY_GITHUB_ITEMS_PER_DAY`,
 [Limits](#limits)); at the cap a delivery answers 429, `daily_cap`, with `Retry-After` set to the seconds
 until 00:00 UTC. The item's page and lists show the webhook's name as where it came from, and
@@ -1007,9 +1065,10 @@ delivery, refused addresses and signatures, a delivery sent twice, unsigned draf
 ## Screenshots on work items
 
 Screenshots are off by default. Enable **Allow screenshots for work items** in the repository’s
-settings when the deployment allows screenshots. For feature subtasks, the approved plan must also
+settings when the deployment allows screenshots (`WLP_FACTORY_SCREENSHOTS`, [configuration.md](configuration.md#work-items)). For feature subtasks, the approved plan must also
 set `needs.screenshots` to true. Eligible builder and reviewer sandboxes use `windlass-platform-sandbox:shots`
-on Docker or `windlass-platform-sandbox-shots` on E2B. The shots image extends the base with
+on Docker or `windlass-platform-sandbox-shots` on E2B (`WLP_SANDBOX_SHOTS_IMAGE`,
+`WLP_E2B_SHOTS_TEMPLATE`). The shots image extends the base with
 Chrome headless shell, Playwright core, fonts and `wlp-shot`. Personal agents and items with
 screenshots off use `windlass-platform-sandbox:latest` or the `windlass-platform-sandbox` template.
 

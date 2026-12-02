@@ -19,7 +19,7 @@ A runner release contains nine Linux image indexes in GHCR: the runner, the base
 Choose the published runner tag on the [release page](https://github.com/WindlassAI/windlass-platform/releases). Use cosign v3 and set `tag` to that exact tag. Both commands check the same GitHub Actions workflow identity and issuer.
 
 ```sh
-tag=runner-v0.3.10  # replace with the chosen release
+tag=runner-v0.3.15  # replace with the chosen release
 repo=WindlassAI/windlass-platform
 gh release download "$tag" --repo "$repo" -p release.json -p release.json.sigstore.json
 signer="https://github.com/$repo/.github/workflows/release-images.yml@refs/tags/$tag"
@@ -37,7 +37,7 @@ Compare the full reference printed above with the runner digest in the Machines 
 
 ## Cut a release
 
-1. Update the version in `runner/package.json` for the release and merge the reviewed change into `main`. The runner at this revision reports `0.3.10`.
+1. Update the version in `runner/package.json` for the release and merge the reviewed change into `main`. The runner at this revision reports `0.3.15`.
 2. Dispatch a dry build from reviewed `main` using the runner package's version. Use an unpublished version for a new release.
 
    ```sh
@@ -57,9 +57,9 @@ Compare the full reference printed above with the runner digest in the Machines 
      git push git@github.com:WindlassAI/windlass-platform.git "refs/tags/$tag"
    ```
 
-4. Wait for the tag workflow. It publishes the six indexes under `runner-v<version>` and `sha-<12 commit characters>`, with BuildKit provenance, SBOMs and keyless cosign signatures. It signs the manifest and verifies the runner's embedded pins and all six index signatures before creating the draft. To retry a failed run, use **Re-run failed jobs** on that tag run or dispatch the workflow at the same tag with its version and **push** enabled.
-5. As the owner, download both draft assets into an empty directory and verify the manifest signature using **Verify before setup**. Compare its version and commit with the tag and dry-run commit. Review the Windlass and harness versions and both platform digests for each image. Check all six GHCR packages. If one is private, open its **Package settings → Change visibility → Public**. GitHub makes that change permanent. Verify the runner signature at the digest in that manifest.
-6. On a clean Docker host, test anonymous pulls of every verified index with empty registry credentials. Publish the draft after all six pulls succeed.
+4. Wait for the tag workflow. It publishes the nine indexes under `runner-v<version>` and `sha-<12 commit characters>`, with BuildKit provenance, SBOMs and keyless cosign signatures. It signs the manifest and verifies the runner's embedded pins and all nine index signatures before creating the draft. To retry a failed run, use **Re-run failed jobs** on that tag run or dispatch the workflow at the same tag with its version and **push** enabled.
+5. As the owner, download both draft assets into an empty directory and verify the manifest signature using **Verify before setup**. Compare its version and commit with the tag and dry-run commit. Review the Windlass and harness versions and both platform digests for each image. Check all nine GHCR packages. If one is private, open its **Package settings → Change visibility → Public**. GitHub makes that change permanent. Verify the runner signature at the digest in that manifest.
+6. On a clean Docker host, test anonymous pulls of every verified index with empty registry credentials. Publish the draft after all nine pulls succeed.
 
 ```sh
 (
@@ -74,18 +74,14 @@ Compare the full reference printed above with the runner digest in the Machines 
 
 Publish the reviewed draft in GitHub Releases. For deployment, upgrade all server nodes first, leaving their existing runner settings in place. Signed runner connections use protocol 2. At cutover, install the certified online platform key, set `WLP_REQUIRE_SIGNED_RUNNER=1` on every server, and advertise the verified `WLP_RUNNER_IMAGE` together with the `WLP_RUNNER_CAPABILITIES` read from that image. Recreate the servers, check health, and re-pair each machine. Compare the root fingerprint printed during pairing with the owner's offline copy. [Self-hosted cutover commands](../deploy/selfhost/README.md#enable-signed-runner-connections)
 
-## A release with session copies on machines
+## A release that adds a runner capability
 
-The first runner release after 0.3.11 carries the `session-backups` capability: the runner keeps copies of
-its Claude Code, Codex, OpenCode and own-volume Windlass sessions in `wlp-machine-<machine id>-backups` on
-the machine ([architecture.md](architecture.md#on-a-machine-the-copy-stays-on-the-machine)). As for every
-capability, deploy the server first, then publish the runner. A server of this revision names the
-capability to every runner; an older runner ignores the name and keeps no copies, with no error. A newer
-runner on an older server is not asked for it, sends no `sessionBackups` field and no `backup-forgotten`
-frame, and keeps no copies. Bump `runner/package.json` for that release, refresh `WLP_RUNNER_CAPABILITIES`
-from the new image (its `capabilities` command lists `session-backups`), and after the swap check one
-machine session: a turn logs `[wlp] backup.saved`, `docker volume ls` shows the backups volume, and
-removing the session's container then sending a prompt logs `[wlp] backup.restored`.
+A server names the capabilities it uses to every runner (`server/src/runner/control.ts`), and a runner only uses
+one its server named, so a capability rolls out server first. Deploy the servers, then publish the runner. An older
+runner ignores a name it does not know; a newer runner on an older server is not asked for it. Bump
+`runner/package.json` for the release, refresh `WLP_RUNNER_CAPABILITIES` from the new image (its `capabilities`
+command lists them), and after the swap check one machine session that uses the new capability. A change that every
+runner must have raises `MIN_RUNNER_VERSION` in `server/src/runner/protocol.ts` instead (now 0.3.13).
 
 ## Cut a platform release
 
@@ -130,7 +126,7 @@ has no runtime dependencies: `cli/build.mjs` bundles it into `dist/windlassai.mj
 
 ## Developer checks
 
-From the workspace root, `pnpm check:release` checks workflow permissions, action pins, build arguments, bundle scanning and the release gate. The setup and architecture regressions run with `node --test scripts/runner-setup-check.mjs`. Run `actionlint .github/workflows/ci.yml .github/workflows/release-images.yml` to check Actions syntax and expressions.
+From the workspace root, `pnpm check:release` runs `scripts/workflow-lint.ts` (workflow permissions and action pins) on `release-images.yml` (its default), `server-image.yml` and `deploy.yml`, and `scripts/release-images-check.mjs` and `scripts/selfhost-bundle-check.mjs` (build arguments, bundle scanning and the release gate). CI runs it in `pnpm test:factory`. The setup and architecture regressions run with `node --test scripts/runner-setup-check.mjs`. Run `actionlint .github/workflows/ci.yml .github/workflows/release-images.yml` to check Actions syntax and expressions.
 
 `sandbox/build.sh --context <empty-dir>` stages the checksum-pinned native binary and Dockerfile. Set `WLP_SANDBOX_VARIANT=shots` for the screenshots context. `scripts/runner-build.sh --screenshots <sandbox-pin> <shots-pin>` accepts `WLP_RUNNER_HARNESSES="claude=<ref>@<digest> opencode=<ref>@<digest> codex=<ref>@<digest>"`, with `claude-shots=`, `opencode-shots=` and `codex-shots=` for each agent's screenshots image (a local build makes them with `--screenshots`). Local builds print the image ID. `WLP_RUNNER_PLATFORMS` and `WLP_RUNNER_ARCHIVE` select OCI export. The release workflow uses `WLP_RUNNER_PUSH=ghcr.io/windlassai/windlass-runner:runner-v<version>` and captures the pushed index digest.
 
@@ -145,6 +141,6 @@ docker run -it --rm -v /var/run/docker.sock:/var/run/docker.sock \
   --harness claude --harness opencode --harness codex --egress restricted
 ```
 
-Approve pairing, compare the displayed platform fingerprint with the offline copy, sign in, and start the printed service command. Record the pulls, service restart policy, internal session network, egress helpers and relay socket volumes. Check that each relay uses its Unix socket and has no published host port. Complete a Claude turn, an OpenCode public-model turn and a Codex API-key turn. See [Codex device-login validation](codex.md) for the separate owner check. From a restricted Claude session, check that unlisted public sites, the host, LAN gateway and cloud metadata addresses are refused. Confirm the session sees only the relay placeholder and record the Machines page's command-sandbox probe on LinuxKit.
+Approve pairing, compare the displayed platform fingerprint with the offline copy, sign in, and start the printed service command. Record the pulls, service restart policy, internal session network, egress helpers and relay socket volumes. Check that each relay uses its Unix socket and has no published host port. Complete a Claude turn, an OpenCode public-model turn and a Codex API-key turn. To check Codex's own login on the machine, run `windlass-runner login codex` and complete a Codex turn on it ([machines.md](machines.md#codexs-own-login-on-this-machine)). From a restricted Claude session, check that unlisted public sites, the host, LAN gateway and cloud metadata addresses are refused. Confirm the session sees only the relay placeholder.
 
 Restart Docker Desktop, then test sleep and wake with an idle session. Confirm reconnection and that logging Claude out makes the next Claude turn report signed out. Record the results with the release checks.

@@ -209,7 +209,7 @@ interface Wont {
 
 /** Each role decideRun knows besides the builder (the run line says that one), as the note names it. */
 const ROLE_WORDS: Partial<Record<RunRole, string>> = {
-	planner: "planning Plan-first items",
+	planner: "planning Plan first items",
 	part: "a plan's parts",
 	reviewer: "reviewing the work",
 	critic: "approving plans automatically",

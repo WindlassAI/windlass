@@ -42,9 +42,11 @@ traffic does not pass through the server's HTTP port. Scripts use the API-token 
 `server/src/api-routes.ts`, and MCP clients the same tokens at `/mcp` (`server/src/mcp-route.ts`); GitHub, GitLab, Linear, Jira, Slack and billing webhooks, and users' own webhooks (`server/src/hooks/route.ts`), arrive as HTTP and are forwarded to actors.
 
 Other `server/src` folders: `server/src/github/`, `server/src/gitlab/`, `server/src/codehost/` (the code-host interface items use),
-`server/src/linear/`, `server/src/jira/`, `server/src/slack/`, `server/src/billing/`,
+`server/src/linear/`, `server/src/jira/`, `server/src/slack/`, `server/src/sources/` (what every work source shares),
+`server/src/schedules/`, `server/src/hooks/`, `server/src/billing/`, `server/src/credentials/` (Settings keys and connected plans),
 `server/src/signin/` (sealed ChatGPT and subscription sign-ins), `server/src/repo-setup/` (setup guides),
-`server/src/contract/` (shared wire types), `server/src/machines/` and `server/src/bucket/` (object storage).
+`server/src/contract/` (shared wire types), `server/src/machines/`, `server/src/bucket/` (object storage) and
+`server/src/export/` with `server/src/import/` (moving actor state between deployments).
 [Server guide](server/AGENTS.md) maps the loose files directly under `server/src`.
 
 ## Conventions
@@ -112,6 +114,7 @@ The area links lead to copyable commands. For other checks, look up the changed 
 | Jira and Slack | `scripts/jira-check.ts`, `scripts/slack-check.ts`, `server/src/slack/blocks.test.ts` (under `tsx --test`) | Each check runs as one case. |
 | Schedules | `server/src/schedules/cron.test.ts` (under `tsx --test`) for recurrences, `scripts/schedule-check.ts` for the actor | Narrow the test with `--test-name-pattern`; the check runs as one case. |
 | Webhooks that file items (`server/src/hooks/`) | `scripts/inbound-hook-check.ts` | `WLP_CHECK_SECTIONS=presets` needs no server; `delivery` starts one. |
+| Export and import (`server/src/export/`, `server/src/import/`) | `scripts/export-coverage-check.ts` for a new table, `scripts/import-rows-check.ts` for restored rows | Both run under `tsx --test`; narrow with `--test-name-pattern`. |
 | [Sign-in](server/src/signin/AGENTS.md) | `scripts/signin-check.ts` for sealing and refresh | `WLP_CHECK_SECTIONS=seal`. |
 | [E2B](server/src/sandbox/e2b/AGENTS.md) | `scripts/e2b-provider-test.ts` against the fake client | See the guide for its section names. |
 | [Billing](server/src/billing/AGENTS.md) | `scripts/billing-check.ts` against the payment fake | `WLP_CHECK_SECTIONS=exempt` (exact match here). |

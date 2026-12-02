@@ -57,8 +57,8 @@ key) the CLI opens `<address>/connect?code=XXXX-XXXX&kind=machine`. That page lo
 so the code becomes this account's), shows the code, the machine key, name and system to compare with the
 terminal, and **Approve** is `confirmMachine` with `keyConfirmed`, **Deny** is `denyMachine`. The machine's key
 never leaves the container and its volume; the CLI sees only what install.sh's terminal shows. After the
-pairing the setup takes its defaults: every agent in the image (or the saved ones), both profiles, restricted
-network and automatic limits, signs no agent in (the agents pay with the account's plans and keys, see
+pairing the setup takes its defaults: every agent in the image (or the saved ones), restricted network and
+automatic limits, signs no agent in (the agents pay with the account's plans and keys, see
 [Plans on this machine](#plans-on-this-machine)), starts the service and waits until it is online. A machine
 already paired with the platform keeps its pairing: with its runner running nothing is changed (its settings
 may come from flags this mode would not keep), else the runner is started with the saved settings; `setup`
@@ -88,13 +88,13 @@ the `windlass-runner` volume.
 prompts ([@clack/prompts](https://github.com/bombshell-dev/clack)) on a terminal, numbered lines with `--no-tui` or
 without one. It pairs (or keeps the pairing), asks the machine's name and the agents to offer, signs OpenCode in
 through the same code as `login`, offers Codex's own login (`login codex`; its default is the account's plans and keys,
-and Claude Code is not signed in here), then the profiles, the network mode and the limits. A failed or skipped sign-in is shown and setup carries on. At the end it starts the service itself through the Docker socket
+and Claude Code is not signed in here), then the network mode and the limits. A failed or skipped sign-in is shown and setup carries on. At the end it starts the service itself through the Docker socket
 it was given, using the setup container's image and mounts, rotated logs and the `unless-stopped` restart
 policy. It replaces an existing `windlass-runner` container when the user
 agrees (the volume stays). It lets go of the state lock first, then waits until the service writes
 `Online` to `status.json`. Its answers are kept in `setup.json` in the state volume and are the defaults
 the next time; `setup --quick` asks only what is missing and `setup <section>` one part (`name`, `agents`,
-`opencode`, `profile`, `network`, `limits`). With `--harness`, setup is the earlier flow:
+`opencode`, `network`, `limits`). With `--harness`, setup is the earlier flow:
 it signs OpenCode in when it is given and prints the start command.
 
 ### Signed runner connections
@@ -200,7 +200,7 @@ What each `--egress` mode allows is in the in-app docs
   subnets, loopback, link-local, cloud metadata and CGNAT stay blocked even for `--egress-allow` names.
 - The platform's own clone, fetch and push commands use the same proxy.
 - With `--egress-domains` (`Egress.domains` in `runner/src/egress-policy.ts`, presets from
-  `server/src/sandbox/e2b/network.ts` `PRESETS`), the broker gets the expanded list as its third argument.
+  `server/src/sandbox/hosted-network.ts` `PRESETS`), the broker gets the expanded list as its second argument.
   `targetAddress` matches the requested name before `selectAddress` resolves it, refuses IP literals and
   every port but 443 for `CONNECT` and 80 for plain HTTP. After `200 Connection Established` the broker
   holds the client's bytes until the first TLS record is complete (5 s, at most 16 KiB), and
@@ -253,7 +253,9 @@ across turns and sleeps. Removing the sandbox removes that conversation.
 In a person's session with a repository the adapter receives `publish`, `push` and `fetch_base` over
 MCP, and a publish is put to the person unless they allowed the session; a work item's builder gets `report`, `ask_person`,
 `push` and `fetch_base` ([The platform's tools for every agent](work-items.md#the-platforms-tools-for-every-agent)).
-Both get the saved secrets ([A repository's secrets](github-and-repositories.md#a-repositorys-secrets)) while the machine's switch sends them; neither gets user MCP servers. The tools need the harness images of this version (Claude Code's managed policy allows the platform's endpoint,
+Both get the saved secrets ([A repository's secrets](github-and-repositories.md#a-repositorys-secrets)) while the machine's switch sends them, and the person's own MCP servers as
+[MCP servers of the user's own](github-and-repositories.md#mcp-servers-of-the-users-own) says (Claude Code and Codex
+through a policy file the runner writes, behind the `server-policy` capability). The tools need the harness images of this version (Claude Code's managed policy allows the platform's endpoint,
 and OpenCode's image runs `wlp-acp-mcp`). The platform's notes about the workspace (a prepared image, a
 new sandbox, a setup that did not finish) go before the next prompt in either. Individual tool-call cancellation is unavailable for Claude Code. A runner
 whose server names `session-backups` keeps a copy of the conversation on the machine
@@ -266,12 +268,18 @@ counted against any limit; a work item counts them only for an agent billed by t
 
 ### Warm spares
 
-The runner at this revision is 0.3.8. With negotiated warm-spare and session-volume support,
-`--spares` defaults to one (0 disables it, 2 is the maximum). The runner keeps a matching sandbox
+With negotiated warm-spare and session-volume support, `--spares` defaults to one (0 disables it, 2 is the maximum). The runner keeps a matching sandbox
 ready for an eligible session with its own data volume. It verifies the base on claim. It can use
 the idle slot on a one-slot machine and claims a match before freeing capacity. An environment build
 waits when it would evict a spare. Spares expire after six hours. A runner that negotiates
 `spare-reseed` can request a fresh base recipe after restarting.
+
+### Prepared environments for every agent
+
+A repository's prepared environment ([A repository's prepared environment](github-and-repositories.md#a-repositorys-prepared-environment))
+is made on the image of the agent that will use it. A runner whose server names `harness-snapshots` makes a Claude
+Code, Codex or OpenCode sandbox from such an image and saves one from it, as it does for Windlass, and reports
+`harnessSnapshots`. For an agent the machine does not offer, the build is Windlass's and that agent starts cold.
 
 ### What the platform keeps
 
@@ -291,7 +299,9 @@ it, and removes it when asked. It runs the base sandbox image and can optionally
 `wlp-machine-<machine id>`, which is Windlass's data directory for the machine's sessions, as the user's
 volume is on Docker. A Windlass session in a new `docker-hardened` sandbox gets a volume of its own
 instead, `wlp-machine-<machine id>-<raw id>` (see [Per-session data volumes](#per-session-data-volumes)). Each agent container gets 256 CPU shares. The runner scales CPU, memory and process limits
-by its slot count. By default, the runner fits up to 16 slots of 2 CPUs and 4–8 GiB each after reserving resources for the host.
+by its slot count. By default, the runner fits up to 16 slots of 2 CPUs and 4–8 GiB each after reserving resources for the host
+(`runner/src/sizing.ts`); `--slots`, `--slot-cpus` (or `WLP_RUNNER_CPUS`), `--slot-memory` and `--sandbox-memory`
+override it.
 If none fits, it uses one slot with all cores and up to 4 GiB, leaving at least 1 GiB or 25% of memory for the host, whichever is greater.
 The runner applies these limits on creation and reconnect. A limit below current memory usage waits until the sandbox restarts. Creation requires 5 GB of free disk. It stops a
 sandbox that has not been used for the idle time the platform names (`WLP_IDLE_SUSPEND_MS`), never while
@@ -341,7 +351,7 @@ configured providers. Adding a provider or changing a key keeps existing session
 relay looks up the current key on each request. A full `logout opencode` or a new pairing invalidates the
 placeholders, and affected sessions must be recreated. Open and restricted sessions both send inference
 through the loopback relay. Commands reach provider hosts as they reach any public host, as in every agent's session,
-from the next runner release after 0.3.14; older runners refuse them to commands.
+from runner 0.3.15; older runners refuse them to commands.
 See [the relay's provider routes](../sandbox/relay/README.md#opencode-1196).
 
 Both relays answer a refusal or a provider error with a fixed message per status and never pass the
@@ -377,7 +387,8 @@ separately.
 A machine's owner can keep Claude Code's own login on the machine instead of paying with the plan from Windlass. It is
 a visible choice: Connections offers it in the machine's Claude Code cell ("This machine's own login — it never leaves
 this machine", `ownMachineLogin` in `server/src/sandbox/harnesses.ts`), and `npx @windlassai/cli connect --machine` asks
-at its end (interactive terminal only; `--local-claude` chooses it, and no terminal means the plan). A user's own Claude
+at its end, for Claude Code and then Codex (`chooseLoginsHere` in `cli/src/local-login.ts`; interactive terminal only,
+`--local-claude` chooses it for Claude Code, and no terminal means the plan). A user's own Claude
 login on their own machine is always allowed, also with plans off for the account. When present it wins for that
 machine's Claude Code: Pay with is not asked (`machinePaysWith` in `server/src/actors/agent-session.ts`), and the
 machine's listing has no `paysWith` for it. Build the runner with `WLP_RUNNER_HARNESSES=claude scripts/runner-build.sh`;
@@ -629,8 +640,7 @@ runner learns of the removal only when it next connects, within about twenty sec
 serves the sessions it already has until then. Deleting an agent on a machine records the removal of its sandbox with the
 machine's actor, and the runner removes it, at once when it is connected and when it next connects when
 not. A delete whose removal could not be recorded is refused (`machine_unreachable`: "The agent could
-not be deleted: its machine's record of the sandbox to remove could not be written. Try again in a
-moment."), and the agent stays listed until a delete goes through; once the removal is recorded, nothing
+not finish settling its usage or removing its sandbox. Try again in a moment."), and the agent stays listed until a delete goes through; once the removal is recorded, nothing
 the runner answers holds the delete back.
 
 ### Not seen for 90 days
@@ -696,10 +706,14 @@ asked.
 | `WLP_REQUIRE_SIGNED_RUNNER` | `0` (default) serves protocol 1. `1` requires protocol 2 on both sockets. |
 | `WLP_PLATFORM_KEY` | certified online key required when machines and signed connections are enabled. |
 | `WLP_RUNNER_IMAGE` | the runner image the Machines page tells users to start, pinned by digest (`<name>@sha256:<64 hex>`). Unset: the page says that it cannot be installed yet. Set to anything else, the server does not start |
+| `WLP_RUNNER_CAPABILITIES` | the one-line JSON that `docker run --rm --network none -e WLP_RUNNER_IMAGE "$WLP_RUNNER_IMAGE" capabilities` prints for that image. The Machines page offers the agents it lists; ignored when its `image` is not `WLP_RUNNER_IMAGE` ([runner-release.md](../deploy/selfhost/runner-release.md)) |
+| `WLP_RUNNER_DURABLE_TURNS` | `1` keeps a Windlass turn on a machine through a server restart ([When a server restarts](#when-a-server-restarts)). Default off |
+| `WLP_MODEL_RELAY` | `off` turns Windlass's model relay off for every machine ([Windlass's model relay on this machine](#windlasss-model-relay-on-this-machine)) |
 
 ## Building the runner
 
-This repository publishes no runner image, so a deployment builds its own:
+Runner releases are published to GHCR by `.github/workflows/release-images.yml` on a `runner-v*` tag
+([releases.md](releases.md)). A deployment can also build its own:
 `scripts/runner-build.sh [<sandbox image pin>]` builds a local runner and prints its image ID.
 It pins the sandbox image by ID, using `windlass-platform-sandbox:latest` by default.
 With `WLP_RUNNER_PLATFORMS=linux/amd64,linux/arm64` it writes a two-architecture OCI archive

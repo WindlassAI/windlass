@@ -1,4 +1,4 @@
-If you have no spare computer, a small cloud VM can be [one of your machines](/docs/machines). Turns there use none of your hosted sandbox time. You pay for the VM and can use your own model plans, such as a Claude subscription for Claude Code or your own provider for OpenCode.
+If you have no spare computer, a small cloud VM can be [one of your machines](/docs/machines). Turns there use none of your hosted sandbox time. You pay for the VM, and its agents use the plans and keys on **Connections**, such as your Claude plan for Claude Code, or a provider signed in on the VM for OpenCode.
 
 ## Choose a VM
 
@@ -7,7 +7,7 @@ Pick a Linux VPS that can run Docker, e.g. a shared-vCPU VM on [Hetzner Cloud](h
 | Agents working at once | Suggested VM | What to choose at setup |
 | --- | --- | --- |
 | One | 2 vCPU, 4–8 GB RAM | Keep the default of one turn slot. |
-| Two | 4 vCPU, 8–16 GB RAM | Choose two turn slots under **Limits**. Use the higher end for larger builds. |
+| Two | 4 vCPU, 8–16 GB RAM | At the limits, choose **Change them** and set two turn slots. Use the higher end for larger builds. |
 
 A personal turn uses one slot. By default the runner counts how many slots of 2 CPUs and at least 4 GiB fit after it reserves CPU and memory for the host. It shares the remaining memory among those slots, up to 8 GiB each. On a 4-vCPU VM the CPU reserve leaves room for one automatic slot. If even one full slot cannot fit, the runner makes one slot that shares all the cores and uses up to 4 GiB, leaving at least 1 GiB or a quarter of RAM for the host, whichever is larger.
 
@@ -21,16 +21,18 @@ Docker images and workspaces need about 20–30 GB. By default `--keep-free` kee
 
 ## Pair the runner and start an agent
 
-In the account menu, open **Machines → Add a machine**. Copy the line below from the dialog so it has your platform's address, then run it in your SSH terminal on the VM.
+Open **Machines** (in the account menu on a phone) and choose **Add a machine**. A fresh VM usually has no Node, so open **No Node?** and copy the install line from there, so it has your platform's address. Run it in your SSH terminal on the VM.
 
 ```sh
 curl -fsSL <platform address>/install.sh | sh
 ```
 
+If the VM has Node, the dialog's first command, `npx @windlassai/cli connect --machine`, pairs it with the defaults instead: see [Connect it with one command](/docs/machines#connect-it-with-one-command).
+
 1. When setup shows a pairing code, choose **Enter the code** in the browser, enter it and choose **Check code**. Compare the machine key on the page with the one in your terminal. If they match, tick the confirmation and choose **Connect**.
-2. Give the VM a name you will recognize. Pick your agents and sign them in with your accounts.
-3. At **Network**, keep **Restricted** (`--egress restricted`), the default for a new pairing. Commands can reach public sites through the runner's proxy. The VM itself, private networks and cloud metadata addresses are blocked by default. Choose **Only some public hosts** to narrow public access. **Open** allows local network access too. See [Network access](/docs/machines#network-access).
-4. Review **Limits** and start the runner. Setup waits for **Online**. When you start an agent, choose the VM under **where**.
+2. Give the VM a name you will recognize. Pick your agents. Claude Code and Codex can use your plans and keys from Windlass (**Use your plans and keys**) or a login kept on the VM; OpenCode signs in to a provider on the VM.
+3. At the network question, keep **Restricted** (`--egress restricted`), the default for a new pairing. Commands can reach public sites through the runner's proxy. The VM itself, private networks and cloud metadata addresses are blocked by default. Choose **Only some public hosts** to narrow public access. **Open** allows local network access too. See [Network access](/docs/machines#network-access).
+4. Review the limits (**Use these limits** or **Change them**) and start the runner. Setup waits for **Online**. When you start an agent, choose the VM under **where**.
 
 You can close SSH. Setup starts the `windlass-runner` container with `--restart unless-stopped`, so Docker brings it back after a reboot unless you stopped it yourself. Keep the `windlass-runner` volume. It holds the machine's pairing key.
 

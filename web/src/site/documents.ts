@@ -133,7 +133,7 @@ export function llmsTxt(pages: PublicPage[]): string {
 		"",
 		`> ${ONE_LINER}`,
 		"",
-		"It runs the Windlass agent, Claude Code, Codex and OpenCode, hosted or on your own machines, with your own API keys. The platform is open source (Apache-2.0) and can be self-hosted; the hosted service signs in invited accounts.",
+		"It runs the Windlass agent, Claude Code, Codex and OpenCode, hosted or on your own machines, on your Claude or ChatGPT plan or your own API keys. The platform is open source (Apache-2.0) and can be self-hosted; the hosted service signs in invited accounts.",
 		"",
 	];
 	for (const [section, members] of sections) {

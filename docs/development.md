@@ -29,8 +29,11 @@ scripts/dev.sh                              # the server: Rivet endpoint on http
 pnpm --filter @windlass-platform/web dev    # the web app on http://localhost:5173
 ```
 
-Open http://localhost:5173. "Try the demo" needs no account: it runs Windlass's real engine and real tool calls in
-a real container, with a scripted model in place of ChatGPT. "Continue with ChatGPT" runs on your own plan.
+Open http://localhost:5173/signin. **Try the demo** needs no account: it runs Windlass's real engine and real tool
+calls in a real container, with a scripted model in place of ChatGPT. **Continue with GitHub** and **Continue with
+Google** appear when the server has those sign-ins configured ([configuration.md](configuration.md)); a signed-in
+user then connects a ChatGPT or Claude plan with `npx @windlassai/cli connect codex` or `connect claude`, and adds
+keys on Connections.
 
 When the browser is on another machine, forward ports 5173, 6420 and 6440, or set `VITE_WLP_ENDPOINT` (web) and
 `WLP_WEB_ORIGINS` (server) to the addresses you use (the web app looks for the server's routes on the endpoint's
@@ -38,20 +41,26 @@ host, port 6440, unless `VITE_WLP_API` says otherwise).
 
 Without Docker, `WLP_SANDBOX=fake scripts/dev.sh` runs in-memory sandboxes that replay recorded Windlass runs, and
 `VITE_WLP_MOCK=1 pnpm --filter @windlass-platform/web dev` runs the web app with no server at all.
+`WLP_SANDBOX=e2b scripts/dev.sh` runs sandboxes at E2B (needs `E2B_API_KEY` and `WLP_WINDLASS_BIN`, and costs money).
+Actor data lives in `server/.data/.rivetkit`; removing it with the server stopped starts from nothing.
+
+The agents' images (Claude Code, Codex, OpenCode) are built on the sandbox image with
+`sandbox/harness/build.sh <agent>`; `WLP_SANDBOX_VARIANT=shots` builds one on the screenshots image.
 
 
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `server/src/contract.ts` | The contract between the actors and the web app: types only |
-| `server/src/actors/` | The actors registered in `server/src/registry.ts`, including `login`, `accountIdentities`, `user`, `agentSession`, `machine`, `machinePairing` with `pairingDirectory`, and `workItem`. `user-machines.ts` and `user-items.ts` hold what the `user` actor does for machines and for work items (the index, the turn queue, the API tokens), `session-inbox.ts` what a session does for its item |
-| `server/src/index.ts`, `platform-info.ts`, `runner-routes.ts`, `api-routes.ts`, `mcp-route.ts` | The server: one Rivet node, and its HTTP routes (`/platform/info`, `/platform/connection`, `/health`, GitHub and Linear callbacks and webhooks, the model relay, billing, runner and item routes) |
+| `server/src/contract.ts`, `server/src/contract/` | The contract between the actors and the web app: types and shared constants, one module per topic, re-exported by `contract.ts` |
+| `server/src/actors/` | The actors registered in `server/src/registry.ts`: `login`, `accountIdentities`, `billingCustomers`, `user`, `agentSession`, `machine`, `machinePairing` with `pairingDirectory`, `connectCodes`, `workItem`, the code hosts' and trackers' (`githubInbox`, `githubHooks`, `githubAccount`, `githubRepository`, `userGitlab`, `gitlabInbox`, `linearWorkspace`, `jiraSite`, `slackWorkspace`) and `surfaceAccounts`. `user-machines.ts` and `user-items.ts` hold what the `user` actor does for machines and for work items (the index, the turn queue, the API tokens), `session-inbox.ts` what a session does for its item |
+| `server/src/index.ts`, `platform-info.ts`, `login-route.ts`, `connect-route.ts`, `runner-routes.ts`, `api-routes.ts`, `mcp-route.ts` | The server: one Rivet node, and its HTTP routes (`/platform/info`, `/platform/connection`, `/health`, platform login, `/platform/connect` for the CLI, the code hosts' and trackers' callbacks and webhooks, users' own webhooks, the model relay, billing, runner, item and `/mcp` routes) |
 | `server/src/web.ts` | The web app's built files, served on the same port where `WLP_WEB_DIR` names them |
 | `server/src/connection-tokens.ts` | The tokens browsers connect with: issued by the engine for the admin token, kept and handed out by each server |
 | `server/Dockerfile` | The server as an image, for the self-host kit, a Rivet Cloud cluster or a machine of your own ([operating.md](operating.md#running-on-several-servers)) |
 | `server/src/sandbox/api.ts` | The sandbox layer's interface; everything about Docker and the `windlass` command line is behind it |
-| `server/src/sandbox/` | That layer on Docker: containers, volumes, running a turn, the hand-off of an access token to a turn, the demo scripts |
+| `server/src/sandbox/` | That layer on Docker, E2B (`e2b/`) and Daytona (`daytona/`): containers, volumes, running a turn, the agents (`harnesses.ts`, `acp-harness.ts`), the model and plan relays, the hand-off of an access token to a turn, the demo scripts |
+| `server/src/credentials/`, `server/src/pay-with.ts`, `server/src/paying.ts` | What pays for a turn: saved keys and connected plans, sealed in the user's actor, and the Pay with choice |
 | `server/src/signin/` | The ChatGPT sign-in for every layer: Windlass's sign-in commands and where they run, the encryption, and the one place per user that asks for an access token |
 | `server/src/sandbox-fake.ts` | The same interface in memory, for tests |
 | `server/src/server-question.ts` | The words of the question about a project's MCP server, for each sandbox profile, and of the timeline's lines about it |
@@ -71,21 +80,27 @@ Without Docker, `WLP_SANDBOX=fake scripts/dev.sh` runs in-memory sandboxes that 
 | `server/src/github/` | The GitHub App: its tokens and API calls, connecting (the callback route), which repositories a user may work on, the git commands the platform runs in a sandbox ("GitHub"), and the reader of a commit's CI (`ci.ts`) |
 | `server/src/runner/` | What the server and the runner share: a session socket's protocol and its resumable channel (`protocol.ts`, `channel.ts`), the control socket's frames and refusals (`control.ts`), and the checks both are built from (`check.ts`) |
 | `server/src/machines/`, `server/src/sandbox/runner-layer.ts`, `server/src/runner-keys.ts` | A machine on the server: the one-use tickets of a session's socket and the profiles a machine offers from its report; the session's link to its runner, and what the session says when the machine does not answer; the pairing codes, and the machine keys and their signatures ([Machines of your own](machines.md)) |
-| `server/src/factory/` | Work items as pure modules: the fixed sequence (`blueprint.ts`), the verdict, the budgets and waits, and the types they share ([Work items](work-items.md)) |
+| `server/src/factory/` | Work items as pure modules: the fixed sequence (`blueprint.ts`), the verdict, the budgets and waits, which agent, model and payer a run gets (`decide-run.ts`), and the types they share ([Work items](work-items.md)) |
+| `server/src/codehost/`, `server/src/gitlab/`, `server/src/linear/`, `server/src/jira/`, `server/src/slack/`, `server/src/sources/`, `server/src/hooks/`, `server/src/schedules/` | The code-host interface items use, GitLab, the trackers and Slack, what each source of work may do (`sources/`), users' own webhooks and schedules |
+| `server/src/repo-setup/` | Repo setup: the setup guides and the readiness of a repository |
+| `server/src/billing/` | Plans and billing with Dodo Payments ([billing.md](billing.md)) |
+| `server/src/export/`, `server/src/import/` | Exporting every actor's tables, and importing an export into a stack ([the self-host guide](../deploy/selfhost/README.md)) |
 | `server/src/api-tokens.ts` | The API's tokens: how one is made, kept as a digest, checked and revoked |
-| `sandbox/` | The sandbox image (`Dockerfile`, `build.sh`, `cleanup.sh`, `fetch-windlass.sh`, `wlp-run` and `wlp-shot`), the E2B template build (`e2b/`), the Claude Code harness image (`harness/`) and its credential relay (`relay/`) |
+| `sandbox/` | The sandbox image (`Dockerfile`, `build.sh`, `cleanup.sh`, `fetch-windlass.sh`, `wlp-run`, `wlp-shot` and `wlp-pnpm`), the E2B template build (`e2b/`), the Daytona boot image (`daytona/`), the Claude Code, Codex and OpenCode images (`harness/`) and the relays that hold their credentials (`relay/`) |
 | `deploy/selfhost/` | The Docker Compose kit for one Linux host, with backups and the load test ([its guide](../deploy/selfhost/README.md)) |
 | `docs/` | These developer and operator docs. The user docs are `web/src/docs/content/`, served at `/docs` |
 | `runner/` | The runner program for a user’s machine. `bundle.mjs` bundles the Node executable. `scripts/runner-build.sh` builds the image with its `Dockerfile`. |
+| `cli/` | `@windlassai/cli`, run with npx: `connect codex` and `connect claude` connect a plan, and `connect --machine` pairs a machine ([its guide](../cli/AGENTS.md)) |
 | `web/` | The web app (Vite, React); `src/api/rivet.ts` is the real client, `src/api/connection.ts` where it gets its connection and renews its token, `src/api/mock.ts` the mock; `src/site/` the public pages, prerendered by `site-build.ts` ([Public pages](#public-pages)) |
 | `fixtures/windlass-events/` | Recorded Windlass events, used by the fake layer, the mock and the reducer's tests |
+| `fixtures/acp-agent/`, `fixtures/claude-relay/`, `fixtures/codex/`, `fixtures/opencode/` | A scripted ACP agent and the agents' recorded or stand-in inputs, for the harness and relay checks |
 | `fixtures/mcp-repo/` | A small repository whose `.windlass/config.json` names an MCP server, and the server (Python, nothing else), for `scripts/mcp-check.ts` |
-| `scripts/` | `dev.sh`, `e2e.ts` (the actors), `sandbox-check.ts` (the sandbox layer), `signin-check.ts` (the sign-ins), `connection-check.ts` and `connection-e2e.ts` (what browsers connect with, and its renewal), the stand-ins the checks use (`github-standin.ts`; `runner-fake.ts` and `runner-stub-server.ts` for a runner and for the platform), `readme-shots.mjs` (the README's screenshots, from the mock), and the [check catalogue](testing.md#the-checks-by-what-they-need) |
+| `scripts/` | `dev.sh`, `e2e.ts` (the actors), `sandbox-check.ts` (the sandbox layer), `signin-check.ts` (the sign-ins), `connection-check.ts` and `connection-e2e.ts` (what browsers connect with, and its renewal), the stand-ins the checks use (`github-standin.ts`; `runner-fake.ts` and `runner-stub-server.ts` for a runner and for the platform), `readme-shots.mjs` (the README's screenshots, from the mock), and the [check catalogue](testing.md#the-checks-by-group) |
 
 ## Checks
 
 Start with [AGENTS.md](../AGENTS.md#if-you-change-x-run-y) for the typechecks and case selectors.
-[Testing](testing.md#the-checks-by-what-they-need) lists the checks, CI groups and prerequisites.
+[Testing](testing.md#the-checks-by-group) lists the checks, CI groups and prerequisites.
 For example, check the repository setup-command rules from the repository root:
 
 ```sh
@@ -93,7 +108,7 @@ cd server && npx tsx ../scripts/setup-check.ts
 ```
 
 From `server/`, `pnpm e2e` targets fake sandboxes and `pnpm e2e:docker` uses real containers.
-`../scripts/locked.sh <check>.ts` also runs an individual check directly.
+`node scripts/ci-heavy.mjs run <group>[/<shard>]` from the root runs one CI heavy job's checks as CI does.
 For image-backed checks, `verified-check.ts --docker` and `shot-check.ts --docker` exercise real sandboxes.
 `runner-check.ts` builds from the pinned sandbox unless `WLP_RUNNER_CHECK_IMAGE` supplies the image.
 Live E2B checks require `E2B_API_KEY`, and `e2b-backup-check.ts` also requires bucket configuration.
@@ -111,7 +126,7 @@ The last two are described in the [self-host guide](../deploy/selfhost/README.md
 `runner-check.ts` plays a five-minute outage of the machine's network and a two-minute sleep of the machine
 in wall time, so it takes some minutes.
 
-The probe measures raw text messages up to `WLP_PROBE_MAX_BYTES` (default 32 MiB), waits without sending
+`runner-socket-probe.ts` measures a runner socket's raw text messages up to `WLP_PROBE_MAX_BYTES` (default 32 MiB), waits without sending
 for `WLP_PROBE_IDLE_MS` (default one minute), then drains its own node. To use an existing cluster, set
 `WLP_CHECK_ENGINE` to its public engine origin, `RIVET_NAMESPACE`, `RIVET_POOL` to an existing pool
 reserved for the probe, and `RIVET_ADMIN_TOKEN` in the environment. It uses a scoped token for its client
@@ -156,7 +171,7 @@ visitor, a crawler or an answer engine reads it with no JavaScript at all.
   `llms.txt` and `llms-full.txt` from the same list. Each page has its canonical address, Open Graph and
   Twitter tags (`web/public/og.png`), the favicon set and the web manifest.
 - **Serving.** `server/src/web.ts` answers an address without an extension with `<path>/index.html` where
-  the build wrote one, and with `app.html` otherwise (`index.html` in an older build); `vite preview` does
+  the build wrote one, and with `app.html` otherwise; `vite preview` does
   the same. `vite` in development has no prerender: the app renders the landing itself for a signed-out
   visitor at `/`.
 - **Signed in at `/`.** The landing names the app's entry module in `<meta name="wlp-app">`.
@@ -170,7 +185,8 @@ visitor, a crawler or an answer engine reads it with no JavaScript at all.
   a `mailto:` link); unset, the pages offer "Sign in" alone and say that access is by invitation.
   `VITE_WLP_WAITLIST_URL` makes the landing's hero card a waitlist form that posts to that form service, with
   the sign-in buttons at `/signin` (`web/src/site/waitlist.ts`, and `site.js` on the static page); the server
-  allows it with `WLP_WAITLIST_URL`.
+  allows its origin in the content security policy with `WLP_WAITLIST_URL` (`server/src/web.ts`).
+  `VITE_WLP_SHOW_PRICING=1` shows the landing's Pricing section and the plans in `llms-full.txt`; it is off by default.
 - **Images.** `web/site-assets/og.html` is the source of `og.png` and `web/site-assets/icons.js` of the
   PNG icons and `favicon.ico`; neither is built, and each says how to make its files again.
 

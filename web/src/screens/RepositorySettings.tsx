@@ -95,7 +95,8 @@ function AutonomySettings({ page, view }: { page: RepositoryPage; view: Reposito
 				<Check checked={!!view.defaults.autoApprovePlans} disabled={busy} onChange={on => save("autoApprovePlans", on)}>
 					<span className="check-name">Auto-approve small plans</span>
 					<span className="check-means">
-						Up to three subtasks. A reviewer must accept the recommended answer to every open question.
+						Up to three parts. A reviewer must accept the recommended answer to every open question. Codex and OpenCode
+						plans still come to you when nothing pays for Windlass.
 					</span>
 				</Check>
 				<Check

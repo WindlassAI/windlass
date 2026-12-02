@@ -533,7 +533,7 @@ it("leaves only the model defaults in Settings, with the way to Connections", as
 	expect(host.querySelector("#plan-openai")).toBeNull();
 	expect(host.querySelector("#key-openai")).toBeNull();
 	const moved = host.querySelector("#settings-models");
-	expect(moved?.textContent).toContain("moved to Connections");
+	expect(moved?.textContent).toContain("are on Connections");
 	expect(moved?.querySelector('a[href="/connections"]')).not.toBeNull();
 });
 

@@ -2,8 +2,7 @@
  * The landing page's words, kept apart from its markup so that the page, its FAQPage JSON-LD and
  * llms.txt say the same thing. Every claim here is one the platform's code and docs back, as the hosted
  * service runs it (the reviewer on, hosted sandboxes on an allowlisted network): no dates for what is not
- * built, no numbers that were not measured. What only a pull request has (dollar cost per item, paying
- * with a Claude plan) stays out until it lands.
+ * built, no numbers that were not measured. What only a pull request has stays out until it lands.
  */
 
 export const LANDING_TITLE = "Windlass — the open-source software factory";
@@ -165,7 +164,7 @@ export const FAQ: Faq[] = [
 	{
 		question: "Which agents and models can I use?",
 		answer:
-			"Claude Code, Codex, OpenCode and the Windlass agent, on your Claude or ChatGPT plan (connect it once with npx @windlassai/cli) or your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter. Every agent builds quick items and the parts of a plan, and plans and reviews the work it builds; a plan from Claude Code, Codex or OpenCode comes to you for approval.",
+			"Claude Code, Codex, OpenCode and the Windlass agent, on your Claude or ChatGPT plan (connect it once with npx @windlassai/cli connect claude or connect codex) or your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter. Every agent builds quick items and the parts of a plan, and plans and reviews the work it builds. Windlass or Claude Code can check a small plan so it starts on its own; a plan only Codex or OpenCode could check comes to you for approval.",
 	},
 	{
 		question: "Where does the agent's code run?",
@@ -175,7 +174,7 @@ export const FAQ: Faq[] = [
 	{
 		question: "What does it cost to run?",
 		answer:
-			"Hosted time is on your plan; time on your own machines is not counted. Model use runs on your Claude or ChatGPT plan, or is billed by your provider on your own key. Each item has a budget in dollars, and its page shows what it cost: model, sandbox and retries.",
+			"Hosted time counts against your Windlass plan's minutes; time on your own machines is not counted. Model use runs on your Claude or ChatGPT plan, or is billed by your provider on your own key. Each item has a budget in dollars, and its page shows what it cost: model, sandbox and retries.",
 	},
 	{
 		question: "Is it open source?",
@@ -184,6 +183,6 @@ export const FAQ: Faq[] = [
 	{
 		question: "How do I get access?",
 		answer:
-			"The hosted service is open to invited accounts while it is young: an invited account signs in with GitHub or Google. Anyone can self-host the platform today.",
+			"The hosted service lets people in a few at a time while it is young. Once invited, you sign in with GitHub or Google. Anyone can self-host the platform today.",
 	},
 ];

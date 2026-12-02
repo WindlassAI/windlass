@@ -5,7 +5,7 @@ tokens are kept, the sandbox profiles, the copy of the agent's memory, and how s
 the settings named here, see [configuration.md](configuration.md); for running it, [operating.md](operating.md).
 
 The platform is built on [Rivet Actors](https://www.rivet.dev/actors/docs). Each agent session is one actor
-that owns the conversation and drives a Windlass process inside a sandbox.
+that owns the conversation and drives the agent (Windlass, Claude Code, Codex or OpenCode) inside a sandbox.
 
 ## How it fits together
 
@@ -16,51 +16,62 @@ browser ── WebSocket ──▶ Rivet endpoint (:6420)
                            │
                            ├─ login             [attemptId]          one sign-in attempt
                            ├─ accountIdentities [platform]           provider identities, account links, login limits
-                           ├─ user              [uid]                profile, the index of sessions, the ChatGPT
-                           │                                         sign-in (encrypted) and its access tokens,
-                           │                                         the models of the ChatGPT plan,
+                           ├─ user              [uid]                profile, the index of sessions, the connected
+                           │                                         plans (sealed) and their access tokens, the
+                           │                                         Settings keys (sealed), Pay with, the models,
                            │                                         approvals of projects' MCP servers,
-                           │                                         setup commands of repositories, their
-                           │                                         checks, their secrets (encrypted) and
-                           │                                         their defaults, the account's own:
-                           │                                         defaults, MCP servers and their secrets
-                           │                                         (encrypted), the index of machines, the
-                           │                                         index of work items, the turn queue and
-                           │                                         the API tokens (digests only)
-                           ├─ linearWorkspace   [workspaceId]        Linear team ownership and issue delivery routing
+                           │                                         repositories' setup commands, checks,
+                           │                                         secrets (sealed) and defaults, the account's
+                           │                                         own defaults, MCP servers and secrets, the
+                           │                                         index of machines, the index of work items,
+                           │                                         the turn queue, the usage ledger and the API
+                           │                                         tokens (digests only)
                            ├─ machine           [uid, machineId]     one paired machine: its public key, its
                            │                                         runner's last report, its control socket
                            ├─ machinePairing    [pairingId]          one pairing attempt, for ten minutes
                            ├─ pairingDirectory  ["starts"]           the codes of open pairings, and their budget
                            ├─ workItem          [uid, itemId]        one work item: its run, its step, its
                            │                                         question, its log and its verdicts
-                           └─ agentSession      [uid, sessionId]     timeline in SQLite, one sandbox
+                           ├─ agentSession      [uid, sessionId]     timeline in SQLite, one sandbox
+                           ├─ userGitlab        [uid]                the user's GitLab grant and its project hook
+                           │
+                           │  service-only: no browser calls them
+                           ├─ connectCodes      ["codes"]            the CLI's connect requests and their codes
+                           ├─ githubInbox [installationId], githubHooks ["app"], githubAccount [githubUserId],
+                           │  githubRepository [repositoryId]        GitHub deliveries, account links, repositories
+                           ├─ gitlabInbox       [uid, projectId]     a GitLab project's deliveries
+                           ├─ linearWorkspace [workspaceId], jiraSite [site], slackWorkspace [teamId]
+                           │                                         a tracker's or Slack's team, and its routing
+                           ├─ surfaceAccounts   [surface, tenant]    which user each person on another surface is
+                           └─ billingCustomers  ["dodo"]             the payment provider's customers, by user
                                                │
-                                               ▼
+                                               ▼ (from agentSession)
                                    Docker container  wlp-session-<id>
                                      /workspace                        the agent's files
-                                     ~/.local/share/windlass           volume wlp-user-<uid> (docker-hardened:
-                                                                       wlp-session-data-<uid>-<id>, the
-                                                                       sandbox's own):
-                                                                       Windlass's own session logs and memory.
-                                                                       No sign-in
-                                     windlass acp                      one process per turn
+                                     ~/.local/share/windlass           volume wlp-session-data-<uid>-<id>, the
+                                                                       sandbox's own: Windlass's session logs and
+                                                                       memory. No sign-in
+                                     windlass acp, or the agent's      one process per turn
+                                     ACP command
 ```
 
 ### A turn
 
 `agentSession.prompt()` returns at once. The actor starts or creates its sandbox and starts
-`windlass acp` in it for this one turn, speaking the Agent Client Protocol over `docker exec`. Every durable
+`windlass acp` in it for this one turn (or the agent's own ACP command, such as `wlp-claude-acp`, from
+`server/src/sandbox/harnesses.ts`), speaking the Agent Client Protocol over `docker exec`. Every durable
 event goes into the actor's SQLite timeline and streaming output is broadcast to connected browsers. The turn is
 held with `c.keepAwake`, so the actor does not sleep under it. A follow-up prompt resumes the same Windlass
 session.
 
 ### Questions, steering, stopping one call
 
-When a tool call needs approval (in the Windlass-sandbox profile: a
-command that asks for the network, or to write outside the workspace), Windlass asks, the session's status
+When a tool call needs approval (in Windlass's `ask` mode, before a command;
+see [No command sandbox in the image](#no-command-sandbox-in-the-image)), the agent asks, the session's status
 becomes `waiting`, and the browser shows the question with its choices: allow once, allow for the session, or
-decline with a note for the agent. By default an unanswered question is declined after ten minutes. An unanswered hosted approval ends the turn and pauses its sandbox after five minutes. A
+decline with a note for the agent. By default an unanswered question is declined after ten minutes
+(`WLP_QUESTION_TIMEOUT_MS`). An unanswered hosted approval ends the turn and pauses its sandbox after five minutes
+(`WLP_HOSTED_QUESTION_TIMEOUT_MS`). A
 message sent while a turn runs steers it: the model reads it at its next step. One running tool call can be
 stopped without ending the turn.
 
@@ -98,7 +109,7 @@ new one once it was deleted. A key is never logged and never sent to a client: i
 
 In the web app a message that was not taken stays in the composer ("Your message is still here"), and
 sending it again unchanged is the same submission, with the same key; a message whose text changed is a new
-one. The launch form has one key for the agent and one for its first prompt, and a prompt that is handed
+one. The start composer has one key for the agent and one for its first prompt, and a prompt that is handed
 to the session's screen keeps its key until its text changes. No control shows any of this. The key is not
 passed to Windlass: the Windlass the platform runs speaks ACP v1, which has no such field, and each turn's
 Windlass is reached over a local pipe that does not send anything twice.
@@ -124,14 +135,14 @@ timeline (at most 10 seconds), the timeline and the session are saved, the sandb
 then the idle check is set and the user's list told (at most 2), and it is saved again. The waits and the
 rule they must keep are in `server/src/actors/agent-session.ts` (`SHUTDOWN_GRACE_MS`), and the server does
 not start when they add up to more. A suspend that takes longer goes on without the session: on E2B the
-sandbox pauses at its own timeout (`WLP_E2B_IDLE_TIMEOUT_MS`, or `WLP_E2B_TURN_LEASE_MS` when a turn was
+sandbox pauses at its own timeout (`WLP_HOSTED_IDLE_TIMEOUT_MS`, or `WLP_HOSTED_TURN_LEASE_MS` when a turn was
 running), on Docker the container stops as it was asked to, and the next check or prompt sees that.
 
 ### Start times
 
 Every turn records how long its start took, part by part, from the turn's start (after any wait for a free
 slot on a machine) to the agent's first output (`server/src/start-times.ts`, `StartTimes` in the contract).
-The session keeps the last five, the side panel shows the last one under **Sandbox → Last start**, and the
+The session keeps the last five, the side panel shows the last one under **Agent → More** ("Last start"), and the
 server logs one line per turn with durations, ids and names only:
 
 ```
@@ -152,8 +163,8 @@ server logs one line per turn with durations, ids and names only:
 | `firstOutput` | the prompt to the first text, thinking or tool call | when there was output |
 
 Each turn starts the agent's process again, so `agent` is paid on every turn, not only the first. A runner
-reports `image`, `pulled` and `runnerCreate` on the first connect after a create, only to a server that named
-the `start-times` capability; the runner 0.3.1 does not, and the server takes its answers as before.
+reports `image`, `pulled` and `runnerCreate` on the first connect after a create, to a server that named
+the `start-times` capability.
 
 Measured on 2026-11-22 on the self-hosted host (2 Arm CPUs, 12 GB, load 6 to 11 from other work), with
 throwaway containers of the runner 0.3.0 images, no network and no credentials, medians of 2 to 5 runs:
@@ -209,7 +220,8 @@ A signed-in user connects a ChatGPT plan with `npx @windlassai/cli connect codex
 approves its code on the connect page, Windlass signs in on the user's own computer (OpenAI's sign-in takes
 only a loopback callback there), and the command posts the files it saved to `/platform/connect`
 (`server/src/connect-route.ts`), sealed in transit to the user's actor, which stores them encrypted.
-See [Sign-ins](#sign-ins).
+See [Sign-ins](#sign-ins). `npx @windlassai/cli connect claude` connects a Claude plan the same way, with the token `claude setup-token` prints; plans and
+Settings keys are kept in `server/src/credentials/`.
 
 ### No sandbox holds the sign-in
 
@@ -219,7 +231,7 @@ user's that is good for at least twenty minutes more, and refreshes the sign-in 
 has less left. The token goes to a turn's plan relay ([model relay](model-relay.md)), hosted or on a machine, and
 the sandbox receives only a turn-scoped placeholder, in a file (`access-token-<sandbox id>.json`, mode 0600, in
 Docker's private `/dev/shm` tmpfs or the microVM's Windlass data directory) that Windlass is started with
-(`WINDLASS_ACCESS_TOKEN_FILE`). The file is removed when the turn ends. No sandbox is handed an access token. Demo
+(`WINDLASS_ACCESS_TOKEN_FILE`). The file is removed when the turn ends. No sandbox is handed an access token, unless the relay is off (`WLP_MODEL_RELAY=off`, [model-relay.md](model-relay.md)). Demo
 turns are handed nothing. When the sign-in is gone, has expired or its token is rejected, the turn ends by
 asking the user to reconnect their ChatGPT plan on Connections; when the platform could not get or replace the token for
 another reason, it ends by saying so and that the sign-in is untouched.
@@ -272,13 +284,16 @@ from that code what a failure means, never from the words of the message (`serve
 
 Each place has one sandbox profile, and no agent's commands are confined inside it: the sandbox machine is the
 boundary. A server on Docker makes `docker-hardened` containers, a server on E2B `e2b-open` microVMs
-([operating.md, "E2B"](operating.md#e2b)), and a user's machine `docker-hardened` containers
-([machines.md](machines.md)); `server/src/sandbox/profiles.ts` says what each promises.
+([operating.md, "E2B"](operating.md#e2b)), a server on Daytona `daytona` Linux VMs
+([operating.md, "Daytona"](operating.md#daytona)), and a user's machine `docker-hardened` containers
+([machines.md](machines.md)); `server/src/sandbox/profiles.ts` and `server/src/sandbox/daytona/provider.ts` say
+what each promises.
 
 | Profile | The sandbox machine | Windlass runs with | Commands |
 |---|---|---|---|
 | `docker-hardened` | container under Docker's default seccomp and AppArmor, non-root, no capabilities | `--approval full` | the container's network, can read the turn's token file |
 | `e2b-open` | Firecracker microVM hosted by E2B, commands as a non-root user | `--approval full` | the microVM's network (the deployment's mode), can read the turn's token file |
+| `daytona` | private Daytona Linux VM, commands as a non-root user | `--approval full` | the VM's network, open; the token file holds the relay's placeholder |
 
 A command cannot read the ChatGPT sign-in: it is never in the sandbox. With the model relay
 ([model-relay.md](model-relay.md)) the sandbox never holds the access token either: the token file holds a
@@ -379,7 +394,7 @@ case: what Windlass had saved is still read back and stored.
 **Replacing and forgetting.** A new sign-in replaces the old one in the same queue the token requests wait in,
 and a `windlass login token` that is running for the old one is stopped rather than waited for: once `adopt`
 or `logout` has returned, no token of the old sign-in is handed out. `user.forgetChatgpt()` forgets the
-caller's sign-in; the web app has no button for it yet. Forgetting also has the hosted sandbox provider remove the
+caller's sign-in: **Disconnect** on the ChatGPT plan's row on Connections. Forgetting also has the hosted sandbox provider remove the
 placeholder files of the user's running turns. Docker removes each private file in its session container and clears
 legacy copies on the data volume. E2B lists the user's running sandboxes by the metadata `wlp_uid` and removes
 the file from each guest's Windlass data directory. Machines are not told: none holds a ChatGPT token. A relay
@@ -428,9 +443,10 @@ user's sign-in is held by the platform ([Sign-ins](#sign-ins)), the platform ask
   the stand-in at once, and the row is removed; after a new sign-in the plan is listed again. A listing
   that ends after its sign-in was replaced or forgotten is neither stored nor answered. Signing in as
   another account is another user, with an actor of their own.
-- **Where it is used.** The launch form, the composer's model and effort pickers, and the defaults on the
-  Settings and repository pages all read `user.models`, and each says in one quiet line whose list it is
-  ("The models of your ChatGPT plan, as read at 14:02 UTC.", or "A stand-in list: ..." with the reason).
+- **Where it is used.** The start composer on the Factory, the session composer's model and effort pickers,
+  and the defaults on the Settings and repository pages read Windlass's list from `user.models`, and say in one
+  quiet line whose list it is ("The models of your ChatGPT plan, as read at 14:02.", in the viewer's time, or a
+  stand-in line with the reason).
   The efforts offered are the chosen model's. The server holds a choice against the same list: a session
   is created on one of the user's models (`bad_model` otherwise), a default is saved for one, and a prompt
   that names a model or an effort is checked against the list and against the efforts of the model the
@@ -466,8 +482,8 @@ Code's, Codex's and OpenCode's in theirs. On a hosted sandbox that is on the san
 when an idle sandbox is removed after seven days, or when E2B loses one. With a bucket configured, a copy of
 that data is kept outside the sandbox and put back into the one that replaces it, so the agent continues the
 same session there (`session/resume`). Without a bucket nothing changes: the agent then starts without its
-memory, and the timeline says so. On Docker, Windlass's data directory is a volume that outlives every
-sandbox, so only the other agents' sessions are copied there. On a machine of the user's, the copy is kept
+memory, and the timeline says so. On hosted Docker each Windlass sandbox has a data volume of its own
+(`wlp-session-data-<uid>-<id>`), removed with it, so its sessions are copied as the other agents' are. On a machine of the user's, the copy is kept
 on that machine and nowhere else ([On a machine, the copy stays on the machine](#on-a-machine-the-copy-stays-on-the-machine)).
 
 - **What is copied.** Windlass keeps one SQLite database per session, in WAL mode
@@ -566,8 +582,6 @@ made (`ownData`), as for the restore into a replacement.
   user's actor tries again on its schedule, as for the bucket.
 - **Removing the machine** with "remove sandboxes", and `windlass-runner prune`, drop the volume with the
   pairing's other volumes. Removing it without that leaves the copies on the machine, with its sandboxes.
-- **An older runner** (no `session-backups`) keeps no copies; nothing is saved or restored and nothing is
-  said, as before. A newer runner on an older server reports nothing of it and is asked nothing.
 - **Continuing in a new session** (`SessionBackups.copy`) is `backupCopy` over the new session's socket: the
   runner copies the earlier session's archive to the new session's name in the same volume.
 
@@ -601,7 +615,7 @@ against your daily sandbox time, running agents or kept sandboxes."
 - **What is counted.** The time a session's sandbox runs: from the moment the session has it created or
   resumed, for a turn, a clone, a setup command, a push, or to read the workspace's changes, until it is
   suspended, removed, or stops by itself. So a turn counts with the time the sandbox goes on running after
-  it: on E2B until its idle timeout pauses it (`WLP_E2B_IDLE_TIMEOUT_MS`, two minutes), on Docker until the
+  it: on E2B until its idle timeout pauses it (`WLP_HOSTED_IDLE_TIMEOUT_MS`, two minutes), on Docker until the
   session suspends it (`WLP_IDLE_SUSPEND_MS`, or the session going to sleep). A paused sandbox counts no
   time. It counts as one of the sandboxes its user keeps.
 - **One place decides.** The user's `user` actor, which every server reaches and which does one thing at a
@@ -655,20 +669,24 @@ against your daily sandbox time, running agents or kept sandboxes."
   is younger than five minutes and its sandbox may still be being made, and a sandbox nobody claimed is
   counted, also past the cap, since it exists. A correction is logged (`[wlp] usage.kept_corrected`): it
   means something made or removed a sandbox without the actor being told. This is apart from the
-  deployment's own cap on sandboxes running at once (`WLP_E2B_MAX_RUNNING`), which stays as it was.
-- **The usage page** (`/usage`, from the line under the account on the home screen) is described for
+  deployment's own cap on sandboxes running at once (`WLP_HOSTED_MAX_RUNNING`), which stays as it was.
+- **The usage page** (`/usage`, from **Usage** in the account menu, on the Factory and at the rail's foot) is described for
   users in the [in-app docs](../web/src/docs/content/settings.md#usage). Implementation notes: the day's end
   is shown in the viewer's own time zone; "Free…" also lists a sandbox left behind by an agent that no longer
   exists; and the agent whose sandbox was freed is told with its next prompt that its workspace is new.
-- **Before the limit.** The home screen has the day's numbers in one line. A session says so above its
-  composer when less than a fifth of the allowance is left, and the launch form when the day is used up or
+- **Before the limit.** The rail's foot has the day's hosted time as a meter (the month's, with a plan), what is
+  at work and the sandboxes kept. A session says so above its
+  composer when less than a fifth of the allowance is left, and the start composer when the day is used up or
   no place is left.
 - **The factory's limits.** The usage page also lists what the factory may run for the user at once and
   what each work item may spend, "Set by this deployment's owner", and what each item has cost so far
   against its budget ([Work items](work-items.md)). A work item's hosted sandbox is counted here as any other.
 - **The estimated cost** is the counted seconds times the provider's published price for the size of the
-  deployment's sandboxes (`server/src/sandbox/e2b/pricing.ts`), and is labelled as an estimate with that
-  price. On Docker nothing is billed by the second and nothing is estimated.
+  deployment's sandboxes (`server/src/sandbox/e2b/pricing.ts`; Daytona's from its rate card, which
+  `WLP_HOSTED_RATE_CARD_FILE` can override), and is labelled as an estimate with that price. On Docker nothing is
+  billed by the second and nothing is estimated.
+- **With plans.** Where billing is on, hosted minutes are counted by the month from the same ledger
+  ([billing.md](billing.md#hosted-minutes)).
 
 Where the count and E2B's bill can differ:
 
@@ -676,7 +694,7 @@ Where the count and E2B's bill can differ:
 |---|---|
 | The session measures by its server's clock, from before it asks for a sandbox to be created or resumed until after the pause is confirmed | a second or two over per stretch |
 | E2B pauses an unused sandbox at its own timeout; the session counts to the moment that timeout was due | over or under by the seconds E2B takes |
-| A server dies under a running sandbox: the hold is counted in full, while the sandbox ran for a part of it and then for up to `WLP_E2B_TURN_LEASE_MS` more | over by at most a hold, or under by at most the lease |
+| A server dies under a running sandbox: the hold is counted in full, while the sandbox ran for a part of it and then for up to `WLP_HOSTED_TURN_LEASE_MS` more | over by at most a hold, or under by at most the lease |
 | The user's actor cannot be reached while a sandbox runs past its hold | under by the time past the hold |
 | A sandbox E2B starts and the platform discards at once (the deployment's cap, a failed set-up) | over: the seconds until the refusal are counted |
 | Sandboxes the platform's own checks start, and a template build | not counted: they are no user's |

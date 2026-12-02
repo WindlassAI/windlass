@@ -1,13 +1,15 @@
 ## What Windlass is
 
-Windlass is a coding agent. On this platform it runs in a sandbox you choose, on one of your GitHub repositories or in an empty one. You see each file it reads, each command it runs and what the work cost. When it is done, you can take its changes as a pull request.
+Windlass runs coding agents for you: its own agent, Windlass, and Claude Code, OpenCode and Codex. An agent works in a sandbox on one of your GitHub repositories, or in an empty one. You see each file it reads, each command it runs and what the work cost. When it is done, you can take its changes as a pull request.
+
+You choose the model, and the agent follows from it and from what you connected: a Claude or ChatGPT plan, or an API key. See [Connections](/docs/settings#connections).
 
 You can run an agent in two places:
 
-- **Hosted.** Windlass runs the agent for you. Its workspace uses hosted time while running.
+- **Hosted.** Windlass runs the agent for you. Its sandbox uses your daily hosted time while it runs.
 - **My machines.** Pair a computer with Docker to run agents there. Runs on your machines use no hosted time.
 
-Where the platform offers it, the **Factory** goes one step further. You file a work item, and an agent takes it from the task to a pull request on its own: it works, runs your checks, waits for CI and hands the pull request to you. For a bigger feature, choose **Plan first**. The planner can split it into subtasks that come back as one pull request per repository. You merge by default.
+Where the platform offers it, the **Factory** goes one step further. You file a work item, and an agent takes it from the task to a pull request on its own: it works, runs your checks, waits for CI and hands the pull request to you. For a bigger feature, choose **Plan first**. The planner can split it into subtasks that come back as one pull request per repository. Nothing merges by itself: you merge each pull request.
 
 ## Where to begin
 

@@ -1,9 +1,10 @@
 # Windlass Platform
 
-Windlass Platform runs coding agents for you in sandboxes, on your GitHub repositories, and hands their work
-back as pull requests. You sign in with GitHub or Google, start an agent from the browser, and watch every file it
-reads and every command it runs as it happens. It runs [Windlass](https://github.com/WindlassAI/windlass), the
-terminal coding agent, and is built on [Rivet Actors](https://www.rivet.dev/actors/docs).
+Windlass Platform runs coding agents for you in sandboxes, on your GitHub and GitLab repositories, and hands
+their work back as pull requests. You sign in with GitHub or Google, start an agent from the browser, and watch
+every file it reads and every command it runs as it happens. It runs [Windlass](https://github.com/WindlassAI/windlass),
+the terminal coding agent, as well as Claude Code, Codex and OpenCode, and is built on
+[Rivet Actors](https://www.rivet.dev/actors/docs).
 
 - **Using it:** the user docs, at <https://usewindlass.com/docs> (source in
   [`web/src/docs/content/`](web/src/docs/content/)).
@@ -29,28 +30,29 @@ terminal coding agent, and is built on [Rivet Actors](https://www.rivet.dev/acto
 ## What it does
 
 - **Sessions in sandboxes.** Each agent works in a sandbox of its own: a Docker container, an E2B microVM,
-  or a container on a Linux machine of yours. Windlass's own command sandbox can add a second layer, with
-  no network and no access token for the agent's commands.
+  a Daytona VM, or a container on a Linux machine of yours. The sandbox is the boundary: commands run directly
+  in it, and the agent's ChatGPT sign-in, keys and code-host tokens stay outside.
+- **Four agents.** Windlass, Claude Code, Codex and OpenCode, hosted and on your machines. Each pays with a
+  connected plan (ChatGPT, Claude) or a saved API key, as **Connections → Pay with** says; on a machine an agent
+  can also use a login made there (`windlass-runner login`), including OpenCode's free models. A relay outside
+  the session holds the real credential.
 - **Your own machines.** A small runner on a machine with Docker connects out to the platform and runs the
-  sandboxes there. Nothing needs to reach the machine, and the platform's usage limits do not apply.
-- **Network modes on your machines.** Each machine chooses `restricted` (public sites through a checking
-  proxy), `open` or `none` for its agents' commands.
-- **Claude Code and OpenCode as well as Windlass.** On your own machine, an agent can be Claude Code, signed
-  in with your Claude account, or OpenCode, with any API-key provider it knows or its free public models.
-  Sign-in happens in the machine's terminal, and the keys stay in a relay outside the session container.
-  Codex is planned.
+  sandboxes there. Nothing needs to reach the machine, and the platform's usage limits do not apply. Each
+  machine chooses `restricted` (public sites through a checking proxy), `open` or `none` for its agents'
+  commands.
 - **Live sessions you can steer.** The timeline streams reasoning, tool calls and answers. You answer the
   agent's questions, steer a running turn, stop one call or the whole turn, and read the diff.
 - **Pull requests with evidence.** The platform pushes and opens the pull request itself, so the sandbox
-  never holds your GitHub access. The description says which checks ran and how they ended.
+  never holds your code-host access. The description says which checks ran and how they ended.
 - **Repository settings.** A setup command, required checks, write-only secrets and remembered approvals of
   the repository's MCP servers. Your account adds its own MCP servers, secrets and defaults.
-- **The Factory.** File a work item and an agent carries it to a pull request: it works, runs your checks,
-  waits for CI, fixes what failed and hands it to you with a verdict. **Orchestrate** splits a feature into
-  subtasks you approve, landing as one pull request. An optional second agent reviews the work. Items can be
-  filed in the web app, from a GitHub issue or through an API. The platform never merges.
+- **The Factory.** The home page. File a work item and an agent carries it to a pull request: it works, runs
+  your checks, waits for CI, fixes what failed and hands it to you with a verdict. **Orchestrate** splits a
+  feature into subtasks you approve, landing as one pull request. An optional second agent reviews the work.
+  Items come from the web app, GitHub and GitLab issues, Linear, Jira, Slack, schedules, your own webhooks, the
+  API and MCP clients. The platform never merges.
 - **Limits from the start.** Daily sandbox time, kept sandboxes, agents running at once and per-item
-  budgets, all set by the deployment.
+  budgets, all set by the deployment, with optional Free and Pro plans.
 
 ## Quick start
 
@@ -83,7 +85,8 @@ GitHub App, see [docs/operating.md](docs/operating.md), and for every setting
 | `server/` | The server: one Rivet node with the actors, the sandbox layer and the platform's HTTP routes |
 | `web/` | The web app (Vite, React), the public pages and the user docs |
 | `runner/` | The runner for a user's own machine |
-| `sandbox/` | The sandbox images, the E2B template, the Claude Code image and its relay |
+| `cli/` | `@windlassai/cli`: connects plans and machines from a terminal |
+| `sandbox/` | The sandbox images, the E2B template, the Daytona image, the Claude Code, Codex and OpenCode images and their relays |
 | `deploy/selfhost/` | The Docker Compose kit for one host |
 | `scripts/` | The development server and the checks |
 | `docs/` | Developer and operator docs |
@@ -94,11 +97,12 @@ GitHub App, see [docs/operating.md](docs/operating.md), and for every setting
 
 ```sh
 pnpm typecheck
-WLP_SANDBOX=fake pnpm test
+pnpm lint
 ```
 
-[docs/development.md](docs/development.md#checks) lists every focused check, including the Docker and E2B
-ones. [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change.
+The full suite (`pnpm test`) takes about 30 minutes; CI runs it in four shards. Run one focused check at a time
+instead: [AGENTS.md](AGENTS.md#if-you-change-x-run-y) says which, and [docs/testing.md](docs/testing.md) lists
+every check, including the Docker and E2B ones. [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change.
 
 ## Security
 

@@ -408,7 +408,7 @@ export function RepositorySetupChecks({
 							})
 						}
 					/>
-					This repo earned Small plans — turn on auto-approve for small plans?
+					This repository earned Small plans — turn on auto-approve for small plans?
 				</label>
 			))
 		: null;

@@ -10,7 +10,7 @@ Run one command from the repository root.
 - `cd server && WLP_CHECK_SECTIONS=publish npx tsx ../scripts/github-check.ts` checks publishing.
 - `cd server && WEBHOOK_ONLY='G3 feature' npx tsx ../scripts/webhook-check.ts` selects feature filing cases.
 
-`scripts/github-check.ts` section names start with a topic such as `config`, `jwt`, `connect`, `repositories`, `tokens`, `clone`, `publish`, `failures`, `hostile` or `docker`; copy a prefix from its `section(` calls.
+`WLP_CHECK_SECTIONS` takes comma-separated prefixes of the `section(` names in `scripts/github-check.ts`. Many start with a topic (`config`, `jwt`, `connect`, `repositories`, `tokens`, `clone`, `publish`, `failures`, `hostile`, `secrets`, `docker`); the push-safety sections (`private git`, `a replaced sandbox`, `spare recipe` and others) have none, so copy the prefix. `docker` skips unless the check runs with `--docker`.
 `WEBHOOK_ONLY` is one case-sensitive prefix (`G2` CI nudges, `G3` issue filing, `G4` pull request review).
 CI runs these in the `rules`, `webhook` and `sandbox-docker` groups of `scripts/ci-groups.json`.
 
@@ -42,11 +42,11 @@ Git and publishing
 
 CI and features
 
-- `./ci.ts` reads check runs, statuses and workflow logs into a `CiReading`, with `CI_POLLING` intervals and log tail limits.
+- `./ci.ts` reads check runs, statuses and workflow logs into a `CiReading`; that type, `CI_POLLING` and the log tail limits are shared with GitLab in `server/src/codehost/ci.ts`.
 - `./ci-base.ts` compares failed runs against the base branch's results.
 - `./ci-history.ts` scans recent default-branch commits for CI evidence (repository readiness).
 - `./setup-checks.ts` scans a repository's workflows and setup sources for readiness findings.
-- `./feature.ts` creates and advances feature and subtask branches, merges reviewed pulls and opens the feature pull request.
+- `./feature.ts` names, creates and advances feature and subtask branches, merges subtask work into the feature branch, and opens and readies the feature pull request. The person merges it: nothing auto-merges.
 - `./feature-ci.ts` decides whether pushes to a branch run CI and admits a repository for features.
 - `./integration.ts` dispatches and follows a cross-repo feature's integration workflow run.
 
@@ -72,4 +72,4 @@ CI and features
 ## See also
 
 [Installation inbox](../actors/github-inbox.ts) admits and queues deliveries. [Intake](../actors/github-intake.ts) and [issue items](../actors/github-item.ts) file work from issues.
-[GitHub stand-in](../../../scripts/github-standin.ts) serves the checks.
+[Code host interface](../codehost/index.ts) is what items call; `server/src/codehost/github.ts` adapts this folder to it. [GitHub stand-in](../../../scripts/github-standin.ts) serves the checks.

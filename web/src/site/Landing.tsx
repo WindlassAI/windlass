@@ -536,7 +536,7 @@ function AgentsSection() {
 											</span>
 										</span>
 										<small>
-											Connect it once: <code>npx @windlassai/cli connect</code>
+											Connect it once: <code>npx @windlassai/cli connect claude</code> or <code>connect codex</code>
 										</small>
 									</dd>
 								</div>
@@ -784,8 +784,8 @@ function PricingSection() {
 					number="07"
 					kicker="Pricing"
 					title="Simple pricing."
-					dim="Bring your own keys."
-					lede="Model usage is billed by your provider, on your own key. Your plan covers hosted sandbox time."
+					dim="Bring your own models."
+					lede="Models run on your Claude or ChatGPT plan, or on your own key, billed by your provider. Your Windlass plan covers hosted sandbox time."
 				/>
 				<ul className="lp-plans">
 					{PLANS.map(plan => (
@@ -807,8 +807,12 @@ function PricingSection() {
 									Self-hosting guide
 								</a>
 							) : (
-								<a className={`lp-btn ${plan.accent ? "lp-btn-accent" : "lp-btn-line"}`} href="#sign-in">
-									Sign in
+								// On "/signin" the hero holds the sign-in panel: the waitlist card is the one at "/".
+								<a
+									className={`lp-btn ${plan.accent ? "lp-btn-accent" : "lp-btn-line"}`}
+									href={WAITLIST_URL ? "/#sign-in" : "#sign-in"}
+								>
+									{WAITLIST_URL ? "Join the waitlist" : "Sign in"}
 								</a>
 							)}
 						</li>

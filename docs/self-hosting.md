@@ -55,8 +55,10 @@ Before the first start, edit the two files:
    `SELFHOST_ENGINE_ORIGIN` to the engine's. **`SELFHOST_ENGINE_ORIGIN` is fixed for the life of the data**: the
    engine stores it as its token issuer at first start.
 2. In `wlp-live.server.env`, say who may sign in: `WLP_ALLOWED_USERS` or `WLP_ALLOWED_EMAILS`. With both empty,
-   any GitHub or Google account is admitted. The sign-in providers, the sandbox provider and every other setting
-   are in [configuration.md](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md).
+   any GitHub or Google account is admitted. Set `WLP_PLAN_USERS` (user ids, or `*`) for people to run hosted
+   turns on a connected Claude or ChatGPT plan; while it is unset the server warns at start and refuses those turns.
+   The sign-in providers, the sandbox provider and every other setting are in
+   [configuration.md](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md).
 
 Then start it and check it:
 
@@ -78,7 +80,8 @@ web app on `http://127.0.0.1:16440`.
 
 ## Upgrade
 
-Each release has its own Compose file, which names that release's images by digest. Upgrading is running the same
+Each release has its own Compose file, which names that release's images by digest and gives the server a higher
+`RIVET_NODE_VERSION`, so new and woken actors move to the new server. Upgrading is running the same
 stack from the new release's bundle:
 
 ```sh
@@ -97,7 +100,7 @@ You can go from any release to any later one unless the notes of a release in be
 
 Settings a release turns off by default stay off on upgrade until the server env file sets them. Repo setup is one:
 a stack that used it must set `WLP_REPO_SETUP=1` in its server env file before upgrading to a release that has the
-setting ([configuration.md, "Repo setup"](configuration.md#repo-setup)).
+setting ([configuration.md, "Repo setup"](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#repo-setup)).
 
 ## Roll back
 
@@ -123,11 +126,14 @@ secrets it was written under.
 
 | File | |
 |---|---|
+| `INSTALL.md` | This guide |
 | `compose.yaml` | The stack, with both images by digest |
-| `release.json` | The version, the commit, the two image digests and the identity that signed them |
+| `release.json` | The version, the commit, the node version, the two image digests and the identity that signed them |
 | `init-env.sh`, `check-env-files.sh` | Create the env files, and check they are private |
-| `backup.sh`, `restore.sh`, `offsite.sh`, `drill.sh` | Backups, with the helpers they load |
+| `backup.sh`, `restore.sh`, `offsite.sh`, `drill.sh` | Backups, with the helpers they load (`archive-common.sh`, `stack-wait.sh`) |
+| `data-disk.sh` | Prepares a disk of its own for the engine's data, for backups without downtime |
 | `export.sh`, `fetch-export.sh`, `import-drill.sh` | The application export, and its import drill |
+| `engine-ready.sh`, `engine.json` | The engine's readiness check and configuration, as the engine image carries them (the drills read `engine.json`) |
 | `tunnel.example.yml` | The ingress rules for a Cloudflare Tunnel |
 
 The images are `ghcr.io/windlassai/windlass-platform-server` and `ghcr.io/windlassai/windlass-platform-engine`,
