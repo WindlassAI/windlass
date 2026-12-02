@@ -131,6 +131,27 @@
 .agent-switch-button[aria-disabled="true"]:hover {
 	background: none;
 }
+/* The model menu's agent row (`AgentModelMenu`): "Auto", then the logos, and who runs the work under them. */
+.picker-agent-row {
+	gap: 4px 10px;
+}
+.agent-switch-auto {
+	width: auto;
+	padding: 0 9px;
+	font-size: 12px;
+	font-weight: var(--weight-medium);
+}
+/* The agent Auto would run: dashed, so it reads as a suggestion and not a choice. */
+.agent-switch-pick {
+	border-style: dashed;
+	border-color: var(--ink-faint);
+}
+.picker-agent-line {
+	flex-basis: 100%;
+	margin: 0;
+	font-size: 11.5px;
+	color: var(--ink-dim);
+}
 .ui-menu-header > .picker-providers {
 	display: flex;
 	align-items: center;
