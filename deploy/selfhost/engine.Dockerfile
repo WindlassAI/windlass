@@ -1,6 +1,6 @@
 # The Rivet engine for the self-host stack. Nothing of the target's architecture runs during the build, so one
 # builder makes the images for both linux/amd64 and linux/arm64.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS binary
+FROM --platform=$BUILDPLATFORM node:25-bookworm-slim AS binary
 ARG TARGETARCH
 # The static engine binary for this target. 3.1.2-rc.9 rather than the SDK's locked 3.1.1: its start-up index
 # reconciliation is budgeted and resumable, where 3.1.1's could loop and keep a restarted server from registering.
