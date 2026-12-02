@@ -189,7 +189,7 @@ describe("the mock's work items", () => {
 		expect(question.secret).toEqual({
 			name: "RESEND_API_KEY",
 			why: expect.any(String),
-			notice: expect.stringContaining("inside the agent's sandbox"),
+			notice: expect.stringContaining("saved for this repository"),
 		});
 		expect(question.choices.map(choice => choice.id)).toEqual(["add_secret", "without_secret", "give_up"]);
 		const session = mock.session(auth, view.sessionId);

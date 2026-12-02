@@ -93,7 +93,7 @@ export function askWords(
 				: "";
 			return words(
 				"The agent stopped to ask you something before it goes on.",
-				text ? { label: "The agent asks (its own words)", text } : null,
+				text ? { label: "The agent asks", text } : null,
 			);
 		}
 		case "secret_needed":
@@ -162,10 +162,7 @@ export function askWords(
 						? ", but a second agent did not confirm it"
 						: ", and nobody checked it";
 			// The builder's reason is its own text: only where the place shows outside words, set apart as the agent's.
-			const reason =
-				safe && question.claim
-					? ` The agent's own words, which Windlass did not check: "${safe(question.claim.reason)}"`
-					: "";
+			const reason = safe && question.claim ? ` The agent's reason: "${safe(question.claim.reason)}"` : "";
 			return words(`The agent found the task needed no change${by}. Accept it, or have the agent work on it.${reason}`);
 		}
 		case "check_environment":

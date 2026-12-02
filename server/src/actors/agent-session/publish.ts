@@ -5,7 +5,6 @@ import {
 	publishQuestionWords,
 	PUBLISH_DENY,
 	PUBLISH_SESSION,
-	callLine,
 	publishRequest,
 	PUBLISH_WITHDRAWN,
 	publishUnanswered,
@@ -624,12 +623,11 @@ export async function agentPublish(
 	withdrawn: AbortSignal,
 ): Promise<string> {
 	const turn = active.number;
-	const said = (line: string) => callLine(request.via, line);
 	// Over MCP the server counted the call already (platform-tools.ts, `MCP_LIMITS`); a Windlass host call is counted here.
 	if (request.via !== "mcp") {
 		active.publishCalls = (active.publishCalls ?? 0) + 1;
 		if (active.publishCalls > PUBLISH_LIMIT) {
-			const refused = overLimit(PUBLISH_TOOL, PUBLISH_LIMIT, true);
+			const refused = overLimit(PUBLISH_TOOL, PUBLISH_LIMIT);
 			note(c, turn, "warn", refused.said);
 			return refused.told;
 		}
@@ -646,7 +644,7 @@ export async function agentPublish(
 		active.secrets?.redactor ?? NO_REDACTION,
 	);
 	if (!checked.ok) {
-		note(c, turn, "warn", said(checked.said));
+		note(c, turn, "warn", checked.said);
 		return checked.told;
 	}
 	// One at a time, as from the panel: a second request meanwhile is told to wait for the first.
@@ -655,9 +653,7 @@ export async function agentPublish(
 			c,
 			turn,
 			"info",
-			said(
-				"The agent asked to publish while an earlier request of its was still being handled, so this one was refused.",
-			),
+			"The agent asked to publish while an earlier request of its was still being handled, so this one was refused.",
 		);
 		return "Not published. An earlier request to publish is still being handled. Wait for its result before you ask again.";
 	}
@@ -683,12 +679,12 @@ export async function agentPublish(
 			if (answer.kind === "withdrawn") return PUBLISH_WITHDRAWN;
 			if (answer.kind === "expired") {
 				const unanswered = publishUnanswered(words.title, duration(config.questionTimeoutMs));
-				note(c, turn, "warn", said(unanswered.said));
+				note(c, turn, "warn", unanswered.said);
 				return unanswered.told;
 			}
 			if (answer.kind === "declined") {
 				const declined = publishDeclined(answer.note);
-				note(c, turn, "info", said(declined.said));
+				note(c, turn, "info", declined.said);
 				return declined.told;
 			}
 			allowed = answer.how;
@@ -723,7 +719,7 @@ export async function agentPublish(
 				c,
 				turn,
 				"info",
-				said(`${publishAllowedWords(allowed)} ${agentPublishedLine(repo, published)} ${published.pull.url}`),
+				`${publishAllowedWords(allowed)} ${agentPublishedLine(repo, published)} ${published.pull.url}`,
 			);
 			console.log(
 				`[wlp] github.published session=${meta.sessionId} repository=${repo.id} pull=${published.pull.number} opened=${published.opened} by=agent asked=${allowed !== "unasked"}`,
@@ -754,7 +750,7 @@ export async function agentPublish(
 				allowed,
 				error instanceof GithubProblem ? error.message : "The platform could not push the work. Try again.",
 			);
-			note(c, turn, "warn", said(failed.said));
+			note(c, turn, "warn", failed.said);
 			return failed.told;
 		} finally {
 			// The commit changed what differs from the last commit, and what GitHub lacks: both are read again when the turn ends.
@@ -784,7 +780,6 @@ export async function agentPush(
 	request: TurnPublishRequest,
 ): Promise<string> {
 	const turn = active.number;
-	const said = (line: string) => callLine(request.via, line);
 	const repo = meta.repo;
 	const app = githubApp();
 	if (!repo || (!app && repo.provider !== "gitlab"))
@@ -800,7 +795,7 @@ export async function agentPush(
 		active.secrets?.redactor ?? NO_REDACTION,
 	);
 	if (!checked.ok) {
-		note(c, turn, "warn", said(checked.said));
+		note(c, turn, "warn", checked.said);
 		return checked.told;
 	}
 	if (c.vars.publishing) {
@@ -808,9 +803,7 @@ export async function agentPush(
 			c,
 			turn,
 			"info",
-			said(
-				"The agent asked to push while an earlier push or request to publish was still being handled, so this one was refused.",
-			),
+			"The agent asked to push while an earlier push or request to publish was still being handled, so this one was refused.",
 		);
 		return "Not pushed. An earlier push or request to publish is still being handled. Wait for its result before you push again.";
 	}
@@ -836,16 +829,11 @@ export async function agentPush(
 		if (pushed.workspaceChanged) {
 			const line = `GitHub has ${pushed.head} on ${branch}. The workspace Git state could not be synchronized after the push. Use fetch_base and reconcile the branch before pushing again.`;
 			active.published = true;
-			note(c, turn, "warn", said(line));
+			note(c, turn, "warn", line);
 			return line;
 		}
 		if (!pushed.pushed) {
-			note(
-				c,
-				turn,
-				"info",
-				said(`The agent asked to push; ${branch} at GitHub already had everything in the workspace.`),
-			);
+			note(c, turn, "info", `The agent asked to push; ${branch} at GitHub already had everything in the workspace.`);
 			return nothingToPush(branch);
 		}
 		meta.updatedAt = Date.now();
@@ -866,7 +854,7 @@ export async function agentPush(
 		if (described && meta.pull === open) meta.pull = described;
 		c.vars.pullCheckedAt = Date.now();
 		const shown = described ?? open;
-		note(c, turn, "info", said(agentPushedLine({ branch, head: pushed.head, forced: pushed.forced, pull: shown })));
+		note(c, turn, "info", agentPushedLine({ branch, head: pushed.head, forced: pushed.forced, pull: shown }));
 		console.log(`[wlp] github.pushed session=${meta.sessionId} repository=${repo.id} by=agent forced=${pushed.forced}`);
 		return pushedForAgent({
 			branch,
@@ -881,7 +869,7 @@ export async function agentPush(
 		else
 			console.warn(`[wlp] github.push_failed session=${meta.sessionId} repository=${repo.id}: ${error.code} by=agent`);
 		const why = error instanceof GithubProblem ? error.message : "The platform could not push the work. Try again.";
-		note(c, turn, "warn", said(`The agent asked to push, and it did not go through: ${why}`));
+		note(c, turn, "warn", `The agent asked to push, and it did not go through: ${why}`);
 		return `Not pushed. ${why}`;
 	} finally {
 		// The commit changed what differs from the last commit, and what GitHub lacks: both are read again when the turn ends.
@@ -915,7 +903,6 @@ export async function agentFetchBase(
 	sandbox: SandboxHandle,
 	request: TurnPublishRequest,
 ): Promise<string> {
-	const said = (line: string) => callLine(request.via, line);
 	const repo = meta.repo;
 	const app = githubApp();
 	if (!repo || (!app && repo.provider !== "gitlab"))
@@ -930,12 +917,12 @@ export async function agentFetchBase(
 			c,
 			active.number,
 			"info",
-			said(`Fetched ${repo.branch} from the remote into the workspace as origin/${repo.branch}, as the agent asked.`),
+			`Fetched ${repo.branch} from the remote into the workspace as origin/${repo.branch}, as the agent asked.`,
 		);
 		return fetchedForAgent(repo.branch, fetchedWork ? work : null);
 	} catch (error) {
 		const why = error instanceof GithubProblem ? error.message : describeError(error);
-		note(c, active.number, "warn", said(`${repo.branch} could not be fetched from the remote for the agent: ${why}`));
+		note(c, active.number, "warn", `${repo.branch} could not be fetched from the remote for the agent: ${why}`);
 		return `Not fetched. ${error instanceof GithubProblem ? why : "The platform could not fetch it. Try again."}`;
 	} finally {
 		release();

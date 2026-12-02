@@ -69,9 +69,7 @@ describe("a turn's checks, in words", () => {
 			"failed, exit 1 after 4.2s (yours, required, sent back twice)",
 		);
 		expect(unrunLine(both)).toBeNull();
-		expect(overruledLine(both)).toBe(
-			"the repository's .windlass/config.json says something about checks too: that holds for its own checks, and can neither replace your required checks nor switch them off",
-		);
+		expect(overruledLine(both)).toBe("your checks are required; .windlass/config.json can't replace or turn them off");
 		expect(overruledLine(verified())).toBeNull();
 	});
 
@@ -178,7 +176,7 @@ describe("a turn's checks, in words", () => {
 			run: { turn: 3, at: 0, seq: 1, checks: [unstarted] },
 		});
 		expect(unresolvedLine(alone)).toBe(
-			"nothing was verified: a check that was not started says nothing about the code: the agent was not sent back over it, and what there is to fix is the reason given with it",
+			"nothing was verified: a check did not start, so the code was not judged; see its reason",
 		);
 		const beside = verified({
 			state: "unresolved",
@@ -186,7 +184,7 @@ describe("a turn's checks, in words", () => {
 			run: { turn: 3, at: 0, seq: 1, checks: [check({ status: "failed", exitCode: 1, sentBack: 3 }), unstarted] },
 		});
 		expect(unresolvedLine(beside)).toBe(
-			"the agent had been sent back as often as a turn allows; a check that was not started says nothing about the code: the agent was not sent back over it, and what there is to fix is the reason given with it",
+			"the agent had been sent back as often as a turn allows; a check did not start, so the code was not judged; see its reason",
 		);
 		expect(
 			unresolvedLine(

@@ -109,7 +109,7 @@ describe("the mock, as the server", () => {
 			await after(500, api.answerOthersText({ id: open.id, choice: "run_anyway" }));
 			const answer = items.find(item => item.kind === "platform" && item.othersText?.answer === "run_anyway");
 			expect(answer && "text" in answer && answer.text).toMatch(
-				/^You chose to run text from someone else \(GitHub feedback from @lin-ops\) with Windlass/,
+				/^You chose to run text from someone else \(GitHub feedback from @lin-ops\)\. Later text/,
 			);
 			await refusedOf(api.answerOthersText({ id: open.id, choice: "leave" }));
 			close();

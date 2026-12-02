@@ -7970,7 +7970,7 @@ const pushedRun = (head: string) => [
 	expect(
 		"a teammate's push: the question names them, says what continuing runs and that it covers the item",
 		askedWriter?.choices[0]?.label === "Continue from @writer's push" &&
-			askedWriter.text.includes(`Continuing runs text from someone else (${theirPush}) with Windlass`) &&
+			askedWriter.text.includes("Continuing runs @writer's commit with Windlass.") &&
 			askedWriter.text.endsWith(COVERS.item),
 		askedWriter?.text,
 	);
@@ -7994,7 +7994,7 @@ const pushedRun = (head: string) => [
 			untrustedTurn({ agent: "windlass", reviewer: false, untrusted: continuedTheirs.untrusted, unsandboxed: true })
 				.kind === "labelled" &&
 			isDeepStrictEqual(writer.item.runsOthers, [theirPush]) &&
-			writer.last.events.some(e => e.said === runAnywayWords("windlass", [theirPush]) && e.by === "person:u1"),
+			writer.last.events.some(e => e.said === runAnywayWords([theirPush]) && e.by === "person:u1"),
 		JSON.stringify([continuedTheirs?.unsandboxed, writer.item.runsOthers, writer.last.events.map(e => [e.by, e.said])]),
 	);
 	const part = { ...working, pr: null, parent: { itemId: "i_123", key: "part", title: "Feature" } };
@@ -8753,9 +8753,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 	);
 
 	// What the session refuses (someone else's text) and what goes labelled only (the run's own), for every agent.
-	const { thirdParty, untrustedTurn, runAnywayWords, labelledNote } = await import(
-		"../server/src/factory/untrusted.js"
-	);
+	const { thirdParty, untrustedTurn, runAnywayWords } = await import("../server/src/factory/untrusted.js");
 	const { harnessName, userServersWithheld } = await import("../server/src/sandbox/harnesses.js");
 	const { newAgent } = await import("../server/src/factory/budget.js");
 	const decide = (
@@ -8881,8 +8879,8 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		labelled.last.events.some(
 			e =>
 				e.by === "person:u1" &&
-				e.said === runAnywayWords("windlass", [ISSUE], "labelled this issue") &&
-				e.said.startsWith("You labelled this issue yourself, which is your choice to run text from someone else"),
+				e.said === runAnywayWords([ISSUE], "labelled this issue") &&
+				e.said.startsWith("You labelled this issue yourself, so you chose to run text from someone else"),
 		),
 		JSON.stringify(labelled.last.events.map(e => [e.by, e.at, e.said])),
 	);
@@ -8896,7 +8894,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		"the person's own Start on a draft of someone else's text is the choice, recorded as theirs",
 		effect(started.last, "deliver")?.unsandboxed === true &&
 			isDeepStrictEqual(started.item.runsOthers, [ISSUE]) &&
-			started.last.events.some(e => e.said === runAnywayWords("windlass", [ISSUE], "started this item")),
+			started.last.events.some(e => e.said === runAnywayWords([ISSUE], "started this item")),
 		JSON.stringify(started.last.events.map(e => e.said)),
 	);
 	const refusedByToken = walk(stopped.item, [{ kind: "answer", choice: "run_anyway" }]);
@@ -8980,13 +8978,12 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		const goes = decide(harness, again);
 		expect(
 			`${name}: Run it anyway runs the same turn labelled only`,
-			again?.unsandboxed === true && goes.kind === "labelled" && goes.note === labelledNote(harness, [ISSUE]),
+			again?.unsandboxed === true && goes.kind === "labelled",
 			JSON.stringify(goes),
 		);
 		expect(
-			`${name}: the item says what was chosen, naming ${name}`,
-			ranAnyway.last.events.some(e => e.said === runAnywayWords(harness, [ISSUE])) &&
-				runAnywayWords(harness, [ISSUE]).includes(name),
+			`${name}: the item says what was chosen`,
+			ranAnyway.last.events.some(e => e.said === runAnywayWords([ISSUE])),
 		);
 		const ownText = decide(harness, effect(ciFix.last, "deliver"));
 		expect(
@@ -9012,7 +9009,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		notOutside.item.question?.kind === "turn_refused" && !notOutside.item.runsOthers,
 	);
 
-	// A reviewer's turn is never stopped: someone else's text goes to it labelled, with the one note.
+	// A reviewer's turn is never stopped: someone else's text goes to it labelled.
 	const outsideFeedback = [ISSUE, untrustedWords.feedback("@peer"), untrustedWords.push(H(2), "peer")];
 	expect(
 		"a reviewer's turn runs someone else's text labelled, for every agent; the same turn stops a builder",
@@ -9021,7 +9018,6 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			return (
 				review.kind === "labelled" &&
 				isDeepStrictEqual(review.sources, outsideFeedback) &&
-				review.note === labelledNote(agent, outsideFeedback) &&
 				decide(agent, { untrusted: outsideFeedback }).kind === "stop"
 			);
 		}),

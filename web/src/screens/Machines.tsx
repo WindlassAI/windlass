@@ -827,14 +827,11 @@ function AddDialog({
 							<dt>Runner</dt>
 							<dd>{claim.runnerVersion}</dd>
 						</dl>
-						<p className="field-note">
-							Nobody has checked these: connect it only if it is the machine you started the runner on.
-						</p>
+						<p className="field-note">Connect it only if it is the machine you started the runner on.</p>
 					</div>
 					<p id={ids.trust}>
 						It will run the agents you start on it and receive what they need: your repository's files, its saved
-						secrets and a one-hour ChatGPT token for each turn. The platform does not control this machine, and what a
-						session there shows of checks and changes is what the machine reports.
+						secrets and a one-hour ChatGPT token for each turn.
 					</p>
 					{failed}
 				</div>

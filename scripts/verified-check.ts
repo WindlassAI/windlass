@@ -669,7 +669,7 @@ expect(
 		plain(unstarted.run?.checks.map(check => [check.status, check.sentBack, check.startError])) ===
 			plain([["could_not_start", 0, WHY]]) &&
 		unstartedSection.split("\n\n").slice(2, -2).join("|") ===
-			`Nothing checked: the check that applied was not started. That says nothing about the code, so the agent was not sent back to change anything: what there is to fix is the reason given with the check below.|- **test** (\`npm test\`), ada's required check: was not started: ${WHY}.` &&
+			`Nothing checked: the check that applied was not started. That's an environment problem, not a code problem; the reason is given with the check below.|- **test** (\`npm test\`), ada's required check: was not started: ${WHY}.` &&
 		verifiedWords(unstarted, [], null) === "nothing verified, 1 check not started",
 	unstartedSection,
 );
@@ -714,7 +714,7 @@ expect(
 			["docs", 0, null],
 		]) &&
 		mixedSection.includes(
-			"The agent finished with a check still failing: the agent had been sent back as many times as allowed. Another check was not started, which says nothing about the code: the agent was not asked to change anything for it, and what there is to fix is the reason given with it below.",
+			"The agent finished with a check still failing: the agent had been sent back as many times as allowed. Another check was not started, an environment problem, not a code problem; the reason is given with it below.",
 		) &&
 		mixedSection.includes(
 			"- **test** (`npm test`), ada's required check: failed with exit code 1 after 4.2 s, and the agent was sent back 3 times.",
@@ -741,7 +741,7 @@ expect(
 	"beside a check that passed, it is not said that nothing was verified",
 	someStarted.run?.checks[0]?.sentBack === 0 &&
 		verifiedSection({ verified: someStarted, flags: [], during: null, login: "ada" }).includes(
-			"The agent finished with a check that was not started. That says nothing about the code",
+			"The agent finished with a check that was not started. That's an environment problem, not a code problem",
 		) &&
 		verifiedWords(someStarted, [], null) === "1 of 2 checks not started",
 	plain(someStarted),
@@ -1036,17 +1036,16 @@ const told = withOutputs(twice, new Map([["test", "ok 1 - adds\n# pass 1"]]));
 		evidenceSection({ ...evidence, machine }, null, "ada").section.split("\n\n")[2];
 	expect(
 		"the first paragraph credits the named machine that reported the checks",
-		firstParagraph({ name: "nas" }) ===
-			"These checks ran on ada's own machine, “nas”; this is what that machine reported.",
+		firstParagraph({ name: "nas" }) === "These checks ran on ada's machine “nas”.",
 	);
 	expect(
 		"a machine whose name was not kept is still credited",
-		firstParagraph({ name: null }) === "These checks ran on ada's own machine; this is what that machine reported.",
+		firstParagraph({ name: null }) === "These checks ran on ada's machine.",
 	);
 	expect(
 		"a machine name is plain text, including Markdown, and its raw value is redacted first",
 		firstParagraph({ name: "[**nas**](link)\nprivate*label" }) ===
-			"These checks ran on ada's own machine, “\\[\\*\\*nas\\*\\*\\]\\(link\\) hidden”; this is what that machine reported.",
+			"These checks ran on ada's machine “\\[\\*\\*nas\\*\\*\\]\\(link\\) hidden”.",
 	);
 	expect(
 		"a hosted session goes straight to the evidence",
@@ -1082,7 +1081,7 @@ expect(
 );
 expect(
 	"nothing in it reads as approval: no tick, no badge, no image",
-	!/[✓✔✅☑]|!\[|shields\.io|badge/i.test(section) && section.includes("It lists what ran; it isn't a code review."),
+	!/[✓✔✅☑]|!\[|shields\.io|badge/i.test(section) && section.includes("Windlass updates this section on every push."),
 );
 const nothing = verifiedSection({
 	verified: log([succeeded({ status: "not_configured" })]).verified(1, [], REQUIRED, null),
@@ -1109,7 +1108,7 @@ expect(
 		bothSection.includes("- **test** (`npm test`), ada's required check: passed in 4.2 s.") &&
 		bothSection.includes("- **smoke** (`true`), from the repository's `.windlass/config.json`: passed in 4.2 s.") &&
 		bothSection.includes(
-			"\n\nThe repository's `.windlass/config.json` says something about checks too. That holds for the repository's own checks: ada's checks are required, and that file can neither replace them nor switch them off.\n\n",
+			"\n\n`.windlass/config.json` can't replace or turn off ada's checks: they are required.\n\n",
 		) &&
 		!bothSection.includes("Did not run") &&
 		!bothSection.includes("names checks of its own") &&
@@ -1131,7 +1130,7 @@ expect(
 	"a push made while a turn runs says that the turn's changes were not checked, and one whose changes could not be read says that",
 	early.includes("Pushed while the agent was still working, so the newest changes aren't checked yet.") &&
 		early.includes("Before that: The check that applied passed") &&
-		early.includes("could not read the changes"),
+		early.includes("The changed files could not be read"),
 );
 expect(
 	"a few words for a list",
@@ -1547,7 +1546,7 @@ if (process.argv.includes("--docker")) {
 						]) &&
 					/\/sh\b/.test(lint?.startError ?? "") &&
 					section(mixed.verified).includes(
-						"The agent finished with a check still failing: the agent had been sent back as many times as allowed. Another check was not started, which says nothing about the code",
+						"The agent finished with a check still failing: the agent had been sent back as many times as allowed. Another check was not started, an environment problem, not a code problem",
 					) &&
 					verifiedWords(mixed.verified, [], null) === "1 of 2 checks failing, 1 not started",
 				plain(mixed.verified),

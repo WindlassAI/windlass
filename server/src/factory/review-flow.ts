@@ -197,7 +197,7 @@ export function afterCi(c: Change, ci: CiProgress): void {
 		if (gate === "unverified") {
 			const reason = alone
 				? "Subtask integrated on CI alone: local checks did not run."
-				: "The person accepted passing CI alone for integration. Local checks did not verify this commit.";
+				: "Integrated on CI alone, as you chose; local checks did not run.";
 			record.verdict.said.ci += " " + reason;
 			record.words += " " + reason;
 			c.say(reason);

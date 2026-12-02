@@ -1271,13 +1271,13 @@ test("each setup filing is its own attempt, and a phase's call limit is said to 
 			checks++;
 			throw Error("Missing score.");
 		}),
-		/call limit of 10 filings was reached\. Any process in the sandbox may have made the calls/,
+		/The agent reached the call limit of 10 filings\./,
 	);
 	assert.equal(checks, SETUP_FILINGS);
 	const diagnosis = phase.diagnosis();
 	assert.equal(diagnosis.attempts, SETUP_FILINGS + 2);
 	assert.equal(diagnosis.rejections.filter(r => r === "Missing score.").length, SETUP_FILINGS);
-	assert.match(diagnosis.callLimit ?? "", /Any process in the sandbox/);
+	assert.equal(diagnosis.callLimit, "The agent reached the call limit of 10 filings.");
 	assert.match(calls.at(-1)!, /call limit/);
 });
 

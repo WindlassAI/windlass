@@ -1546,17 +1546,6 @@ async function run() {
 								posted.lines.map(line => [line.path, line.line]),
 								[["README.md", 1]],
 							);
-							const reviewed = await wholeSnapshot(reviewer);
-							assert.ok(
-								reviewed.timeline.some(
-									e =>
-										e.kind === "platform" &&
-										/^This turn carries .+\. It went to .+ labelled, and the agent runs its commands without asking\.$/.test(
-											e.text,
-										),
-								),
-								"the reviewer's timeline does not say the text went labelled only",
-							);
 							assert.ok(
 								!(await item.view()).events.some(e => /text from someone else/.test(e.said)),
 								"the requested review was refused for someone else's text",
@@ -1713,9 +1702,8 @@ async function run() {
 					assert.deepEqual(prompt.untrusted, [theirs]);
 					assert.equal(ran.othersText, undefined);
 					assert.equal(
-						ran.timeline.filter(
-							e => e.kind === "platform" && e.text === runAnywayWords("windlass", [theirs], undefined, "session"),
-						).length,
+						ran.timeline.filter(e => e.kind === "platform" && e.text === runAnywayWords([theirs], undefined, "session"))
+							.length,
 						1,
 					);
 					assert.ok(!ran.timeline.some(e => e.kind === "platform" && /was not run because/.test(e.text)));
@@ -2648,17 +2636,17 @@ async function run() {
 				assert.notEqual(filed.state, "draft");
 				const source = "issue #92 by @g3-reader";
 				assert.deepEqual(filed.fromOthers, [source]);
-				const { labelledNote, runAnywayWords } = await import("../server/src/factory/untrusted.js");
+				const { runAnywayWords } = await import("../server/src/factory/untrusted.js");
 				// The label was the choice: recorded once, as the person's, when the item was filed.
 				const view = await g2User.item(filed.id);
-				const chose = view.events.filter(e => e.said === runAnywayWords("windlass", [source], "labelled this issue"));
+				const chose = view.events.filter(e => e.said === runAnywayWords([source], "labelled this issue"));
 				assert.deepEqual(
 					chose.map(e => e.by),
 					[`person:${uid}`],
 					JSON.stringify(view.events.map(e => e.said)),
 				);
 				assert.equal(chose[0]!.at, view.events[0]!.at);
-				// The first turn runs, with no stop and no marker, and the timeline says the text went labelled.
+				// The first turn runs, with no stop and no marker.
 				const planner = await until("the stranger's issue's planner", async () => plannerOf(g2User, filed.id), 60_000);
 				const ran = await until(
 					"the first turn running",
@@ -2674,10 +2662,6 @@ async function run() {
 							e.kind === "windlass" && (e.event.type === "fake.prompt_untrusted" || e.event.type === "taint.noticed"),
 					),
 					"the turn was marked",
-				);
-				assert.ok(
-					ran.some(e => e.kind === "platform" && e.text === labelledNote("windlass", [source])),
-					"the timeline does not say the text went labelled",
 				);
 				const after = await g2User.item(filed.id);
 				assert.ok(!after.events.some(e => /could not start/.test(e.said)), "the first turn stopped to ask");
@@ -3469,7 +3453,7 @@ async function run() {
 				assert.deepEqual((await o.probe(draft.id).checkProvenance()).untrusted, [source]);
 				// The owner labelled it themselves: their choice to run it, recorded once as theirs, so nothing stops to ask.
 				const { runAnywayWords } = await import("../server/src/factory/untrusted.js");
-				const chose = view.events.filter(e => e.said === runAnywayWords("windlass", [source], "labelled this issue"));
+				const chose = view.events.filter(e => e.said === runAnywayWords([source], "labelled this issue"));
 				assert.deepEqual(
 					chose.map(e => e.by),
 					[`person:${o.uid}`],

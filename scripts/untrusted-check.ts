@@ -21,7 +21,6 @@ const {
 	UNTRUSTED_SOURCE_MAX,
 	COVERS,
 	untrustedTurn,
-	labelledNote,
 	sessionWords,
 	runAnywayWords,
 	stopReason,
@@ -302,38 +301,9 @@ async function turn(promptMeta: string[] | null) {
 			JSON.stringify(stop),
 		);
 		const anyway = decide(agent, anywayRow);
-		expect(
-			`${name}: run anyway, it goes labelled only, said once`,
-			anyway.kind === "labelled" && anyway.note === labelledNote(agent, [ISSUE]),
-			JSON.stringify(anyway),
-		);
+		expect(`${name}: run anyway, it goes labelled only`, anyway.kind === "labelled", JSON.stringify(anyway));
 		const ci = decide(agent, ciRow);
 		expect(`${name}: the run's own text goes labelled only`, ci.kind === "labelled");
-		expect(
-			`${name}: the note calls the run's own CI logs the run's own, never someone else's or "not yours"`,
-			ci.kind === "labelled" &&
-				ci.note.includes("the run's own logs, reviews and reports (CI logs of 1111111)") &&
-				!/someone else|not yours/.test(ci.note),
-			JSON.stringify(ci),
-		);
-		const mixed = untrustedTurn({
-			agent,
-			reviewer: false,
-			untrusted: [ISSUE, "CI logs of 1111111"],
-			unsandboxed: true,
-		});
-		expect(
-			`${name}: with both, the note names each as what it is`,
-			mixed.kind === "labelled" &&
-				mixed.note.includes(
-					`text from someone else (${ISSUE}) and the run's own logs, reviews and reports (CI logs of 1111111)`,
-				),
-			JSON.stringify(mixed),
-		);
-		expect(
-			`${name}: the note for someone else's text calls it that`,
-			anyway.kind === "labelled" && anyway.note.includes(`text from someone else (${ISSUE})`),
-		);
 		// A person's own session asks the same question, in the same words, and its choice covers the session.
 		const inSession = stopReason(agent, ["GitHub feedback from @ada"], "session");
 		expect(
@@ -346,20 +316,20 @@ async function turn(promptMeta: string[] | null) {
 		);
 		expect(
 			`${name}: the choice is recorded as the person's, for the item or the session`,
-			runAnywayWords(agent, [ISSUE]).startsWith(`You chose to run text from someone else (${ISSUE}) with ${name}`) &&
-				runAnywayWords(agent, [ISSUE]).endsWith("on this item runs without asking again.") &&
-				runAnywayWords(agent, [ISSUE], "labelled this issue").startsWith(
-					`You labelled this issue yourself, which is your choice to run text from someone else (${ISSUE})`,
+			runAnywayWords([ISSUE]) ===
+				`You chose to run text from someone else (${ISSUE}). Later text from others on this item runs without asking.` &&
+				runAnywayWords([ISSUE], "labelled this issue").startsWith(
+					`You labelled this issue yourself, so you chose to run text from someone else (${ISSUE})`,
 				) &&
-				runAnywayWords(agent, ["GitHub feedback from @ada"], undefined, "session").endsWith(
-					"in this session runs without asking again.",
+				runAnywayWords(["GitHub feedback from @ada"], undefined, "session").endsWith(
+					"in this session runs without asking.",
 				),
 		);
 		// A reviewer reads someone else's text as its work, holds no secrets or servers of the person's, and only advises.
 		const review = decide(agent, issueRow, true);
 		expect(
-			`${name}: a reviewer's turn is not stopped for someone else's issue: it goes labelled, said once`,
-			review.kind === "labelled" && review.note === labelledNote(agent, [ISSUE]),
+			`${name}: a reviewer's turn is not stopped for someone else's issue: it goes labelled`,
+			review.kind === "labelled",
 			JSON.stringify(review),
 		);
 	}
