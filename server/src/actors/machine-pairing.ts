@@ -4,14 +4,8 @@ import { db } from "rivetkit/db";
 import { internalConnection, requireServiceFor, serviceParams } from "../auth.js";
 import { config, signedRunnerEndpoint } from "../config.js";
 import { keyedDigest } from "../signatures.js";
-import type { MachineClaim } from "../contract.js";
-import {
-	machineKeyFingerprint,
-	PAIRING_TTL_MS,
-	PRINTS_KEY_RUNNER_VERSION,
-	versionAtLeast,
-	type PairStatus,
-} from "../runner/control.js";
+import { machineKeyParts, type MachineClaim } from "../contract.js";
+import { machineKeyFingerprint, PAIRING_TTL_MS, type PairStatus } from "../runner/control.js";
 import { grantIsValid, isActorGone } from "./internal.js";
 
 export const pairingGone = () =>
@@ -76,15 +70,31 @@ export const pairingDirectory = actor({
 	},
 });
 
+/** How many wrong ends of the machine key a pairing takes; the last one ends it. */
+const KEY_TRIES = 5;
+
+/** The two halves of the pairing key's fingerprint: the page shows the first, the person types the second. */
+const keyParts = (publicKey: string) => machineKeyParts(machineKeyFingerprint(publicKey) ?? "");
+
+/** Whether `typed` is the key's second half as the machine's terminal shows it; case, spaces and dashes do not matter. */
+function keyEndTyped(publicKey: string, typed: unknown): boolean {
+	const { end } = keyParts(publicKey);
+	if (!end || typeof typed !== "string" || typed.length > 32) return false;
+	const given = Buffer.from(typed.toUpperCase().replace(/[\s-]/g, ""));
+	return given.length === end.length && timingSafeEqual(given, Buffer.from(end));
+}
+
+/** What the machine said of itself when it asked to be paired. */
+export type PairingDetails = Omit<MachineClaim, "keyStart">;
 interface PairInput {
 	grant: string;
-	details: MachineClaim;
+	details: PairingDetails;
 	publicKey: string;
 	pollHash: string;
 	expires: number;
 }
 export interface ClaimedMachine {
-	details: MachineClaim;
+	details: PairingDetails;
 	machineId: string;
 	publicKey: string;
 	expires: number;
@@ -94,7 +104,7 @@ export const machinePairing = actor({
 	db: db({
 		onMigrate: async db => {
 			await db.execute(
-				"CREATE TABLE IF NOT EXISTS pairing (details TEXT NOT NULL, public_key TEXT NOT NULL, poll_hash TEXT NOT NULL, expires INTEGER NOT NULL, uid TEXT, machine_id TEXT NOT NULL)",
+				"CREATE TABLE IF NOT EXISTS pairing (details TEXT NOT NULL, public_key TEXT NOT NULL, poll_hash TEXT NOT NULL, expires INTEGER NOT NULL, uid TEXT, machine_id TEXT NOT NULL, key_tries INTEGER NOT NULL DEFAULT 0)",
 			);
 		},
 	}),
@@ -105,7 +115,7 @@ export const machinePairing = actor({
 		}
 		await c.schedule.at(input.expires, "expire");
 		await c.db.execute(
-			"INSERT INTO pairing VALUES (?, ?, ?, ?, NULL, ?)",
+			"INSERT INTO pairing VALUES (?, ?, ?, ?, NULL, ?, 0)",
 			JSON.stringify(input.details),
 			input.publicKey,
 			input.pollHash,
@@ -124,14 +134,44 @@ export const machinePairing = actor({
 				Date.now(),
 			);
 			if (!row) throw pairingGone();
-			const details: MachineClaim = JSON.parse(row.details);
-			const keyFingerprint = machineKeyFingerprint(row.public_key);
-			// Worked out from the key, never taken from what the machine says of itself.
-			return {
-				...details,
-				...(keyFingerprint && { keyFingerprint }),
-				keyPrinted: versionAtLeast(details.runnerVersion, PRINTS_KEY_RUNNER_VERSION),
-			};
+			const details: PairingDetails = JSON.parse(row.details);
+			// Worked out from the key, never taken from what the machine says of itself. Only the first half leaves.
+			return { ...details, keyStart: keyParts(row.public_key).start };
+		},
+		/**
+		 * The claimed machine, for the user who typed the end of its key; otherwise how many tries are left,
+		 * none once this one ended the pairing.
+		 */
+		internalConfirm: async (c, uid: string, keyEnd: unknown): Promise<ClaimedMachine | { triesLeft: number }> => {
+			requireServiceFor(c, "call");
+			const now = Date.now();
+			const [key] = await c.db.execute<{ public_key: string }>(
+				"SELECT public_key FROM pairing WHERE uid = ? AND expires > ?",
+				uid,
+				now,
+			);
+			if (!key) throw pairingGone();
+			const wrong = keyEndTyped(key.public_key, keyEnd) ? 0 : 1;
+			// One statement counts the answer and ends the pairing at the last try, so guesses sent together share the tries.
+			const [r] = await c.db.execute<{ details: string; machine_id: string; expires: number; key_tries: number }>(
+				`UPDATE pairing SET key_tries = key_tries + ?, expires = CASE WHEN key_tries + ? < ? THEN expires ELSE 0 END
+				WHERE uid = ? AND expires > ? RETURNING details, machine_id, expires, key_tries`,
+				wrong,
+				wrong,
+				KEY_TRIES,
+				uid,
+				now,
+			);
+			if (!r) throw pairingGone();
+			if (!wrong)
+				return {
+					details: JSON.parse(r.details),
+					publicKey: key.public_key,
+					machineId: r.machine_id,
+					expires: r.expires,
+				};
+			if (r.expires === 0) c.destroy();
+			return { triesLeft: KEY_TRIES - r.key_tries };
 		},
 		internalClaimed: async (c, uid: string): Promise<ClaimedMachine> => {
 			requireServiceFor(c, "call");

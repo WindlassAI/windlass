@@ -317,12 +317,14 @@
 	font-size: var(--size-mono);
 	overflow-wrap: anywhere;
 }
-/* The machine key's fingerprint, to compare with the runner's terminal, and the box that says it matches. */
-.machine-key-value {
-	margin: 6px 0 10px;
+/* The machine key: its start as the platform has it, and the field for its end, typed from the runner's terminal. */
+.machine-key-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
 	font-family: var(--font-mono);
 	font-size: var(--text-14);
-	letter-spacing: 0.08em;
+	letter-spacing: 0.12em;
 }
 .machine-remove-check {
 	margin-top: 14px;

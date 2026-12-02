@@ -16,6 +16,7 @@ import {
 	type DockerHost,
 	dockerDenied,
 	machineApproveUrl,
+	machineKeyParts,
 	parseSetupEvent,
 	setupRunArgs,
 } from "../../server/src/contract/machine-setup.ts";
@@ -104,7 +105,7 @@ async function runSetup(args: string[], platformUrl: string, browser: boolean): 
 			if (event.event === "pairing") {
 				const url = machineApproveUrl(platformUrl, event.code);
 				say(
-					`Approve this machine in your browser. Check that the page shows the code ${printable(event.code)} and the machine key ${printable(event.key)}.`,
+					`Approve this machine in your browser. The page shows the code ${printable(event.code)} and asks for the end of the machine key ${printable(event.key)}: type ${printable(machineKeyParts(event.key).end)} there.`,
 				);
 				if (browser && (await openBrowser(url))) say(`Opened ${printable(url)}`);
 				else say(`Open this page in a browser where you are signed in to Windlass:\n\n  ${printable(url)}\n`);

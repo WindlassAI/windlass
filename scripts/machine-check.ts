@@ -220,7 +220,7 @@ async function check() {
 			state: "gone",
 		});
 		const code = { code: pair.code.toLowerCase().replace("-", " ") };
-		await refused(accounts[0].user.confirmMachine({ ...code, keyConfirmed: true }), "pairing_not_found");
+		await refused(accounts[0].user.confirmMachine({ ...code, keyEnd: runner.keyEnd }), "pairing_not_found");
 		const race = await Promise.allSettled(accounts.map(a => a.user.claimMachine(code)));
 		assert.equal(race.filter(r => r.status === "fulfilled").length, 1);
 		const winner = race.findIndex(r => r.status === "fulfilled");
@@ -228,19 +228,26 @@ async function check() {
 		const { uid, user } = accounts[winner];
 		const other = accounts[1 - winner].user;
 		await user.githubComplete(issueTicket(uid, { user: { id: 7, login: "machine-check" }, installations: [] }));
-		// The machine key's fingerprint is worked out from the key that paired, and Connect needs the person to say it matches.
+		// The page gets the first half of the machine key, worked out from the key that paired. Connect needs the
+		// second half, which only the runner's terminal shows.
 		const claimed = (race[winner] as PromiseFulfilledResult<Awaited<ReturnType<typeof user.claimMachine>>>).value;
 		const printed = machineKeyFingerprint(runner.details.publicKey);
 		assert.match(printed ?? "", /^[A-Z2-7]{5}-[A-Z2-7]{5}$/);
-		assert.equal(claimed.keyFingerprint, printed);
-		// The fake runner reports the oldest version the platform takes, which prints the fingerprint.
-		assert.equal(claimed.keyPrinted, true);
+		assert.equal(`${claimed.keyStart}-${runner.keyEnd}`, printed);
+		assert(!JSON.stringify(claimed).includes(runner.keyEnd), "the claim must not carry the end of the key");
 		assert.notEqual(machineKeyFingerprint(new FakeRunner().details.publicKey), printed);
-		await refused(user.confirmMachine({ ...code } as Parameters<typeof user.confirmMachine>[0]), "key_not_confirmed");
+		await refused(user.confirmMachine({ ...code } as Parameters<typeof user.confirmMachine>[0]), "key_mismatch");
+		await refused(user.confirmMachine({ ...code, keyEnd: claimed.keyStart }), "key_mismatch");
+		await refused(user.confirmMachine({ ...code, keyEnd: wrong.keyEnd }), "key_mismatch");
+		assert.deepEqual(await runner.poll(origin, pair), { state: "waiting" });
+		// As typed: case, spaces and dashes do not matter. A right answer is not a try, however often it is sent.
+		const typed = ` ${runner.keyEnd.slice(0, 2).toLowerCase()}-${runner.keyEnd.slice(2)} `;
 		const [first, repeat] = await Promise.all([
-			user.confirmMachine({ ...code, keyConfirmed: true }),
-			user.confirmMachine({ ...code, keyConfirmed: true }),
+			user.confirmMachine({ ...code, keyEnd: typed }),
+			user.confirmMachine({ ...code, keyEnd: runner.keyEnd }),
 		]);
+		for (let i = 0; i < 5; i++)
+			assert.equal((await user.confirmMachine({ ...code, keyEnd: typed })).machineId, first.machineId);
 		const machineId = first.machineId;
 		const id = { uid, machineId };
 		assert.equal(first.profile, null);
@@ -274,7 +281,7 @@ async function check() {
 			console.warn = warn;
 		}
 		console.log("ok   session creation grant, kind isolation and one redacted refusal");
-		await refused(other.confirmMachine({ ...code, keyConfirmed: true }), "pairing_not_found");
+		await refused(other.confirmMachine({ ...code, keyEnd: runner.keyEnd }), "pairing_not_found");
 		await refused(other.setMachineSecrets({ machineId, send: false }), "machine_not_found");
 		await refused(other.createSession({ place: { kind: "machine", machineId } }), "machine_not_found");
 		// Paired, but its runner has not reported yet: told so, not that the sandbox does not exist.
@@ -585,19 +592,15 @@ async function check() {
 		assert.equal((await wrong.connection(origin, id)).status, 403);
 		const stranger = await wrong.connect(conn, id);
 		await eventually(() => stranger.frames.some(f => f.kind === "refused" && f.reason === "unknown"));
-		await refused(user.confirmMachine({ ...code, keyConfirmed: true }), "pairing_not_found");
+		await refused(user.confirmMachine({ ...code, keyEnd: runner.keyEnd }), "pairing_not_found");
 		assert.equal((await user.machines()).length, 0);
 		await observer.dispose();
 		step("three slots under concurrent confirmation and five code lookups per account");
-		const more = await Promise.all(
-			Array.from({ length: 4 }, () => {
-				const fixture = new FakeRunner();
-				return fixture.pair(origin);
-			}),
-		);
+		const fixtures = Array.from({ length: 4 }, () => new FakeRunner());
+		const more = await Promise.all(fixtures.map(fixture => fixture.pair(origin)));
 		await Promise.all(more.map(p => user.claimMachine({ code: p.code })));
 		const confirmed = await Promise.allSettled(
-			more.map(p => user.confirmMachine({ code: p.code, keyConfirmed: true })),
+			more.map((p, i) => user.confirmMachine({ code: p.code, keyEnd: fixtures[i].keyEnd })),
 		);
 		assert.equal(confirmed.filter(r => r.status === "fulfilled").length, 3);
 		assert(confirmed.some(r => r.status === "rejected" && r.reason.code === "too_many_machines"));
@@ -625,14 +628,14 @@ async function check() {
 		});
 		await claimant.user.claimMachine({ code: expCode });
 		await eventually(async () => (await runner.poll(origin, { pairing: pairingId, pollSecret }))?.state === "gone");
-		await refused(claimant.user.confirmMachine({ code: expCode, keyConfirmed: true }), "pairing_not_found");
+		await refused(claimant.user.confirmMachine({ code: expCode, keyEnd: runner.keyEnd }), "pairing_not_found");
 		assert.equal((await claimant.user.machines()).length, 0);
 		const idle = new FakeRunner();
 		idle.details.name = "Old machine fixture";
 		const started = await idle.pair(origin);
 		const idleCode = { code: started.code };
 		await claimant.user.claimMachine(idleCode);
-		const aged = await claimant.user.confirmMachine({ ...idleCode, keyConfirmed: true });
+		const aged = await claimant.user.confirmMachine({ ...idleCode, keyEnd: idle.keyEnd });
 		const agedId = { uid: claimant.uid, machineId: aged.machineId };
 		const idleMachine = client.machine.get([claimant.uid, aged.machineId], { params });
 		await refused(idleMachine.expire(), "forbidden");
@@ -655,17 +658,58 @@ async function check() {
 		assert.deepEqual(await deniedRunner.poll(origin, deniedPair), { state: "waiting" });
 		await denier.user.denyMachine(deniedCode);
 		assert.deepEqual(await deniedRunner.poll(origin, deniedPair), { state: "gone" });
-		await refused(denier.user.confirmMachine({ ...deniedCode, keyConfirmed: true }), "pairing_not_found");
+		await refused(denier.user.confirmMachine({ ...deniedCode, keyEnd: deniedRunner.keyEnd }), "pairing_not_found");
 		await refused(denier.user.denyMachine(deniedCode), "pairing_not_found");
 		// Once confirmed, Deny leaves the machine paired: it is removed on Machines.
-		const keptPair = await new FakeRunner().pair(origin);
+		const keptRunner = new FakeRunner();
+		const keptPair = await keptRunner.pair(origin);
 		await denier.user.claimMachine({ code: keptPair.code });
-		const keptMachine = await denier.user.confirmMachine({ code: keptPair.code, keyConfirmed: true });
+		const keptMachine = await denier.user.confirmMachine({ code: keptPair.code, keyEnd: keptRunner.keyEnd });
 		await denier.user.denyMachine({ code: keptPair.code });
 		assert.deepEqual(
 			(await denier.user.machines()).map(m => m.machineId),
 			[keptMachine.machineId],
 		);
+
+		step(
+			"five wrong ends of the machine key end a pairing, and a runner that prints no key or a name with hidden characters starts none",
+		);
+		const guesser = await account();
+		const guessed = new FakeRunner();
+		const guessedPair = await guessed.pair(origin);
+		const guessedCode = { code: guessedPair.code };
+		await guesser.user.claimMachine(guessedCode);
+		// Another account's tries are not this pairing's.
+		for (let i = 0; i < 2; i++)
+			await refused(outsider.user.confirmMachine({ ...guessedCode, keyEnd: guessed.keyEnd }), "pairing_not_found");
+		const notIt = guessed.keyEnd === "AAAAA" ? "BBBBB" : "AAAAA";
+		for (let left = 4; left > 0; left--)
+			await assert.rejects(guesser.user.confirmMachine({ ...guessedCode, keyEnd: notIt }), {
+				code: "key_mismatch",
+				message: new RegExp(`Tries left: ${left}\\.$`),
+			});
+		assert.deepEqual(await guessed.poll(origin, guessedPair), { state: "waiting" });
+		await refused(guesser.user.confirmMachine({ ...guessedCode, keyEnd: notIt }), "too_many_key_tries");
+		assert.deepEqual(await guessed.poll(origin, guessedPair), { state: "gone" });
+		await refused(guesser.user.confirmMachine({ ...guessedCode, keyEnd: guessed.keyEnd }), "pairing_not_found");
+		assert.equal((await guesser.user.machines()).length, 0);
+		// Guesses sent together share the five tries, the right one among them or not.
+		const burstRunner = new FakeRunner();
+		const burstPair = await burstRunner.pair(origin);
+		await guesser.user.claimMachine({ code: burstPair.code });
+		const burst = await Promise.allSettled(
+			Array.from({ length: 12 }, () => guesser.user.confirmMachine({ code: burstPair.code, keyEnd: notIt })),
+		);
+		const answers = burst.map(r => (r.status === "rejected" ? r.reason.code : "paired"));
+		assert.equal(answers.filter(a => a === "key_mismatch").length, 4, answers.join(" "));
+		assert.equal(answers.filter(a => a === "too_many_key_tries").length, 1, answers.join(" "));
+		assert.equal(answers.filter(a => a === "pairing_not_found").length, 7, answers.join(" "));
+		assert.deepEqual(await burstRunner.poll(origin, burstPair), { state: "gone" });
+		const keyless = await post(origin, RUNNER_PAIR_PATH, { ...guessed.details, runnerVersion: "0.3.1" });
+		assert.equal(keyless.status, 426);
+		assert.equal((await keyless.json()).code, "runner_outdated");
+		for (const name of ["", "   ", "laptop\u202Egnp.exe", "two\nlines"])
+			assert.equal((await post(origin, RUNNER_PAIR_PATH, { ...guessed.details, name })).status, 400, name);
 
 		step("pairing quotas across nodes regardless of forwarding headers, with room for other runners");
 		const quotaRunner = new FakeRunner();
@@ -696,8 +740,8 @@ async function check() {
 		const budget = client.pairingDirectory.get(["starts"], { params: serviceParams() }).connect();
 		let admitted = 0;
 		try {
-			// Thirteen earlier admissions are still in this ten-minute window (including the short-lived fixture and the two of Deny).
-			const earlier = 13;
+			// Fifteen earlier admissions are still in this ten-minute window (including the short-lived fixture, the two of Deny and the two of the key's end).
+			const earlier = 15;
 			for (let i = 0; i < 128 && admitted + earlier < 1024; i++) {
 				const batch = await Promise.all(
 					Array.from({ length: 32 }, () =>
@@ -724,7 +768,7 @@ async function check() {
 			[
 				user.machines(),
 				user.claimMachine(code),
-				user.confirmMachine({ ...code, keyConfirmed: true }),
+				user.confirmMachine({ ...code, keyEnd: runner.keyEnd }),
 				user.removeMachine({ machineId, removeSandboxes: false }),
 				user.setMachineSecrets({ machineId, send: true }),
 			].map(action => refused(action, "machines_off")),

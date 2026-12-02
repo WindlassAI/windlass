@@ -127,7 +127,8 @@ export async function sessionEgress(
 		);
 		const code = await until("pairing code", () => /enter (\w{4}-\w{4})/.exec(output)?.[1]);
 		await user.claimMachine({ code });
-		({ machineId } = await user.confirmMachine({ code, keyConfirmed: true }));
+		const keyEnd = await until("machine key", () => /Machine key: \w{5}-(\w{5})\./.exec(output)?.[1]);
+		({ machineId } = await user.confirmMachine({ code, keyEnd }));
 		const labels = [
 			"--label",
 			LABEL + "=1",

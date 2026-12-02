@@ -346,16 +346,22 @@ export const machineActions = {
 		if (n >= machineLimit(c)) throw full(c);
 		return (await pairing(c, input)).internalClaim(uid).catch(asPairingError);
 	},
-	async confirmMachine(c: Ctx, input: { code: string; keyConfirmed: true }): Promise<MachineSummary> {
+	async confirmMachine(c: Ctx, input: { code: string; keyEnd: string }): Promise<MachineSummary> {
 		const { uid } = requireUser(c);
 		enabled();
-		// The person compares the machine key's fingerprint with the runner's terminal before Connect: a code
-		// someone else gave them is of that person's machine, whose key their own terminal does not show.
-		if (input?.keyConfirmed !== true)
-			throw new UserError("Check that the machine's terminal shows the same machine key, then connect it.", {
-				code: "key_not_confirmed",
-			});
-		const claim = await (await pairing(c, input)).internalClaimed(uid).catch(asPairingError);
+		// The end of the machine key is only on the machine's terminal: a code or link someone else gave
+		// is of that person's machine, whose key this person cannot read.
+		const claim = await (await pairing(c, input)).internalConfirm(uid, input.keyEnd).catch(asPairingError);
+		if ("triesLeft" in claim) {
+			if (claim.triesLeft === 0)
+				throw new UserError("Too many wrong tries, so this pairing has ended. Start pairing again on the machine.", {
+					code: "too_many_key_tries",
+				});
+			throw new UserError(
+				`Those are not the last characters of this machine's key. Read them from the terminal where the machine is being connected. Tries left: ${claim.triesLeft}.`,
+				{ code: "key_mismatch" },
+			);
+		}
 		const { machineId: id, details, expires } = claim;
 		const now = Date.now();
 		const facts: MachineUpdate = {

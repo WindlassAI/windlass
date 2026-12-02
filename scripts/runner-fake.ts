@@ -3,8 +3,10 @@ import { createPublicKey, generateKeyPairSync, randomUUID, sign } from "node:cry
 import { connect, createServer, type Socket } from "node:net";
 import type { PlatformConnection } from "../server/src/contract.js";
 import { createClient, type Registry } from "../server/src/client.js";
+import { machineKeyParts } from "../server/src/contract/machine-setup.js";
 import {
 	MIN_RUNNER_VERSION,
+	machineKeyFingerprint,
 	RUNNER_CONNECTION_PATH,
 	RUNNER_PAIR_PATH,
 	RUNNER_PAIR_POLL_PATH,
@@ -48,6 +50,10 @@ export class FakeRunner {
 		runnerVersion: MIN_RUNNER_VERSION,
 		publicKey: createPublicKey(this.key).export({ type: "spki", format: "pem" }).toString(),
 	};
+	/** The end of the machine key, which a person reads from this runner's terminal and types to approve it. */
+	get keyEnd() {
+		return machineKeyParts(machineKeyFingerprint(this.details.publicKey)!).end;
+	}
 	sign(text: string) {
 		return sign(null, Buffer.from(text), this.key).toString("base64url");
 	}

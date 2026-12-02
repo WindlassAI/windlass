@@ -71,6 +71,15 @@ export function machineApproveUrl(platform: string, code: string): string {
 	return `${platform}/connect?${new URLSearchParams({ code, kind: "machine" })}`;
 }
 
+/**
+ * The machine key ("K7Q2M-XR4TD") in the two halves an approval uses: the page shows `start`, and the person types
+ * `end` from the machine's own terminal (`confirmMachine`'s `keyEnd`), so a link someone sent approves nothing.
+ */
+export function machineKeyParts(key: string): { start: string; end: string } {
+	const [start = "", end = ""] = key.split("-");
+	return { start, end };
+}
+
 /** Where Docker runs, for its messages: Windows itself (`windows`) and a Windows shell without WSL (`windows-shell`, install.sh) differ. */
 export type DockerHost = "darwin" | "linux" | "wsl" | "windows" | "windows-shell" | "other";
 

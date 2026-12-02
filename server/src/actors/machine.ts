@@ -22,7 +22,6 @@ import {
 	REMOVED_MACHINE_KEEP_MS,
 	type HarnessOptions,
 	type MachineHarnessId,
-	type MachineClaim,
 	type MachineStatus,
 	type MachineWarning,
 } from "../contract.js";
@@ -48,6 +47,7 @@ import {
 	type ServerFrame,
 } from "../runner/control.js";
 import { grantIsValid, isSessionGone, sessionActor, type ActorClient } from "./internal.js";
+import type { PairingDetails } from "./machine-pairing.js";
 import { exportPage, exportSchema } from "../export/actions.js";
 import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
 import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
@@ -120,7 +120,7 @@ interface Ctx {
 }
 interface Input {
 	grant: string;
-	details: MachineClaim;
+	details: PairingDetails;
 	publicKey: string;
 	expires: number;
 }

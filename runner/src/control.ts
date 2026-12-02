@@ -12,6 +12,7 @@ import {
 	type Trust,
 } from "../../server/src/runner/frame-auth.js";
 import { reportPublisher } from "../../server/src/runner/catalog.js";
+import { machineKeyParts } from "../../server/src/contract/machine-setup.js";
 import { generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import {
@@ -146,8 +147,10 @@ export async function pair(
 		return { idle: `Pairing was refused (HTTP ${response.status}), so ${again}` };
 	const poll = { pairing: started.pairing, pollSecret: started.pollSecret };
 	say(`Open ${platform}/machines/add and enter ${started.code}`);
+	const key = machineKeyFingerprint(request.publicKey)!;
+	const { start, end } = machineKeyParts(key);
 	say(
-		`Machine key: ${machineKeyFingerprint(request.publicKey)}. Check that the page shows the same before you connect. If someone gave you a code to enter, stop.`,
+		`Machine key: ${key}. The page shows ${start} and asks for the rest: type ${end} there. If someone gave you a code to enter, stop.`,
 	);
 	while (!deadline.aborted) {
 		await wait(PAIRING_POLL_MS, undefined, { signal: deadline }).catch(() => {});

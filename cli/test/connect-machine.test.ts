@@ -89,7 +89,7 @@ test("checks Docker, pulls the platform's runner and runs its setup as install.s
 		shared.filter(arg => arg !== "--connect"),
 		terminal.filter(arg => arg !== "-it"),
 	);
-	assert.match(run.stdout, /code WXYZ-1210 and the machine key K7Q2M-XR4TD/);
+	assert.match(run.stdout, /code WXYZ-1210 and asks for the end of the machine key K7Q2M-XR4TD: type XR4TD there/);
 	assert.ok(run.stdout.includes(machineApproveUrl(site, "WXYZ-1210")));
 	assert.match(run.stdout, /kind=machine/);
 	assert.match(run.stdout, /Paired with octocat/);

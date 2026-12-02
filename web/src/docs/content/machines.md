@@ -39,7 +39,7 @@ The dialog shows one command first. Copy it and run it in a terminal on the comp
 npx @windlassai/cli connect --machine
 ```
 
-It checks that Docker is installed and running, and says what to do if it is not. Then it fetches the runner image, pairs the machine and opens a page here to approve it. The page and your terminal show the same pairing code and **machine key**: check that they match, then choose **Approve**. Choose **Deny** if they differ or you did not run the command yourself; nothing is connected and the terminal stops. The dialog on the Machines page notices the new machine by itself.
+It checks that Docker is installed and running, and says what to do if it is not. Then it fetches the runner image, pairs the machine and opens a page here to approve it. The page shows the same pairing code as your terminal and the start of the **machine key**: type the rest of the key from your terminal, then choose **Approve**. Choose **Deny** if the code differs or you did not run the command yourself; nothing is connected and the terminal stops. The dialog on the Machines page notices the new machine by itself.
 
 After you approve, it starts the runner in the background with the defaults: every agent in the runner image offered, **Restricted** [network access](#network-access) and limits sized for the computer. The machine's agents use the plans and keys connected on **Connections**.
 
@@ -65,7 +65,7 @@ It checks that Docker is installed and running, and says what to do if it is not
 Setup asks one thing at a time. Use the arrow keys and Enter; Space ticks an agent. **←** goes back a step (Shift+Tab in a text field), and Escape cancels.
 
 1. **Welcome.** It shows the platform's address. Check that it is yours.
-2. **Pair.** It shows the code, the address to enter it at and the **machine key**. Enter the code as in [step 2](#2-enter-the-code) and check the key as in [step 3](#3-connect-it). Setup waits until you choose **Connect**. A code lasts ten minutes; if it runs out, setup offers a new one.
+2. **Pair.** It shows the code, the address to enter it at and the **machine key**. Enter the code as in [step 2](#2-enter-the-code) and type the end of the key as in [step 3](#3-connect-it). Setup waits until you choose **Connect**. A code lasts ten minutes; if it runs out, setup offers a new one.
 3. **Machine name.** It suggests the name Docker gives the computer. Docker Desktop calls every computer `docker-desktop`, so give it a name you will know it by. See [Name it](#name-it).
 4. **Agents.** Tick the agents the machine should offer. Windlass is always offered. Claude Code and Codex need no sign-in on the machine: they pay with your plan or key. For Codex, setup also offers to [sign it in on this machine](#codexs-own-login-on-this-machine); the default is your plans and keys. For OpenCode, setup offers to [sign it in](#sign-opencode-in) now. If that fails or you skip it, setup says so and carries on: sign it in later.
 5. **Network.** **Restricted**, the recommended mode, **Only some public hosts**, or **Open**. See [Network access](#network-access).
@@ -129,7 +129,7 @@ Under **No Node?** in the dialog, choose **Enter the code**, type the code and c
 
 ### 3. Connect it
 
-The page shows the **machine key**, a short fingerprint of the machine's key like `K7Q2M-XR4TD`. The runner prints the same one under the code: `Machine key: K7Q2M-XR4TD`. Check that they match, then tick **The runner's terminal shows the same machine key**. If they differ, or someone gave you the code to enter, choose **Back**: the code is of their machine, and connecting it would send your agents' work there.
+The page shows the start of the **machine key**, a short fingerprint of the machine's key like `K7Q2M-XR4TD`. The runner prints the whole key under the code: `Machine key: K7Q2M-XR4TD`. Type the five characters after the dash as your terminal shows them; case does not matter. If someone gave you the code or those characters, choose **Back**: the code is of their machine, and connecting it would send your agents' work there. After five wrong tries the pairing ends, and the machine pairs again with a new code. A runner older than 0.3.2 prints no machine key and cannot pair: update it first.
 
 The page also shows what the machine says about itself: its name, OS, architecture and runner version. Connect it only if it is the machine you started the runner on. Then choose **Connect**.
 

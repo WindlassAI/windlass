@@ -207,10 +207,10 @@ describe("the mock's machines", () => {
 			os: "Linux",
 			arch: "x64",
 		});
-		const made = await user.confirmMachine({ code: "WXYZ 1210", keyConfirmed: true });
+		const made = await user.confirmMachine({ code: "WXYZ 1210", keyEnd: "xr4-td" });
 		expect(made.status).toBe("waiting");
 		// Asked again for the same code, it is the same machine.
-		expect((await user.confirmMachine({ code: "WXYZ-1210", keyConfirmed: true })).machineId).toBe(made.machineId);
+		expect((await user.confirmMachine({ code: "WXYZ-1210", keyEnd: "XR4TD" })).machineId).toBe(made.machineId);
 		await tick();
 		expect(heard.at(-1)?.map(machine => machine.status)).toEqual(["online"]);
 		close();
@@ -223,15 +223,34 @@ describe("the mock's machines", () => {
 		await expect(user.denyMachine({ code: "WXYZ-1210" })).rejects.toMatchObject({ reason: "pairing_not_found" });
 		await user.claimMachine({ code: "WXYZ-1210" });
 		await user.denyMachine({ code: "wxyz 12lo" });
-		await expect(user.confirmMachine({ code: "WXYZ-1210", keyConfirmed: true })).rejects.toMatchObject({
+		await expect(user.confirmMachine({ code: "WXYZ-1210", keyEnd: "XR4TD" })).rejects.toMatchObject({
 			reason: "pairing_not_found",
 		});
 		await expect(user.claimMachine({ code: "WXYZ-1210" })).rejects.toMatchObject({ reason: "pairing_not_found" });
 		// Once paired, denying changes nothing.
 		await user.claimMachine({ code: "WXYZ-1211" });
-		const made = await user.confirmMachine({ code: "WXYZ-1211", keyConfirmed: true });
+		const made = await user.confirmMachine({ code: "WXYZ-1211", keyEnd: "XR4TD" });
 		await user.denyMachine({ code: "WXYZ-1211" });
 		expect((await user.machines()).map(machine => machine.machineId)).toEqual([made.machineId]);
+		mock.dispose();
+	});
+
+	it("refuses another end of the machine key, and the fifth wrong try ends the pairing", async () => {
+		const mock = make("none");
+		const user = mock.user(auth);
+		expect(await user.claimMachine({ code: "WXYZ-1210" })).toMatchObject({ keyStart: "K7Q2M" });
+		for (let left = 4; left > 0; left--)
+			await expect(user.confirmMachine({ code: "WXYZ-1210", keyEnd: "K7Q2M" })).rejects.toMatchObject({
+				reason: "key_mismatch",
+				message: expect.stringContaining(`Tries left: ${left}.`),
+			});
+		await expect(user.confirmMachine({ code: "WXYZ-1210", keyEnd: "" })).rejects.toMatchObject({
+			reason: "too_many_key_tries",
+		});
+		await expect(user.confirmMachine({ code: "WXYZ-1210", keyEnd: "XR4TD" })).rejects.toMatchObject({
+			reason: "pairing_not_found",
+		});
+		expect(await user.machines()).toEqual([]);
 		mock.dispose();
 	});
 

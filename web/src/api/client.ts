@@ -340,8 +340,12 @@ export interface UserApi
 	machineCatalog: UserActions["machineCatalog"];
 	/** What the machine whose runner printed `code` says of itself. Throws with reason `pairing_not_found`, `too_many_claims` or `too_many_machines`. */
 	claimMachine(input: { code: string }): Promise<MachineClaim>;
-	/** Pairs the machine of a code this user looked up. Throws as `claimMachine` does. */
-	confirmMachine(input: { code: string; keyConfirmed: true }): Promise<MachineSummary>;
+	/**
+	 * Pairs the machine of a code this user looked up. `keyEnd`: the end of the machine key, typed from the machine's
+	 * terminal. Throws as `claimMachine` does, with `key_mismatch` for other characters and `too_many_key_tries`
+	 * once the fifth wrong try ended the pairing.
+	 */
+	confirmMachine(input: { code: string; keyEnd: string }): Promise<MachineSummary>;
 	/** Ends the pairing of a code this user looked up, so its runner stops; nothing once its machine is paired. Throws with reason `pairing_not_found` for a code this user did not look up. */
 	denyMachine(input: { code: string }): Promise<void>;
 	/** Removes a machine; with `removeSandboxes` its runner also removes the agents' sandboxes on it. Throws with reason `machine_not_found`. */
