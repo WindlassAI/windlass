@@ -70,7 +70,7 @@ When the sandbox's network policy refuses a request, the turn shows one **Blocke
 
 Each destination says what can be done about it:
 
-- **Allow for this repository**, on a restricted E2B sandbox of a repository agent. It adds the host to the repository's network list. While a turn is running, this agent's sandbox reaches it at once; otherwise it applies from the next turn, as it does for the repository's other hosted agents. **Network list** under the row opens the list, where the host also waits under **Asked for by its agents**. The agent and the repository's scripts choose what a command looks up, so allow only a host you expect.
+- **Allow for this repository**, on a restricted E2B sandbox of a repository agent. It adds the host to the repository's network list. While a turn is running, this agent's sandbox reaches it at once; otherwise it applies from the next turn, as it does for the repository's other hosted agents. **Network list** under the row opens the list, where the host also waits under **Asked for by its agents**. Allow only a host you expect.
 - **Blocked by machine *name*'s settings**, on a paired machine. Its owner allows it by adding it to `--egress-domains` when starting the runner; **How to allow** shows the flag.
 - **Only the deployment's operator can allow it**, for a hosted agent with no repository.
 - A short reason for what is never allowed: a **private address**, **cloud metadata**, or the **provider policy**.
@@ -106,11 +106,11 @@ A question waits 10 minutes. A countdown shows **declines in** and the time left
 
 The agent asks one question at a time.
 
-A `request_secret` entry gives the variable name, the supplied reason, the connection that made the request, and where the value would be saved. In a Claude Code, OpenCode or Codex session, any program inside the sandbox can make the request. The platform cannot tell whether third-party text prompted it. Review the reason before entering a value through the secret action.
+A `request_secret` entry gives the variable name, the agent's reason and where the value would be saved. Check the reason before you enter a value.
 
 The value is saved for the connected repository, or for your account when there is no connected repository. An account secret goes to all your agents; on a machine, only while it sends saved secrets. An existing name in either applicable store must be managed under **Secrets**. In a plain session, starting another turn without supplying the value skips that name for the rest of the session. A plain session can request at most three secrets, one per turn. Keep values out of prompts and notes.
 
-A card above the field asks for the value. It quotes the agent’s reason as its own words and shows the platform’s notice apart from it. **Add it and continue** saves the value, and the next turn receives it in its environment. **Continue without it** tells the agent to go on without it.
+A card above the field asks for the value. **Add it and continue** saves the value, and the next turn receives it in its environment. **Continue without it** tells the agent to go on without it.
 
 ## Stop
 
@@ -130,7 +130,7 @@ With Windlass, you can also stop a single tool call: choose **Stop this call** o
 
 For Windlass, **Tokens** counts input, cached, cache share, output, reasoning and calls, for the whole session and for the last turn. **Cache per call** charts how much of each of the last 40 calls came from the cache.
 
-On hosted, each Claude Code, Codex or OpenCode turn gets a fresh relay placeholder for your Settings key. Removing the selected provider’s key disables Send until you reconnect it or choose an available model with another key. Hosted minutes accrue while the sandbox runs.
+Removing the selected provider’s key disables Send until you reconnect it or choose an available model with another key. Hosted minutes accrue while the sandbox runs.
 
 For Claude Code, OpenCode and Codex, **Usage** shows how full the context is, for example "38% used", and the cost so far when the agent reports it. Once a turn has answered with its tokens, **Tokens** counts them too, per turn: these agents report no single model calls, so there is no cache chart.
 
@@ -146,7 +146,7 @@ The **Pull request** section appears for an agent on a repository from your GitH
 2. Enter a **Title** and, if you like, a **Description**. The title starts as the agent's title. The description starts as the agent's last answer.
 3. Choose **Commit, push and open**.
 
-The platform commits the changes, pushes a branch named `windlass/<title>-<id>` and opens the pull request into the branch the agent started from. It is not opened as a draft. Your GitHub access is never given to the agent's sandbox: the platform does the push itself.
+The platform commits the changes, pushes a branch named `windlass/<title>-<id>` and opens the pull request into the branch the agent started from. It is not opened as a draft.
 
 After that, the button is **Push changes**. Use it to push new work to the same pull request, with a **Commit message**.
 
@@ -162,11 +162,11 @@ The agent can also ask to publish. It then asks **Allow the agent to open a pull
 
 **Allow for this session** turns on **Let the agent publish without asking**, under **Pull request** in the session panel, where you can turn it off again. You can also turn it on when you start the agent, under **Before the agent starts**. It holds for this session only: a new session asks again.
 
-> **Note** With it on, a program in the sandbox could open or update a pull request from this session's branch in your name, with its own title and description, which starts the repository's CI. It cannot merge it or touch another branch. An @mention in a pull request you were not asked about notifies nobody. The agent can publish at most 5 times a turn.
+> **Note** With it on, the agent opens or updates this session's pull request without asking, at most 5 times a turn. It can't merge it or push to another branch.
 
 > **Note** Before it pushes, the platform looks for the values of your saved secrets in the changes. If it finds one, nothing is pushed, and it names the files.
 
-The agent can also push its work to the session's branch, and fetch the branch it started from, without asking you. It pushes only to the session's own branch, never to the default branch. A commit someone else pushed to that branch is never pushed away: the push is refused, and the agent is told to fetch and merge it first. Claude Code, OpenCode and Codex can push at most 5 times and fetch at most 3 times a turn, and the timeline says of each such push or fetch that another program in the sandbox may have made it.
+The agent can also push its work to the session's branch, and fetch the branch it started from, without asking you. It pushes only to the session's own branch, never to the default branch. A commit someone else pushed to that branch is never pushed away: the push is refused, and the agent is told to fetch and merge it first. Claude Code, OpenCode and Codex can push at most 5 times and fetch at most 3 times a turn.
 
 ### What was verified
 
@@ -180,9 +180,9 @@ The section says:
 - when nothing was verified, why: for example, no checks are set for the repository;
 - under **To look at**, what a reviewer may want to check: test files deleted or renamed away, tests newly skipped, a change to what the checks run, a check's command that now ignores an exit status, or files changed after the checks last ran.
 
-It ends by saying that it is not a review. A push the agent makes during its turn comes before that turn's checks, so the section first says that what the turn changed had not been checked yet. The platform writes it again once the turn has ended.
+A push the agent makes during its turn comes before that turn's checks, so the section first says that what the turn changed had not been checked yet. The platform writes it again once the turn has ended.
 
-For a session on one of your machines, the section adds that the checks ran on that machine, and that this is what the machine reported.
+For a session on one of your machines, the section says the checks ran on that machine.
 
 ### Continue in a new pull request
 
@@ -193,7 +193,7 @@ The dialog asks where the new branch starts:
 - **Start from** the repository's default branch, with none of the first agent's unmerged work.
 - **Stack on #N**, offered once the first agent's work is on GitHub: the new branch starts from that pull request's branch, and the new pull request is based on it.
 
-The new agent starts with a copy of the first agent's memory of the conversation when one is kept: in the platform's storage on a hosted sandbox, or on the same machine when its runner keeps copies. Otherwise its first prompt includes an account of the first agent's turns, which the platform reconstructs from the timeline. Text from someone else that the first agent saw stays marked as untrusted in the new one. The side panel's **Agent** section links the two agents with **continued from** and **continued in**, and the agent list marks the new one **continued**.
+The new agent starts with a copy of the first agent's memory of the conversation when one is kept: in the platform's storage on a hosted sandbox, or on the same machine when its runner keeps copies. Otherwise its first prompt includes an account of the first agent's turns, which the platform reconstructs from the timeline. The side panel's **Agent** section links the two agents with **continued from** and **continued in**, and the agent list marks the new one **continued**.
 
 ## The repository's setup command
 
@@ -205,7 +205,7 @@ Hosted Docker and supported machine runners can reuse Git objects from your earl
 
 On deployments with prepared sandboxes enabled, a session starts from the repository's [validated environment](/docs/settings#environment) at its place when there is one that is ready: setup already ran there, and every saved check passed. The timeline then says "Started from a validated environment", with the commit and when it passed, and so does the Sandbox section of the side panel. It also needs matching dependency files, setup command, sandbox image and platform, and no repository secrets. Otherwise the session runs setup itself, as without one. Sessions no longer save prepared sandboxes; only environment builds do.
 
-Hosted E2B deployments can enable the same for E2B sandboxes. The snapshot is kept at E2B for your account on this platform only, never for another user, and expires after 14 days. Changing the setup command, reconnecting GitHub or adding a repository secret stops it being used.
+Hosted E2B deployments can enable the same for E2B sandboxes. The snapshot is yours alone and expires after 14 days. Changing the setup command, reconnecting GitHub or adding a repository secret stops it being used.
 
 On a match, the platform fetches and checks out the session’s source and skips setup. The timeline and the agent’s first prompt identify the base commit that produced the build outputs. The agent can rebuild them if the source has changed.
 
@@ -215,7 +215,7 @@ You can change the command in the side panel, under **Setup command**. A change 
 
 ## MCP servers of the repository
 
-A repository can name MCP servers in `.windlass/config.json`. Windlass does not start them by itself, because opening a repository must not run a command the repository chose. Before a turn, the agent asks you: **Start this project's MCP server "…"?** The question shows the server's command with every argument, or its address, and the file that defines it. It also says what the server can do: it runs outside Windlass's sandbox around commands, so it has the network and can read the session's access token.
+A repository can name MCP servers in `.windlass/config.json`. Windlass doesn't start them until you say so. Before a turn, the agent asks you: **Start this project's MCP server "…"?** The question shows the server's command with every argument, or its address, and the file that defines it. The server runs in the sandbox like the agent's commands, with their network and what they can read.
 
 - **Start it for this project** starts it. The agent has its tools from this turn on.
 - **Not now** leaves it stopped. Your next message asks again.
@@ -226,9 +226,9 @@ Your approval is remembered for 30 days, for that repository and exactly that de
 
 The side panel's **MCP servers** section lists each server with its command, its state in the last turn and, where an approval is remembered, until when, with **Forget**. A server that waits because you said **Not now** has **Approve…** there; it starts with the next turn.
 
-> **Note** Forgetting holds for new sessions and new sandboxes. A sandbox where the server already started goes on starting it, and a running server is not stopped. Each sandbox has Windlass data of its own, so the platform's approval is what your other sessions go by.
+> **Note** Forgetting applies to new sessions and new sandboxes. A sandbox where the server already started keeps starting it, and a running server is not stopped.
 
-A repository's hooks do not run, and its language servers do not start.
+Windlass runs none of a repository's hooks and starts none of its language servers. Claude Code does run a repository's hooks: see [The agent](/docs/start-an-agent#the-agent).
 
 ## Sandboxes after the work
 
@@ -240,7 +240,7 @@ A sandbox is paused 10 minutes after its last turn. A paused sandbox uses no san
 
 A new sandbox has a fresh workspace. The platform clones the repository at the branch the session started from and runs its setup command. Where the session's work was pushed, it then puts the workspace on the session's branch as GitHub has it. What was only in the old sandbox is lost. The agent is told with its next prompt.
 
-Where the platform keeps a copy of the agent's memory of the conversation, it restores it, and the timeline says "Restored the agent's memory of the conversation into the new sandbox." Otherwise the agent starts without it, and the timeline says so. On Docker, the agent's memory outlives the sandbox, except in a hardened Docker sandbox: its Windlass data is its own, so that other sessions' commands cannot read it, and it goes with the sandbox. A hardened Docker sandbox made before sandboxes had data of their own still uses the shared data, so the platform removes it when the session next uses it, and the session goes on in a new sandbox as after a lost one.
+Where the platform keeps a copy of the agent's memory of the conversation, it restores it. Otherwise the agent starts without it. The timeline says which. On Docker, each sandbox keeps the agent's data to itself, so that data goes with the sandbox (on a machine, this needs an up-to-date runner). A Docker sandbox made before that shares its data with your other sessions, so the platform removes it the next time the session uses it, and the session goes on in a new sandbox.
 
 On one of your machines, a sandbox is not removed after a time. It goes when you delete its agent, when you remove the machine with its sandboxes, or when you prune the runner.
 

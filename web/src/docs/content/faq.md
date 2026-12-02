@@ -24,11 +24,11 @@ Claude Code and Codex need no sign-in on a machine: connect a plan or add a key 
 
 ## Which keys stay on my machine?
 
-The OpenCode logins you give the runner stay there, in the machine's login volume. The runner never sends them to the platform. No agent's container has them either: a relay on the machine adds them to the agent's model requests. Commands in a session can still use that relay, and so your quota. See [Agent logins stay out of the container](/docs/machines#agent-logins-stay-out-of-the-container).
+The OpenCode logins you give the runner stay on the machine. The platform never gets them, and no agent's container has them. See [Agent logins stay out of the container](/docs/machines#agent-logins-stay-out-of-the-container).
 
 ## Does the agent get my ChatGPT password or sign-in?
 
-No. Your ChatGPT sign-in is never in a sandbox. A sandbox gets a placeholder that can make model requests through a relay only during that turn. See [Sandboxes and security](/docs/security).
+No. Your ChatGPT sign-in is never in a sandbox. See [Sandboxes and security](/docs/security).
 
 ## Does the agent get my GitHub access?
 
