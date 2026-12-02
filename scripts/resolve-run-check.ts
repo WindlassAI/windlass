@@ -253,20 +253,20 @@ test("an agent chosen nearer than the model runs its own default over an inherit
 	// where the agent's own default is paid; with nothing paying for the default either, the model's refusal stands.
 	const planOnly = accountOf(
 		paying(["openai", "anthropic"], ["openai"], {
-			payWith: [{ harness: "codex", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+			payWith: [{ agent: "codex", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
 		}),
 	);
 	const unpaid = ran(
-		decide({ account: { model: "anthropic/claude-sonnet-4-5" }, item: { harness: "codex" } }, "builder", {}, planOnly),
+		decide({ account: { model: "anthropic/claude-sonnet-4-5" }, item: { agent: "codex" } }, "builder", {}, planOnly),
 	);
 	assert.deepEqual([unpaid.agent, unpaid.model, unpaid.payer], ["codex", null, "plan openai"]);
 	const nothing = accountOf(
 		paying([], [], {
-			payWith: [{ harness: "codex", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+			payWith: [{ agent: "codex", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
 		}),
 	);
 	refused(
-		decide({ account: { model: "anthropic/claude-sonnet-4-5" }, item: { harness: "codex" } }, "builder", {}, nothing),
+		decide({ account: { model: "anthropic/claude-sonnet-4-5" }, item: { agent: "codex" } }, "builder", {}, nothing),
 		"nothing_pays",
 		/./,
 	);
