@@ -30,7 +30,7 @@ import type {
 	HarnessId,
 	ItemAgent,
 	ProviderAccount,
-	SandboxPlace,
+	ConcretePlace,
 	TurnUsage,
 	UsageNumbers,
 } from "../contract.js";
@@ -94,7 +94,7 @@ export function newAgent(
 	signIn?: ItemAgent["signIn"],
 ): ItemAgent {
 	return {
-		harness,
+		agent: harness,
 		model,
 		...(effort && { effort }),
 		...(signIn && { signIn }),
@@ -196,9 +196,9 @@ export function turnSpend(usage: TurnUsage | null, agent?: AgentTurn): TurnSpend
  * when a turn reported none: the budget cannot be enforced, and the turn is never taken as 0 tokens.
  * Null where the turn reported its tokens, or its agent's are not counted.
  */
-export function unmeasuredTurn(spend: TurnSpend, agent: Pick<ItemAgent, "harness">): string | null {
+export function unmeasuredTurn(spend: TurnSpend, agent: Pick<ItemAgent, "agent">): string | null {
 	if (!spend.agent?.counted || spend.agent.reported !== null) return null;
-	return `${machineHarness(agent.harness)?.name ?? "The agent"} did not report token use, so the item's budget can't be enforced.`;
+	return `${machineHarness(agent.agent)?.name ?? "The agent"} did not report token use, so the item's budget can't be enforced.`;
 }
 
 /** Adds a turn's report to the item's agent. The cost is the conversation's so far, so the latest replaces it. */
@@ -228,7 +228,7 @@ export function tokenWords(
 	budget: Pick<ItemBudget, "tokens">,
 	agent?: ItemAgent,
 ): string {
-	const name = agent ? (machineHarness(agent.harness)?.name ?? "Windlass") : "Windlass";
+	const name = agent ? (machineHarness(agent.agent)?.name ?? "Windlass") : "Windlass";
 	if (!agent || agent.tokens === "counted") {
 		const subscription = agent?.subscriptionTokens
 			? `, plus ${agent.subscriptionTokens.toLocaleString("en-US")} subscription tokens`
@@ -292,11 +292,11 @@ export function budgetUnits(
 export function budgetStop(
 	budget: ItemBudget,
 	spent: ItemSpend,
-	place: SandboxPlace,
+	place: ConcretePlace,
 ): { cause: StopCause & keyof ItemBudget; sentence: string } | null {
 	const units = budgetUnits(budget, spent);
 	for (const cause of BUDGET_FIGURES) {
-		if (!units[cause] || (cause === "hostedSeconds" && place.kind !== "hosted")) continue;
+		if (!units[cause] || (cause === "hostedSeconds" && place !== "hosted")) continue;
 		const cap = budget[cause];
 		if (cap !== undefined && (spent[cause] ?? 0) >= cap) return { cause, sentence: BUDGET_WORDS[cause](spent, cap) };
 	}
@@ -448,7 +448,7 @@ export function admit(input: AdmissionInput): Admission {
 		)?.resetsAt;
 		return {
 			ok: false,
-			wait: providerWait(account.harness, place.kind === "hosted" ? "hosted" : place.name, account.limitedUntil, reset),
+			wait: providerWait(account.agent, place.kind === "hosted" ? "hosted" : place.name, account.limitedUntil, reset),
 		};
 	}
 	const later = retryAt(at, input.attempt);

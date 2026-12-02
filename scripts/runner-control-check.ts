@@ -1658,7 +1658,7 @@ try {
 		"a restart skips the base checkout seed when the repository has a usable environment",
 		async () => {
 			const { canSeedOnResume } = await import("../server/src/actors/agent-session.js");
-			const meta = { place: { kind: "machine" as const, machineId }, repoUrl: "https://example.org/r.git" };
+			const meta = { place: { machine: machineId }, repoUrl: "https://example.org/r.git" };
 			const environment = { usable: true, commit: "c".repeat(40), validatedAt: 123, checks: 1 };
 			assert.equal(canSeedOnResume(meta, environment), false);
 			assert.equal(canSeedOnResume(meta, { ...environment, usable: false }), true);

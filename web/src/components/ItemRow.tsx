@@ -465,10 +465,10 @@ export function ItemRow({
 						</span>
 					) : null}
 					{origin && !origin.trusted ? <span>from an outside author</span> : null}
-					{item.agent && capabilitiesOf(item.agent.harness).models !== "account" && !agentWhenStarts(item) ? (
+					{item.agent && capabilitiesOf(item.agent.agent).models !== "account" && !agentWhenStarts(item) ? (
 						<span>
-							<AgentGlyph harness={item.agent.harness} size={11} inline />
-							{HARNESS_NAMES[item.agent.harness]}
+							<AgentGlyph harness={item.agent.agent} size={11} inline />
+							{HARNESS_NAMES[item.agent.agent]}
 						</span>
 					) : null}
 					{ci && item.verdict ? (

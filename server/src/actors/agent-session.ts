@@ -64,7 +64,6 @@ import { HOSTED_OFFLINE_REPOSITORY, isHostName } from "../sandbox/hosted-network
 import { BaseMergeConflict, describePull, openFromPushed } from "../github/publish.js";
 import { GithubProblem, resolveBoundRepository } from "../github/repos.js";
 import { isRefusal } from "../actor-errors.js";
-import { runPlace } from "../factory/decide-run.js";
 import { ModelProblem, chosenModel, standInModels, turnEffort } from "../account-models.js";
 import type { SandboxHandle, TurnCheckpoint } from "../sandbox/api.js";
 import { MachineUnreachable, machineActor } from "../sandbox/runner-layer.js";
@@ -394,7 +393,7 @@ export async function turnCredential(
 	pinned?: TurnCredential,
 	keyOnce?: boolean,
 ): Promise<TurnCredential> {
-	const hosted = meta.place.kind === "hosted";
+	const hosted = meta.place === "hosted";
 	const harness = meta.harness ?? "windlass";
 	// A build's turn ends before any agent starts, whichever agent's image it runs on.
 	if (meta.environmentBuild || (!machineHarness(harness) && meta.demo)) return { model: pinned?.model ?? model };
@@ -405,13 +404,13 @@ export async function turnCredential(
 	}
 	if (pinned) {
 		const key = pinned.key;
-		if (key && !key.plan && meta.place.kind === "machine" && machineHarness(meta.harness) && !offered?.keyRelay)
+		if (key && !key.plan && typeof meta.place === "object" && machineHarness(meta.harness) && !offered?.keyRelay)
 			throw new UserError("This runner cannot relay the Settings key for the paused turn.", {
 				code: "harness_signed_out",
 			});
 		if (key) {
 			const ref = { provider: key.provider, ...(key.plan && { plan: true as const }) };
-			const onMachine = meta.place.kind === "machine";
+			const onMachine = typeof meta.place === "object";
 			if ((await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, onMachine)) !== key.generation)
 				throw new UserError(
 					`The ${key.plan ? "plan" : "Settings key"} for this turn changed or was removed. Start a new turn.`,
@@ -479,11 +478,11 @@ export async function turnCredential(
 	if (
 		harness === "opencode" &&
 		model === "default" &&
-		meta.place.kind === "machine" &&
+		typeof meta.place === "object" &&
 		offered?.signIn !== "token" &&
 		providers.length
 	)
-		model = await runnerLink(c, meta.place.machineId).request("openCodeDefault", { providers }, { signal });
+		model = await runnerLink(c, meta.place.machine).request("openCodeDefault", { providers }, { signal });
 	const provider = selectedKey(harness, model, providers);
 	const key = keys.find(k => k.provider === provider);
 	return { model, key };
@@ -511,7 +510,7 @@ async function runTurn(
 	text: string,
 	release: () => void,
 ): Promise<void> {
-	const machine = meta.place.kind === "machine" ? machineActor(() => c.client(), meta.uid, meta.place.machineId) : null;
+	const machine = typeof meta.place === "object" ? machineActor(() => c.client(), meta.uid, meta.place.machine) : null;
 	// A turn that can be resumed keeps its wake from the start, while its sandbox is still being had as well.
 	if (meta.run?.turn === active.number) heartbeat(c, true);
 	try {
@@ -643,7 +642,7 @@ async function describeAfterTurn(c: Ctx, meta: SessionMeta, sandbox: SandboxHand
 
 // A surviving machine process must reattach to its persisted conversation and checkpoint.
 async function takeUpTurn(c: Ctx, meta: SessionMeta): Promise<boolean> {
-	if (meta.place.kind !== "machine") return false;
+	if (typeof meta.place !== "object") return false;
 	try {
 		const [conversation, saved] = durableTurns(c)
 			? await Promise.all([readConversation(c.db), readCheckpoint<TurnCheckpoint>(c.db)])
@@ -659,7 +658,7 @@ async function takeUpTurn(c: Ctx, meta: SessionMeta): Promise<boolean> {
 			return false;
 		}
 		c.vars.restored = conversation;
-		const link = runnerLink(c, meta.place.machineId);
+		const link = runnerLink(c, meta.place.machine);
 		if (!link.hold(saved.data.process)) {
 			link.close();
 			c.vars.runner = null;
@@ -696,7 +695,7 @@ async function takeUpTurn(c: Ctx, meta: SessionMeta): Promise<boolean> {
 		};
 		c.vars.turn = active;
 		console.log(
-			`[wlp] turn.take_up session=${meta.sessionId} turn=${meta.turns} machine=${meta.place.machineId}: the server stopped while the turn ran; taking its process up again`,
+			`[wlp] turn.take_up session=${meta.sessionId} turn=${meta.turns} machine=${meta.place.machine}: the server stopped while the turn ran; taking its process up again`,
 		);
 		active.done = c.keepAwake(
 			runTurn(c, meta, active, "", takeSandbox(c)).finally(() => {
@@ -767,8 +766,8 @@ async function resumePaused(c: Ctx, meta: SessionMeta, granted: string | null = 
 	try {
 		if (c.vars.idling) await c.vars.idling.catch(() => undefined);
 		const row = await rowOfTurn(c.db, run.turn);
-		if (meta.place.kind === "machine") {
-			const link = runnerLink(c, meta.place.machineId);
+		if (typeof meta.place === "object") {
+			const link = runnerLink(c, meta.place.machine);
 			const facts = await link.facts();
 			if (meta.run !== run || !run.paused) return false;
 			if (facts?.status === "removed") {
@@ -831,8 +830,8 @@ async function resumePaused(c: Ctx, meta: SessionMeta, granted: string | null = 
 				}
 				// Shutdown can lose the old segment's machine-slot release. Its own reservation
 				// would count against the factory's free-slot check, before it could reclaim it.
-				if (meta.place.kind === "machine")
-					await machineActor(() => c.client(), meta.uid, meta.place.machineId).releaseSlot(meta.sessionId, run.turn);
+				if (typeof meta.place === "object")
+					await machineActor(() => c.client(), meta.uid, meta.place.machine).releaseSlot(meta.sessionId, run.turn);
 				const answer = await requestTurn(c, meta.uid, row, null, meta.turnStartedAt ?? run.paused.at);
 				if (!answer.granted) {
 					if (meta.run !== run || !run.paused) return false;
@@ -937,8 +936,8 @@ async function resumePaused(c: Ctx, meta: SessionMeta, granted: string | null = 
 			`[wlp] turn.resumed session=${meta.sessionId} turn=${run.turn} reason=${paused.reason} paused_ms=${pausedMs} resumes=${run.resumes} prompted=${run.prompted === true}`,
 		);
 		if (row && paused.told) await flushOutbox(c, meta.uid).catch(() => sendOutbox(c, meta.uid));
-		if (paused.reason === "machine" && meta.place.kind === "machine")
-			void machineActor(() => c.client(), meta.uid, meta.place.machineId)
+		if (paused.reason === "machine" && typeof meta.place === "object")
+			void machineActor(() => c.client(), meta.uid, meta.place.machine)
 				.pausedSession(meta.sessionId, false)
 				.catch(() => undefined);
 		active.done = c.keepAwake(runTurn(c, meta, active, text, release));
@@ -1010,8 +1009,8 @@ async function endPausedTurn(
 				: endedFactOf(row.key, now, outcome, meta.verified ?? null, [], true, null, usage),
 		);
 	else await persist(c);
-	if (machine && meta.place.kind === "machine")
-		void machineActor(() => c.client(), meta.uid, meta.place.machineId)
+	if (machine && typeof meta.place === "object")
+		void machineActor(() => c.client(), meta.uid, meta.place.machine)
 			.pausedSession(meta.sessionId, false)
 			.catch(() => undefined);
 	await armIdle(c, meta);
@@ -1097,7 +1096,7 @@ function queuePrompt(
 
 // An absent runner socket does not necessarily mean the machine is offline.
 function machineAway(c: Ctx, meta: SessionMeta): boolean {
-	return meta.place.kind === "machine" && c.vars.runner?.channel.connected !== true;
+	return typeof meta.place === "object" && c.vars.runner?.channel.connected !== true;
 }
 
 // Steering belongs to the running turn and does not acquire another slot.
@@ -1329,13 +1328,13 @@ async function startPrompt(
 
 		// The owner can change egress between session creation and its first prompt.
 		const facts =
-			meta.place.kind === "machine" && (meta.repoUrl || caps.signIn.includes("machine"))
-				? await runnerLink(c, meta.place.machineId).facts()
+			typeof meta.place === "object" && (meta.repoUrl || caps.signIn.includes("machine"))
+				? await runnerLink(c, meta.place.machine).facts()
 				: null;
 		if (meta.repoUrl && facts?.report?.egress === "none")
 			throw new UserError(OFFLINE_REPOSITORY, { code: "bad_input" });
 		// The operator can change WLP_E2B_NETWORK between a session's launch and its turn.
-		if (meta.repoUrl && meta.place.kind === "hosted" && (await layerOf(c, meta)).sandboxes.egress?.() === "none")
+		if (meta.repoUrl && meta.place === "hosted" && (await layerOf(c, meta)).sandboxes.egress?.() === "none")
 			throw new UserError(HOSTED_OFFLINE_REPOSITORY, { code: "bad_input" });
 		if (caps.signIn.includes("machine") && facts) {
 			const offered = facts.report?.harnesses?.find(entry => entry.id === meta.harness);
@@ -1359,7 +1358,7 @@ async function startPrompt(
 						code: "harness_signed_out",
 					});
 			}
-		} else if (meta.place.kind === "hosted" && caps.events === "acp") {
+		} else if (meta.place === "hosted" && caps.events === "acp") {
 			credential = await turnCredential(c, paying, undefined, model, undefined, undefined, input.payWith === "key");
 		}
 
@@ -1538,7 +1537,7 @@ async function takeDelivered(c: Ctx, meta: SessionMeta, key: string, slot: strin
 	try {
 		if (c.vars.idling) await c.vars.idling.catch(() => undefined);
 		// Confirm the session socket before recording a turn. An online control socket alone cannot run it.
-		if (meta.place.kind === "machine") await runnerLink(c, meta.place.machineId).ready();
+		if (typeof meta.place === "object") await runnerLink(c, meta.place.machine).ready();
 		if (
 			meta.sandboxId &&
 			meta.cloned &&
@@ -1798,17 +1797,17 @@ async function itemTurnStarted(
 		key: item.row.key,
 		role,
 		actual: {
-			place: runPlace(meta.place),
+			place: meta.place,
 			agent: meta.harness ?? "windlass",
 			model: credential.model,
 			effort,
-			size: meta.place.kind === "machine" ? (meta.origin?.size ?? 1) : (meta.hostedSize ?? null),
+			size: typeof meta.place === "object" ? (meta.origin?.size ?? 1) : (meta.hostedSize ?? null),
 			// What paid this turn: the plan or the key handed to it, else the agent's own login on the machine.
 			payer: credential.key
 				? credential.key.plan
 					? `plan ${credential.key.provider as import("../contract.js").PlanProvider}`
 					: `key ${credential.key.provider}`
-				: meta.place.kind === "machine"
+				: typeof meta.place === "object"
 					? "machine"
 					: null,
 		},
@@ -1914,7 +1913,7 @@ async function itemTurnEnded(
 			usage: ended.usage,
 			// This turn's own share of the reported cost (closeTurn `turnCost`), not the agent's running total.
 			cost: "cost" in ended ? ended.cost : ended.acp?.usage?.cost,
-			size: meta.place.kind === "hosted" ? (meta.hostedSize ?? SESSION_HOSTED_SIZE) : null,
+			size: meta.place === "hosted" ? (meta.hostedSize ?? SESSION_HOSTED_SIZE) : null,
 		});
 	// The item's budget (factory/budget.ts): what a key paid for the turn at today's prices; a plan's turn counts none.
 	if (fact.spend.meter) {
@@ -2090,7 +2089,7 @@ export const agentSession = actor({
 				place: input.place,
 				machineName: typeof input.machineName === "string" ? input.machineName : null,
 				...(input.size && { size: input.size }),
-				...(input.place.kind === "hosted" && isHostedSize(input.hostedSize) && { hostedSize: input.hostedSize }),
+				...(input.place === "hosted" && isHostedSize(input.hostedSize) && { hostedSize: input.hostedSize }),
 				harness: input.harness,
 				profile: input.profile,
 				...initialSessionModes(input.harness, !!input.origin, input.harnessOptions?.modes),
@@ -2118,7 +2117,7 @@ export const agentSession = actor({
 					? { origin: input.origin, ...(input.origin.childBranch && { publishBranch: input.origin.childBranch.name }) }
 					: {}),
 				...(input.readiness && { readiness: input.readiness }),
-				...(input.place?.kind === "hosted" &&
+				...(input.place === "hosted" &&
 					isNetworkSetting(input.networkSetting) && { networkSetting: input.networkSetting }),
 				...(!input.origin &&
 				typeof input.environmentBuild?.project === "string" &&
@@ -2143,9 +2142,9 @@ export const agentSession = actor({
 		const [row] = await c.db.execute<{ data: string }>("SELECT data FROM meta WHERE id = 1");
 		const [last] = await c.db.execute<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM timeline");
 		const meta = row ? readStored<SessionMeta>(row.data) : null;
-		if (meta?.place.kind === "machine" && typeof meta.machineName === "string" && isMachineIdName(meta.machineName)) {
+		if (typeof meta?.place === "object" && typeof meta.machineName === "string" && isMachineIdName(meta.machineName)) {
 			const system = await userActor(c, meta.uid)
-				.internalMachineSystem(meta.place.machineId)
+				.internalMachineSystem(meta.place.machine)
 				.catch(() => null);
 			meta.machineName = machineLabel({ name: meta.machineName, ...system });
 		}
@@ -2365,7 +2364,7 @@ export const agentSession = actor({
 				// Kept running for the turn that resumes in a moment: an E2B sandbox's own timeout
 				// pauses it should no server take the turn up, and a warm one resumes without a pause and resume of its own.
 				console.log(`[wlp] sandbox.kept_for_resume id=${meta.sandboxId} session=${meta.sessionId}`);
-			} else if (meta.sandboxId && meta.sandbox === "running" && meta.place.kind === "machine") {
+			} else if (meta.sandboxId && meta.sandbox === "running" && typeof meta.place === "object") {
 				// Asking would have the runner attach to this instance, whose sockets are refused from here
 				// (`onWebSocket`); its runner stops the sandbox itself once no session is connected to it for its idle time.
 				console.log(
@@ -2419,7 +2418,7 @@ export const agentSession = actor({
 			if (!meta) return;
 			await stopTurn(c);
 			if (c.vars.flushTimer) clearTimeout(c.vars.flushTimer);
-			if (meta.place.kind === "hosted" || !alreadyDeleting) {
+			if (meta.place === "hosted" || !alreadyDeleting) {
 				await destroySessionSandboxes(c, meta).catch(error =>
 					c.log.error({ msg: "could not remove the session's sandboxes", error: describeError(error) }),
 				);
@@ -2509,7 +2508,7 @@ export const agentSession = actor({
 						question: c.vars.turn?.question?.pending ?? null,
 						...(!meta.origin && meta.secretRequest && { secretRequest: meta.secretRequest }),
 						...(!meta.origin && meta.othersText && { othersText: meta.othersText }),
-						...(meta.place.kind === "machine" ? { machine: c.vars.runner?.reach() ?? null } : {}),
+						...(typeof meta.place === "object" ? { machine: c.vars.runner?.reach() ?? null } : {}),
 					};
 				});
 			} catch (error) {
@@ -3094,7 +3093,7 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			const host = typeof input?.host === "string" ? input.host.trim().toLowerCase().replace(/\.$/, "") : "";
 			if (!isHostName(host)) throw new UserError("That is not an exact host name.", { code: "bad_network" });
-			if (meta.place.kind !== "hosted")
+			if (meta.place !== "hosted")
 				throw new UserError(
 					"A repository's network list is for hosted sandboxes, and this agent runs on a machine of yours: its runner's --egress settings say what it reaches.",
 					{ code: "bad_network" },
@@ -3520,7 +3519,7 @@ export const agentSession = actor({
 		internalNetworkChanged: async (c): Promise<NetworkOutcome> => {
 			requireService(c);
 			const meta = liveMeta(c);
-			if (meta.place.kind !== "hosted") return "kept";
+			if (meta.place !== "hosted") return "kept";
 			const voice = sessionVoice(c, meta);
 			await refreshNetwork(c, meta, voice, sandboxesOf(c, meta));
 			voice.saved();
@@ -3594,7 +3593,7 @@ export const agentSession = actor({
 				return { freed: false };
 			// A stored OOM choice can outlive Pro. Check again before touching the old sandbox.
 			if (
-				meta.place.kind === "hosted" &&
+				meta.place === "hosted" &&
 				hostedSize &&
 				billing(meta.uid) &&
 				!(await userActor(c, meta.uid).internalHostedSizes()).includes(hostedSize)
@@ -3638,7 +3637,7 @@ export const agentSession = actor({
 				await sweepSandboxes(c, meta, layer);
 				if (!id) await releasePlace(c, meta);
 				// A larger size for the next sandbox (a work item whose sandbox ran out of memory): only a new sandbox has another size.
-				if (meta.place.kind === "hosted" && isHostedSize(hostedSize)) meta.hostedSize = hostedSize;
+				if (meta.place === "hosted" && isHostedSize(hostedSize)) meta.hostedSize = hostedSize;
 				publish(c);
 				await persist(c);
 			})();

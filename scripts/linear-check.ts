@@ -665,14 +665,14 @@ async function run() {
 			assert.equal(plain.mode, "single");
 			assert.equal((await probe(plain.id).checkProvenance()).linear?.modeReason, "quick");
 			assert.equal((await owner.item(plain.id)).resolved?.sources.place, "deployment");
-			assert.deepEqual((await owner.item(plain.id)).place, { kind: "hosted" });
+			assert.deepEqual((await owner.item(plain.id)).place, "hosted");
 			// A paired machine, and the account's saved placement on it.
 			await (
 				client.user.get([uid], service()) as unknown as { checkPlaceMachine(id: string): Promise<void> }
 			).checkPlaceMachine(mac);
 			await owner.saveAccountDefaults({
 				place: { machine: mac },
-				harness: "claude",
+				agent: "claude",
 			});
 
 			const quick = created(eng, { labels: ["windlass:quick"] });
@@ -683,8 +683,8 @@ async function run() {
 			assert.equal(quickKept.modeReason, "quick");
 
 			const quickView = await owner.item(fast.id);
-			assert.deepEqual(quickView.place, { kind: "machine", machineId: mac });
-			assert.equal(quickView.agent?.harness, "claude");
+			assert.deepEqual(quickView.place, { machine: mac });
+			assert.equal(quickView.agent?.agent, "claude");
 			// Plan first, by the label alone and by the assignment: the saved agent plans, as it builds.
 			const labelled = created(eng, { labels: ["Windlass"] });
 			assert.equal((await qualifying(labelled.payload)).kind, "filed");
@@ -697,9 +697,9 @@ async function run() {
 				const kept = (await probe(plan.id).checkProvenance()).linear!;
 				assert.equal(kept.modeReason, "plan_first");
 
-				assert.equal((await owner.item(plan.id)).agent?.harness, "claude");
+				assert.equal((await owner.item(plan.id)).agent?.agent, "claude");
 			}
-			await owner.saveAccountDefaults({ place: "hosted", harness: "windlass" });
+			await owner.saveAccountDefaults({ place: "hosted", agent: "windlass" });
 		});
 
 		await check(

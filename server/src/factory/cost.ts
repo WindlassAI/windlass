@@ -38,7 +38,7 @@ import {
 
 /** What one turn used, as the session saw it when the turn ended. */
 export interface TurnMeter {
-	harness: HarnessId;
+	agent: HarnessId;
 	model: string;
 	provider: ModelProvider | null;
 	payer: CostPayer;
@@ -82,7 +82,7 @@ export function turnMeter(input: {
 		Number.isFinite(cost.amount) &&
 		cost.amount >= 0;
 	return {
-		harness: input.harness,
+		agent: input.harness,
 		model: input.model,
 		provider,
 		payer,
@@ -118,16 +118,16 @@ function addTokens(into: UsageTokens, from: UsageTokens): void {
 	into.outputTokens += from.outputTokens;
 }
 
-type LineKey = Pick<ModelUse, "harness" | "model" | "provider" | "payer">;
+type LineKey = Pick<ModelUse, "agent" | "model" | "provider" | "payer">;
 
 const sameLine = (a: LineKey, b: LineKey) =>
-	a.harness === b.harness && a.model === b.model && a.provider === b.provider && a.payer === b.payer;
+	a.agent === b.agent && a.model === b.model && a.provider === b.provider && a.payer === b.payer;
 
 function lineFor(usage: SpendUsage, of: LineKey): ModelUse {
 	let line = usage.models.find(line => sameLine(line, of));
 	if (!line) {
 		line = {
-			harness: of.harness,
+			agent: of.agent,
 			model: of.model,
 			provider: of.provider,
 			payer: of.payer,
@@ -204,7 +204,7 @@ export function modelUsageSince(after: SpendUsage | undefined, before: SpendUsag
 		const old = before?.models.find(one => sameLine(one, line));
 		if (line.turns <= (old?.turns ?? 0)) continue;
 		since.models.push({
-			harness: line.harness,
+			agent: line.agent,
 			model: line.model,
 			provider: line.provider,
 			payer: line.payer,
@@ -243,7 +243,7 @@ export function tokensUsd(tokens: UsageTokens, price: ModelPrice): number {
 export const PAID_BY_TOKEN: ReadonlySet<CostPayer> = new Set(["key", "machine-key"]);
 
 /** One model and payer of an item, priced at API prices whoever paid. */
-export interface CostLine extends Pick<ModelUse, "harness" | "model" | "provider" | "payer" | "turns"> {
+export interface CostLine extends Pick<ModelUse, "agent" | "model" | "provider" | "payer" | "turns"> {
 	tokens: UsageTokens;
 	/** Dollars: null where some of it could not be priced (`unknown`). */
 	usd: number | null;
@@ -299,7 +299,7 @@ export function itemCost(usage: SpendUsage | undefined, rates: CostRates): ItemC
 		const knownUsd = line.agentUsd + (price ? tokensUsd(line.priced, price) : 0);
 		const unknown = line.unreported > 0 || (pricing && !price);
 		lines.push({
-			harness: line.harness,
+			agent: line.agent,
 			model: line.model,
 			provider: line.provider,
 			payer: line.payer,

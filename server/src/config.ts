@@ -309,6 +309,7 @@
  * neither does anything else in `config`: the admin token is read where it is used (`engineAdminToken`).
  */
 
+import type { ConcretePlace } from "./contract/repository.js";
 import { type ModelRelayUrl, parseModelRelayUrl } from "./model-relay-url.js";
 import { type DaytonaSettings, readDaytonaSettings } from "./sandbox/daytona/config.js";
 import { type E2bSettings, readE2bSettings } from "./sandbox/e2b/config.js";
@@ -1222,9 +1223,6 @@ export const crossRepoFactory = (): boolean => process.env.WLP_FACTORY_CROSS_REP
  * Whether post-setup snapshots are on for a session's place: a hosted session on E2B follows
  * WLP_E2B_SNAPSHOTS, every other place (hosted Docker, a machine's runner) WLP_SNAPSHOTS.
  */
-export function snapshotsFor(
-	place: { kind: "hosted" | "machine" },
-	settings: Pick<Config, "hosted" | "snapshots"> = config,
-): boolean {
-	return place.kind === "hosted" && settings.hosted ? !!settings.hosted.snapshots : settings.snapshots;
+export function snapshotsFor(place: ConcretePlace, settings: Pick<Config, "hosted" | "snapshots"> = config): boolean {
+	return place === "hosted" && settings.hosted ? !!settings.hosted.snapshots : settings.snapshots;
 }

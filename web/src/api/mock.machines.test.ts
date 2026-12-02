@@ -63,10 +63,10 @@ describe("the mock's machines", () => {
 		const mock = withChatgpt(createMockClient({ pace: 0, usage: "used" }));
 		const user = mock.user(auth);
 		const made = await user.createSession({
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 			title: "On nas",
 		});
-		expect(made.place).toEqual({ kind: "machine", machineId: "m_nas" });
+		expect(made.place).toEqual({ machine: "m_nas" });
 		const session = mock.session(auth, made.id);
 		const snapshots: Array<{ machine?: unknown; profile: string }> = [];
 		const close = session.open({
@@ -81,9 +81,7 @@ describe("the mock's machines", () => {
 		expect(snapshots[0]).toEqual({ machine: null, profile: "docker-hardened" });
 		// The day's time is used up, and a turn on the user's own machine starts all the same.
 		expect(await session.prompt({ text: "What is 1 + 1, to be sure?" })).toEqual({ turn: 1, steered: false });
-		expect((await user.createSession({ place: { kind: "machine", machineId: "m_nas" } })).profile).toBe(
-			"docker-hardened",
-		);
+		expect((await user.createSession({ place: { machine: "m_nas" } })).profile).toBe("docker-hardened");
 		close();
 		mock.dispose();
 	});
@@ -167,7 +165,7 @@ describe("the mock's machines", () => {
 			).rejects.toMatchObject({ reason: "too_many_running" });
 			await vi.advanceTimersByTimeAsync(400);
 			await refused;
-			const onNas = await settle(user.createSession({ place: { kind: "machine", machineId: "m_nas" } }));
+			const onNas = await settle(user.createSession({ place: { machine: "m_nas" } }));
 			expect(await settle(mock.session(auth, onNas.id).prompt({ text: "Run the full build and the tests." }))).toEqual({
 				turn: 1,
 				steered: false,
@@ -546,7 +544,7 @@ describe("the start composer's agent picker", () => {
 		]);
 		mode("plan");
 		await createWithout();
-		expect(created[0]).toMatchObject({ harness: "opencode", mode: "plan" });
+		expect(created[0]).toMatchObject({ agent: "opencode", mode: "plan" });
 	}, 30_000);
 
 	it("offers no other agent on a machine that reports none, nor on this platform", async () => {
@@ -592,8 +590,8 @@ describe("the start composer's agent picker", () => {
 		await createWithout();
 		expect(created).toHaveLength(1);
 		expect(created[0]).toMatchObject({
-			harness: "claude",
-			place: { kind: "machine", machineId: "m_nas" },
+			agent: "claude",
+			place: { machine: "m_nas" },
 		});
 		expect(created[0]?.model).toBeUndefined();
 	});
@@ -614,7 +612,7 @@ describe("the start composer's agent picker", () => {
 		mode("Plan");
 		expect(value("mode")).toBe("Plan");
 		await createWithout();
-		expect(created[0]).toMatchObject({ harness: "claude", mode: "plan" });
+		expect(created[0]).toMatchObject({ agent: "claude", mode: "plan" });
 	});
 
 	it("starts Windlass on Full, of Ask and Full, with no sandbox to choose", async () => {

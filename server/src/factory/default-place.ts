@@ -3,7 +3,7 @@ import {
 	type HarnessId,
 	type ItemPlaceDefaults,
 	type MachineSummary,
-	type SandboxPlace,
+	type ConcretePlace,
 } from "../contract.js";
 import { type Code, availability, refusalText } from "../sandbox/availability.js";
 import { knownHarness } from "../sandbox/harnesses.js";
@@ -34,7 +34,7 @@ const NO_WAIT_CURES: readonly Code[] = ["machine_lacks_agent", "profile_unknown"
 const NO_CREDENTIALS = { keys: [] };
 
 export function placeProblem(policy: ItemPlaceDefaults, machines: readonly MachineSummary[]): string | null {
-	const { place, harness, placeFallback } = policy;
+	const { place, agent: harness, placeFallback } = policy;
 	if (placeFallback != null && placeFallback !== "wait" && placeFallback !== "hosted")
 		return "Choose whether to wait or run hosted.";
 	if (harness != null && !knownHarness(harness)) return "Choose an agent from the list.";
@@ -70,8 +70,8 @@ export function hasRoom(machine: MachineSummary) {
 }
 
 export interface DefaultDestination {
-	place: SandboxPlace;
-	harness: HarnessId;
+	place: ConcretePlace;
+	agent: HarnessId;
 	wait?: string;
 	refusal?: { code: "bad_input"; message: string };
 }
@@ -86,7 +86,7 @@ export function checkRunPlace(
 	machines: readonly MachineSummary[],
 ): DefaultDestination {
 	const harness = run.agent;
-	if (run.place === "hosted") return { place: { kind: "hosted" }, harness };
+	if (run.place === "hosted") return { place: "hosted", agent: harness };
 	const candidates = placeMachines(run.place, machines);
 	const reasons: string[] = [];
 	let refusal: DefaultDestination["refusal"];
@@ -102,29 +102,29 @@ export function checkRunPlace(
 			reasons.push(line);
 		} else {
 			const room = roomProblem(machine);
-			const place = { kind: "machine" as const, machineId: machine.machineId };
+			const place: ConcretePlace = { machine: machine.machineId };
 			if (room) reasons.push(`“${label}” ${room}`);
-			else return { place, harness };
+			else return { place, agent: harness };
 		}
 	}
 	const wait = reasons.join(" ") || "No paired machine matches this choice.";
 	const machineId = typeof run.place === "object" ? run.place.machine : candidates[0]?.machineId;
 	return {
-		place: { kind: "machine", machineId: machineId ?? "any-machine" },
-		harness,
+		place: { machine: machineId ?? "any-machine" },
+		agent: harness,
 		wait,
 		...(typeof run.place === "object" && refusal && { refusal }),
 	};
 }
 
 export const changesPlace = (change: ItemPlaceDefaults) =>
-	[change.place, change.harness, change.placeFallback].some(v => v !== undefined);
+	[change.place, change.agent, change.placeFallback].some(v => v !== undefined);
 
 export function changedPlace(before: ItemPlaceDefaults, change: ItemPlaceDefaults): ItemPlaceDefaults {
 	const place = change.place === undefined ? before.place : change.place;
 	return {
 		place: typeof place === "object" && place ? { machine: place.machine } : (place ?? null),
-		harness: change.harness === undefined ? (before.harness ?? null) : change.harness,
+		agent: change.agent === undefined ? (before.agent ?? null) : change.agent,
 		placeFallback: change.placeFallback === undefined ? (before.placeFallback ?? null) : change.placeFallback,
 	};
 }

@@ -24,7 +24,7 @@ const task = (key: string, patch: Partial<PlanSubtask> = {}): PlanSubtask => ({
 	...patch,
 });
 
-const onNas = { kind: "machine" as const, machineId: "m_nas" };
+const onNas = { machine: "m_nas" };
 
 describe("placement words", () => {
 	it("says what a subtask needs in short words", () => {
@@ -49,9 +49,7 @@ describe("placement words", () => {
 	it("says where an item was placed, with its slots when more than one", () => {
 		expect(placedWords({ place: onNas, name: "nas", reason: "r", units: 1, sendSecrets: true })).toBe("nas");
 		expect(placedWords({ place: onNas, name: "nas", reason: "r", units: 2, sendSecrets: true })).toBe("nas · 2 slots");
-		expect(placedWords({ place: { kind: "hosted" }, name: "hosted", reason: "r", units: 1, sendSecrets: true })).toBe(
-			"Hosted",
-		);
+		expect(placedWords({ place: "hosted", name: "hosted", reason: "r", units: 1, sendSecrets: true })).toBe("Hosted");
 	});
 });
 

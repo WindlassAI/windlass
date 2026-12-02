@@ -21,7 +21,6 @@ import {
 	canonicalLayer,
 	decideRun,
 	isRefused,
-	runPlace,
 } from "../../../server/src/factory/decide-run";
 import {
 	listedPaying,
@@ -650,7 +649,7 @@ const MOCK_SIZES: HostedSizeOption[] = (["small", "standard", "large"] as const)
 });
 /** A hosted session's size, where none was recorded: a work item's standard, a person's own small. */
 const sizeOfSession = (summary: SessionSummary): HostedSize | undefined =>
-	summary.place.kind !== "hosted" ? undefined : (summary.hostedSize ?? (summary.item ? "standard" : "small"));
+	summary.place !== "hosted" ? undefined : (summary.hostedSize ?? (summary.item ? "standard" : "small"));
 /** The thirteen days before today, the oldest first, in seconds: one of them at the limit. */
 const MOCK_HISTORY = [0, 3_120, 5_460, 1_890, 0, 0, 4_410, 7_200, 2_280, 6_630, 960, 0, 3_870];
 /** What the seeded sessions' sandboxes ran today, by session id; "probe" lost five minutes to a server that stopped under it. */
@@ -1510,7 +1509,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		return PAY_WITH_HARNESSES.map(
 			harness =>
 				structuredClone(world.payWith.get(harness)) ?? {
-					harness,
+					agent: harness,
 					payWith: "plan-then-key",
 					whenLimited: null,
 					keyIfStopped: false,
@@ -1671,7 +1670,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			if (options.payWith && kind === "user")
 				for (const harness of PAY_WITH_HARNESSES)
 					world.payWith.set(harness, {
-						harness,
+						agent: harness,
 						payWith: options.payWith,
 						whenLimited: null,
 						keyIfStopped: false,
@@ -2034,7 +2033,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	const profileOf = (session: MockSession): SandboxProfile => session.machine?.profile ?? hostedProfile;
 	/** The platform's note as a sandbox is made, as server/src/actors/agent-session.ts words it. */
 	const startNote = (session: MockSession): string =>
-		session.summary.place.kind === "hosted" ? "Starting a hosted sandbox" : "Starting on your machine";
+		session.summary.place === "hosted" ? "Starting a hosted sandbox" : "Starting on your machine";
 
 	const listOf = (world: World): SessionSummary[] =>
 		listedSessions([...world.sessions.values()].map(session => session.summary)).sort(
@@ -2064,11 +2063,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	// The day's time and the cap on kept sandboxes are the platform's own sandboxes': one on the user's machine is in neither.
 	const runningSandboxes = (world: World) =>
 		[...world.sessions.values()].filter(
-			session => session.summary.place.kind === "hosted" && session.summary.sandbox === "running",
+			session => session.summary.place === "hosted" && session.summary.sandbox === "running",
 		);
 	const keptSandboxes = (world: World) =>
 		[...world.sessions.values()].filter(
-			session => session.summary.place.kind === "hosted" && session.summary.sandbox !== "none",
+			session => session.summary.place === "hosted" && session.summary.sandbox !== "none",
 		);
 
 	function usageNumbers(world: World): UsageNumbers {
@@ -2120,7 +2119,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				seconds: (world.spent.get(session.summary.id) ?? 0) + (session.summary.id === "add-test" ? offset : 0),
 				unreportedSeconds: MOCK_UNREPORTED[session.summary.id] ?? 0,
 				heldSeconds:
-					session.summary.place.kind === "hosted" && session.summary.sandbox === "running" ? MOCK_HOLD_SECONDS : 0,
+					session.summary.place === "hosted" && session.summary.sandbox === "running" ? MOCK_HOLD_SECONDS : 0,
 				...(sizeOfSession(session.summary) && { hostedSize: sizeOfSession(session.summary) }),
 			}))
 			.filter(row => row.seconds > 0 || row.heldSeconds > 0)
@@ -2178,11 +2177,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			repoUrl: null,
 			repository: githubOn ? item.repository : undefined,
 		});
-		if (item.place.kind === "machine") {
-			const { machineId } = item.place;
+		if (typeof item.place === "object") {
+			const machineId = item.place.machine;
 			const machine = machinesOf(auth).list.find(one => one.machineId === machineId);
 			const profile = machine?.profile ?? hostedProfile;
-			session.summary = { ...session.summary, place: { kind: "machine", machineId } };
+			session.summary = { ...session.summary, place: { machine: machineId } };
 			session.machine = { profile, reach: machine ? null : { state: "removed", since: item.updatedAt } };
 		}
 		clock = null;
@@ -2271,7 +2270,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				settle();
 			};
 		}
-		if (working && item.place.kind === "hosted") world.spent.set(id, Math.min(item.spent.hostedSeconds, 4 * 60));
+		if (working && item.place === "hosted") world.spent.set(id, Math.min(item.spent.hostedSeconds, 4 * 60));
 		return id;
 	}
 
@@ -2282,7 +2281,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			title: string;
 			titled: boolean;
 			profile: SessionSummary["profile"];
-			harness?: SessionSummary["harness"];
+			harness?: SessionSummary["agent"];
 			modes?: Pick<SessionSummary, "mode" | "availableModes">;
 			model: string;
 			repoUrl: string | null;
@@ -2296,9 +2295,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			summary: {
 				id: input.id,
 				title: input.title,
-				place: { kind: "hosted" },
+				place: "hosted",
 				profile: input.profile,
-				harness: input.harness ?? "windlass",
+				agent: input.harness ?? "windlass",
 				capabilities: sessionCapabilities(input.harness),
 				...(input.modes ?? initialSessionModes(input.harness)),
 				model: input.model,
@@ -3296,7 +3295,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			verified: (session.verified = verifiedAfter(world, session, state.turn, end.outcome)),
 		});
 		// What the turn's sandbox ran is counted for the day.
-		if (clock === null && session.summary.place.kind === "hosted")
+		if (clock === null && session.summary.place === "hosted")
 			world.spent.set(
 				session.summary.id,
 				(world.spent.get(session.summary.id) ?? 0) + Math.max(1, Math.round((now() - state.startedAt) / 1000)),
@@ -3797,9 +3796,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			updatedAt: now(),
 			startTimes: mockStartTimes(session.summary, state.turn, state.startedAt),
 			harnessModels: {
-				...(session.summary.harness === "codex"
+				...(session.summary.agent === "codex"
 					? MOCK_CODEX_MODELS
-					: session.summary.harness === "opencode"
+					: session.summary.agent === "opencode"
 						? MOCK_OPENCODE_MODELS
 						: MOCK_CLAUDE_MODELS),
 				fetchedAt: now(),
@@ -4147,7 +4146,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			});
 			if (extra.machine) {
 				// Before its turns play: they say which sandbox they ran in.
-				session.summary = { ...session.summary, place: { kind: "machine", machineId: extra.machine.machineId } };
+				session.summary = { ...session.summary, place: { machine: extra.machine.machineId } };
 				session.machine = { profile: extra.machine.profile, reach: extra.machine.reach };
 			}
 			let at = start - ago;
@@ -4662,7 +4661,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				model: "default",
 				repoUrl: null,
 			});
-			claude.summary = { ...claude.summary, place: { kind: "machine", machineId: "m_nas" }, harnessModels: null };
+			claude.summary = { ...claude.summary, place: { machine: "m_nas" }, harnessModels: null };
 			claude.machine = {
 				profile: mockMachineProfile("nas"),
 				reach: { state: "answering", since: start - 12 * MINUTE },
@@ -5086,7 +5085,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		const size = hostedSizes.get(repositoryId) ?? null;
 		return {
 			place: null,
-			harness: null,
+			agent: null,
 			placeFallback: null,
 			...saved,
 			...world.autonomy.get(repositoryId),
@@ -5687,8 +5686,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	 */
 	function machineUnreachable(auth: AuthResult, session: MockSession): string | null {
 		const { place } = session.summary;
-		if (place.kind !== "machine") return null;
-		const machine = machinesOf(auth).list.find(one => one.machineId === place.machineId);
+		if (typeof place !== "object") return null;
+		const machine = machinesOf(auth).list.find(one => one.machineId === place.machine);
 		const state = machine === undefined ? "removed" : machine.status === "online" ? "answering" : "offline";
 		if (state !== "offline" || session.machine?.reach?.state !== "not_answering") noteReach(session, state);
 		if (machine === undefined)
@@ -5715,10 +5714,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	 */
 	function blipMachine(auth: AuthResult, session: MockSession): void {
 		const { place } = session.summary;
-		if (machineSession !== "not_answering" || place.kind !== "machine" || blipping.has(session)) return;
+		if (machineSession !== "not_answering" || typeof place !== "object" || blipping.has(session)) return;
 		blipping.add(session);
 		const status = (to: MachineSummary["status"]) => {
-			const machine = machinesOf(auth).list.find(one => one.machineId === place.machineId);
+			const machine = machinesOf(auth).list.find(one => one.machineId === place.machine);
 			if (!machine) return;
 			Object.assign(machine, { status: to, since: realNow() });
 			machinesChanged(auth);
@@ -6232,9 +6231,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				machinesChanged(auth);
 				return machinesView(auth);
 			},
-			async removeMachineLogin({ machineId, harness }) {
+			async removeMachineLogin({ machineId, agent }) {
 				machinesOn();
-				if (!machineHarnesses[harness].ownMachineLogin)
+				if (!machineHarnesses[agent].ownMachineLogin)
 					throw new PlatformError("user", "That agent keeps no login of its own on a machine.", {
 						reason: "bad_input",
 					});
@@ -6245,7 +6244,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						reason: "machine_not_connected",
 					});
 				machine.harnesses = machine.harnesses?.map(entry =>
-					entry.id === harness ? { ...entry, signIn: "none" as const } : entry,
+					entry.id === agent ? { ...entry, signIn: "none" as const } : entry,
 				);
 				machinesChanged(auth);
 				return machinesView(auth);
@@ -6374,8 +6373,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				if (made) return made.summary;
 				// The run decided here (user.ts `makeSession`): over the saved defaults for a person's agent, with the
 				// agent, place, model and effort named as its own choice, honoured or refused, never replaced.
-				const named = input.place && runPlace(input.place);
-				const ask: RunAsk = { ...(input.harness && { agent: input.harness }), ...(named && { place: named }) };
+				const named = input.place && input.place;
+				const ask: RunAsk = { ...(input.agent && { agent: input.agent }), ...(named && { place: named }) };
 				const context: RunContext = {
 					...(!itemStarts.has(asked) && {
 						account: accountDefaultsOf(world()),
@@ -6383,7 +6382,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					}),
 					item: canonicalLayer({
 						...(named && { place: named }),
-						harness: input.harness,
+						agent: input.agent,
 						model: input.model ?? null,
 						effort: input.effort,
 					}),
@@ -6495,7 +6494,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					};
 				}
 				if (machine) {
-					session.summary = { ...session.summary, place: { kind: "machine", machineId: machine.machineId } };
+					session.summary = { ...session.summary, place: { machine: machine.machineId } };
 					session.machine = { profile, reach: null };
 					machine.agents += 1;
 					machinesChanged(auth);
@@ -6545,7 +6544,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					title: "New agent",
 					titled: false,
 					profile: was.profile,
-					harness: was.harness,
+					harness: was.agent,
 					modes: { mode: was.mode, availableModes: was.availableModes },
 					model: was.model,
 					repoUrl: was.repoUrl,
@@ -6848,7 +6847,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				// As the server tells its hosted agents (`pushNetwork`): a running sandbox now, a kept one when it starts again.
 				const pushed = { now: 0, later: 0, next: 0, failed: 0, pending: 0 };
 				for (const session of world().sessions.values()) {
-					if (session.summary.place.kind !== "hosted" || session.summary.repository?.id !== repositoryId) continue;
+					if (session.summary.place !== "hosted" || session.summary.repository?.id !== repositoryId) continue;
 					const { networkSetting: _, ...rest } = session.summary;
 					session.summary = { ...rest, ...(setting && { networkSetting: setting }) };
 					if (session.summary.sandbox === "running") pushed.now += 1;
@@ -7244,7 +7243,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						throw new PlatformError("user", problem.message, { reason: "bad_input" });
 					throw problem;
 				}
-				world().payWith.set(patch.harness, { ...patch, updatedAt: now() });
+				world().payWith.set(patch.agent, { ...patch, updatedAt: now() });
 				// A machine's agent may be paid for there now, or no longer (the server's `listedPaying`).
 				machinesChanged(auth);
 				return payWithOf(world());
@@ -7523,7 +7522,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		question: session.question,
 		...(!session.summary.item && session.secretRequest && { secretRequest: session.secretRequest }),
 		...(!session.summary.item && session.othersText && { othersText: session.othersText }),
-		...(session.summary.place.kind === "machine" ? { machine: session.machine?.reach ?? null } : {}),
+		...(typeof session.summary.place === "object" ? { machine: session.machine?.reach ?? null } : {}),
 	});
 
 	function sessionApi(auth: AuthResult, id: string): SessionApi {
@@ -7619,9 +7618,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					throw new PlatformError("user", "The turn is stopping. Send this again once it has stopped.", {
 						reason: "steer_unavailable",
 					});
-				if ((status === "running" || status === "waiting") && session.run && session.summary.harness === "opencode")
+				if ((status === "running" || status === "waiting") && session.run && session.summary.agent === "opencode")
 					throw new PlatformError("user", "OpenCode cannot steer this turn.", { reason: "steer_unavailable" });
-				if ((status === "running" || status === "waiting") && session.run && session.summary.harness === "claude") {
+				if ((status === "running" || status === "waiting") && session.run && session.summary.agent === "claude") {
 					// Claude Code takes it through its steering extension: the server stores it as a steer.
 					if (input.model || input.effort)
 						throw new PlatformError("user", "Choose the model and effort when starting a turn.", {
@@ -7667,8 +7666,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				}
 				// As the server's Pay with (`?plans=limited`): hosted Claude Code on a limited plan asks, where a key could pay instead.
 				if (
-					session.summary.place.kind === "hosted" &&
-					session.summary.harness === "claude" &&
+					session.summary.place === "hosted" &&
+					session.summary.agent === "claude" &&
 					options.plans === "limited" &&
 					input.payWith !== "key" &&
 					world.account.plans.has("anthropic")
@@ -7686,9 +7685,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					});
 				}
 				// The ceiling is on hosted sandboxes (`FactoryLimits.hostedRunning`): the person's own and their items' on the platform's sandboxes; nothing on the user's machines is counted or refused.
-				const hosted = session.summary.place.kind === "hosted";
+				const hosted = session.summary.place === "hosted";
 				const running = [...world.sessions.values()].filter(
-					other => other.summary.status !== "idle" && other.summary.place.kind === "hosted",
+					other => other.summary.status !== "idle" && other.summary.place === "hosted",
 				).length;
 				if (hosted && running >= MOCK_FACTORY_LIMITS.hostedRunning)
 					throw new PlatformError(
@@ -7697,13 +7696,13 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						{ reason: "too_many_running" },
 					);
 				// A Claude Code agent's turn: the models are the ones it listed, and the machine's report says whether it is signed in.
-				const harness = session.summary.harness;
+				const harness = session.summary.agent;
 				if (harness && harness !== "windlass") {
 					const name = HARNESS_NAMES[harness];
 					const unreachable = machineUnreachable(auth, session);
 					const place = session.summary.place;
 					const machine =
-						place.kind === "machine" ? machinesView(auth).find(one => one.machineId === place.machineId) : undefined;
+						typeof place === "object" ? machinesView(auth).find(one => one.machineId === place.machine) : undefined;
 					const offered = machine?.harnesses?.find(one => one.id === harness);
 					const unpaid = hosted ? hostedPayProblemOf(world, harness, input.model ?? session.summary.model) : null;
 					if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });
@@ -7774,7 +7773,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				}
 				const requested = input.model || session.summary.model;
 				// What pays for the turn's model at the session's place, as its run was decided (`windlassRefusal`, `via`).
-				const paying = windlassPaying(world, session.summary.place.kind === "machine", viaOf(session.summary.payer));
+				const paying = windlassPaying(world, typeof session.summary.place === "object", viaOf(session.summary.payer));
 				const unpaid = paying && windlassRefusal(paying, requested);
 				if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });
 				if (
@@ -7869,7 +7868,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				if (session.question.messageId === "acp" && note !== "")
 					throw new PlatformError(
 						"user",
-						`${HARNESS_NAMES[session.summary.harness ?? "windlass"]} takes a choice without a note.`,
+						`${HARNESS_NAMES[session.summary.agent ?? "windlass"]} takes a choice without a note.`,
 						{ reason: "bad_input" },
 					);
 				if (note.length > MAX_NOTE_CHARS)
@@ -7882,7 +7881,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				if (!session.summary.capabilities.cancelCall)
 					return {
 						stopped: false,
-						message: `${HARNESS_NAMES[session.summary.harness ?? "windlass"]} cannot stop one call. Stop the turn instead.`,
+						message: `${HARNESS_NAMES[session.summary.agent ?? "windlass"]} cannot stop one call. Stop the turn instead.`,
 					};
 				return stopOneCall(session, input.messageId, input.callId);
 			},
@@ -8425,17 +8424,17 @@ function minutes(ms: number): string {
 
 /** Start times like those measured on a 2-CPU host (docs/architecture.md, "Start times"): a new sandbox on the first turn, a connected one after. */
 function mockStartTimes(summary: SessionSummary, turn: number, at: number): NonNullable<SessionSummary["startTimes"]> {
-	const harness = summary.harness ?? "windlass";
+	const harness = summary.agent ?? "windlass";
 	const fresh = turn === 1;
 	const agent = { windlass: 730, claude: 1260, opencode: 3470, codex: 1720 }[harness];
 	const session = { windlass: 20, claude: 1760, opencode: 2260, codex: 70 }[harness];
-	const machine = summary.place.kind === "machine";
+	const machine = typeof summary.place === "object";
 	const parts = {
 		sandbox: fresh ? 820 : 140,
 		setup: fresh ? 1900 : undefined,
 		prepare: harness === "windlass" ? 1700 : 400,
 		relay: harness === "windlass" ? 1250 : undefined,
-		agent,
+		agentStart: agent,
 		session,
 		firstOutput: 2100,
 	};
@@ -8446,7 +8445,7 @@ function mockStartTimes(summary: SessionSummary, turn: number, at: number): NonN
 	const times = {
 		turn,
 		at,
-		harness,
+		agent: harness,
 		place: machine ? ("machine" as const) : ("hosted" as const),
 		newSandbox: fresh,
 		...(fresh && machine ? { image: 60, runnerCreate: 620 } : {}),

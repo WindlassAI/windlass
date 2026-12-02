@@ -2,7 +2,7 @@ import type { StartTimes } from "@contract";
 import { describe, expect, it } from "vitest";
 import { startHeadline, startLine, startRows } from "./start-times";
 
-const base: StartTimes = { turn: 1, at: 0, harness: "windlass", place: "machine", newSandbox: true };
+const base: StartTimes = { turn: 1, at: 0, agent: "windlass", place: "machine", newSandbox: true };
 
 describe("start times in words", () => {
 	it("lists only the parts that happened, in order, with the runner's share and the relay", () => {
@@ -15,7 +15,7 @@ describe("start times in words", () => {
 			setup: 3_000,
 			prepare: 1_600,
 			relay: 1_200,
-			agent: 700,
+			agentStart: 700,
 			session: 20,
 			firstOutput: 1_900,
 			total: 104_000,
@@ -32,7 +32,7 @@ describe("start times in words", () => {
 	});
 
 	it("says a resumed sandbox and a turn that ended early plainly", () => {
-		const times = { ...base, turn: 3, newSandbox: false, sandbox: 300, agent: 1_000 };
+		const times = { ...base, turn: 3, newSandbox: false, sandbox: 300, agentStart: 1_000 };
 		expect(startRows(times).map(row => row.label)).toEqual(["sandbox", "agent start"]);
 		expect(startHeadline(times)).toBe("ended before the first output");
 		expect(startLine(times)).toBe("Turn 3: no output");

@@ -218,7 +218,7 @@ it("chooses the default model and agent in Settings → Runs in one control, and
 		expect(agentStop("auto")?.getAttribute("aria-pressed")).toBe("true");
 		await act(async () => agentStop("claude")!.click());
 		await s.settle();
-		expect((await s.user.account()).defaults.harness).toBe("claude");
+		expect((await s.user.account()).defaults.agent).toBe("claude");
 		expect(build().dataset.agent).toBe("claude");
 		expect(planning.textContent).toContain("GPT-6 Luna");
 		// A model only another agent runs says so, and picking it saves that agent with it: nothing is refused.
@@ -229,14 +229,14 @@ it("chooses the default model and agent in Settings → Runs in one control, and
 		await s.settle();
 		const switched = (await s.user.account()).defaults;
 		expect(switched.model).toBe(other!.dataset.value);
-		expect(switched.harness).not.toBe("claude");
-		expect(switched.harness).not.toBeNull();
+		expect(switched.agent).not.toBe("claude");
+		expect(switched.agent).not.toBeNull();
 		expect(s.host.querySelector(".run-section .tone-warn")).toBeNull();
 		// Back to Auto: the named agent is cleared, not replaced by another.
 		await optionsOf(build());
 		await act(async () => agentStop("auto")!.click());
 		await s.settle();
-		expect((await s.user.account()).defaults.harness).toBeNull();
+		expect((await s.user.account()).defaults.agent).toBeNull();
 		expect(build().dataset.agent).toBe("");
 	} finally {
 		s.close();

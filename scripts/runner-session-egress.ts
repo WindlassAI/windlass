@@ -163,9 +163,9 @@ export async function sessionEgress(
 		);
 		for (const harness of ["windlass", "claude"] as const) {
 			const session = await user.createSession({
-				place: { kind: "machine", machineId },
+				place: { machine: machineId },
 				repoUrl,
-				harness,
+				agent: harness,
 			});
 			const conn = client.agentSession.get([uid, session.id], { params }).connect();
 			const items: TimelineItem[] = [];

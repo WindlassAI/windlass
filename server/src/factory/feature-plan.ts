@@ -13,7 +13,6 @@ import type {
 } from "../contract.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
 import { choice } from "./answered.js";
-import { runAgent } from "./decide-run.js";
 import { SUBTASK_HARNESSES, anyOf, subtaskHarnessProblem, harnessName, knownHarness } from "../sandbox/harnesses.js";
 import { MAX_ACCEPTANCE_CRITERIA, MAX_ITEM_BODY_CHARS, MAX_NOTE_CHARS, MAX_TITLE_CHARS } from "../contract.js";
 
@@ -62,7 +61,7 @@ export function editablePartAgents(
 }
 
 export function subtaskHarness(task: Pick<PlanSubtask, "resolved" | "agent">) {
-	return task.resolved?.agent ?? task.agent?.harness ?? "windlass";
+	return task.resolved?.agent ?? task.agent?.agent ?? "windlass";
 }
 
 // Remove this approval stopgap when every agent can plan and build Plan-first parts.
@@ -104,7 +103,7 @@ export function planRecovery(
 function agentWords(agent: SubtaskAgent | undefined): string {
 	if (!agent) return "the resolved default agent";
 	const choice = [agent.model ?? "its default model", ...(agent.effort ? [agent.effort + " effort"] : [])].join(", ");
-	return `${agent.harness ? harnessName(agent.harness) : "the resolved default agent"} (${choice})`;
+	return `${agent.agent ? harnessName(agent.agent) : "the resolved default agent"} (${choice})`;
 }
 
 /** The choices that approve a proposed plan: as planned, or as one implementer. */
@@ -144,7 +143,7 @@ export function approvalText(plan: FeaturePlan): string {
 				words(s.budget) +
 				(s.place ? ` on ‘${s.place.prefer}’: ${s.place.reason}` : "") +
 				" — " +
-				agentWords(s.resolved ? runAgent(s.resolved) : s.agent) +
+				agentWords(s.resolved ?? s.agent) +
 				(s.needs?.hostedSize ? " · hosted size " + s.needs.hostedSize : ""),
 		),
 		...(cross && final
@@ -304,10 +303,10 @@ export function agentOf(value: unknown): SubtaskAgent | undefined {
 	if (value == null) return undefined;
 	const a = record(value);
 	for (const key of Object.keys(a))
-		requirePlan(["harness", "model", "effort"].includes(key), "Unknown agent field: " + key);
+		requirePlan(["agent", "model", "effort"].includes(key), "Unknown agent field: " + key);
 	// No agent named: decideRun picks one for the model.
-	const named = a.harness !== undefined && a.harness !== null;
-	const harness = named ? knownHarness(a.harness) : undefined;
+	const named = a.agent !== undefined && a.agent !== null;
+	const harness = named ? knownHarness(a.agent) : undefined;
 	requirePlan(
 		harness !== null,
 		`Choose a supported agent: ${anyOf(["windlass", ...SUBTASK_HARNESSES.map(agent => agent.id)])}.`,
@@ -325,7 +324,7 @@ export function agentOf(value: unknown): SubtaskAgent | undefined {
 		a.effort === undefined || a.effort === null || a.effort === "" ? undefined : id(a.effort, "effort", 64);
 	if (harness === undefined && model === undefined && effort === undefined) return undefined;
 	return {
-		...(harness !== undefined && { harness }),
+		...(harness !== undefined && { agent: harness }),
 		...(model !== undefined && { model }),
 		...(effort !== undefined && { effort }),
 	};
@@ -365,7 +364,7 @@ function placementFields(s: Record<string, unknown>): Pick<PlanSubtask, "place" 
 		}
 		// A part once named its sandbox profile. A place has one now, so a plan that still names one is taken without it.
 		// Before subtasks named their agent, a need named its harness: read as the agent.
-		if (n.harness !== undefined) result.agent = agentOf({ harness: n.harness });
+		if (n.harness !== undefined) result.agent = agentOf({ agent: n.harness });
 		for (const key of ["cpus", "memoryGiB"] as const)
 			if (n[key] !== undefined) {
 				const value = n[key];
@@ -380,7 +379,7 @@ function placementFields(s: Record<string, unknown>): Pick<PlanSubtask, "place" 
 	if (s.agent !== undefined && s.agent !== null) {
 		const agent = agentOf(s.agent);
 		requirePlan(
-			!result.agent || result.agent.harness === (agent?.harness ?? "windlass"),
+			!result.agent || result.agent.agent === (agent?.agent ?? "windlass"),
 			"Name the subtask's agent once, in agent.",
 		);
 		if (agent) result.agent = agent;

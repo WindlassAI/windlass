@@ -21,7 +21,7 @@ import type {
 	ItemState,
 	ItemStep,
 	ItemTask,
-	SandboxPlace,
+	ConcretePlace,
 	TurnOutcome,
 	Verdict,
 	VerdictRun,
@@ -400,7 +400,7 @@ export interface FactoryItem {
 	runsOthers?: string[];
 	/** Decided when the builder binds to its place. */
 	reviewer?: { on: true } | { off: "deployment" | "feature" | "machine" | "profile" };
-	place: SandboxPlace;
+	place: ConcretePlace;
 	machineRemoved: boolean;
 	budget: ItemBudget;
 	spent: ItemSpend;
@@ -553,7 +553,7 @@ export type Fact =
 			reviewer: NonNullable<FactoryItem["reviewer"]>;
 			reviewerSessionId: string | null;
 			at: number;
-			place: SandboxPlace;
+			place: ConcretePlace;
 			agent: NonNullable<FactoryItem["agent"]>;
 			/** The settings' lowest layer the item started with (the deployment's), kept so the item reads what it started on. */
 			defaults?: import("./decide-run.js").RunSettings;

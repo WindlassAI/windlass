@@ -93,8 +93,8 @@ function LimitCard({
 	onSave(patch: PayWithPatch): void;
 }) {
 	const { harness, key } = row;
-	const choice = choices.find(one => one.harness === harness) ?? {
-		harness,
+	const choice = choices.find(one => one.agent === harness) ?? {
+		agent: harness,
 		payWith: "plan-then-key" as const,
 		whenLimited: null,
 		keyIfStopped: false,

@@ -50,7 +50,7 @@ export function checkSummary(
 ): string {
 	const sha = commentText(v.head.slice(0, 7), 7);
 	// Name the agent that built the commit ("Built by Claude Code"), not the platform's own name.
-	const head = `Built by ${harnessName(agent?.harness ?? "windlass")}. ${checkTitle(v, review, unfinished)}.`;
+	const head = `Built by ${harnessName(agent?.agent ?? "windlass")}. ${checkTitle(v, review, unfinished)}.`;
 	// ci.said can include raw API or job output. Render the CI sentence without that diagnostic.
 	const ci =
 		v.ci.state === "unread" && v.ci.said

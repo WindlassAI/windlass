@@ -25,7 +25,7 @@ import {
 	type ItemView,
 	type MachineSummary,
 	type OthersTextChoice,
-	type SandboxPlace,
+	type ConcretePlace,
 	type SessionSnapshot,
 	type SessionSummary,
 	type UsageNumbers,
@@ -64,7 +64,6 @@ import {
 	type useSession,
 } from "../state/hooks";
 import { useRunAccount } from "../state/run";
-import { runPlace } from "../../../server/src/factory/decide-run";
 import {
 	requestPublish,
 	setPanelHidden,
@@ -83,8 +82,8 @@ const MACHINE_GRACE_MS = 10 * 60_000;
  * The machine a session runs on, from the user's live list of machines: undefined for a hosted session
  * and while the list is not known, null once it is known and the machine is not in it (it was removed).
  */
-export function useSessionMachine(place: SandboxPlace | undefined): MachineSummary | null | undefined {
-	const machineId = place?.kind === "machine" ? place.machineId : null;
+export function useSessionMachine(place: ConcretePlace | undefined): MachineSummary | null | undefined {
+	const machineId = typeof place === "object" ? place.machine : null;
 	const { list } = useMachines(machineId !== null);
 	if (machineId === null || list === null) return undefined;
 	return list.find(machine => machine.machineId === machineId) ?? null;
@@ -267,14 +266,14 @@ export function SessionCrumb({
 }: {
 	title: string | null;
 	status: Parameters<typeof StatusBadge>[0]["status"] | null;
-	place?: SandboxPlace;
+	place?: ConcretePlace;
 	machine?: MachineSummary | null;
 	item?: SessionSummary["item"];
-	harness?: SessionSummary["harness"];
+	harness?: SessionSummary["agent"];
 	summary?: SessionSummary | null;
 	itemView?: ItemView | null;
 }) {
-	const harnessName = acpHarnessName({ harness });
+	const harnessName = acpHarnessName({ agent: harness });
 	const machineName = machine ? machineLabel(machine) : null;
 	const repository = summary?.repository ?? null;
 	const live =
@@ -286,7 +285,7 @@ export function SessionCrumb({
 			</PageTrail>
 			<div className="crumb-end">
 				<p className="crumb-facts">
-					{place?.kind === "machine" ? (
+					{typeof place === "object" ? (
 						<span className="chip crumb-place">
 							{harnessName ? <AgentGlyph harness={harness ?? "windlass"} size={11} inline /> : null}
 							{harnessName
@@ -355,14 +354,14 @@ function limitNote(numbers: UsageNumbers | null, summary: SessionSummary): strin
 	const left = allowanceState(numbers, USAGE_LOW_SHARE);
 	const resets = localTime(numbers.resetsAt);
 	// The month's hosted minutes count only where the agent runs hosted.
-	if (summary.place.kind === "hosted" && monthState(numbers) !== "plenty") {
+	if (summary.place === "hosted" && monthState(numbers) !== "plenty") {
 		const month = monthSentence(numbers, null);
 		if (month !== null)
 			return monthState(numbers) === "used" && summary.status !== "idle"
 				? `${month} This turn is stopped when the time it holds is over, with its files kept.`
 				: month;
 	}
-	if (summary.place.kind !== "hosted" && numbers.hosted) return null;
+	if (summary.place !== "hosted" && numbers.hosted) return null;
 	if (left === "used") {
 		return summary.status === "idle"
 			? `Today's sandbox time is used up, so a turn cannot start before ${resets}.`
@@ -391,18 +390,18 @@ export function Session({
 	const { client, explain, platform } = useApp();
 	const models = useModels();
 	const hostedAgent =
-		state.summary?.place.kind === "hosted" && state.summary.harness !== "windlass" ? state.summary.harness : undefined;
+		state.summary?.place === "hosted" && state.summary.agent !== "windlass" ? state.summary.agent : undefined;
 	const keys = useHostedCredentials(!!hostedAgent);
 	// A plan is offered for a hosted agent only where the user may pay with plans.
 	const connectionRead = useConnectionInputs();
 	const connectionInputs = connectionRead.inputs;
 	// The account as decideRun reads it, for the composer's model menu: a machine session's own machine and its catalogs.
 	const sessionPlace = state.summary?.place;
-	const machines = useMachines(sessionPlace?.kind === "machine");
+	const machines = useMachines(typeof sessionPlace === "object");
 	const runMachines =
-		sessionPlace?.kind !== "machine"
+		typeof sessionPlace !== "object"
 			? []
-			: (machines.list?.filter(one => one.machineId === sessionPlace.machineId) ?? (machines.error ? [] : null));
+			: (machines.list?.filter(one => one.machineId === sessionPlace.machine) ?? (machines.error ? [] : null));
 	const runAccount = useRunAccount(runMachines, connectionRead, useCatalogReads(runMachines).catalogs);
 	const plansAllowed = connectionInputs?.plans.allowed ?? false;
 	const auth = useAuth();
@@ -573,11 +572,11 @@ export function Session({
 	const { summary, profile, view } = state;
 	// A hosted sandbox reaches what its repository's setting narrows the deployment's network to.
 	const hosted =
-		summary.place.kind === "hosted"
+		summary.place === "hosted"
 			? hostedSessionNetwork(profile, platform.info?.hostedEgress, summary.networkSetting)
 			: null;
 	const reach =
-		summary.place.kind === "machine"
+		typeof summary.place === "object"
 			? machineNote(
 					state.machine,
 					machine,
@@ -645,7 +644,7 @@ export function Session({
 					</div>
 				) : null}
 				{machine?.harnesses
-					?.filter(h => h.id === summary.harness)
+					?.filter(h => h.id === summary.agent)
 					.map(h => (
 						<HarnessStatus key={h.id} harness={h} machineName={machineLabel(machine)} />
 					))}
@@ -696,10 +695,10 @@ export function Session({
 						models={
 							summary.capabilities.models === "harness"
 								? harnessModelsOf(summary)
-								: windlassModelsAt(models.list, connectionInputs, summary.place.kind === "machine")
+								: windlassModelsAt(models.list, connectionInputs, typeof summary.place === "object")
 						}
 						model={summary.model}
-						run={{ account: runAccount, agent: summary.harness ?? "windlass", place: runPlace(summary.place) }}
+						run={{ account: runAccount, agent: summary.agent ?? "windlass", place: summary.place }}
 						effort={summary.effort ?? null}
 						modelProblem={
 							hostedAgent
@@ -713,14 +712,14 @@ export function Session({
 										)
 								: undefined
 						}
-						harness={summary.capabilities.models === "harness" ? HARNESS_NAMES[summary.harness ?? "windlass"] : null}
+						harness={summary.capabilities.models === "harness" ? HARNESS_NAMES[summary.agent ?? "windlass"] : null}
 						modes={sessionModes(summary)}
 						mode={summary.mode}
 						onMode={setMode}
 						planMode={summary.capabilities.planMode ? { on: planMode, onChange: setPlanMode } : null}
 						initial={handover}
 						suggestion={suggestion}
-						limitNote={summary.place.kind === "machine" ? null : limitNote(allowance, summary)}
+						limitNote={typeof summary.place === "object" ? null : limitNote(allowance, summary)}
 						closed={reach?.removed ? "Its machine was removed, so this agent cannot run again." : null}
 						onSend={async input => {
 							try {
@@ -746,7 +745,7 @@ export function Session({
 			<SidePanel
 				egress={machine?.egress ?? hosted?.egress}
 				network={hosted?.network}
-				hosted={summary.place.kind === "hosted"}
+				hosted={summary.place === "hosted"}
 				domains={machine?.egressDomains}
 				machineName={machine ? machineLabel(machine) : null}
 				sessionId={sessionId}

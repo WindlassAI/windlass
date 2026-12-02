@@ -44,7 +44,7 @@
 	},
 	"server/src/actors/user.ts": {
 		"location.harness === \"windlass\"": 1,
-		"session.harness !== \"windlass\"": 1
+		"session.agent !== \"windlass\"": 1
 	},
 	"server/src/factory/budget.ts": {
 		"harness === \"windlass\"": 1
@@ -80,9 +80,9 @@
 		"case \"opencode\":": 1
 	},
 	"web/src/components/SidePanel.tsx": {
-		"summary.harness !== \"windlass\"": 1,
-		"summary.harness === \"codex\"": 1,
-		"summary.harness === \"opencode\"": 1
+		"summary.agent !== \"windlass\"": 1,
+		"summary.agent === \"codex\"": 1,
+		"summary.agent === \"opencode\"": 1
 	},
 	"web/src/components/TrayControls.tsx": {
 		"harness === \"windlass\"": 1
@@ -95,13 +95,13 @@
 	"web/src/lib/acp.ts": {
 		"harness.id === \"opencode\"": 1,
 		"id !== \"windlass\"": 1,
-		"summary.harness === \"windlass\"": 1
+		"summary.agent === \"windlass\"": 1
 	},
 	"web/src/lib/connections.ts": {
 		"harness === \"windlass\"": 4
 	},
 	"web/src/lib/item-agent.ts": {
-		"agent.harness === \"claude\"": 1
+		"agent.agent === \"claude\"": 1
 	},
 	"web/src/lib/models.ts": {
 		"entry.id === \"opencode\"": 1
@@ -115,7 +115,7 @@
 		"info.runnerHarnesses?.includes(\"opencode\")": 1
 	},
 	"web/src/screens/Session.tsx": {
-		"state.summary.harness !== \"windlass\"": 1
+		"state.summary.agent !== \"windlass\"": 1
 	},
 	"web/src/site/Landing.tsx": {
 		"agent.id === \"windlass\"": 1,

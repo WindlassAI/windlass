@@ -276,7 +276,7 @@ function newItem(
 		task: { title: "Fix add()", body: "add(1, 2) returns -1.", acceptance: ["add(1, 2) is 3"], base: "main" },
 		...(more.mode && { mode: more.mode }),
 		reviewer: more.reviewer ?? { off: "deployment" },
-		place: { kind: "hosted" },
+		place: "hosted",
 		budget: { ...FACTORY_DEFAULTS.item, ...more.budget },
 	});
 }
@@ -1112,11 +1112,10 @@ const movedReading: Row["fact"] = ({ key }) => ({
 	openItems: 1,
 	prHead: H(2),
 });
-drive(
-	"review: a machine item starts its reviewer after CI",
-	{ ...reviewerOn(), place: { kind: "machine", machineId: "local" } },
-	[...toCi, { ...reviewStarts(ciPassed), state: "queued" }],
-);
+drive("review: a machine item starts its reviewer after CI", { ...reviewerOn(), place: { machine: "local" } }, [
+	...toCi,
+	{ ...reviewStarts(ciPassed), state: "queued" },
+]);
 drive("review: a rerun that fails during review changes the platform verdict", reviewerOn(), [
 	...reviewing,
 	refresh(endReview({ review: filing("approve") })),
@@ -1571,7 +1570,7 @@ print("\n== R4: the second review sends the builder back");
 		"only an item whose reviewer can send its builder back has a review round cap",
 		reviewSendsBack(reviewerOn()) &&
 			!reviewSendsBack(newItem()) &&
-			!reviewSendsBack({ ...reviewerOn(), place: { kind: "machine", machineId: "local" } }) &&
+			!reviewSendsBack({ ...reviewerOn(), place: { machine: "local" } }) &&
 			!reviewSendsBack({ ...reviewerOn(), mode: "orchestrate" }) &&
 			!reviewSendsBack({ ...reviewerOn(), parent: { itemId: "i_feature", key: "first", title: "Feature" } }),
 	);
@@ -2961,9 +2960,9 @@ function askedEnd(
 			id: "i_00000000000000aa",
 			task: { title: "Fix add()", body: "add(1, 2) returns -1.", acceptance: ["add(1, 2) is 3"], base: "main" },
 			reviewer: { off: "deployment" },
-			place: { kind: "machine", machineId: "m1" },
+			place: { machine: "m1" },
 			budget: FACTORY_DEFAULTS.item,
-			agent: { harness, model: "default" },
+			agent: { agent: harness, model: "default" },
 		});
 		const report = {
 			screenshots: [],
@@ -3561,7 +3560,7 @@ drive("manually retrying does not reset the automatic allowance", newItem(), [
 {
 	const child: FactoryItem = {
 		...newItem(),
-		place: { kind: "machine", machineId: "studio" },
+		place: { machine: "studio" },
 		parent: { itemId: "i_feature", key: "first", title: "Feature" },
 	};
 	const failure =
@@ -4663,9 +4662,9 @@ expect(
 const spentAll = { tokens: 2_000_000, rawTokens: 18_000_000, turns: 3, activeSeconds: 600, hostedSeconds: 9000 };
 expect(
 	"a budget: tokens used up while a turn is unpriced, names the exhausted budget",
-	budgetStop(FACTORY_DEFAULTS.item, { ...spentAll, usdUnknown: true }, { kind: "hosted" })?.sentence ===
+	budgetStop(FACTORY_DEFAULTS.item, { ...spentAll, usdUnknown: true }, "hosted")?.sentence ===
 		"Used its 2M-token budget.",
-	budgetStop(FACTORY_DEFAULTS.item, { ...spentAll, usdUnknown: true }, { kind: "hosted" })?.sentence,
+	budgetStop(FACTORY_DEFAULTS.item, { ...spentAll, usdUnknown: true }, "hosted")?.sentence,
 );
 {
 	const { weightedTokens, CACHED_INPUT_WEIGHT } = await import("../server/src/factory/budget.js");
@@ -4687,8 +4686,8 @@ expect(
 }
 expect(
 	"hosted sandbox seconds are no limit on a machine",
-	budgetStop(FACTORY_DEFAULTS.item, { ...spentAll, tokens: 0 }, { kind: "machine", machineId: "m1" }) === null &&
-		budgetStop(FACTORY_DEFAULTS.item, { ...spentAll, tokens: 0 }, { kind: "hosted" })?.cause === "hostedSeconds",
+	budgetStop(FACTORY_DEFAULTS.item, { ...spentAll, tokens: 0 }, { machine: "m1" }) === null &&
+		budgetStop(FACTORY_DEFAULTS.item, { ...spentAll, tokens: 0 }, "hosted")?.cause === "hostedSeconds",
 );
 
 {
@@ -4697,23 +4696,22 @@ expect(
 	const spent = { tokens: 3_000_000, rawTokens: 9_000_000, turns: 2, activeSeconds: 60, hostedSeconds: 10 };
 	expect(
 		"budget units: dollars hold an item with a dollar budget, and tokens no longer",
-		budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 2 }, { kind: "hosted" }) === null &&
-			budgetStop(FACTORY_DEFAULTS.item, spent, { kind: "hosted" }) === null &&
-			budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 5 }, { kind: "hosted" })?.sentence ===
+		budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 2 }, "hosted") === null &&
+			budgetStop(FACTORY_DEFAULTS.item, spent, "hosted") === null &&
+			budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 5 }, "hosted")?.sentence ===
 				"Used $5 of its $5 budget on API keys.",
 	);
 	expect(
 		"budget units: a turn that could not be priced leaves tokens holding too",
-		budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 1, usdUnknown: true }, { kind: "hosted" })?.cause === "tokens" &&
+		budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 1, usdUnknown: true }, "hosted")?.cause === "tokens" &&
 			JSON.stringify(budgetUnits(FACTORY_DEFAULTS.item, { usdUnknown: true })) ===
 				JSON.stringify({ usd: true, tokens: true, hostedSeconds: true }) &&
-			budgetStop(FACTORY_DEFAULTS.item, { ...spent, usdUnknown: true }, { kind: "hosted" })?.sentence ===
+			budgetStop(FACTORY_DEFAULTS.item, { ...spent, usdUnknown: true }, "hosted")?.sentence ===
 				"Used its 2M-token budget.",
 	);
 	expect(
 		"budget units: an item filed with tokens only holds to tokens whatever it spent",
-		budgetStop({ tokens: 2_000_000, hostedSeconds: 7200 }, { ...spent, usd: 99 }, { kind: "hosted" })?.cause ===
-			"tokens",
+		budgetStop({ tokens: 2_000_000, hostedSeconds: 7200 }, { ...spent, usd: 99 }, "hosted")?.cause === "tokens",
 	);
 	expect(
 		"a part's dollars follow its planned tokens",
@@ -4721,7 +4719,7 @@ expect(
 			JSON.stringify(partShare({ tokens: 2_000_000, hostedSeconds: 1 }, 500_000)) === "{}",
 	);
 	const meter = {
-		harness: "claude" as const,
+		agent: "claude" as const,
 		model: "claude-sonnet-4-5",
 		provider: "anthropic" as const,
 		payer: "key" as const,
@@ -4765,7 +4763,7 @@ expect(
 			"an unpriced key turn sets tokens holding; an unpriced plan turn sets nothing",
 			unpriced.usd === 3 &&
 				unpriced.usdUnknown === true &&
-				budgetStop(FACTORY_DEFAULTS.item, { ...unpriced, tokens: 2_000_000 }, { kind: "hosted" })?.cause === "tokens" &&
+				budgetStop(FACTORY_DEFAULTS.item, { ...unpriced, tokens: 2_000_000 }, "hosted")?.cause === "tokens" &&
 				planUnpriced.usd === undefined &&
 				planUnpriced.usdUnknown === undefined &&
 				planUnpriced.tokens === 0,
@@ -4823,7 +4821,7 @@ drive("an item on a key asks in dollars when its budget is used", newItem({ budg
 	},
 ]);
 const planMeter = {
-	harness: "windlass" as const,
+	agent: "windlass" as const,
 	model: "gpt-5",
 	provider: "openai" as const,
 	payer: "plan" as const,
@@ -4975,8 +4973,8 @@ drive("a mixed item: the key's turn after a plan's is asked about on the key's d
 	const spent = { tokens: 0, turns: 2, activeSeconds: 0, hostedSeconds: 0, usd: 5.1, usage };
 	expect(
 		"an older mixed item is asked about its figure as it is; a new one about its keys",
-		budgetStop(FACTORY_DEFAULTS.item, spent, { kind: "hosted" })?.sentence === "Used $5.10 of its $5 budget." &&
-			budgetStop(FACTORY_DEFAULTS.item, { ...spent, keysOnly: true }, { kind: "hosted" })?.sentence ===
+		budgetStop(FACTORY_DEFAULTS.item, spent, "hosted")?.sentence === "Used $5.10 of its $5 budget." &&
+			budgetStop(FACTORY_DEFAULTS.item, { ...spent, keysOnly: true }, "hosted")?.sentence ===
 				"Used $5.10 of its $5 budget on API keys.",
 	);
 }
@@ -4985,7 +4983,7 @@ drive("a mixed item: the key's turn after a plan's is asked about on the key's d
 	const hostedPlan = newItem();
 	const { chargeTurn } = await import("../server/src/factory/change.js");
 	chargeTurn(hostedPlan, { tokens: 10, hostedSeconds: 7200, meter: planMeter, usd: 0 });
-	const machinePlan = { ...newItem(), place: { kind: "machine" as const, machineId: "m1" } };
+	const machinePlan = { ...newItem(), place: { machine: "m1" } };
 	chargeTurn(machinePlan, { tokens: 10, hostedSeconds: 7200, meter: { ...planMeter, payer: "machine-plan" }, usd: 0 });
 	expect(
 		"a plan-paid hosted item still stops at its sandbox time; a machine item has no sandbox-time stop",
@@ -5015,7 +5013,7 @@ drive("a mixed item: the key's turn after a plan's is asked about on the key's d
 	);
 }
 
-const machineItem = { ...newItem(), place: { kind: "machine" as const, machineId: "m1" } };
+const machineItem = { ...newItem(), place: { machine: "m1" } };
 drive("a machine out of memory asks how to continue in its slot", machineItem, [
 	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
 	{ fact: started(), state: "working", effects: ["check_turn"] },
@@ -5127,9 +5125,9 @@ expect(
 			id: "i_00000000000000aa",
 			task: { title: "Fix add()", body: "add(1, 2) returns -1.", acceptance: ["add(1, 2) is 3"], base: "main" },
 			reviewer: { off: "deployment" },
-			place: { kind: "machine", machineId: "m1" },
+			place: { machine: "m1" },
 			budget: { ...FACTORY_DEFAULTS.item, ...budget },
-			agent: { harness, model: harness === "claude" ? "sonnet" : "default" },
+			agent: { agent: harness, model: harness === "claude" ? "sonnet" : "default" },
 		});
 	const usage = { inputTokens: 33_000, cachedInputTokens: 30_000, outputTokens: 500, reasoningTokens: 100 };
 	const claudeTurn = agentTurn("claude", usage, { cost: null, fiveHourUsedPct: 41 }, 38);
@@ -5500,9 +5498,9 @@ expect(
 			id: "i_00000000000000ab",
 			task: { title: "Fix add()", body: "add(1, 2) returns -1.", acceptance: ["add(1, 2) is 3"], base: "main" },
 			reviewer: { off: "deployment" },
-			place: { kind: "machine", machineId: "m1" },
+			place: { machine: "m1" },
 			budget: { ...FACTORY_DEFAULTS.item, ...budget },
-			agent: { harness: "codex", model: "default", signIn },
+			agent: { agent: "codex", model: "default", signIn },
 		});
 	expect("a Codex item keeps the sign-in it was filed with", itemAgent(codexItem("chatgpt")).signIn === "chatgpt");
 	const chatgpt = afterTurn(
@@ -5594,7 +5592,7 @@ const verdict = (evidence: Verified, state: "passed" | "failed" | "none" | "not_
 		run: 1,
 		head: H(1),
 		at: T0,
-		place: { kind: "machine", machineId: "m1" },
+		place: { machine: "m1" },
 		gate: { outcome: "succeeded", verified: evidence, flags: [] },
 		ci: { state, runs: [], said: null },
 		acceptance: [],
@@ -5701,7 +5699,7 @@ const unread = verdict(PASSED, "not_permitted");
 				run: 1,
 				head: H(1),
 				at: T0,
-				place: { kind: "hosted" },
+				place: "hosted",
 				gate,
 				ci: {
 					state,
@@ -5733,7 +5731,7 @@ const unread = verdict(PASSED, "not_permitted");
 		run: 1,
 		head: H(1),
 		at: T0,
-		place: { kind: "hosted" },
+		place: "hosted",
 		gate: { outcome: "succeeded", verified: checksOf.none, flags: [] },
 		ci: { state: "passed", runs: [{ name: "build", app: "ci", conclusion: "success", url: "" }], said: null },
 		acceptance: [],
@@ -5751,7 +5749,7 @@ const unread = verdict(PASSED, "not_permitted");
 		run: 1,
 		head: H(1),
 		at: T0,
-		place: { kind: "hosted" },
+		place: "hosted",
 		gate: {
 			outcome: "succeeded",
 			verified: checksOf.none,
@@ -5771,7 +5769,7 @@ const unread = verdict(PASSED, "not_permitted");
 		run: 1,
 		head: H(1),
 		at: T0,
-		place: { kind: "hosted" },
+		place: "hosted",
 		gate: { outcome: "interrupted", verified: checksOf.none, flags: [] },
 		ci: { state: "passed", runs: [], said: null },
 		acceptance: [],
@@ -5819,7 +5817,7 @@ function walk(
 	return { item, last };
 }
 {
-	const place = { kind: "machine" as const, machineId: "local" };
+	const place = { machine: "local" };
 	const mac = { machineId: "local", name: "mac", online: true, turns: { max: 4, running: 2, queued: 0 } };
 	const machine = (max: number, busy: number, online = true) =>
 		({
@@ -5837,7 +5835,7 @@ function walk(
 
 	const { NO_SUBSCRIPTION } = await import("../server/src/billing/plans.js");
 	const { plannerHostedCapacity } = await import("../server/src/actors/user-items.js");
-	const hosted = { kind: "hosted" as const };
+	const hosted = "hosted" as const;
 	const exempt = { id: 0, overrides: {}, billing: null };
 	const free = { ...exempt, billing: NO_SUBSCRIPTION };
 	const single = "Hosted parts run one at a time on this account. Prefer fewer, larger parts";
@@ -6009,18 +6007,14 @@ const pushedRun = (head: string) => [
 	drive("feature hands over when second reviews are off", { ...feature, reviewer: { off: "deployment" } }, [
 		handoverWithout(freshCi, "turned off for this deployment"),
 	]);
-	drive(
-		"feature on a machine starts the whole-feature review",
-		{ ...feature, place: { kind: "machine", machineId: "local" } },
-		[
-			{
-				fact: freshCi,
-				state: "queued",
-				effects: ["verdict", "verified_check", "deliver", "check_turn", "poll_pr"],
-				also: o => holds(effect(o, "deliver")?.to === "review", "the feature did not reach its reviewer"),
-			},
-		],
-	);
+	drive("feature on a machine starts the whole-feature review", { ...feature, place: { machine: "local" } }, [
+		{
+			fact: freshCi,
+			state: "queued",
+			effects: ["verdict", "verified_check", "deliver", "check_turn", "poll_pr"],
+			also: o => holds(effect(o, "deliver")?.to === "review", "the feature did not reach its reviewer"),
+		},
+	]);
 }
 
 // Exercise the actual plan filing, reviewer receipt and handoff transitions, including stale receipts.
@@ -6971,26 +6965,24 @@ const pushedRun = (head: string) => [
 		},
 	};
 	const chosen = walk(limited, [
-		{ kind: "set_subtask_agent", key: "third", agent: { harness: "windlass", model: "m2" }, inventory },
+		{ kind: "set_subtask_agent", key: "third", agent: { agent: "windlass", model: "m2" }, inventory },
 	]).item;
 	assert.deepEqual(
 		[chosen.featurePlan!.subtasks[2]!.agent, chosen.approvedPlan!.subtasks[2]!.agent],
 		[
-			{ harness: "windlass", model: "m2" },
-			{ harness: "windlass", model: "m2" },
+			{ agent: "windlass", model: "m2" },
+			{ agent: "windlass", model: "m2" },
 		],
 	);
 	assert.equal(
-		walk(limited, [{ kind: "set_subtask_agent", key: "first", agent: { harness: "windlass", model: "m2" }, inventory }])
+		walk(limited, [{ kind: "set_subtask_agent", key: "first", agent: { agent: "windlass", model: "m2" }, inventory }])
 			.item.featurePlan!.subtasks[0]!.agent,
 		undefined,
 	);
 	// SPEC: no substitution (rule 5): a model chosen on the part that its agent does not list is refused with the reason.
 	let unlisted: string | null = null;
 	try {
-		walk(limited, [
-			{ kind: "set_subtask_agent", key: "third", agent: { harness: "windlass", model: "m9" }, inventory },
-		]);
+		walk(limited, [{ kind: "set_subtask_agent", key: "third", agent: { agent: "windlass", model: "m9" }, inventory }]);
 	} catch (error) {
 		unlisted = error instanceof Error ? error.message : String(error);
 	}
@@ -6999,7 +6991,7 @@ const pushedRun = (head: string) => [
 	// plan then key by default; decision A refuses only a stopped or switched-off plan).
 	let restored: string;
 	try {
-		const restore = walk({ ...chosen, context: { account: { harness: "claude" } } }, [
+		const restore = walk({ ...chosen, context: { account: { agent: "claude" } } }, [
 			{
 				kind: "set_subtask_agent",
 				key: "third",
@@ -7128,7 +7120,7 @@ const pushedRun = (head: string) => [
 	]).item;
 	const failedMerge = { kind: "feature_updated", key: updating.joining!.key, result: { conflicts: ["src/setup.ts"] } };
 	// Planned parts use Windlass, but a newly generated repair inherits Claude Code: it starts unasked, as a Windlass repair does.
-	const withRepairDefault = { ...updating, context: { account: { harness: "claude" as const } } };
+	const withRepairDefault = { ...updating, context: { account: { agent: "claude" as const } } };
 	const generated = walk(withRepairDefault, [failedMerge]).item;
 	const newFix = generated.jobs!.at(-1)!;
 	const placedRepair = walk(generated, [
@@ -7150,7 +7142,7 @@ const pushedRun = (head: string) => [
 		"a generated repair on Claude Code is placed on Hosted, paid by the Anthropic key alone",
 		placedRepair.item.question === null &&
 			placedFix.task.resolved?.agent === "claude" &&
-			placedFix.placement?.place.kind === "hosted" &&
+			placedFix.placement?.place === "hosted" &&
 			effect(placedRepair.last, "dispatch")?.child === newFix.id,
 		JSON.stringify({
 			question: placedRepair.item.question?.text,
@@ -8215,7 +8207,7 @@ const pushedRun = (head: string) => [
 		run: 1,
 		head: H(1),
 		at: T0,
-		place: { kind: "hosted" },
+		place: "hosted",
 		gate: { outcome: "succeeded", verified: verified("none_set", []), flags: [] },
 		ci: { state: "skipped", runs: [{ name: "deploy", app: "ci", conclusion: "skipped", url: "" }], said: null },
 		acceptance: [],
@@ -8235,7 +8227,7 @@ const pushedRun = (head: string) => [
 		run: 1,
 		head: H(1),
 		at: T0,
-		place: { kind: "hosted" },
+		place: "hosted",
 		gate: { outcome: "succeeded", verified: PASSED, flags: [] },
 		ci: { state: "unread", runs: [], said: null },
 		acceptance: [],
@@ -8247,7 +8239,7 @@ const pushedRun = (head: string) => [
 		run: 1,
 		head: H(1),
 		at: T0,
-		place: { kind: "hosted" },
+		place: "hosted",
 		gate: { outcome: "succeeded", verified: PASSED, flags: [] },
 		ci: { state: "timed_out", runs: [], said: null },
 		acceptance: [],
@@ -8286,7 +8278,7 @@ const pushedRun = (head: string) => [
 		run: 1,
 		head: H(1),
 		at: T0,
-		place: { kind: "hosted" },
+		place: "hosted",
 		gate: { outcome: "succeeded", verified: null, flags: [] },
 		ci: { state: "passed", runs: [ran], said: null },
 		acceptance: [],
@@ -9041,7 +9033,7 @@ const { checkConclusion, checkSummary } = await import("../server/src/factory/ve
 		run: 1,
 		head: HEAD,
 		at: T0,
-		place: { kind: "hosted" },
+		place: "hosted",
 		gate: null,
 		ci: { state: "passed", runs: [], said: null },
 		acceptance: [privateText],
@@ -9837,7 +9829,7 @@ try {
 				run: 1,
 				head: HEAD,
 				at: T0,
-				place: { kind: "hosted" },
+				place: "hosted",
 				gate: null,
 				ci: mixedCi,
 				acceptance: [],

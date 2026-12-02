@@ -15,7 +15,7 @@ test("a former profile reads as the profile of the same place, wherever a record
 	const item = readStored<Saved>(
 		JSON.stringify({
 			item: {
-				place: { kind: "machine", machineId: "m_1" },
+				place: { machine: "m_1" },
 				context: { repository: { profile: "e2b", machineProfile: "docker-windlass-sandbox" }, account: {} },
 				featurePlan: { subtasks: [{ key: "a", needs: { profile: "docker-windlass-sandbox", cpus: 2 } }] },
 				jobs: [{ task: { resolved: { profile: "e2b", place: "hosted" } }, hostedProfile: "e2b" }],

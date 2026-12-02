@@ -397,7 +397,7 @@ test("plan post offers Approve for a plan with a part on another agent, as for a
 				dependsOn: [],
 				owns: [],
 				budget: { tokens: 1 },
-				agent: { harness: "claude" },
+				agent: { agent: "claude" },
 			},
 		],
 	});

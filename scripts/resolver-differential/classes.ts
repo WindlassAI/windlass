@@ -67,7 +67,7 @@ export function agentChosenNearer(one: Case, stage: Outcome["stage"]): boolean {
 		? partStep && one.chosen.agent && canonicalModelId(one.chosen.model(one.chosen.agent), one.chosen.agent)
 		: canonicalModelId(one.chosen.model(shown), shown);
 	const rankOf = (item: unknown, r: unknown, a: unknown) => (item ? 3 : r ? 2 : a ? 1 : 0);
-	const agentRank = rankOf(itemAgent, repo?.harness, account?.harness);
+	const agentRank = rankOf(itemAgent, repo?.agent, account?.agent);
 	const modelRank = PLANNING.has(role)
 		? repo?.reviewModel || account?.reviewModel
 			? rankOf(null, repo?.reviewModel, account?.reviewModel)
@@ -78,7 +78,7 @@ export function agentChosenNearer(one: Case, stage: Outcome["stage"]): boolean {
 
 /** The agent's saved Pay with, where one is saved. */
 const choiceOf = (one: Case, agent: HarnessId): PayWithChoice | undefined =>
-	one.account.payWith.find(c => c.harness === agent && c.updatedAt !== null);
+	one.account.payWith.find(c => c.agent === agent && c.updatedAt !== null);
 
 export type Invariant = "a" | "b" | "c" | "d" | "e" | "waits";
 export interface Violation {

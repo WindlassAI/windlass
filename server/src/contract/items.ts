@@ -1,6 +1,6 @@
 /** Work items: lists, runs, budgets, questions, verdicts, plans and actions. */
 
-import type { HarnessId, IdempotencyKey, SandboxPlace } from "../contract.js";
+import type { HarnessId, IdempotencyKey, ConcretePlace } from "../contract.js";
 import type { GithubId, HostId, RepoAddress, SessionRepository } from "./github.js";
 import type { HostedSize } from "./hosted-sizes.js";
 import type { CheckStatus, Verified, VerifiedFlag } from "./repository.js";
@@ -428,7 +428,7 @@ export interface Verdict {
 /** An item as the user's index lists it. */
 /** Which agent an item's builder runs, on which model, and what that agent said it used. */
 export interface ItemAgent {
-	harness: HarnessId;
+	agent: HarnessId;
 	/** The builder session's model: one of the account's for Windlass, the agent's own id ("sonnet") or "default" for a machine harness. */
 	model: string;
 	/** The effort its turns run at (`CreateItemInput.effort`); null or absent: the agent's default. */
@@ -522,7 +522,7 @@ export interface ItemSummary {
 	repositories?: FeatureRepoView[];
 	/** A cross-repo feature's combined run. */
 	integration?: IntegrationView;
-	place: SandboxPlace;
+	place: ConcretePlace;
 	/** How the item was filed. */
 	source: ItemSource;
 	/** The source issue; null for items not filed through issue intake. */
@@ -698,23 +698,23 @@ export interface PlacementNeeds {
 
 /** A part inherits its resolved implementation agent unless the plan specifies one. A model alone leaves the agent to decideRun. */
 export interface SubtaskAgent {
-	harness?: HarnessId;
-	/** One the place offers for this agent. Left out: the feature's model for Windlass, the agent's own default otherwise. */
-	model?: string;
-	/** One the place offers for the model. Left out: the feature's effort for Windlass on its model, the agent's default otherwise. */
-	effort?: string;
+	agent?: HarnessId;
+	/** One the place offers for this agent. Null or left out: the feature's model for Windlass, the agent's own default otherwise. */
+	model?: string | null;
+	/** One the place offers for the model. Null or left out: the feature's effort for Windlass on its model, the agent's default otherwise. */
+	effort?: string | null;
 }
 
 export interface ChildPlacement {
 	/** What pays for it there, as decideRun decided it. */
 	payer?: import("../factory/decide-run.js").RunPayer;
-	place: SandboxPlace;
+	place: ConcretePlace;
 	name: string;
 	reason: string;
 	units: number;
 	sendSecrets: boolean;
-	/** A machine harness the subtask asked for (`needs.harness`); absent: Windlass. */
-	harness?: HarnessId;
+	/** The machine agent the subtask asked for (`PlanSubtask.agent`); absent: Windlass. */
+	agent?: HarnessId;
 	/** Hosted: the size its `cpus` and `memoryGiB` chose (`hostedSizeFor`). Absent: the feature's size. */
 	hostedSize?: HostedSize;
 }
@@ -723,7 +723,7 @@ export interface PlanSubtask {
 	review?: {
 		inherited: import("../factory/decide-run.js").ResolvedRun;
 		places: {
-			place: SandboxPlace;
+			place: ConcretePlace;
 			name: string;
 			sendSecrets: boolean | null;
 			payer?: import("../factory/decide-run.js").RunPayer;
@@ -880,8 +880,8 @@ export interface CreateItemInput {
 	reviewModel?: string;
 	effort?: string;
 	/** Implementation agent. Planning and review use Windlass. */
-	harness?: HarnessId;
-	place?: SandboxPlace;
+	agent?: HarnessId;
+	place?: ConcretePlace;
 	/** Hosted size for this item and its parts. */
 	hostedSize?: HostedSize;
 	/** True: started at once, as "Start" would. Left out: the item is a draft until started. */

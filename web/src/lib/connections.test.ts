@@ -65,7 +65,7 @@ const choose = (
 	harness: "windlass" | "claude" | "codex",
 	payWith: "plan" | "key" | "plan-then-key",
 	keyIfStopped = false,
-) => [{ harness, payWith, whenLimited: null, keyIfStopped, updatedAt: 1 }];
+) => [{ agent: harness, payWith, whenLimited: null, keyIfStopped, updatedAt: 1 }];
 
 /** What pays for a run as the page's cells say it: the payer, or why nothing does (`paidBy`, `whyUnpaid`). */
 function payerSaid(
@@ -113,12 +113,12 @@ describe("a hosted cell", () => {
 		const both = { keys: [key("anthropic")], plans: { allowed: true, plans: [plan("anthropic")] } };
 		const keyOnly = inputs({
 			...both,
-			payWith: [{ harness: "claude", payWith: "key", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+			payWith: [{ agent: "claude", payWith: "key", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
 		});
 		expect(pageHostedCell("claude", keyOnly)).toMatchObject({ state: "key", label: "Anthropic key" });
 		const planOnly = inputs({
 			...both,
-			payWith: [{ harness: "claude", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+			payWith: [{ agent: "claude", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
 		});
 		expect(pageHostedCell("claude", planOnly)).toMatchObject({ state: "plan", detail: "a@b.com · Max" });
 		const planOnlyNoPlan = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
@@ -428,14 +428,14 @@ describe("an agent's Hosted link on Connections", () => {
 describe("when a plan hits its limit", () => {
 	const choices = [
 		{
-			harness: "claude" as const,
+			agent: "claude" as const,
 			payWith: "plan-then-key" as const,
 			whenLimited: null,
 			keyIfStopped: false,
 			updatedAt: null,
 		},
 		{
-			harness: "codex" as const,
+			agent: "codex" as const,
 			payWith: "plan-then-key" as const,
 			whenLimited: null,
 			keyIfStopped: false,

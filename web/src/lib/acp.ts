@@ -55,8 +55,8 @@ export const MACHINE_HARNESS_ORDER = HARNESS_DISPLAY_ORDER.filter(
 );
 
 /** The name of the harness a session runs when it is not Windlass, which it is when the summary names none; null for Windlass. */
-export function acpHarnessName(summary: Pick<SessionSummary, "harness">): string | null {
-	return summary.harness === undefined || summary.harness === "windlass" ? null : HARNESS_NAMES[summary.harness];
+export function acpHarnessName(summary: Pick<SessionSummary, "agent">): string | null {
+	return summary.agent === undefined || summary.agent === "windlass" ? null : HARNESS_NAMES[summary.agent];
 }
 
 /** The models an ACP harness offered the session, or before its first turn its own default only (server/src/sandbox/harnesses.ts). */
@@ -72,7 +72,7 @@ export function harnessModelsOf(summary: Pick<SessionSummary, "harnessModels">):
 }
 
 /** The session's model in a few words for its panel: an ACP harness's model by the name the harness gave it ("Fable 5.2", not "fable"), its unnamed default as "Claude Code's default"; Windlass's by its readable model name. */
-export function sessionModelWords(summary: Pick<SessionSummary, "harness" | "harnessModels" | "model">): string {
+export function sessionModelWords(summary: Pick<SessionSummary, "agent" | "harnessModels" | "model">): string {
 	const harness = acpHarnessName(summary);
 	if (!harness) return cleanModelName(summary.model);
 	const name = summary.harnessModels?.models.find(model => model.id === summary.model)?.name;

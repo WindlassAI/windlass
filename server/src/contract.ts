@@ -12,7 +12,7 @@
  */
 
 import type { GithubId, PullRequestInfo, SessionRepository } from "./contract/github.js";
-import type { RepositoryNetworkSetting } from "./contract/repository.js";
+import type { ConcretePlace, RepositoryNetworkSetting } from "./contract/repository.js";
 import type { PlanInfo } from "./contract/usage.js";
 export type {
 	UsageNumbers,
@@ -63,9 +63,6 @@ export * from "./contract/schedules.js";
 export * from "./contract/hooks.js";
 
 // Sandboxes
-
-/** Whose machine runs the sandbox. A session keeps its place for its whole life. */
-export type SandboxPlace = { kind: "hosted" } | { kind: "machine"; machineId: string };
 
 export type EgressMode = "open" | "restricted" | "none";
 
@@ -335,7 +332,7 @@ export interface StartTimes {
 	turn: number;
 	/** When the turn started. */
 	at: number;
-	harness: HarnessId;
+	agent: HarnessId;
 	place: "hosted" | "machine" | "e2b";
 	/** A sandbox was made for this turn (false: an existing one was connected or resumed). */
 	newSandbox: boolean;
@@ -356,7 +353,7 @@ export interface StartTimes {
 	/** Windlass's model relay for this turn: the relay container when it was not running, and the turn's forwarder. Part of `prepare`. */
 	relay?: number;
 	/** From starting the agent's process until it answered ACP `initialize`. */
-	agent?: number;
+	agentStart?: number;
 	/** session/new or resume, and the mode and model choices, until the prompt was sent. */
 	session?: number;
 	/** From the prompt being sent to the agent's first output (text, thinking or a tool call). */
@@ -370,13 +367,13 @@ export interface SessionSummary {
 	mode: string;
 	/** For Claude, the machine's reported choices until the session reports its own. Empty for item sessions. */
 	availableModes: SessionMode[];
-	harness?: HarnessId;
+	agent?: HarnessId;
 	/** What its agent can do (`SessionCapabilities`): the screens draw by these, not by `harness`. */
 	capabilities: SessionCapabilities;
 	harnessModels?: ModelList | null;
 	id: string;
 	title: string;
-	place: SandboxPlace;
+	place: ConcretePlace;
 	profile: SandboxProfileId;
 	/** Hosted, where the deployment offers sizes: the size of its sandboxes. */
 	hostedSize?: HostedSize;
@@ -485,14 +482,14 @@ export interface CreateSessionInput {
 	hostedSize?: HostedSize;
 	/** Windlass runs commands without asking unless told to ask. Claude prefers auto when offered. */
 	mode?: string;
-	harness?: HarnessId;
+	agent?: HarnessId;
 	/** Defaults to "New agent"; replaced by the first prompt’s opening phrase when left unset. */
 	title?: string;
 	/**
 	 * Left out: the place decideRun gives role "session" from the repository's and the account's saved defaults
 	 * (Hosted, or a machine). Named, as are `harness`, `model` and `effort`, it is the session's own choice: honoured or refused.
 	 */
-	place?: SandboxPlace;
+	place?: ConcretePlace;
 	/** A model as the agent spells it or canonical (`provider/model`). Left out: the saved default, else the agent's. */
 	model?: string;
 	/** The effort the session's turns run at unless a prompt names another. Left out: the one saved beside the model. */

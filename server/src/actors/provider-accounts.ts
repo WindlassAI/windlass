@@ -70,7 +70,7 @@ function planAccount(plan: ModelPlanStatus & { generation: string }): ProviderAc
 			plan.generation,
 		),
 		provider: plan.provider,
-		harness: planHarness(plan.provider),
+		agent: planHarness(plan.provider),
 		state: plan.health === "limited" ? "limited" : warning ? "warning" : "ok",
 		limitedUntil: plan.health === "limited" ? plan.limitedUntil : null,
 		windows: plan.windows,
@@ -136,7 +136,7 @@ export async function recordProviderUsage(
 						account: {
 							key: accountKey(location, generation),
 							provider: location.provider,
-							harness,
+							agent: harness,
 							state: "ok",
 							limitedUntil: null,
 							windows: [],
@@ -177,7 +177,7 @@ export async function providerAccounts(db: Db, now: number) {
 		const { account } = stored;
 		const location = {
 			place: row.place,
-			harness: account.harness,
+			harness: account.agent,
 			provider: isModelProvider(row.harness) ? row.harness : undefined,
 		};
 		if ((await loginGeneration(db, location)) !== row.generation) continue;
@@ -193,8 +193,8 @@ export async function providerAccounts(db: Db, now: number) {
 
 export function accountFor(accounts: Map<string, ProviderAccount[]>, location: AccountLocation) {
 	const list = accounts.get(accountPlace(location));
-	const account = accountLocation(location).provider ? list?.[0] : list?.find(a => a.harness === location.harness);
-	return account && { ...account, harness: location.harness };
+	const account = accountLocation(location).provider ? list?.[0] : list?.find(a => a.agent === location.harness);
+	return account && { ...account, agent: location.harness };
 }
 
 export function accountsAt(
@@ -213,7 +213,7 @@ export function accountsAt(
 /** The plan accounts that hold Windlass (its own account is its plan's), as Windlass's. */
 function windlassPlanAccounts(accounts: Map<string, ProviderAccount[]>): ProviderAccount[] {
 	return planProviders("windlass").flatMap(provider =>
-		(accounts.get("plan/" + provider) ?? []).map(account => ({ ...account, harness: "windlass" as const })),
+		(accounts.get("plan/" + provider) ?? []).map(account => ({ ...account, agent: "windlass" as const })),
 	);
 }
 
@@ -223,7 +223,7 @@ export function limitedAccounts(accounts: Map<string, ProviderAccount[]>) {
 		list.flatMap(a => {
 			if (a.state !== "limited" || a.limitedUntil === null) return [];
 			const harnesses = a.provider && machineId.startsWith("plan/") ? planHarnesses(a.provider as PlanProvider) : [];
-			return (harnesses.length ? harnesses : [a.harness]).map(harness => ({
+			return (harnesses.length ? harnesses : [a.agent]).map(harness => ({
 				machineId,
 				harness,
 				limitedUntil: a.limitedUntil!,

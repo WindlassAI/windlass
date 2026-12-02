@@ -85,7 +85,7 @@ export function limitRows(
 			machine => machineCell(harness, machine, inputs).account === true,
 		);
 		const plan = hosted ?? (throughPlatform ? usablePlan(provider, "machine", inputs) : null);
-		const choice = choices.find(one => one.harness === harness);
+		const choice = choices.find(one => one.agent === harness);
 		const changed = choice !== undefined && (choice.payWith !== "plan-then-key" || choice.whenLimited !== null);
 		// A plan connected that cannot pay now (its check failed, or plans are off here) keeps its card where a key could
 		// pay in its place: the run is refused until "If the plan stops, let my key pay" is ticked. None for a plan not

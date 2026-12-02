@@ -1179,8 +1179,8 @@ describe("agents in a feature's plan", () => {
 		const after = await api().item(feature.id);
 		expect(after.plan?.status).toBe("approved");
 		// The first child runs Claude Code on its own model, never the feature's Windlass model.
-		expect(after.children?.[0]?.agent).toMatchObject({ harness: "claude", model: "opus", effort: "high" });
-		expect(after.children?.[0]?.placement?.harness).toBe("claude");
+		expect(after.children?.[0]?.agent).toMatchObject({ agent: "claude", model: "opus", effort: "high" });
+		expect(after.children?.[0]?.placement?.agent).toBe("claude");
 	});
 
 	it("uses the sibling's bound Hosted destination for secrets and the agent picker", async () => {
@@ -1190,7 +1190,7 @@ describe("agents in a feature's plan", () => {
 				delete part.place;
 				part.repo = "sibling";
 				part.resolved!.place = "hosted";
-				part.review!.places = [{ place: { kind: "hosted" }, name: "hosted", sendSecrets: true, payer: "plan openai" }];
+				part.review!.places = [{ place: "hosted", name: "hosted", sendSecrets: true, payer: "plan openai" }];
 			}
 			return view;
 		});
@@ -1208,11 +1208,11 @@ describe("agents in a feature's plan", () => {
 	it("reads the current default for inherited agents, Codex among them", async () => {
 		make({ items: "features" });
 		const feature = await featureNamed("Email tide alerts to subscribers");
-		await api().saveRepositoryDefaults(feature.repository.id, { harness: "claude" });
+		await api().saveRepositoryDefaults(feature.repository.id, { agent: "claude" });
 		const fresh = await api().item(feature.id);
 		expect(fresh.plan?.subtasks.map(t => t.resolved?.agent)).toEqual(["claude", "claude"]);
 		// Codex builds parts too: the plan stays approvable, with no other agent to choose first.
-		await api().saveRepositoryDefaults(feature.repository.id, { harness: "codex" });
+		await api().saveRepositoryDefaults(feature.repository.id, { agent: "codex" });
 		await show(`/items/${feature.id}`);
 		expect(button("Use Windlass for these parts")).toBeUndefined();
 		const updated = await api().item(feature.id);
@@ -1236,7 +1236,7 @@ describe("agents in a feature's plan", () => {
 		// The model alone: the agent stays automatic.
 		const model = (await api().item(feature.id)).plan?.subtasks[1]?.agent;
 		expect(model?.model).toBeTruthy();
-		expect(model?.harness).toBeUndefined();
+		expect(model?.agent).toBeUndefined();
 		// The agent is an override after the model, in the same menu's logo row: Auto pressed, Claude Code taken.
 		act(() => modelPill("sender").click());
 		expect(logo("auto").getAttribute("aria-pressed")).toBe("true");
@@ -1244,7 +1244,7 @@ describe("agents in a feature's plan", () => {
 		act(() => logo("claude").click());
 		await act(async () => button("Save as version 3")?.click());
 		await settle();
-		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ harness: "claude", model: model?.model });
+		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ agent: "claude", model: model?.model });
 		// Auto clears the agent and keeps the model. Taking a logo leaves the menu open.
 		if (modelPill("sender").getAttribute("aria-expanded") !== "true") act(() => modelPill("sender").click());
 		act(() => logo("auto").click());
@@ -1285,7 +1285,7 @@ describe("agents in a feature's plan", () => {
 		act(() => logo("claude").click());
 		await act(async () => button("Save as version 3")?.click());
 		await settle();
-		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ harness: "claude" });
+		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ agent: "claude" });
 	});
 
 	it("keeps an agent that runs only at another place refused, saying where it runs", async () => {
@@ -1302,7 +1302,7 @@ describe("agents in a feature's plan", () => {
 	it("lists the models nothing pays for, each with why", async () => {
 		make({ items: "features" });
 		const feature = await featureNamed("Email tide alerts to subscribers");
-		await api().savePayWith({ harness: "windlass", payWith: "key", whenLimited: null });
+		await api().savePayWith({ agent: "windlass", payWith: "key", whenLimited: null });
 		await show(`/items/${feature.id}`);
 		act(() => modelPill("sender").click());
 		const unpaid = document.querySelector<HTMLElement>('.ui-pop [data-value="unpaid:openai/gpt-6-sol"]');
@@ -1344,7 +1344,7 @@ describe("agents in a feature's plan", () => {
 		await api().actOnItem(feature.id, {
 			kind: "edit_plan",
 			version: plan.version,
-			plan: { ...plan, subtasks: [{ ...plan.subtasks[0]!, agent: { harness: "opencode" } }, plan.subtasks[1]!] },
+			plan: { ...plan, subtasks: [{ ...plan.subtasks[0]!, agent: { agent: "opencode" } }, plan.subtasks[1]!] },
 		});
 		await show(`/items/${feature.id}`);
 		expect(fact("templates", "can't place")).toBe(

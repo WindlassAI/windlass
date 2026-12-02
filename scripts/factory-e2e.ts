@@ -3000,7 +3000,7 @@ async function memoryChecks(): Promise<void> {
 			id: "i_memory",
 			reviewer: { off: "deployment" },
 			task: { title: "T", body: "B", acceptance: [], base: "main" },
-			place: { kind: "hosted" },
+			place: "hosted",
 			budget: { ...FACTORY_DEFAULTS.item },
 		});
 		let at = T;
@@ -4352,7 +4352,7 @@ async function memoryChecks(): Promise<void> {
 			id,
 			status: "idle",
 			sandbox: "none",
-			place: { kind: "hosted" },
+			place: "hosted",
 			// Windlass on the ChatGPT plan, as decided at launch: its turns spend the daily allowance.
 			payer: "plan openai",
 			...(item ? { item: { id: `i_${id}` } } : {}),
@@ -4448,7 +4448,7 @@ async function memoryChecks(): Promise<void> {
 				try {
 					const { sessions, items, usage, machines } = q.c.vars;
 					const now = Date.now();
-					const place = machine ? { kind: "machine", machineId: "m" } : { kind: "hosted" };
+					const place = machine ? { machine: "m" } : "hosted";
 					const kept = ["running", "own", "c", "b"];
 					machines.set("m", {
 						name: "Runner",
@@ -4659,7 +4659,7 @@ async function memoryChecks(): Promise<void> {
 				async (_profile: unknown, _input: unknown, ids: { sessionId: string }) => {
 					const summary = {
 						id: ids.sessionId,
-						place: { kind: "hosted" },
+						place: "hosted",
 						repository: { provider: "github", id: 1, owner: "u", name: "r", branch: "main", private: true, url: "" },
 					};
 					q.c.vars.sessions.set(ids.sessionId, summary as never);
@@ -4777,7 +4777,7 @@ async function memoryChecks(): Promise<void> {
 					{ runAccount: async () => account },
 				);
 				const job = {
-					context: { account: { harness: "codex", place: "any-machine", model: "openai/gpt-5.5-codex" } },
+					context: { account: { agent: "codex", place: "any-machine", model: "openai/gpt-5.5-codex" } },
 					role: "builder",
 					repository: { id: 1 },
 					title: "Retried",
@@ -4805,12 +4805,12 @@ async function memoryChecks(): Promise<void> {
 		const q = await queue({ hostedRunning: 1 });
 		try {
 			q.c.vars.machines.set("m", { name: "Test machine", since: 0, status: "online", sandboxes: [] });
-			Object.assign(q.c.vars.sessions.get("a")!, { place: { kind: "machine", machineId: "m" } });
+			Object.assign(q.c.vars.sessions.get("a")!, { place: { machine: "m" } });
 			Object.assign(q.c.vars.sessions.get("own")!, { status: "running", sandbox: "running" });
 			q.c.vars.sessions.set("other", { ...q.c.vars.sessions.get("own")!, id: "other" });
 			const first = await q.request("a");
 			assert(first.granted, "two hosted sandboxes held the machine back");
-			Object.assign(q.c.vars.sessions.get("b")!, { place: { kind: "machine", machineId: "m" } });
+			Object.assign(q.c.vars.sessions.get("b")!, { place: { machine: "m" } });
 			const second = await q.request("b");
 			const reason = [...q.c.vars.items.requests.values()][0]?.wait?.sentence;
 			assert(second.granted, `a second machine turn waited: ${reason}`);
@@ -4826,7 +4826,7 @@ async function memoryChecks(): Promise<void> {
 			const q = await queue({});
 			try {
 				q.c.vars.machines.set("m", { name: "Test machine", since: 0, status: "online", sandboxes: [] });
-				Object.assign(q.c.vars.sessions.get("a")!, { place: { kind: "machine", machineId: "m" } });
+				Object.assign(q.c.vars.sessions.get("a")!, { place: { machine: "m" } });
 				const grant = await q.request("a");
 				assert(grant.granted, "expected an attaching turn");
 				const delivery = { sessionId: "a", key: "i_a:1:1:1" };
@@ -5193,7 +5193,7 @@ async function machineChecks(): Promise<void> {
 			WLP_FACTORY_ITEM_HOSTED_SECONDS: "1",
 		});
 		await runner.pair(user);
-		const place = { kind: "machine" as const, machineId: runner.id.machineId };
+		const place = { machine: runner.id.machineId };
 		const task = {
 			mode: "single" as const,
 			repository: { id: harbor.id },
@@ -5202,7 +5202,7 @@ async function machineChecks(): Promise<void> {
 			place,
 		};
 		await check("machine: only a paired machine with an available profile can take an item", async () => {
-			for (const destination of [{ kind: "machine" as const, machineId: "m_0123456789abcdef" }, place]) {
+			for (const destination of [{ machine: "m_0123456789abcdef" }, place]) {
 				const item = await user.createItem({ ...task, place: destination, start: true });
 				assert((await user.item(item.id)).question?.kind === "run_place", "The machine needs a placement decision");
 				await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
@@ -5276,12 +5276,12 @@ async function machineChecks(): Promise<void> {
 				});
 				assert(filed.status === 201, JSON.stringify(filed.body));
 				const item = filed.body as unknown as ItemSummary;
-				assert(item.place.kind === "machine" && item.place.machineId === place.machineId, "item lost its machine");
+				assert(typeof item.place === "object" && item.place.machine === place.machine, "item lost its machine");
 				await untilItem(user, item.id, "the running machine turn", view => view.run?.step.turn === "started");
 				const hosted = await user.createItem({
 					...task,
 					title: "Beside the machine",
-					place: { kind: "hosted" },
+					place: "hosted",
 					start: true,
 				});
 				await untilItem(user, hosted.id, "the running hosted turn", view => view.run?.step.turn === "started");
@@ -5307,7 +5307,7 @@ async function machineChecks(): Promise<void> {
 					"the hardened container was not opened in unattended full mode",
 				);
 				assert(
-					review.verdicts.at(-1)?.attestedBy === `machine:${place.machineId}` &&
+					review.verdicts.at(-1)?.attestedBy === `machine:${place.machine}` &&
 						review.spent.turns === 1 &&
 						review.spent.hostedSeconds === 0,
 					JSON.stringify(review.spent),
@@ -5321,36 +5321,34 @@ async function machineChecks(): Promise<void> {
 			async () => {
 				// With no place named it starts where the account's default puts it, in that place's one sandbox:
 				// no profile stands between Claude Code and the place any more.
-				const unplaced = await user.createItem({ ...task, place: undefined, harness: "claude", start: false });
-				assert(unplaced.agent?.harness === "claude", JSON.stringify(unplaced.agent));
+				const unplaced = await user.createItem({ ...task, place: undefined, agent: "claude", start: false });
+				assert(unplaced.agent?.agent === "claude", JSON.stringify(unplaced.agent));
 				const placed = JSON.stringify(unplaced.place);
 				await user.actOnItem({ id: unplaced.id, action: { kind: "cancel" } });
-				const planFirst = await user.createItem({ ...task, mode: "orchestrate", harness: "claude", start: false });
+				const planFirst = await user.createItem({ ...task, mode: "orchestrate", agent: "claude", start: false });
 				assert(
-					planFirst.mode === "orchestrate" && planFirst.agent?.harness === "claude",
+					planFirst.mode === "orchestrate" && planFirst.agent?.agent === "claude",
 					"A Plan-first item was not planned by the agent that builds it",
 				);
 				await user.actOnItem({ id: planFirst.id, action: { kind: "cancel" } });
-				const unknown = await refused(() => user.createItem({ ...task, harness: "nonesuch" as never }), "bad_input");
+				const unknown = await refused(() => user.createItem({ ...task, agent: "nonesuch" as never }), "bad_input");
 				const sent = runner.acpInput.length;
 				// "itemwork": the fake agent asks before an edit and before a test command, then reports its tokens.
 				const item = await user.createItem({
 					...task,
 					title: "Claude on my machine",
 					body: "Fix the program (itemwork).",
-					harness: "claude",
+					agent: "claude",
 					start: true,
 				});
 				assert(
-					item.agent?.harness === "claude" && item.agent.model === "default" && item.agent.tokens === "not_reported",
+					item.agent?.agent === "claude" && item.agent.model === "default" && item.agent.tokens === "not_reported",
 					JSON.stringify(item.agent),
 				);
 				const builder = (await user.listSessions()).find(s => s.id === item.sessionId);
 				assert(
-					builder?.harness === "claude" &&
-						builder.profile === "docker-hardened" &&
-						builder.mode === "bypassPermissions",
-					JSON.stringify(builder && { harness: builder.harness, profile: builder.profile, mode: builder.mode }),
+					builder?.agent === "claude" && builder.profile === "docker-hardened" && builder.mode === "bypassPermissions",
+					JSON.stringify(builder && { harness: builder.agent, profile: builder.profile, mode: builder.mode }),
 				);
 				const pushed = await untilItem(
 					user,
@@ -5408,7 +5406,7 @@ async function machineChecks(): Promise<void> {
 				const windlass = await user.createItem({ ...task, title: "Windlass on a chosen model", model: "gpt-6-luna" });
 				const windlassSession = (await user.listSessions()).find(s => s.id === windlass.sessionId);
 				assert(
-					windlass.agent?.harness === "windlass" &&
+					windlass.agent?.agent === "windlass" &&
 						windlass.agent.model === "gpt-6-luna" &&
 						windlassSession?.model === "gpt-6-luna",
 					JSON.stringify(windlass.agent),
@@ -5452,7 +5450,7 @@ async function machineChecks(): Promise<void> {
 					},
 					15_000,
 				);
-				const codexTask = { ...task, place: { kind: "machine" as const, machineId: codexRunner.id.machineId } };
+				const codexTask = { ...task, place: { machine: codexRunner.id.machineId } };
 				for (const [profile, mode] of [
 					// A profile a client still names is not read: either way it is the machine's one, in Codex's one mode.
 					["docker-hardened", "agent-full-access"],
@@ -5462,16 +5460,16 @@ async function machineChecks(): Promise<void> {
 					const item = await owner.createItem({
 						...codexTask,
 						title: `Codex on ${profile}`,
-						harness: "codex",
+						agent: "codex",
 					});
 					filed.push(item.id);
 					const builder = (await owner.listSessions()).find(s => s.id === item.sessionId);
 					assert(
-						item.agent?.harness === "codex" &&
-							builder?.harness === "codex" &&
+						item.agent?.agent === "codex" &&
+							builder?.agent === "codex" &&
 							builder.profile === "docker-hardened" &&
 							builder.mode === mode,
-						JSON.stringify(builder && { harness: builder.harness, profile: builder.profile, mode: builder.mode }),
+						JSON.stringify(builder && { harness: builder.agent, profile: builder.profile, mode: builder.mode }),
 					);
 				}
 				return filed.join(", ");
@@ -5503,7 +5501,7 @@ async function machineChecks(): Promise<void> {
 						...task,
 						title: "Claude, sign-in unknown",
 						body: "Fix the program (signedout).",
-						harness: "claude",
+						agent: "claude",
 					});
 					const from = runner.acpInput.length;
 					if (filed.state === "draft") await user.actOnItem({ id: filed.id, action: { kind: "start" } });
@@ -5524,7 +5522,7 @@ async function machineChecks(): Promise<void> {
 						...task,
 						title: "Claude, signed out before its turn",
 						body: "Fix the program (itemwork).",
-						harness: "claude",
+						agent: "claude",
 					});
 					await reported("none");
 					const sent = runner.acpInput.length;
@@ -5589,10 +5587,10 @@ async function machineChecks(): Promise<void> {
 					// Unknown efforts are refused, for each agent: not one it reported, or one for a model that takes none.
 					const refusals: string[] = [];
 					for (const [what, input] of [
-						["Claude Code, not offered", { harness: "claude", effort: "ultra" }],
+						["Claude Code, not offered", { agent: "claude", effort: "ultra" }],
 						[
 							"Claude Code, a model whose efforts come on selection",
-							{ harness: "claude", model: "sonnet", effort: "ultra" },
+							{ agent: "claude", model: "sonnet", effort: "ultra" },
 						],
 						["Windlass, not offered", { model: "gpt-6.1-sol", effort: "ultra" }],
 						["not text", { effort: 7 }],
@@ -5609,7 +5607,7 @@ async function machineChecks(): Promise<void> {
 						...task,
 						title: "Claude at high effort",
 						body: "Fix the program (itemwork).",
-						harness: "claude",
+						agent: "claude",
 						effort: "high",
 						start: true,
 					});
@@ -5649,7 +5647,7 @@ async function machineChecks(): Promise<void> {
 						start: true,
 					});
 					assert(
-						windlass.agent?.harness === "windlass" && windlass.agent.effort === "xhigh",
+						windlass.agent?.agent === "windlass" && windlass.agent.effort === "xhigh",
 						JSON.stringify(windlass.agent),
 					);
 					const session = client.agentSession.get([auth.profile.uid, windlass.sessionId], {
@@ -5687,7 +5685,7 @@ async function machineChecks(): Promise<void> {
 		);
 
 		await check("machine: a plain ACP secret request identifies the sandbox and account reach", async () => {
-			const person = await user.createSession({ place, harness: "claude" });
+			const person = await user.createSession({ place, agent: "claude" });
 			const session = client.agentSession.get([auth.profile.uid, person.id], { params: { token: auth.token } });
 			try {
 				await session.prompt({ text: "platformsecret" });
@@ -5731,7 +5729,7 @@ async function machineChecks(): Promise<void> {
 					...task,
 					title: "Claude pushes as it goes",
 					body: "Push as you go (platformpush).",
-					harness: "claude",
+					agent: "claude",
 					start: true,
 				});
 				const said = await lines(item.sessionId);
@@ -5758,7 +5756,7 @@ async function machineChecks(): Promise<void> {
 				// A person's session: the publish is put to the person, who may allow the session as for any agent; "Don't allow" declines.
 				const person = await user.createSession({
 					place,
-					harness: "claude",
+					agent: "claude",
 					repository: { id: harbor.id },
 				});
 				const session = client.agentSession.get([auth.profile.uid, person.id], { params: { token: auth.token } });
@@ -5860,7 +5858,7 @@ async function machineChecks(): Promise<void> {
 				client.agentSession.get([auth.profile.uid, review.reviewerSessionId], { params: { token: auth.token } }),
 			);
 			assert(
-				reviewer.summary.place.kind === "machine" && reviewer.summary.place.machineId === place.machineId,
+				typeof reviewer.summary.place === "object" && reviewer.summary.place.machine === place.machine,
 				"reviewer left the builder’s machine",
 			);
 			assert(review.spent.turns === 1 && review.spent.hostedSeconds === 0, JSON.stringify(review.spent));
@@ -5878,7 +5876,7 @@ async function machineChecks(): Promise<void> {
 					nothingSpent(view.spent),
 				JSON.stringify(view.spent),
 			);
-			await user.removeMachine({ machineId: place.machineId, removeSandboxes: false });
+			await user.removeMachine({ machineId: place.machine, removeSandboxes: false });
 			for (const [id, expected] of [
 				[waiting.id, ["give_up"]],
 				[pushed.id, ["hand_over", "give_up"]],
@@ -5927,7 +5925,7 @@ async function subtaskAgentChecks(): Promise<void> {
 		await runner.connectControl();
 		runner.report();
 		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
-		const place = { kind: "machine" as const, machineId: runner.id.machineId };
+		const place = { machine: runner.id.machineId };
 		await check(
 			"machine: a Plan-first plan with mixed agents is approved like any other, and its Claude Code child starts on its own model",
 			async () => {
@@ -5972,7 +5970,7 @@ async function subtaskAgentChecks(): Promise<void> {
 							},
 							"Run build on push",
 						);
-					const machine = (await user.machines()).find(m => m.machineId === place.machineId)!;
+					const machine = (await user.machines()).find(m => m.machineId === place.machine)!;
 					// The planner (Windlass, hosted) files its plan; the owner moves the first subtask to Claude Code on Sonnet on the machine.
 					const filed = await user.createItem({
 						repository: { id: harbor.id },
@@ -5992,11 +5990,11 @@ async function subtaskAgentChecks(): Promise<void> {
 					plan.subtasks[0] = {
 						...plan.subtasks[0]!,
 						place: { prefer: machineLabel(machine), reason: "Claude Code is signed in there" },
-						agent: { harness: "claude", model: "sonnet", effort: "low" },
+						agent: { agent: "claude", model: "sonnet", effort: "low" },
 					};
 					// What the place does not offer is refused at approval with the reason: a model its catalog does not list.
 					const offPlan = structuredClone(plan);
-					offPlan.subtasks[0]!.agent = { harness: "claude", model: "opus" };
+					offPlan.subtasks[0]!.agent = { agent: "claude", model: "opus" };
 					const off = await user.actOnItem({
 						id: filed.id,
 						action: { kind: "edit_plan", version: proposal.plan!.version, plan: offPlan },
@@ -6026,21 +6024,21 @@ async function subtaskAgentChecks(): Promise<void> {
 					// The index keeps no agent: the child's own page has it.
 					const child = await user.item(running.children![0]!.id);
 					assert(
-						child.agent?.harness === "claude" &&
+						child.agent?.agent === "claude" &&
 							child.agent.model === "sonnet" &&
 							child.agent.effort === "low" &&
-							child.placement?.harness === "claude",
+							child.placement?.agent === "claude",
 						JSON.stringify({ agent: child.agent, placement: child.placement }),
 					);
 					const builder = (await user.listSessions()).find(s => s.id === child.sessionId);
 					assert(
-						builder?.harness === "claude" &&
+						builder?.agent === "claude" &&
 							builder.model === "sonnet" &&
 							builder.profile === "docker-hardened" &&
 							builder.mode === "bypassPermissions",
 						JSON.stringify(
 							builder && {
-								harness: builder.harness,
+								harness: builder.agent,
 								model: builder.model,
 								profile: builder.profile,
 								mode: builder.mode,
@@ -6100,7 +6098,7 @@ async function keptChecks(): Promise<void> {
 		await runner.connectControl();
 		runner.report();
 		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
-		const place = { kind: "machine" as const, machineId: runner.id.machineId };
+		const place = { machine: runner.id.machineId };
 		const session = (id: string) => client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } });
 		const turn = async (id: string) => {
 			await session(id).prompt({ text: "Write the primes" });

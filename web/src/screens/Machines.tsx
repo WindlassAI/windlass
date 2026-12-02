@@ -532,7 +532,7 @@ function MachineRow({
 					{upgrade && <p className="field-note">{upgrade}</p>}
 					{limited.map(a => (
 						<p className="field-note" key={a.key}>
-							{a.provider ? `Your ${SOURCE_NAMES[a.provider]} key` : HARNESS_NAMES[a.harness]} is rate-limited until{" "}
+							{a.provider ? `Your ${SOURCE_NAMES[a.provider]} key` : HARNESS_NAMES[a.agent]} is rate-limited until{" "}
 							{new Date(a.limitedUntil!).toISOString().slice(11, 16)} UTC
 						</p>
 					))}

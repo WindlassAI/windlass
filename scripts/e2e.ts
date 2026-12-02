@@ -1123,7 +1123,7 @@ async function main(server: Server | null): Promise<void> {
 			id: "s_x",
 			capabilities: sessionCapabilities("windlass"),
 			title: "x",
-			place: { kind: "hosted" },
+			place: "hosted",
 			profile: "docker-hardened",
 			model: "m",
 			mode: "full",
@@ -6134,7 +6134,7 @@ async function githubChecks(
 			const [model, other] = [offered[0], offered[1] ?? offered[0]];
 			const NONE = {
 				place: null,
-				harness: null,
+				agent: null,
 				placeFallback: null,
 				screenshots: false,
 				model: null,
@@ -6398,7 +6398,7 @@ async function githubChecks(
 			const stacked = await user.continueSession({ id: sessionId, stack: true });
 			assert(again.id === child.id && stacked.id !== child.id && child.id !== sessionId, "the same key made another");
 			const same = (one: SessionSummary) =>
-				one.harness === parent.summary.harness &&
+				one.agent === parent.summary.agent &&
 				one.model === parent.summary.model &&
 				(one.effort ?? null) === (parent.summary.effort ?? null) &&
 				one.mode === parent.summary.mode &&

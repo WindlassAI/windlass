@@ -98,7 +98,7 @@ test("a running turn updates a single durable refusal row and flushes once more 
 			f.c.broadcast(name, value);
 		},
 	};
-	Object.assign(f.vars.meta, { place: { kind: "machine", machineId: "m_test" }, machineName: "Build box" });
+	Object.assign(f.vars.meta, { place: { machine: "m_test" }, machineName: "Build box" });
 	const reasons = ["machine_policy", "private", "provider", "malformed"] as const;
 	let reads = 0;
 	const read = async () => {

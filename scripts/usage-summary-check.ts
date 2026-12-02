@@ -92,7 +92,7 @@ function item(): FactoryItem {
 		id: "i_00000000000000dd",
 		task: { title: "Fix add()", body: "", acceptance: [], base: "main" },
 		reviewer: { off: "deployment" },
-		place: { kind: "hosted" },
+		place: "hosted",
 		budget: { ...FACTORY_DEFAULTS.item },
 	});
 }

@@ -146,7 +146,7 @@ The session keeps the last five, the side panel shows the last one under **Agent
 server logs one line per turn with durations, ids and names only:
 
 ```
-[wlp] session.start_times session=… turn=3 harness=claude place=machine new=true pulled=true image_ms=… sandbox_ms=… runnerCreate_ms=… setup_ms=… prepare_ms=… agent_ms=… session_ms=… firstOutput_ms=… total_ms=…
+[wlp] session.start_times session=… turn=3 agent=claude place=machine new=true pulled=true image_ms=… sandbox_ms=… runnerCreate_ms=… setup_ms=… prepare_ms=… agentStart_ms=… session_ms=… firstOutput_ms=… total_ms=…
 ```
 
 | Part | From → to | When it is there |

@@ -1,4 +1,4 @@
-import type { SandboxPlace } from "../contract.js";
+import type { ConcretePlace } from "./repository.js";
 
 /** A hosted size fixes the sandbox template for its lifetime. A machine's slot resources come from its runner instead. */
 export type HostedSize = "small" | "standard" | "large";
@@ -50,9 +50,9 @@ export function largerHostedSize(size: HostedSize, offered: readonly HostedSize[
 export function outOfMemoryWords(
 	memory: { usedMiB: number; totalMiB: number; size?: HostedSize },
 	offered: readonly HostedSize[] = HOSTED_SIZES,
-	place: SandboxPlace["kind"] = "hosted",
+	place: ConcretePlace = "hosted",
 ): string {
-	if (place === "machine")
+	if (place !== "hosted")
 		return `The machine slot ran out of memory (limit ${memory.totalMiB.toLocaleString("en-US")} MiB). The machine’s owner can give slots more memory with --slot-memory or configure fewer slots to share the available memory.`;
 	const said = `The sandbox ran out of memory (${memory.usedMiB.toLocaleString("en-US")} of ${memory.totalMiB.toLocaleString("en-US")} MiB).`;
 	const from =

@@ -18,7 +18,6 @@ import { isDeepStrictEqual } from "node:util";
 import type { FeatureRepository, HarnessId, ItemAgent, Verified, VerifiedCheck } from "../contract.js";
 import { ciPollEvery } from "../codehost/ci.js";
 import { spellSeconds } from "../usage.js";
-import { runPlace } from "./decide-run.js";
 import {
 	reviewPart,
 	bindRoute,
@@ -218,7 +217,7 @@ export function reviewSendsBack(item: FactoryItem): boolean {
 		item.mode !== "orchestrate" &&
 		item.reviewer !== undefined &&
 		"on" in item.reviewer &&
-		item.place.kind === "hosted"
+		item.place === "hosted"
 	);
 }
 
@@ -231,7 +230,7 @@ export interface NewItem {
 	reviewer: FactoryItem["reviewer"];
 	place: FactoryItem["place"];
 	budget: ItemBudget;
-	agent?: { harness: HarnessId; model: string; effort?: string | null; signIn?: ItemAgent["signIn"] };
+	agent?: { agent: HarnessId; model: string; effort?: string | null; signIn?: ItemAgent["signIn"] };
 }
 
 export function createItem(input: NewItem): FactoryItem {
@@ -256,7 +255,7 @@ export function createItem(input: NewItem): FactoryItem {
 		...(input.mode === "orchestrate" && { ownTokens: input.budget.tokens }),
 		spent: noSpend(),
 		...(input.agent && {
-			agent: newAgent(input.agent.harness, input.agent.model, input.agent.effort, input.agent.signIn),
+			agent: newAgent(input.agent.agent, input.agent.model, input.agent.effort, input.agent.signIn),
 		}),
 		workingSince: null,
 		run: null,
@@ -640,7 +639,7 @@ function apply(c: Change, fact: Fact): boolean {
 			runSingle(c);
 			return true;
 		case "machine_removed":
-			if (item.awaitingPlace || item.place.kind !== "machine" || item.machineRemoved) return false;
+			if (item.awaitingPlace || typeof item.place !== "object" || item.machineRemoved) return false;
 			if (item.joining?.child !== item.id) delete item.featureUpdate;
 			// An in-flight ref write needs no machine. Let its receipt release the parent's durable grant.
 			if (item.parent && item.run?.step.kind === "subtasks" && !item.question) {
@@ -711,7 +710,7 @@ function apply(c: Change, fact: Fact): boolean {
 			}
 			if (item.resolved) {
 				item.resolved.model ??= fact.agent.model;
-				item.resolved.place = runPlace(fact.place);
+				item.resolved.place = fact.place;
 			}
 			c.say("The selected place is ready.");
 			beginRun(c, firstPlan(item, null));
@@ -783,7 +782,7 @@ function apply(c: Change, fact: Fact): boolean {
 		case "pr_ready_read":
 			return prReadyRead(c, fact);
 		case "spent":
-			if (item.place.kind !== "hosted" || !(fact.hostedSeconds > item.spent.hostedSeconds)) return false;
+			if (item.place !== "hosted" || !(fact.hostedSeconds > item.spent.hostedSeconds)) return false;
 			item.spent.hostedSeconds = fact.hostedSeconds;
 			noteHostedTime(item, fact.hosted);
 			return true;
@@ -1227,7 +1226,7 @@ function branchPushed(c: Change, fact: Extract<Fact, { kind: "branch_push" }>): 
 	const theirs =
 		push.own || item.runsOthers?.length
 			? ""
-			: ` Continuing runs @${push.pusher}'s commit with ${harnessName(itemAgent(item).harness)}. ${COVERS.item}`;
+			: ` Continuing runs @${push.pusher}'s commit with ${harnessName(itemAgent(item).agent)}. ${COVERS.item}`;
 	ask(
 		c,
 		"branch_push",
@@ -1279,7 +1278,7 @@ export function plannerCapacityText(
 	machines: PlacementInventory["machines"],
 	hostedCapacity: number,
 ): string {
-	if (place.kind === "hosted") {
+	if (place === "hosted") {
 		if (hostedCapacity > 1) return `Hosted parts run up to ${hostedCapacity} at once. Additional parts wait.`;
 		if (hostedCapacity === 0) return "All hosted places are in use on this account. Hosted parts wait for a slot.";
 		const available = [];
@@ -1293,7 +1292,7 @@ export function plannerCapacityText(
 			? `${guidance}; independent parts can run in parallel on these online machines: ${available.join(", ")}.`
 			: `${guidance}.`;
 	}
-	const machine = machines.find(m => m.machineId === place.machineId);
+	const machine = machines.find(m => m.machineId === place.machine);
 	const parts = machine?.online ? Math.min(RULES.parallelChildren, freeMachineSlots(machineSlots(machine))) : 0;
 	const name = machine ? `Your machine '${machine.name}'` : "Your selected machine";
 	return `${name} can run ${parts} part${parts === 1 ? "" : "s"} at once. Additional parts wait for a slot.`;
@@ -2001,7 +2000,7 @@ function takeChoice(
 	if ((question.kind === "plan_approval" || question.kind === "replan_approval") && harness) {
 		const plan = item.featurePlan!;
 		for (const task of unsupportedParts(plan, completedKeys(item))) {
-			task.agent = { harness };
+			task.agent = { agent: harness };
 			task.resolved = itemPartRun(item.windlassModels, item.context ?? {}, task);
 			delete task.placementProblem;
 			delete task.placementCannotRun;
@@ -2024,7 +2023,7 @@ function takeChoice(
 		return true;
 	}
 	if (refused && harness) {
-		refused.task.agent = { harness };
+		refused.task.agent = { agent: harness };
 		refused.task.resolved = itemPartRun(
 			item.windlassModels,
 			item.context ?? {},
@@ -2041,7 +2040,7 @@ function takeChoice(
 		if (!refused.route || (fact.choice === "use_hosted" && !refused.offerHosted)) return false;
 		if (fact.choice === "wait") refused.route.waitForMachine = true;
 		else {
-			refused.route = { preferred: { kind: "hosted" }, alternatives: [] };
+			refused.route = { preferred: "hosted", alternatives: [] };
 			refused.task = {
 				...refused.task,
 				place: { prefer: "hosted", reason: "The owner chose Hosted for this subtask." },
@@ -2310,7 +2309,7 @@ function takeChoice(
 		}
 		case "larger_sandbox": {
 			const larger = question.kind === "out_of_memory" ? question.largerSize : undefined;
-			if (item.place.kind !== "hosted" || larger === undefined || !resumeWithNote) return false;
+			if (item.place !== "hosted" || larger === undefined || !resumeWithNote) return false;
 			c.say(`The sandbox is removed, and the step goes on in a new ${larger} one.`);
 			c.state("working");
 			c.effects.push({
@@ -2326,7 +2325,7 @@ function takeChoice(
 			if (question.kind !== "sandbox_failed" || !resumeWithNote) return false;
 			// The old sandbox goes first; `sandbox_freed` starts the step once it is gone.
 			c.say("The sandbox is removed, and the step starts again in a new one.");
-			c.state(item.place.kind === "machine" ? "queued" : "working");
+			c.state(typeof item.place === "object" ? "queued" : "working");
 			c.effects.push({
 				kind: "fresh_sandbox",
 				key: c.key,

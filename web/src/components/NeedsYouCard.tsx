@@ -44,7 +44,7 @@ function AgentNeed({ session, now }: { session: SessionSummary; now: number }) {
 				</p>
 				<p className="needs-meta">
 					<span>
-						<AgentGlyph harness={session.harness ?? "windlass"} size={11} inline />
+						<AgentGlyph harness={session.agent ?? "windlass"} size={11} inline />
 						{acpHarnessName(session) ?? "Windlass"} · {sessionModelWords(session)}
 					</span>
 					{session.repository ? <span>{session.repository.name}</span> : null}

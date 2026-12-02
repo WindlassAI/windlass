@@ -34,7 +34,7 @@
  */
 
 import { createHash } from "node:crypto";
-import type { HostId, ReviewRecommendation, SandboxPlace, TurnOutcome, Verified } from "../contract.js";
+import type { HostId, ReviewRecommendation, ConcretePlace, TurnOutcome, Verified } from "../contract.js";
 import { hostCaps } from "../codehost/capabilities.js";
 import type { CiReading } from "../codehost/ci.js";
 import { flagWords, verifiedHeadline } from "../verified.js";
@@ -113,7 +113,7 @@ export interface VerdictInput {
 	run: number;
 	head: string;
 	at: number;
-	place: SandboxPlace;
+	place: ConcretePlace;
 	gate: GateEvidence | null;
 	ci: Verdict["ci"];
 	acceptance: string[];
@@ -151,8 +151,8 @@ export function verdictOf(input: VerdictInput): Verdict {
 		run: input.run,
 		head: input.head,
 		at: input.at,
-		place: input.place.kind,
-		attestedBy: input.place.kind === "hosted" ? "platform" : `machine:${input.place.machineId}`,
+		place: input.place === "hosted" ? "hosted" : "machine",
+		attestedBy: input.place === "hosted" ? "platform" : `machine:${input.place.machine}`,
 		result,
 		gate: {
 			state: verified?.state ?? null,

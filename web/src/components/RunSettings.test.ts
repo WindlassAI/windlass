@@ -37,7 +37,7 @@ it("shows a repository's inherited fields dimmed, overrides each in place, and g
 	await user.saveAccountDefaults({
 		place: { machine: "m_nas" },
 		placeFallback: "wait",
-		harness: "claude",
+		agent: "claude",
 	});
 	const start = (await user.repository(7103)).defaults;
 	saveAuth("mock", auth);
@@ -100,20 +100,20 @@ it("shows a repository's inherited fields dimmed, overrides each in place, and g
 		await settle();
 		const switched = (await user.repository(7103)).defaults;
 		expect(switched.model).toBe(other!.dataset.value);
-		expect(switched.harness).not.toBeNull();
-		expect(switched.harness).not.toBe("claude");
+		expect(switched.agent).not.toBeNull();
+		expect(switched.agent).not.toBe("claude");
 		expect(host.querySelector(".run-section .tone-warn")).toBeNull();
 		expect(from("Model and agent")).toBeNull();
 		await press(reset("Model and agent"));
-		expect((await user.repository(7103)).defaults).toMatchObject({ harness: null, model: null, effort: null });
+		expect((await user.repository(7103)).defaults).toMatchObject({ agent: null, model: null, effort: null });
 		expect(control("Model and agent").textContent).toContain("Claude Code");
 		// The agent alone, from the menu's row of logos.
 		await optionsOf(control("Model and agent"));
 		await act(async () => document.querySelector<HTMLButtonElement>('.agent-switch [data-agent="windlass"]')!.click());
 		await settle();
-		expect((await user.repository(7103)).defaults.harness).toBe("windlass");
+		expect((await user.repository(7103)).defaults.agent).toBe("windlass");
 		await press(reset("Model and agent"));
-		expect((await user.repository(7103)).defaults.harness).toBeNull();
+		expect((await user.repository(7103)).defaults.agent).toBeNull();
 		// Plans & reviews, and what pays: Pay with itself is in Settings → Runs.
 		expect(host.querySelector('.run-section[aria-label="Pay with"] a')?.getAttribute("href")).toBe(
 			"/settings#settings-runs",
@@ -264,7 +264,7 @@ async function runsPage(name: string, before: (user: ReturnType<MockClient["user
 
 it("takes Claude Code in one click over a saved GPT model and Windlass, then Hosted with the agent it runs there", async () => {
 	const page = await runsPage("sol", user =>
-		user.saveAccountDefaults({ harness: "windlass", model: "openai/gpt-6.1-sol" }),
+		user.saveAccountDefaults({ agent: "windlass", model: "openai/gpt-6.1-sol" }),
 	);
 	try {
 		const { logo } = await page.menu();
@@ -273,8 +273,8 @@ it("takes Claude Code in one click over a saved GPT model and Windlass, then Hos
 		expect(logo("claude").getAttribute("aria-description")).toBe("switches to its default model");
 		await act(async () => logo("claude").click());
 		await page.settle();
-		expect(page.saved).toEqual([{ harness: "claude", model: null, effort: null }]);
-		expect(await page.defaults()).toMatchObject({ harness: "claude", model: null });
+		expect(page.saved).toEqual([{ agent: "claude", model: null, effort: null }]);
+		expect(await page.defaults()).toMatchObject({ agent: "claude", model: null });
 		expect(page.host.querySelector(".run-said")?.textContent).toBe("Saved.");
 		expect(page.control("Model and agent").textContent).toContain("Claude Code");
 		expect(page.host.querySelector(".run-section .tone-warn")).toBeNull();
@@ -286,8 +286,8 @@ it("takes Claude Code in one click over a saved GPT model and Windlass, then Hos
 		await act(async () => hosted.click());
 		await page.settle();
 		expect(page.saved).toHaveLength(2);
-		expect(page.saved[1]).toEqual({ place: "hosted", placeFallback: null, harness: null });
-		expect(await page.defaults()).toMatchObject({ place: "hosted", harness: null });
+		expect(page.saved[1]).toEqual({ place: "hosted", placeFallback: null, agent: null });
+		expect(await page.defaults()).toMatchObject({ place: "hosted", agent: null });
 		expect(page.host.querySelector(".run-section .tone-warn")).toBeNull();
 	} finally {
 		page.close();
@@ -325,9 +325,9 @@ it("lists a model only the machines run, saving the place with it, and goes back
 
 it("lists the models nothing pays for, disabled with why", async () => {
 	const page = await runsPage("unpaid", async user => {
-		await user.savePayWith({ harness: "windlass", payWith: "key", whenLimited: null });
-		await user.savePayWith({ harness: "codex", payWith: "key", whenLimited: null });
-		await user.saveAccountDefaults({ harness: "windlass", place: "hosted" });
+		await user.savePayWith({ agent: "windlass", payWith: "key", whenLimited: null });
+		await user.savePayWith({ agent: "codex", payWith: "key", whenLimited: null });
+		await user.saveAccountDefaults({ agent: "windlass", place: "hosted" });
 	});
 	try {
 		const { row } = await page.menu();
@@ -347,7 +347,7 @@ it("takes an agent the repository's own model refuses in one save, back on the d
 		profile: { uid: "u_repo_sol", email: "ada@example.com", demo: false },
 	};
 	const user = client.user(auth);
-	const start = await user.saveRepositoryDefaults(7103, { harness: "windlass", model: "openai/gpt-6.1-sol" });
+	const start = await user.saveRepositoryDefaults(7103, { agent: "windlass", model: "openai/gpt-6.1-sol" });
 	saveAuth("mock", auth);
 	const saves: unknown[] = [];
 	function Page() {
@@ -374,8 +374,8 @@ it("takes an agent the repository's own model refuses in one save, back on the d
 		expect(claude.getAttribute("aria-description")).toBe("switches to its default model");
 		await act(async () => claude.click());
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
-		expect(saves).toEqual([{ harness: "claude", model: null, effort: null }]);
-		expect((await user.repository(7103)).defaults).toMatchObject({ harness: "claude", model: null });
+		expect(saves).toEqual([{ agent: "claude", model: null, effort: null }]);
+		expect((await user.repository(7103)).defaults).toMatchObject({ agent: "claude", model: null });
 		expect(host.querySelector(".run-said")?.textContent).toBe("Saved.");
 	} finally {
 		act(() => root.unmount());

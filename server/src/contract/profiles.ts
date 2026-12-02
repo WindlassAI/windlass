@@ -38,8 +38,9 @@ export const currentProfile = (id: string): string => FORMER_PROFILES[id] ?? id;
 
 /** A session's record (its meta or its summary) that names a former profile: its mode and the modes it lists, as its place has them now. */
 function currentModes(record: Record<string, unknown>): void {
-	const harness = typeof record.harness === "string" ? record.harness : "windlass";
-	const former = FORMER_MODES[harness];
+	// A meta names its agent `harness`, a summary `agent`.
+	const named = record.agent ?? record.harness;
+	const former = FORMER_MODES[typeof named === "string" ? named : "windlass"];
 	if (!former) return;
 	if (typeof record.mode === "string") record.mode = former.read[record.mode] ?? record.mode;
 	if (Array.isArray(record.availableModes)) record.availableModes = former.modes;

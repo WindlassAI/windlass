@@ -253,7 +253,7 @@ const part = (agent: HarnessId) =>
 		dependsOn: [],
 		owns: [],
 		budget: { tokens: 1 },
-		agent: { harness: agent },
+		agent: { agent },
 	}) as never;
 
 const hostedList = (credentials: Credentials): HostedCredential[] => [
@@ -303,7 +303,7 @@ test("it decides as today's rules do", () => {
 					placed(
 						choosePlacement(
 							part(agent),
-							{ preferred: { kind: "machine", machineId: machine.machineId }, alternatives: [] },
+							{ preferred: { machine: machine.machineId }, alternatives: [] },
 							{ machines: plannerMachines([machine]), hosted: null, hostedCredentials: hostedList(everything) },
 						),
 					),
@@ -334,7 +334,7 @@ test("it decides as today's rules do", () => {
 					placed(
 						choosePlacement(
 							part(agent),
-							{ preferred: { kind: "hosted" }, alternatives: [] },
+							{ preferred: "hosted", alternatives: [] },
 							{
 								machines: [],
 								hosted: place.profile,
@@ -548,12 +548,12 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 	// A Windlass part on a machine with a model nothing pays for is refused when the plan is approved.
 	const windlassPart = {
 		...(part("windlass") as object),
-		agent: { harness: "windlass", model: "google/gemini-3-pro" },
+		agent: { agent: "windlass", model: "google/gemini-3-pro" },
 	};
 	const approve = (paying?: PayingAccount) =>
 		choosePlacement(
 			windlassPart as never,
-			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
+			{ preferred: { machine: machines.ready.machineId }, alternatives: [] },
 			{
 				machines: plannerMachines([machines.ready]),
 				hosted: null,
@@ -642,28 +642,28 @@ test("an item filed while the runner could not check takes the sign-in method re
 test("a work item's place says the rule and what to do, not a list of things to check", () => {
 	const claude = harnessName("claude");
 	assert.equal(checkRunPlace({ place: { machine: "ready" }, agent: "claude" }, [machines.ready]).wait, undefined);
-	assert.equal(placeProblem({ place: { machine: "ready" }, harness: "claude" }, [machines.ready]), null);
+	assert.equal(placeProblem({ place: { machine: "ready" }, agent: "claude" }, [machines.ready]), null);
 	// A machine whose runner was not started with the agent says so, with the flag to add.
 	assert.equal(
 		checkRunPlace({ place: { machine: "no-claude" }, agent: "claude" }, [machines.noClaude]).wait,
 		`The runner on “no-claude” was not started with ${claude}. Restart it with --harness claude added.`,
 	);
 	assert.equal(
-		placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.outdated]),
+		placeProblem({ place: "any-machine", agent: "claude" }, [machines.noClaude, machines.outdated]),
 		`None of your machines can run this. The runner on “no-claude” was not started with ${claude}. Restart it with --harness claude added.`,
 	);
-	assert.equal(placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.ready]), null);
+	assert.equal(placeProblem({ place: "any-machine", agent: "claude" }, [machines.noClaude, machines.ready]), null);
 });
 
 test("a part is placed on its machine whatever profile a stored plan still names", () => {
 	const place = (needs: object) =>
 		choosePlacement(
 			{ ...(part("codex") as object), needs } as never,
-			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
+			{ preferred: { machine: machines.ready.machineId }, alternatives: [] },
 			{ machines: plannerMachines([machines.ready]), hosted: null, hostedCredentials: [] },
 		);
 	const first = place({});
-	assert.equal("decision" in first && first.decision?.place.kind, "machine");
+	assert.equal("decision" in first && typeof first.decision?.place, "object");
 	// A placement names no profile: the session's is its place's (availability.ts `profileOf`).
 	assert.equal("decision" in first && "profile" in (first.decision ?? {}), false);
 	const former = place({ profile: "docker-windlass-sandbox" });
@@ -744,7 +744,7 @@ test("Windlass follows its Pay with choice: Key only is paid by a key that offer
 	const { windlassModels } = await import("./harnesses.js");
 	const openai = { provider: "openai" as const, checkedAt: 1, models: ["gpt-5.5"] };
 	const choice = (payWith: "key" | "plan") => [
-		{ harness: "windlass" as const, payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 },
+		{ agent: "windlass" as const, payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 },
 	];
 	const plan: import("../contract.js").ModelList = {
 		source: "account",
@@ -827,7 +827,7 @@ test("a Windlass part with no model of its own is judged on the default of the p
 	const place = (models: Parameters<typeof choosePlacement>[2]["models"]) =>
 		choosePlacement(
 			task,
-			{ preferred: { kind: "hosted" }, alternatives: [] },
+			{ preferred: "hosted", alternatives: [] },
 			{
 				machines: [],
 				hosted: { id: "docker-hardened" as const, available: true },
@@ -862,7 +862,7 @@ test("a part refused for good at review waits for nothing, whether or not its ag
 	};
 	const review = (needs: object, credentials: HostedCredential[]) => {
 		const task = { ...(part("windlass") as object), needs } as never as Parameters<typeof reviewPart>[0];
-		reviewPart(task, {}, { kind: "hosted" }, false, {
+		reviewPart(task, {}, "hosted", false, {
 			machines: [],
 			hosted: { id: "docker-hardened" as const, available: true },
 			hostedCredentials: credentials,

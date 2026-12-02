@@ -116,7 +116,7 @@ function withLayer(context: RunContext, layer: Layer, change: RunSettings): RunC
 
 /** The context with no agent saved on any layer: what every model runs on where picking it may set the agent. */
 function agentless(context: RunContext): RunContext {
-	const clear = (settings?: RunSettings) => settings && { ...settings, harness: null };
+	const clear = (settings?: RunSettings) => settings && { ...settings, agent: null };
 	return {
 		...context,
 		deployment: clear(context.deployment),
@@ -135,9 +135,9 @@ function lifted(context: RunContext, layer: Layer): RunContext {
 	const saved = context[layer] ?? {};
 	const withModel = saved.model != null;
 	return {
-		...withLayer(context, layer, { harness: null, model: null, ...(withModel && { effort: null }) }),
+		...withLayer(context, layer, { agent: null, model: null, ...(withModel && { effort: null }) }),
 		item: {
-			harness: saved.harness ?? null,
+			agent: saved.agent ?? null,
 			model: saved.model ?? null,
 			...(withModel && { effort: saved.effort ?? null }),
 		},
@@ -255,8 +255,8 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 	const [focus, setFocus] = useState<number | null>(null);
 	const saved = context[layer] ?? {};
 	const modelFree = runOptions(account, withLayer(context, layer, { model: null }), "builder");
-	const agentFree = runOptions(account, withLayer(context, layer, { harness: null }), "builder");
-	const anyAgent = runOptions(account, agentless(withLayer(context, layer, { model: null, harness: null })), "builder");
+	const agentFree = runOptions(account, withLayer(context, layer, { agent: null }), "builder");
+	const anyAgent = runOptions(account, agentless(withLayer(context, layer, { model: null, agent: null })), "builder");
 	// The logos: each agent tried beside the model as saved here, as saving the agent alone would leave them (`lifted`).
 	// Not `agentFree`, whose agent tried in the item's layer makes this layer's model give way, so a logo that saving
 	// leaves refused would look open.
@@ -271,7 +271,7 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 	// A model only another agent runs saves that agent with it, in one patch.
 	const choose = (model: string) => {
 		const other = switching.find(one => one.model === model);
-		onChange({ ...(other && { harness: other.run.agent }), model: model || null, effort: null });
+		onChange({ ...(other && { agent: other.run.agent }), model: model || null, effort: null });
 	};
 	// Models the agent as it stands here runs only at another place: picking one saves that place with it. Another
 	// agent running it here comes first (`switching`).
@@ -310,20 +310,20 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 		const choice = choices.find(one => one.agent === agent);
 		if (!choice) return [];
 		const note = agentNote(choice, account.machines);
-		if (saved.harness === agent) return [{ id: agent, state: "chosen" }];
+		if (saved.agent === agent) return [{ id: agent, state: "chosen" }];
 		if (note) return [{ id: agent, state: "available", note }];
 		if (choice.refused) return [{ id: agent, state: "refused", reason: choice.refused }];
-		const pick = !saved.harness && !automatic.refused && automatic.agent === agent;
+		const pick = !saved.agent && !automatic.refused && automatic.agent === agent;
 		return [{ id: agent, state: pick ? "auto-pick" : "available" }];
 	});
 	// An agent taken with a change (`agentNote`) saves that change with it, in one patch.
-	const takeAgent = (harness: AgentChoice["id"] | null) => {
-		const choice = harness && choices.find(one => one.agent === harness);
-		if (!harness || !choice?.refused) return onChange({ harness });
+	const takeAgent = (agent: AgentChoice["id"] | null) => {
+		const choice = agent && choices.find(one => one.agent === agent);
+		if (!agent || !choice?.refused) return onChange({ agent });
 		const { onDefault, elsewhere: there } = choice;
 		const ownDefault = onDefault || there?.onDefault;
 		onChange({
-			harness,
+			agent,
 			...(!onDefault && there && placePatch(there.place)),
 			...(ownDefault && { model: null, effort: null }),
 		});
@@ -331,7 +331,7 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 	const spec = agentModelMenu({
 		label: "Model and agent",
 		agents,
-		auto: !saved.harness,
+		auto: !saved.agent,
 		onAgent: takeAgent,
 		groups,
 		empty: "No model runs here with what you connected.",
@@ -348,7 +348,7 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 					layer={layer}
 					inherited={sourceOf(run, ["agent", "model"]) !== "repository"}
 					disabled={disabled}
-					onReset={() => onChange({ harness: null, model: null, effort: null })}
+					onReset={() => onChange({ agent: null, model: null, effort: null })}
 					className="run-build"
 				>
 					<Menu
@@ -366,7 +366,7 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 								className={`select${repository && sourceOf(run, ["agent", "model"]) !== "repository" ? " is-inherited" : ""}`}
 								data-picker="model"
 								data-value={chosen}
-								data-agent={saved.harness ?? ""}
+								data-agent={saved.agent ?? ""}
 								disabled={disabled}
 							>
 								<AgentGlyph harness={run.agent} />
@@ -493,7 +493,7 @@ function PlaceFields({
 		const fix = choiceOf(next)?.fix;
 		onChange({
 			...placePatch(next === "hosted" ? "hosted" : { machine: next }),
-			...(fix?.agent !== undefined && { harness: fix.agent }),
+			...(fix?.agent !== undefined && { agent: fix.agent }),
 			...(fix?.model === null && { model: null, effort: null }),
 		});
 	};

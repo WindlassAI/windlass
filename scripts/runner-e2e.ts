@@ -260,7 +260,7 @@ async function serverNode(): Promise<void> {
 		const { machineHarness } = await import("../server/src/sandbox/harnesses.js");
 		const payer = userActions.internalTurnPayer;
 		userActions.internalTurnPayer = async (c, input) =>
-			input.machine && !machineHarness(c.vars.sessions.get(input.sessionId)?.harness)
+			input.machine && !machineHarness(c.vars.sessions.get(input.sessionId)?.agent)
 				? {
 						decision: { pay: "plan" },
 						ref: { provider: "openai", generation: "e2e-plan", plan: true },
@@ -893,7 +893,7 @@ async function claudeChecks(
 	client: Client,
 	uid: string,
 	token: string,
-	windlassPlace: { kind: "machine"; machineId: string },
+	windlassPlace: { machine: string },
 	stateDir: string,
 	github: GithubStandin,
 	server?: Server,
@@ -903,10 +903,10 @@ async function claudeChecks(
 	await runner.pair(user);
 	try {
 		await runner.connectControl();
-		const place = { kind: "machine" as const, machineId: runner.id.machineId };
-		const launch = { place, harness: "claude" } as const;
+		const place = { machine: runner.id.machineId };
+		const launch = { place, agent: "claude" } as const;
 		await until("the second machine's report", async () =>
-			(await user.machines()).find(m => m.machineId === place.machineId && m.profile !== null),
+			(await user.machines()).find(m => m.machineId === place.machine && m.profile !== null),
 		);
 		const session = await user.createSession(launch);
 		let watch = new Watch(client, uid, session.id, token);
@@ -941,14 +941,12 @@ async function claudeChecks(
 				"Claude launch accepts only a machine that offers it, and reads no profile a client names",
 				async () => {
 					const refused = await Promise.all([
-						refusal(user.createSession({ ...launch, place: { kind: "hosted" } })),
+						refusal(user.createSession({ ...launch, place: "hosted" })),
 						refusal(user.createSession({ ...launch, place: windlassPlace })),
 					]);
 					assert(refused.join() === "profile_unavailable,bad_input", refused.join(", "));
 					assert(
-						session.harness === "claude" &&
-							session.model === "default" &&
-							(await snapshot()).summary.harness === "claude",
+						session.agent === "claude" && session.model === "default" && (await snapshot()).summary.agent === "claude",
 						"wrong harness or initial model",
 					);
 					return refused.join(", ");
@@ -969,7 +967,7 @@ async function claudeChecks(
 				await until(
 					"reported model options",
 					async () =>
-						(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.[0]?.optionsDigest ===
+						(await user.machines()).find(m => m.machineId === place.machine)?.harnesses?.[0]?.optionsDigest ===
 						optionsDigest(options),
 				);
 				const code = await refusal(user.createSession({ ...launch, model: "unknown" }));
@@ -1411,7 +1409,7 @@ async function claudeChecks(
 			});
 			await check("Claude's error and last reported sign-out say nothing pays for it on the machine", async () => {
 				const { end } = await play("signedout");
-				const name = (await user.machines()).find(m => m.machineId === place.machineId)!.name;
+				const name = (await user.machines()).find(m => m.machineId === place.machine)!.name;
 				const sentence = `Nothing can pay for Claude Code on “${name}” yet. Connect a plan or add a key on Connections, or run windlass-runner login claude there.`;
 				assert(
 					end.outcome === "error" && end.message?.includes("Authentication required") && end.message.includes(sentence),
@@ -1424,7 +1422,7 @@ async function claudeChecks(
 					await until(
 						"signed-out report",
 						async () =>
-							(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.[0]?.signIn === "none",
+							(await user.machines()).find(m => m.machineId === place.machine)?.harnesses?.[0]?.signIn === "none",
 					);
 					const created = await user.createSession(launch);
 					const refused = await client.agentSession
@@ -1477,12 +1475,12 @@ async function claudeChecks(
 					};
 					const sent = await firstTurn();
 					assert(sent?.HARBOR_DEPLOY === value, "the agent was started without the saved secret");
-					await user.setMachineSecrets({ machineId: place.machineId, send: false });
+					await user.setMachineSecrets({ machineId: place.machine, send: false });
 					try {
 						const withheld = await firstTurn();
 						assert(withheld && !("HARBOR_DEPLOY" in withheld), "the machine's switch is off and the secret was sent");
 					} finally {
-						await user.setMachineSecrets({ machineId: place.machineId, send: true });
+						await user.setMachineSecrets({ machineId: place.machine, send: true });
 					}
 					return "sent with nothing asked, redacted in the timeline, withheld with the switch off";
 				},
@@ -1533,7 +1531,7 @@ async function claudeChecks(
 						name: "HARBOR_KEY",
 						value,
 					});
-					await user.setMachineSecrets({ machineId: place.machineId, send: false });
+					await user.setMachineSecrets({ machineId: place.machine, send: false });
 					const created = await user.createSession({ ...launch, repository: { id: repo.id } });
 					const seen = new Watch(client, uid, created.id, token);
 					try {
@@ -1618,11 +1616,11 @@ async function claudeChecks(
 					title: "Inspect",
 					body: "Read the repo",
 					repository: { id: repo.id },
-					harness: "claude" as const,
+					agent: "claude" as const,
 				};
 				const waiting = await user.createItem({
 					...raw,
-					place: { kind: "hosted" },
+					place: "hosted",
 					mode: "single",
 					start: true,
 				});
@@ -1641,13 +1639,13 @@ async function claudeChecks(
 				const item = await user.createItem({ ...raw, place, mode: "single" });
 				const builder = (await user.listSessions()).find(s => s.id === item.sessionId);
 				assert(
-					item.agent?.harness === "claude" &&
-						builder?.harness === "claude" &&
+					item.agent?.agent === "claude" &&
+						builder?.agent === "claude" &&
 						builder.profile === "docker-hardened" &&
 						builder.mode === "bypassPermissions",
 					JSON.stringify({
 						agent: item.agent,
-						harness: builder?.harness,
+						harness: builder?.agent,
 						profile: builder?.profile,
 						mode: builder?.mode,
 					}),
@@ -1850,7 +1848,7 @@ async function main(): Promise<void> {
 		const token = auth.token;
 		const user = client.user.getOrCreate([uid], { params: { token } });
 		await runner.pair(user);
-		const place = { kind: "machine" as const, machineId: runner.id.machineId };
+		const place = { machine: runner.id.machineId };
 		const newSession = (repoUrl?: string): Promise<SessionSummary> =>
 			user.createSession({ place, ...(repoUrl ? { repoUrl } : {}) });
 		const refusal = (p: Promise<unknown>) =>
@@ -1889,7 +1887,7 @@ async function main(): Promise<void> {
 			await check(
 				"a fresh Claude session shows the machine catalog before turn one, then adopts the live ACP catalog",
 				async () => {
-					const created = await user.createSession({ place, harness: "claude" });
+					const created = await user.createSession({ place, agent: "claude" });
 					const seen = new Watch(client, uid, created.id, token);
 					try {
 						const before = await wholeSnapshot(seen.conn);
@@ -1924,7 +1922,7 @@ async function main(): Promise<void> {
 				},
 			);
 			await check("Codex refuses a forged sandbox mode and prompts with the machine login command", async () => {
-				const launch = { place, harness: "codex" as const };
+				const launch = { place, agent: "codex" as const };
 				assert(
 					(await refusal(user.createSession({ ...launch, mode: "workspace-write" }))) === "bad_input",
 					"forged launch mode accepted",
@@ -1955,16 +1953,16 @@ async function main(): Promise<void> {
 				await until(
 					"Codex reported every mode",
 					async () =>
-						(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.find(h => h.id === "codex")
+						(await user.machines()).find(m => m.machineId === place.machine)?.harnesses?.find(h => h.id === "codex")
 							?.modes?.length === 4,
 				);
 				const others = ["workspace-write", "read-only", "agent"];
 				for (const mode of others)
 					assert(
-						(await refusal(user.createSession({ place, harness: "codex", mode }))) === "bad_input",
+						(await refusal(user.createSession({ place, agent: "codex", mode }))) === "bad_input",
 						`${mode} was taken at launch`,
 					);
-				const created = await user.createSession({ place, harness: "codex" });
+				const created = await user.createSession({ place, agent: "codex" });
 				const seen = new Watch(client, uid, created.id, token);
 				try {
 					const summary = (await wholeSnapshot(seen.conn)).summary;
@@ -1997,7 +1995,7 @@ async function main(): Promise<void> {
 			try {
 				await until("the outdated version in the user's list", async () =>
 					(await user.machines()).some(
-						m => m.machineId === place.machineId && m.warnings.some(w => w.kind === "outdated"),
+						m => m.machineId === place.machine && m.warnings.some(w => w.kind === "outdated"),
 					),
 				);
 				const code = await refusal(newSession());
@@ -2050,7 +2048,7 @@ async function main(): Promise<void> {
 			const before = runner.attaches;
 			const snapshot = await snapshotOf(client, uid, main.id, token);
 			assert(snapshot.summary.sandbox === "none", `sandbox: ${snapshot.summary.sandbox}`);
-			const machine = (await user.machines()).find(row => row.machineId === place.machineId);
+			const machine = (await user.machines()).find(row => row.machineId === place.machine);
 			const open = machine?.profile;
 			assert(
 				open?.available && open.details?.includes(runner.fake.details.name),
@@ -2089,7 +2087,7 @@ async function main(): Promise<void> {
 		await check(
 			"a hosted session of the same person still takes its hold and its kept place; the machine's takes neither",
 			async () => {
-				const hosted = await user.createSession({ place: { kind: "hosted" } });
+				const hosted = await user.createSession({ place: "hosted" });
 				try {
 					const { ended } = await turn(hosted.id, "Write the primes");
 					assert(ended.outcome === "succeeded", `the hosted turn ended ${ended.outcome}: ${ended.message}`);
@@ -2112,8 +2110,8 @@ async function main(): Promise<void> {
 		await check(
 			`a session on the machine takes no running slot: with the ceiling at ${CEILING} and a hosted turn running it starts, a second hosted one is refused, and a hosted one starts beside a machine turn`,
 			async () => {
-				const hosted = await user.createSession({ place: { kind: "hosted" } });
-				const second = await user.createSession({ place: { kind: "hosted" } });
+				const hosted = await user.createSession({ place: "hosted" });
+				const second = await user.createSession({ place: "hosted" });
 				try {
 					const busy = new Watch(client, uid, hosted.id, token);
 					try {
@@ -2567,9 +2565,7 @@ async function main(): Promise<void> {
 			// The machine's actor is online before it has told the user's list, which is what filing reads: an item filed
 			// in between waits for its place and has no session yet.
 			await until("the user's list to show the machine online", async () =>
-				(await user.machines()).some(
-					m => m.machineId === place.machineId && m.status === "online" && m.profile !== null,
-				),
+				(await user.machines()).some(m => m.machineId === place.machine && m.status === "online" && m.profile !== null),
 			);
 		};
 		const startPausedItem = async (title: string, body: string) => {
@@ -2675,7 +2671,7 @@ async function main(): Promise<void> {
 			await preparePausedItem();
 			runner.fake.report.resumableConversation = true;
 			runner.report();
-			const machine = client.machine.get([uid, place.machineId], { params: serviceParams() });
+			const machine = client.machine.get([uid, place.machine], { params: serviceParams() });
 			await until(
 				"runner conversation retention",
 				async () => (await machine.internalFacts()).report?.resumableConversation,
@@ -2939,7 +2935,7 @@ async function main(): Promise<void> {
 				(await snapshotOf(client, uid, doomed.id, token)).summary.sandbox === "none",
 				"the session saved its sandbox",
 			);
-			const otherId = `${place.machineId}-${randomBytes(6).toString("hex")}`;
+			const otherId = `${place.machine}-${randomBytes(6).toString("hex")}`;
 			runner.boxes.set(otherId, { ...orphan, id: otherId });
 			runner.report();
 			await until("both unrecorded sandboxes in the machine's report", async () =>
@@ -3174,7 +3170,7 @@ async function main(): Promise<void> {
 		);
 
 		await check("deleting a session whose machine actor is gone succeeds", async () => {
-			const machine = client.machine.get([uid, place.machineId], { params: serviceParams() });
+			const machine = client.machine.get([uid, place.machine], { params: serviceParams() });
 			const { isActorGone } = await import("../server/src/actors/internal.js");
 			await (machine as unknown as { e2eDestroy(): Promise<void> }).e2eDestroy();
 			await until("the machine actor to disappear", () => machine.internalFacts().then(() => false, isActorGone));

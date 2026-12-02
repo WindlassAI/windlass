@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 import { format } from "node:util";
+import type { ConcretePlace } from "../server/src/contract.js";
 
 // Read once at import (config.ts): two users may connect plans, everyone else may not.
 process.env.WLP_PLAN_USERS = "plan-check-a,plan-check-c";
@@ -861,14 +862,14 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 			.run();
 	}
 	const asked: unknown[] = [];
-	type Extra = { place?: { kind: string; machineId?: string }; origin?: { kind: string }; [key: string]: unknown };
+	type Extra = { place?: ConcretePlace; origin?: { kind: string }; [key: string]: unknown };
 	/** The session's resolver over this account's real credential actions and turn payer, as the user actor serves them. */
 	const resolver = (who: ReturnType<typeof account>, uid: string) => {
 		return (model: string, extra: Extra = {}, pinned?: object, keyOnce?: boolean) => {
-			const place = extra.place ?? { kind: "hosted" };
+			const place = extra.place ?? "hosted";
 			const session = {
 				id: "s1",
-				harness: "windlass",
+				agent: "windlass",
 				model,
 				place,
 				status: "idle",
@@ -896,7 +897,7 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 			const ctx = { client: () => ({ user: { get: () => actor } }), vars: {} };
 			return turnCredential(
 				ctx as never,
-				{ place: { kind: "hosted" }, uid, sessionId: "s1", harness: "windlass", ...extra } as never,
+				{ place: "hosted", uid, sessionId: "s1", harness: "windlass", ...extra } as never,
 				undefined,
 				model,
 				undefined,
@@ -949,11 +950,11 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 		(error: Error) => error instanceof PlanWaitError && error.retryAt === until && error.plan === "openai",
 	);
 	// The saved choice decides: "Key only" pays with the key though the plan could, "Plan only" never with the key.
-	await savePayWith(a.context.db, { harness: "windlass", payWith: "key", whenLimited: null });
+	await savePayWith(a.context.db, { agent: "windlass", payWith: "key", whenLimited: null });
 	assert.deepEqual(await turn("gpt-5.5"), byKey);
-	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan", whenLimited: null });
+	await savePayWith(a.context.db, { agent: "windlass", payWith: "plan", whenLimited: null });
 	await assert.rejects(turn("gpt-5.5"), (error: Error & { code?: string }) => error.code === "plan_limited");
-	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
+	await savePayWith(a.context.db, { agent: "windlass", payWith: "plan-then-key", whenLimited: null });
 	a.sql.exec("UPDATE model_plan SET health = NULL");
 	// A turn paused before this pinned nothing: it pins the plan when it resumes.
 	assert.deepEqual(await turn("gpt-5.5", {}, { model: "gpt-5.5" }), { model: "gpt-5.5", key: plan });
@@ -962,12 +963,12 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	// pays, with no login of its own on the machine (the plan relay there is handed the token).
 	assert.deepEqual(await turn("gpt-5.5", { demo: true }), { model: "gpt-5.5" });
 	assert.deepEqual(await turn("gpt-5.5", { environmentBuild: true }), { model: "gpt-5.5" });
-	const desk = { place: { kind: "machine", machineId: "desk" } };
+	const desk = { place: { machine: "desk" } };
 	assert.deepEqual(await turn("gpt-5.5", desk), { model: "gpt-5.5", key: plan });
 	assert.deepEqual(asked.at(-1), { sessionId: "s1", model: "gpt-5.5", keyOnce: undefined, machine: true });
-	await savePayWith(a.context.db, { harness: "windlass", payWith: "key", whenLimited: null });
+	await savePayWith(a.context.db, { agent: "windlass", payWith: "key", whenLimited: null });
 	assert.deepEqual(await turn("gpt-5.5", desk), byKey);
-	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
+	await savePayWith(a.context.db, { agent: "windlass", payWith: "plan-then-key", whenLimited: null });
 	// A plan that stopped working pays for nothing, on a machine as on Hosted. With no choice saved the turn is
 	// refused with the reconnect sentence, and so with "Plan first, then key" saved alone (SPEC decision A: the key pays
 	// for a stopped plan only when "If the plan stops, let my key pay" is ticked); with the box ticked, the key pays.
@@ -978,10 +979,10 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	);
 	await assert.rejects(turn("gpt-5.5", desk), stopped);
 	await assert.rejects(turn("gpt-5.5"), stopped);
-	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
+	await savePayWith(a.context.db, { agent: "windlass", payWith: "plan-then-key", whenLimited: null });
 	await assert.rejects(turn("gpt-5.5"), stopped);
 	await savePayWith(a.context.db, {
-		harness: "windlass",
+		agent: "windlass",
 		payWith: "plan-then-key",
 		whenLimited: null,
 		keyIfStopped: true,
@@ -1387,7 +1388,7 @@ test("Windlass's ChatGPT limits land on the ChatGPT plan's account, wherever it 
 	);
 	const { limitApplies } = await import("../server/src/factory/placement.js");
 	assert.ok(limitApplies(accounts.limitedAccounts(listed)[1]!, "desk"));
-	assert.equal(accounts.accountsAt(listed, "desk")[0]?.harness, "windlass", "the machine shows it as Windlass's");
+	assert.equal(accounts.accountsAt(listed, "desk")[0]?.agent, "windlass", "the machine shows it as Windlass's");
 	// A success after the reset lifts it.
 	await accounts.recordProviderUsage(context.db as never, hosted, "o1", {
 		kind: "success",
@@ -1403,7 +1404,7 @@ test("Windlass's ChatGPT limits land on the ChatGPT plan's account, wherever it 
 			.run(
 				place,
 				generation,
-				JSON.stringify({ account: { key: "*", harness: "windlass", state: "limited", limitedUntil, windows: [] } }),
+				JSON.stringify({ account: { key: "*", agent: "windlass", state: "limited", limitedUntil, windows: [] } }),
 			);
 	const now = reset + 2000;
 	row("*", "o1", now + 600_000);

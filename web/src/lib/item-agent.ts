@@ -22,13 +22,13 @@ export const agentWhenStarts = (item: Pick<ItemSummary, "awaitingPlace" | "resol
 /** "Claude Code · Sonnet · effort high", "Windlass · GPT-6.2 Sol"; the agent's default model is said as such. */
 export function agentLine(agent: ItemAgent | undefined): string {
 	if (!agent) return "Windlass";
-	return `${HARNESS_NAMES[agent.harness] ?? agent.harness} · ${agent.model === "default" ? "its default model" : modelWords(agent.model)}${agent.effort ? ` · effort ${agent.effort}` : ""}`;
+	return `${HARNESS_NAMES[agent.agent] ?? agent.agent} · ${agent.model === "default" ? "its default model" : modelWords(agent.model)}${agent.effort ? ` · effort ${agent.effort}` : ""}`;
 }
 
 /** The tokens row where it is no meter of the budget: null where the tokens count against it. */
 export function agentTokens(agent: ItemAgent | undefined): string | null {
 	if (!agent || agent.tokens === "counted") return null;
-	const name = HARNESS_NAMES[agent.harness] ?? agent.harness;
+	const name = HARNESS_NAMES[agent.agent] ?? agent.agent;
 	if (agent.tokens === "not_reported") return `Not reported by ${name}`;
 	return `${agent.reportedTokens.toLocaleString("en-US")} reported by ${name}, not counted: a subscription is not billed by token`;
 }
@@ -49,7 +49,7 @@ export function agentFacts(agent: ItemAgent | undefined): { label: string; value
 		});
 	// Claude Code sends the share of the window used only with a usage warning (its rate_limit_event carries
 	// `utilization` only then), so most items never get one. Say so rather than leave the row out.
-	else if (agent.harness === "claude")
+	else if (agent.agent === "claude")
 		facts.push({ label: "5-hour window", value: "Not reported: Claude Code sends it only with a usage warning" });
 	return facts;
 }

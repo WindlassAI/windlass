@@ -46,6 +46,7 @@ import {
 	type PullRequestInfo,
 	type QuestionChoice,
 	type QuestionPublish,
+	type ConcretePlace,
 } from "./contract.js";
 import { unavailableSecretName, validRequestedSecretName, type Redactor } from "./repo-secrets.js";
 import { isRecord } from "./util.js";
@@ -420,7 +421,7 @@ export function platformTools(offer: PlatformToolOffer, questionTimeoutMs: numbe
 		return [
 			tool(
 				"file_plan",
-				`Propose a feature plan for the owner. Include spec {goal, requirements[], outOfScope[], acceptance[]}, questions [{id,text,options?,why?,recommended?}] (each question's text one short sentence of at most 140 characters ending in a question mark, each option and optional recommended answer at most 80 characters, recommended must match an option when listed, and why, optional, at most 400 characters of background the owner can open), and two to six subtasks [{key,title,brief,acceptance[],dependsOn[],owns[],budget:{tokens}}]. Give each subtask a short title beginning with a verb and naming a concrete result, for example “Add the CSV writer”. Independent subtasks run in parallel. Split work by file, list accurate paths in owns, and use dependsOn only for real prerequisites. A subtask's budget is one figure: cost-weighted tokens, where cached input counts at a tenth, between the least and most a subtask may have (the prompt's Budget lines give the figures). The feature's budget is its subtasks' together, and its own allowance for planning, summary and review on top; when a subtask uses its budget, it asks the owner for more instead of stopping work. Each subtask inherits the resolved place and agent for its repository. To change the place, propose place {prefer: an owner machine name or hosted, reason: up to 200 characters, allow?: alternative names} and needs {tags?, screenshots?, egress?: open or restricted, profile?, cpus?, memoryGiB?, hostedSize?}. A larger hosted size requires the owner’s approval. Request it explicitly in hostedSize when needed. Use the read-only owner descriptions, tags and sandbox capacity. Omit agent to inherit the resolved choice, or propose agent {harness: ${anyOf(["windlass", ...SUBTASK_HARNESSES.map(h => h.id)])}, model?, effort?}, with a model and effort its place lists in agentModels (windlassModels for Windlass). ${SUBTASK_HARNESSES.map(
+				`Propose a feature plan for the owner. Include spec {goal, requirements[], outOfScope[], acceptance[]}, questions [{id,text,options?,why?,recommended?}] (each question's text one short sentence of at most 140 characters ending in a question mark, each option and optional recommended answer at most 80 characters, recommended must match an option when listed, and why, optional, at most 400 characters of background the owner can open), and two to six subtasks [{key,title,brief,acceptance[],dependsOn[],owns[],budget:{tokens}}]. Give each subtask a short title beginning with a verb and naming a concrete result, for example “Add the CSV writer”. Independent subtasks run in parallel. Split work by file, list accurate paths in owns, and use dependsOn only for real prerequisites. A subtask's budget is one figure: cost-weighted tokens, where cached input counts at a tenth, between the least and most a subtask may have (the prompt's Budget lines give the figures). The feature's budget is its subtasks' together, and its own allowance for planning, summary and review on top; when a subtask uses its budget, it asks the owner for more instead of stopping work. Each subtask inherits the resolved place and agent for its repository. To change the place, propose place {prefer: an owner machine name or hosted, reason: up to 200 characters, allow?: alternative names} and needs {tags?, screenshots?, egress?: open or restricted, profile?, cpus?, memoryGiB?, hostedSize?}. A larger hosted size requires the owner’s approval. Request it explicitly in hostedSize when needed. Use the read-only owner descriptions, tags and sandbox capacity. Omit agent to inherit the resolved choice, or propose agent {agent: ${anyOf(["windlass", ...SUBTASK_HARNESSES.map(h => h.id)])}, model?, effort?}, with a model and effort its place lists in agentModels (windlassModels for Windlass). ${SUBTASK_HARNESSES.map(
 					h => h.name,
 				)
 					.join(", ")
@@ -489,9 +490,9 @@ export function platformTools(offer: PlatformToolOffer, questionTimeoutMs: numbe
 									agent: {
 										type: "object",
 										additionalProperties: false,
-										required: ["harness"],
+										required: ["agent"],
 										properties: {
-											harness: { enum: ["windlass", ...SUBTASK_HARNESSES.map(h => h.id)] },
+											agent: { enum: ["windlass", ...SUBTASK_HARNESSES.map(h => h.id)] },
 											model: { type: "string", maxLength: 200 },
 											effort: { type: "string", maxLength: 64 },
 										},
@@ -1096,8 +1097,8 @@ export const fetchedForAgent = (base: string, work: string | null) =>
  * makes has a Windlass that does, so this is not a path that is supported, only one that fails
  * loudly: for a person's turn and a work item's alike (the item is handed it as `turn_ended.refused`).
  */
-export function oldSandbox(place: "hosted" | "machine"): string {
-	return place === "machine"
+export function oldSandbox(place: ConcretePlace): string {
+	return place !== "hosted"
 		? "This agent's sandbox on your machine was made by a runner from an older version of the platform, whose Windlass cannot give the agent the platform's tools, so nothing was run. Install the current runner on the machine (Machines, in the menu), then start a new agent there."
 		: "This agent's sandbox is from an older version of the platform, whose Windlass cannot give the agent the platform's tools, so nothing was run. Start a new agent.";
 }

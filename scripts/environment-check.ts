@@ -88,7 +88,7 @@ const build = (over: Partial<EnvironmentBuild> = {}): EnvironmentBuild => ({
 	image: "sha256:" + "b".repeat(64),
 	...inputs,
 	profile: "docker-hardened",
-	harness: "windlass",
+	agent: "windlass",
 	checks: [],
 	failure: null,
 	snapshot: true,
@@ -351,18 +351,18 @@ function stand(): Stand {
 	const sessions: SessionSummary[] = [
 		{
 			id: "s_a",
-			place: { kind: "hosted" },
+			place: "hosted",
 			hostedSize: "small",
 			profile: "docker-hardened",
-			harness: "windlass",
+			agent: "windlass",
 			repository: { id: 7101 },
 			updatedAt: clock.now - HOUR,
 		} as unknown as SessionSummary,
 		{
 			id: "s_b",
-			place: { kind: "machine", machineId: "m_box" },
+			place: { machine: "m_box" },
 			profile: "docker-hardened",
-			harness: "windlass",
+			agent: "windlass",
 			repository: { id: 7101 },
 			updatedAt: clock.now - 2 * HOUR,
 			item: { id: "i_1" },
@@ -756,7 +756,7 @@ async function run(): Promise<void> {
 	// Each agent has its own image: the build is made on the latest session's agent's, and starts only its sessions.
 	{
 		const s = stand();
-		s.host.sessions()[0].harness = "claude";
+		s.host.sessions()[0].agent = "claude";
 		await rebuild(s.host, PROJECT, HOSTED);
 		expect("the build runs on the latest session's agent", s.started[0].harness === "claude", s.started);
 		await buildResult(s.host, "s_env_1", passed());
@@ -764,7 +764,7 @@ async function run(): Promise<void> {
 			sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, { ...WINDLASS, harness });
 		expect(
 			"the record keeps its agent, and only that agent's sessions start from it",
-			(await readEnvironments(s.host.db, PROJECT)).find(r => r.place === HOSTED)?.ready?.harness === "claude" &&
+			(await readEnvironments(s.host.db, PROJECT)).find(r => r.place === HOSTED)?.ready?.agent === "claude" &&
 				(await prepared("claude"))?.usable === true &&
 				(await prepared("windlass"))?.usable === false,
 		);
@@ -787,11 +787,11 @@ async function run(): Promise<void> {
 	{
 		const s = stand();
 		const [own] = s.host.sessions();
-		own.harness = "claude";
+		own.agent = "claude";
 		s.host.sessions().push({
 			...own,
 			id: "s_critic",
-			harness: "windlass",
+			agent: "windlass",
 			item: { id: "i_1", planCritic: true },
 			updatedAt: own.updatedAt + 1,
 		} as SessionSummary);
@@ -800,14 +800,14 @@ async function run(): Promise<void> {
 	}
 	{
 		const s = stand();
-		s.host.sessions()[0].harness = "claude";
+		s.host.sessions()[0].agent = "claude";
 		s.saved.hostedAgents = false;
 		await rebuild(s.host, PROJECT, HOSTED);
 		expect("where hosted runs no agents, the build is Windlass's", s.started[0].harness === "windlass", s.started);
 	}
 	for (const harnessSnapshots of [false, true]) {
 		const s = stand();
-		s.host.sessions()[1].harness = "codex";
+		s.host.sessions()[1].agent = "codex";
 		s.machines = [
 			{
 				...s.machines[0],

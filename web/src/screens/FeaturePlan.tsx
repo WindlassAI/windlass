@@ -1312,23 +1312,23 @@ const partShown = (row: AgentRow): ResolvedRun | undefined =>
 
 /** The part's agent and model in one menu: the agent row (Auto keeps the model), then the models decideRun runs. */
 function partMenu(row: AgentRow, account: RunAccount | null) {
-	const harness = row.draft?.harness;
+	const harness = row.draft?.agent;
 	const model = canonicalModelId(row.draft?.model, harness);
 	// Auto keeps the part's model and effort: only the agent is left to decideRun.
-	const unpinned = cleanAgent({ ...row.draft, harness: undefined });
+	const unpinned = cleanAgent({ ...row.draft, agent: undefined });
 	const automatic = account ? chosenRun(partOptions(account, row, unpinned)) : row.inherited;
 	const choices = account ? agentChoices(partOptions(account, row), model ?? undefined) : [];
 	const agents: AgentChoice[] = choices.map(choice => partAgent(row, choice, harness, automatic));
 	// An agent the model refuses but its own default runs: taking it clears the model and effort in the same save.
 	const onDefault = new Set(choices.filter(choice => choice.refused && choice.onDefault).map(choice => choice.agent));
-	const chosenOptions = account ? partOptions(account, row, harness && { harness }) : null;
+	const chosenOptions = account ? partOptions(account, row, harness && { agent: harness }) : null;
 	const offered = chosenOptions ? offeredAt(chosenOptions) : null;
 	const unpaidModels = chosenOptions ? unpaidAt(chosenOptions) : [];
 	const unpaid = unpaidGroup(unpaidModels, model ?? "");
 	const onAgent = (agent: HarnessId | null) => {
 		if (!agent) return row.onAgent(unpinned ?? null);
-		if (onDefault.has(agent)) return row.onAgent(cleanAgent({ harness: agent }) ?? null);
-		row.onAgent(cleanAgent({ ...row.draft, harness: agent }) ?? null);
+		if (onDefault.has(agent)) return row.onAgent(cleanAgent({ agent }) ?? null);
+		row.onAgent(cleanAgent({ ...row.draft, agent }) ?? null);
 	};
 	return {
 		agents,
@@ -1341,7 +1341,7 @@ function partMenu(row: AgentRow, account: RunAccount | null) {
 				inherit: { label: "The feature's model" },
 				unpaid: unpaidModels,
 				// The model alone: the agent stays as it was, chosen or decideRun's. A new model drops the old one's effort.
-				onChoose: chosen => row.onAgent(cleanAgent({ harness, model: chosen }) ?? null),
+				onChoose: chosen => row.onAgent(cleanAgent({ agent: harness, model: chosen }) ?? null),
 			}),
 			...(unpaid ? [unpaid] : []),
 		],
@@ -1408,7 +1408,7 @@ function SubtaskAgentFact({
 	const [picking, setPicking] = useState(false);
 	const run = partShown(row);
 	// The part's agent as decideRun runs it, else as drafted: nothing until one is known.
-	const harness = run?.agent ?? row.draft?.harness ?? null;
+	const harness = run?.agent ?? row.draft?.agent ?? null;
 	const parts = run
 		? { name: HARNESS_NAMES[run.agent], model: runModelName(run), effort: run.effort }
 		: agentParts(row.draft);
@@ -1431,8 +1431,8 @@ function SubtaskAgentFact({
 			<div className="plan-agent">
 				<dt>agent</dt>
 				<dd>
-					<AgentGlyph harness={child.agent.harness} size={11} inline />
-					<strong className="plan-agent-name">{HARNESS_NAMES[child.agent.harness]}</strong>
+					<AgentGlyph harness={child.agent.agent} size={11} inline />
+					<strong className="plan-agent-name">{HARNESS_NAMES[child.agent.agent]}</strong>
 					<span className="tone-dim">
 						{" "}
 						· {modelWords(child.agent.model)}
@@ -1553,7 +1553,7 @@ function PlanRoutes({ view, plan, refusal }: { view: ItemView; plan: FeaturePlan
 					const route = task.review;
 					const problem = refusalFor(task, refusal) ?? task.placementProblem ?? task.resolved?.refused;
 					const wait = !problem && task.placementWait;
-					const named = task.agent?.harness && agentParts(task.agent);
+					const named = task.agent?.agent && agentParts(task.agent);
 					const agent = task.resolved
 						? {
 								harness: task.resolved.agent,
@@ -1561,7 +1561,7 @@ function PlanRoutes({ view, plan, refusal }: { view: ItemView; plan: FeaturePlan
 								model: runModelName(task.resolved),
 								effort: task.resolved.effort,
 							}
-						: task.agent?.harness && named && { harness: task.agent.harness, ...named };
+						: task.agent?.agent && named && { harness: task.agent.agent, ...named };
 					return (
 						<li key={task.key} className="plan-route">
 							<span className="plan-route-n" aria-hidden="true">
@@ -1585,14 +1585,14 @@ function PlanRoutes({ view, plan, refusal }: { view: ItemView; plan: FeaturePlan
 							</div>
 							<ul className="plan-route-places" aria-label={`Places for ${task.title}`}>
 								{route?.places.map(({ place, name, sendSecrets, payer }, i) => (
-									<li key={place.kind === "hosted" ? "hosted" : place.machineId}>
+									<li key={place === "hosted" ? "hosted" : place.machine}>
 										{i > 0 && <span className="tone-faint">or </span>}
 										<span className="plan-place-name">{placeWord(name)}</span>
 										<SecretsTag sent={sendSecrets} />
 										{payerWords(payer ?? task.resolved?.payer) && (
 											<span> · {payerWords(payer ?? task.resolved?.payer)}</span>
 										)}
-										{place.kind === "hosted" && route.hosted && (
+										{place === "hosted" && route.hosted && (
 											<p>
 												Saved {HOSTED_SIZE_NAMES[route.hosted.saved]} · Proposed {HOSTED_SIZE_NAMES[route.hosted.size]}{" "}
 												· {route.hosted.rate}× standard hosted rate

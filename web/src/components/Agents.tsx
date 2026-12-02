@@ -64,11 +64,11 @@ function AgentRow({
 				<p className="agent-meta">
 					{tagged ? <AgentTag /> : null}
 					<span className="agent-harness">
-						<AgentGlyph harness={session.harness ?? "windlass"} size={11} inline />
+						<AgentGlyph harness={session.agent ?? "windlass"} size={11} inline />
 						{acpHarnessName(session) ?? "Windlass"}
 						<span className="agent-model"> · {sessionModelWords(session)}</span>
 					</span>
-					<span>{session.place.kind === "machine" ? "your machine" : "hosted"}</span>
+					<span>{typeof session.place === "object" ? "your machine" : "hosted"}</span>
 					{tagged && session.repository ? (
 						<span className="agent-repo">
 							{session.repository.owner}/{session.repository.name}

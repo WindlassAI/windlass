@@ -35,7 +35,7 @@ const tokens = (input: number, cached: number, output: number): TurnUsage => ({
 const close = (actual: number, expected: number) =>
 	assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
 
-function item(place: FactoryItem["place"] = { kind: "hosted" }): FactoryItem {
+function item(place: FactoryItem["place"] = "hosted"): FactoryItem {
 	return createItem({
 		id: "i_00000000000000cc",
 		task: { title: "Fix add()", body: "", acceptance: [], base: "main" },
@@ -72,7 +72,7 @@ test("a Settings key's tokens are priced from the catalog, cached input at its o
 
 test("a catalog without a cached price prices cached input as input", () => {
 	const usage: SpendUsage = { models: [], sandbox: [] };
-	const into = item({ kind: "machine", machineId: "m1" });
+	const into = item({ machine: "m1" });
 	into.spent.usage = usage;
 	charge(
 		into,
@@ -171,7 +171,7 @@ test("hosted time is priced at its size; a machine's sandbox costs nothing", () 
 	assert.equal(estimate.sandbox.billed, false);
 	assert.equal(estimate.extraUsd, 0);
 
-	const machine = item({ kind: "machine", machineId: "m1" });
+	const machine = item({ machine: "m1" });
 	machine.spent.hostedSeconds = 900;
 	charge(machine, turnMeter({ harness: "claude", model: "default", signIn: "api-key", usage: null, size: null }));
 	assert.deepEqual(machine.spent.usage?.sandbox, []);
@@ -461,7 +461,7 @@ test("a session's summary says what its turns used, by model and payer, without 
 		sessionId: "s_1",
 		harness: "claude",
 		title: "t",
-		place: { kind: "hosted" },
+		place: "hosted",
 		profile: "e2b-open",
 		model: "default",
 		mode: "auto",

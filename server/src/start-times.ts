@@ -81,7 +81,7 @@ export class StartClock {
 		const times: StartTimes = {
 			turn: this.turn,
 			at: this.began,
-			harness: this.harness,
+			agent: this.harness,
 			place: this.place,
 			newSandbox: this.isNew,
 		};
@@ -99,7 +99,7 @@ export class StartClock {
 		put("setup", this.isNew || (this.setupMs ?? 0) >= 1000 ? this.setupMs : undefined);
 		put("prepare", span(this.openedAt, process));
 		put("relay", this.relayMs);
-		put("agent", span(process, initialized));
+		put("agentStart", span(process, initialized));
 		put("session", span(initialized, prompted));
 		put("firstOutput", span(prompted, output));
 		put("total", span(this.began, output));
@@ -122,11 +122,11 @@ export function startTimesLog(sessionId: string, times: StartTimes): string {
 		"setup",
 		"prepare",
 		"relay",
-		"agent",
+		"agentStart",
 		"session",
 		"firstOutput",
 		"total",
 	];
 	const ms = fields.filter(key => typeof times[key] === "number").map(key => `${key}_ms=${times[key]}`);
-	return `[wlp] session.start_times session=${sessionId} turn=${times.turn} harness=${times.harness} place=${times.place} new=${times.newSandbox}${times.spare ? " spare=true" : ""}${times.pulled ? " pulled=true" : ""} ${ms.join(" ")}`.trimEnd();
+	return `[wlp] session.start_times session=${sessionId} turn=${times.turn} agent=${times.agent} place=${times.place} new=${times.newSandbox}${times.spare ? " spare=true" : ""}${times.pulled ? " pulled=true" : ""} ${ms.join(" ")}`.trimEnd();
 }

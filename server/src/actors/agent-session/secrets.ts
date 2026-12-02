@@ -21,7 +21,7 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 	const sealed = await orNull(
 		secretsActor(c, meta.uid, meta.sessionId).internalSessionSecrets(
 			meta.sessionId,
-			meta.place.kind === "hosted" ? snapshotsFor(meta.place) : config.snapshots && !!config.machines?.identity,
+			meta.place === "hosted" ? snapshotsFor(meta.place) : config.snapshots && !!config.machines?.identity,
 		),
 		RECALL_WAIT_MS,
 	);

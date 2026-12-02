@@ -34,7 +34,6 @@ import {
 	deploymentSize,
 	isRefused,
 	partContext,
-	runPlace,
 } from "../factory/decide-run.js";
 import type { Connections } from "../paying.js";
 import { type DefaultDestination, checkRunPlace } from "../factory/default-place.js";
@@ -764,15 +763,15 @@ export function cleanItemInput(raw: unknown) {
 		throw bad("Choose single or orchestrate for the work item.", "mode", '"mode" must be "single" or "orchestrate".');
 	if (input.mode === "orchestrate" && process.env.WLP_FACTORY_ORCHESTRATE === "0")
 		throw bad("Orchestrated work items are disabled.", "mode");
-	const harness = knownHarness(input.harness ?? "windlass");
+	const harness = knownHarness(input.agent ?? "windlass");
 	if (harness === null)
 		throw bad(
 			"Choose an agent this platform runs: windlass, or one of your machine's.",
-			"harness",
-			'"harness" must be an agent this platform runs: windlass, or one of your machine\'s.',
+			"agent",
+			'"agent" must be an agent this platform runs: windlass, or one of your machine\'s.',
 		);
 	const notForItems = itemHarnessProblem(harness);
-	if (notForItems) throw bad(notForItems, "harness");
+	if (notForItems) throw bad(notForItems, "agent");
 	const title = typeof input.title === "string" ? input.title.replace(/\s+/g, " ").trim() : "";
 	if (title === "" || title.length > MAX_TITLE_CHARS)
 		throw bad(
@@ -811,7 +810,7 @@ export function cleanItemInput(raw: unknown) {
 		throw bad("Say yes or no to starting the item at once.", "start", '"start" must be true or false.');
 	const mode: ItemMode = input.mode ?? (process.env.WLP_FACTORY_ORCHESTRATE === "0" ? "single" : "orchestrate");
 	const partProblem = mode === "orchestrate" && subtaskHarnessProblem(harness);
-	if (partProblem) throw bad(partProblem, "harness");
+	if (partProblem) throw bad(partProblem, "agent");
 	const repositories = cleanRepositories(input.repositories, repository.id, mode, message =>
 		bad(message, "repositories"),
 	);
@@ -833,7 +832,7 @@ export function cleanItemInput(raw: unknown) {
 			"hostedSize",
 			`"hostedSize" must be one of ${HOSTED_SIZES.join(", ")}.`,
 		);
-	if (isHostedSize(input.hostedSize) && place.kind !== "hosted")
+	if (isHostedSize(input.hostedSize) && place !== "hosted")
 		throw bad(
 			"A hosted size is for an item that runs hosted.",
 			"hostedSize",
@@ -841,7 +840,7 @@ export function cleanItemInput(raw: unknown) {
 		);
 	return {
 		mode,
-		place: input.place == null ? input.place : runPlace(place),
+		place: input.place == null ? input.place : place,
 		title,
 		body,
 		acceptance: acceptance.map((line: string) => line.trim()),
@@ -851,7 +850,7 @@ export function cleanItemInput(raw: unknown) {
 		reviewModel: text(input.reviewModel),
 		effort: text(input.effort),
 		start: input.start === true,
-		harness: input.harness == null ? input.harness : harness,
+		agent: input.agent == null ? input.agent : harness,
 		...(isHostedSize(input.hostedSize) && { hostedSize: input.hostedSize }),
 	};
 }
@@ -979,14 +978,14 @@ async function defaultBuilder(
 	if (existing)
 		return {
 			session: existing,
-			destination: { place: existing.place, harness: existing.harness ?? "windlass" },
+			destination: { place: existing.place, agent: existing.agent ?? "windlass" },
 			run: given,
 		};
 	const machines = itemMachines(c.vars.machines);
 	const run = given;
 	const destination: DefaultDestination =
 		child && typeof run.place === "object"
-			? { place: { kind: "machine", machineId: run.place.machine }, harness: run.agent }
+			? { place: { machine: run.place.machine }, agent: run.agent }
 			: checkRunPlace(run, machines);
 	// Explicit filing choices fail at the call site. A saved default or a retry can wait for availability.
 	const filedChoice = phase === "file" && [run.sources.place, run.sources.agent].includes("item");
@@ -999,7 +998,7 @@ async function defaultBuilder(
 		const built =
 			job.role === "planner"
 				? await decided(makeSession, owner, job.context, "builder", {
-						place: runPlace(destination.place),
+						place: destination.place,
 						agent: run.agent,
 					})
 				: run;
@@ -1009,8 +1008,8 @@ async function defaultBuilder(
 				title: job.title,
 				repository: job.repository,
 				place: destination.place,
-				harness: run.agent,
-				...(destination.place.kind === "hosted" &&
+				agent: run.agent,
+				...(destination.place === "hosted" &&
 					(run.sources.size !== "deployment" || job.context.deployment?.hostedSize) && { hostedSize: run.size }),
 			},
 			{
@@ -1053,15 +1052,15 @@ async function bindReviewer(
 		try {
 			// The reviewer runs the builder's agent where it runs (decideRun), on the planning model.
 			const run = await decided(makeSession, owner, job.context, "reviewer", {
-				place: runPlace(session.place),
-				...(session.harness && { agent: session.harness }),
+				place: session.place,
+				...(session.agent && { agent: session.agent }),
 			});
 			await makeSession(
 				owner,
 				{
 					title: session.title,
 					place: session.place,
-					harness: run.agent,
+					agent: run.agent,
 					repository: { id, branch },
 				},
 				{
@@ -1224,7 +1223,7 @@ async function makeItem(
 		// What the person chose for this item: models kept as one id (`provider/model`), whichever agent runs them.
 		context.item = canonicalLayer({
 			place: input.place,
-			harness: input.harness,
+			agent: input.agent,
 			hostedSize: input.hostedSize,
 			model: input.model ?? null,
 			effort: input.effort,
@@ -1307,7 +1306,7 @@ async function makeItem(
 					...ran,
 					model: ran.model ?? session.model,
 					size: session.hostedSize ?? ran.size,
-					place: ran.place === "any-machine" ? runPlace(session.place) : ran.place,
+					place: ran.place === "any-machine" ? session.place : ran.place,
 				}
 			: ran;
 		const repository = session?.repository ?? job.gitlab?.project ?? (await waitingRepository(c, job));
@@ -1346,7 +1345,7 @@ async function makeItem(
 			place: session?.place ?? destination.place,
 			budget: child?.budget ?? limits.item,
 			agent: {
-				harness: session ? (session.harness ?? "windlass") : destination.harness,
+				agent: session ? (session.agent ?? "windlass") : destination.agent,
 				model: session?.model ?? "default",
 				effort: run.effort,
 				...(session?.item?.signIn && { signIn: session.item.signIn }),
@@ -1427,8 +1426,8 @@ async function makeItem(
 	} else await index(c.db);
 	c.broadcast("items", feedOf(c.vars.items));
 	console.log(`[wlp] item.created uid=${uid} item=${summary.id} session=${sessionId} source=${source}`);
-	if (!summary.awaitingPlace && summary.place.kind === "machine" && !c.vars.machines.has(summary.place.machineId)) {
-		await notifyRemovedMachines(c, summary.place.machineId);
+	if (!summary.awaitingPlace && typeof summary.place === "object" && !c.vars.machines.has(summary.place.machine)) {
+		await notifyRemovedMachines(c, summary.place.machine);
 		return itemView(c, summary.id);
 	}
 	return summary;
@@ -1537,7 +1536,7 @@ export function factorySlots(c: {
 }): number {
 	let hosted = 0;
 	for (const slot of c.vars.items.slots.values())
-		if (hostedLimitsApply(c.vars.sessions.get(slot.session)?.place ?? { kind: "hosted" })) hosted++;
+		if (hostedLimitsApply(c.vars.sessions.get(slot.session)?.place ?? "hosted")) hosted++;
 	return hosted;
 }
 
@@ -1633,7 +1632,7 @@ async function runQueue(c: ItemsCtx, answering: string | null = null, retrying =
 	const hostedRunning = new Set(sessions.filter(holdsHostedPlace).map(session => session.id));
 	// A session given a slot runs a sandbox from then on, whether or not its summary has said so yet: counted across admissions, not only within one.
 	for (const slot of state.slots.values()) {
-		if (c.vars.sessions.get(slot.session)?.place.kind === "hosted") hostedRunning.add(slot.session);
+		if (c.vars.sessions.get(slot.session)?.place === "hosted") hostedRunning.add(slot.session);
 	}
 	const granted: Slot[] = [];
 	const waits: Request[] = [];
@@ -1648,8 +1647,8 @@ async function runQueue(c: ItemsCtx, answering: string | null = null, retrying =
 			dropped.push(request.key);
 			continue;
 		}
-		const machine = session.place.kind === "machine" ? c.vars.machines.get(session.place.machineId) : null;
-		if (session.place.kind === "machine" && !machine) {
+		const machine = typeof session.place === "object" ? c.vars.machines.get(session.place.machine) : null;
+		if (typeof session.place === "object" && !machine) {
 			// Keep the request until the item's durable withdrawal. Its creation can precede the index entry.
 			removed.push(request);
 			continue;
@@ -1665,7 +1664,7 @@ async function runQueue(c: ItemsCtx, answering: string | null = null, retrying =
 			admit({
 				provider: accountFor(accounts, {
 					place: placeKey(session.place),
-					harness: session.harness ?? "windlass",
+					harness: session.agent ?? "windlass",
 					provider: payer?.ref?.provider ?? sessionProvider(session),
 					...(payer?.ref?.plan && { plan: true as const }),
 				}),
@@ -1857,7 +1856,7 @@ export async function notifyProviderWaits(
 		} else {
 			const session = c.vars.sessions.get(item.sessionId);
 			if (!session) continue;
-			const harness = session.harness ?? "windlass";
+			const harness = session.agent ?? "windlass";
 			const provider = sessionProvider(session);
 			const location = { place: placeKey(session.place), harness, provider };
 			const generation = await loginGeneration(c.db, location);
@@ -1876,9 +1875,9 @@ export async function notifyRemovedMachines(c: ItemsCtx, machineId?: string): Pr
 	for (const item of c.vars.items.items.values()) {
 		if (
 			item.awaitingPlace ||
-			item.place.kind !== "machine" ||
-			(machineId && item.place.machineId !== machineId) ||
-			c.vars.machines.has(item.place.machineId)
+			typeof item.place !== "object" ||
+			(machineId && item.place.machine !== machineId) ||
+			c.vars.machines.has(item.place.machine)
 		)
 			continue;
 		if (["done", "failed", "cancelled"].includes(item.state) || item.question?.kind === "machine_removed") continue;
@@ -2114,7 +2113,7 @@ export async function placementInventory(
 	const machines = plannerMachines([...c.vars.machines.values()]);
 	const personal = [...c.vars.sessions.values()].filter(s => !s.item && s.status !== "idle");
 	for (const m of machines)
-		m.personalRunning = personal.filter(s => s.place.kind === "machine" && s.place.machineId === m.machineId).length;
+		m.personalRunning = personal.filter(s => typeof s.place === "object" && s.place.machine === m.machineId).length;
 	const judged = paymentJudged(c.vars.profile);
 	const [catalogs, connections, paying, accounts, defaults, fresh] = await Promise.all([
 		models(),
@@ -2230,15 +2229,15 @@ export const itemActions = {
 		const { id, branch } = builder.repository;
 		const { binding } = input;
 		const run = await decided(makeSession, profile, input.context, "planner", {
-			place: runPlace(builder.place),
-			...(builder.harness && { agent: builder.harness }),
+			place: builder.place,
+			...(builder.agent && { agent: builder.agent }),
 		});
 		await makeSession(
 			profile,
 			{
 				title: builder.title,
 				place: builder.place,
-				harness: run.agent,
+				agent: run.agent,
 				repository: { id, branch },
 			},
 			{
@@ -2282,7 +2281,7 @@ export const itemActions = {
 			const builder = c.vars.sessions.get(itemSessionId(input.id));
 			const job = input.job;
 			const ask: RunAsk = builder
-				? { place: runPlace(builder.place), ...(builder.harness && { agent: builder.harness }) }
+				? { place: builder.place, ...(builder.agent && { agent: builder.agent }) }
 				: job.place
 					? { place: job.place }
 					: {};
@@ -2392,7 +2391,7 @@ export const itemActions = {
 				const atPlace = decidedOrThrow(
 					decideRun(account, partContext(request.settings, job.task.repo), role, {
 						part: job.task,
-						place: runPlace(at),
+						place: at,
 					}),
 				);
 				// Its sandbox size is the placement's.

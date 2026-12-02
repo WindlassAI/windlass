@@ -41,7 +41,7 @@ function database(t: TestContext) {
 	return { sql, db };
 }
 
-const machine = { kind: "machine", machineId: "mac" } as const;
+const machine = { machine: "mac" } as const;
 const accountSchema =
 	"CREATE TABLE account_defaults(id INTEGER PRIMARY KEY CHECK(id=1), profile TEXT, model TEXT, updated_at INTEGER NOT NULL)";
 const repoSchema =
@@ -184,7 +184,7 @@ test("C2 keeps the defaults a waiting item started on, from a ready place or a w
 	};
 	const c = await oldItem(t, item, { ...meta, pendingBuilder });
 	const loaded = c.vars.stored!.item;
-	const defaults = { hostedSize: "small" as const, harness: "claude" as const, place: { machine: "mac" } };
+	const defaults = { hostedSize: "small" as const, agent: "claude" as const, place: { machine: "mac" } };
 	// The builder started and its reviewer waits: the item keeps what the builder started on.
 	const waiting = advance(loaded, {
 		kind: "default_place_wait",
@@ -201,21 +201,21 @@ test("C2 keeps the defaults a waiting item started on, from a ready place or a w
 		reviewer: { off: "deployment" },
 		reviewerSessionId: null,
 		place: machine,
-		agent: { harness: "claude", model: "opus", tokens: "counted", reportedTokens: 0, cost: null, fiveHour: null },
+		agent: { agent: "claude", model: "opus", tokens: "counted", reportedTokens: 0, cost: null, fiveHour: null },
 		defaults,
 	}).item;
 	assert.deepEqual(ready.context?.deployment, defaults);
 	assert.deepEqual([ready.resolved?.agent, ready.resolved?.model], ["claude", "opus"]);
 	// With the run its builder was made from, the item shows that run, not one worked out again from its settings.
-	const made = { ...itemRun(undefined, { item: { harness: "windlass", place: "hosted" } }, "builder"), effort: null };
+	const made = { ...itemRun(undefined, { item: { agent: "windlass", place: "hosted" } }, "builder"), effort: null };
 	const shown = advance(loaded, {
 		kind: "default_place_ready",
 		at: 4,
 		reviewer: { off: "deployment" },
 		reviewerSessionId: null,
-		place: { kind: "hosted" },
+		place: "hosted",
 		agent: {
-			harness: "windlass",
+			agent: "windlass",
 			model: "anthropic/claude-sonnet-5",
 			tokens: "counted",
 			reportedTokens: 0,

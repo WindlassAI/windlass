@@ -31,7 +31,7 @@ function build(at: number, over: Partial<EnvironmentBuild> = {}): EnvironmentBui
 		setupHash: "s",
 		checksHash: "c",
 		profile: "docker-hardened",
-		harness: "windlass",
+		agent: "windlass",
 		checks: [passed("test", 41_000), passed("types", 63_000)],
 		failure: null,
 		snapshot: true,
@@ -78,7 +78,7 @@ function seed(repositoryId: GithubId, now: number): RepositoryEnvironments {
 				placeName: "Hosted",
 				state: "ready",
 				ready: build(now - 9 * HOUR, {
-					harness: "claude",
+					agent: "claude",
 					checks: [
 						passed("test", 41_000),
 						passed("types", 63_000),

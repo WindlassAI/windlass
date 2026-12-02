@@ -652,7 +652,7 @@ const budgetFields = (view: Pick<ItemView, "place" | "budget" | "spent">) => {
 		figure => !(plan && figure === "usd"),
 	);
 	return BUDGET_FIELDS.filter(field =>
-		field.key === "hostedSeconds" ? view.place.kind === "hosted" : held.includes(field.key),
+		field.key === "hostedSeconds" ? view.place === "hosted" : held.includes(field.key),
 	).map(field => (field.key === "usd" ? { ...field, label: usdLabel(view.spent) } : field));
 };
 
@@ -1146,7 +1146,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 	const value = rates ? planValue(summaryCost(view, rates)) : null;
 	const counted = view.mode === "orchestrate" ? null : budgetNote(view.budget, view.spent);
 	const notes = [value && `${value}.`, counted].filter(Boolean).join(" ");
-	const hosted = view.place.kind === "hosted";
+	const hosted = view.place === "hosted";
 	const children = view.children ?? [];
 	const partAgents = [...new Set(children.flatMap(child => (child.agent ? [agentLine(child.agent)] : [])))];
 	// What paid for the item's own agent, as decideRun decided it when it ran (else as it would run now).
@@ -1154,7 +1154,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 		view.ranWith?.[view.mode === "orchestrate" ? "planner" : "builder"]?.payer ?? view.resolved?.payer,
 	);
 	// The agent that built it, as it ran, else as decideRun decided it: no glyph until one is known.
-	const builtBy = view.agent?.harness ?? view.resolved?.agent;
+	const builtBy = view.agent?.agent ?? view.resolved?.agent;
 	// A part on a subscription agent spends no counted token: its turns and time are what it cost.
 	const subscribed = children.filter(child => child.agent?.tokens === "subscription");
 	const facts = [
@@ -1725,7 +1725,7 @@ export function Item({ page }: { page: ItemPage }) {
 					)}
 					{view.awaitingPlace ? (
 						<span>awaiting machine placement</span>
-					) : view.place.kind === "machine" ? (
+					) : typeof view.place === "object" ? (
 						<span>
 							{machine === null
 								? "on a machine that was removed"

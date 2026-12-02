@@ -138,9 +138,9 @@ export function Conversation({
 	const content = useRef<HTMLDivElement>(null);
 	const following = useRef(true);
 	const [away, setAway] = useState(false);
-	const { harness, harnessModels } = summary;
+	const { agent: harness, harnessModels } = summary;
 	const modelLabel = useCallback(
-		(model: string) => sessionModelWords({ harness, harnessModels, model }),
+		(model: string) => sessionModelWords({ agent: harness, harnessModels, model }),
 		[harness, harnessModels],
 	);
 

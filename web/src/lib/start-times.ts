@@ -38,7 +38,7 @@ export function startRows(times: StartTimes): StartRow[] {
 		"Clearing leftovers and handing over the sign-in, before the agent starts.",
 		typeof times.relay === "number" ? ` (model relay ${duration(times.relay)})` : "",
 	);
-	add(times.agent, "agent start", "Starting the agent's process until it answered.");
+	add(times.agentStart, "agent start", "Starting the agent's process until it answered.");
 	add(times.session, "session", "Opening the agent's session and choosing its mode and model.");
 	add(times.firstOutput, "first output", "From the prompt to the agent's first output.");
 	return rows;

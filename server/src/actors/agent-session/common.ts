@@ -51,7 +51,7 @@ export function connectOptions(
 	networkSetting?: RepositoryNetworkSetting | null;
 	latestNetwork?: () => { network?: string[]; networkSetting: RepositoryNetworkSetting | null; seq: number } | null;
 } {
-	if (meta.place.kind !== "hosted") return {};
+	if (meta.place !== "hosted") return {};
 	return {
 		...(meta.networkHosts && meta.networkHosts.length > 0 && { network: meta.networkHosts }),
 		networkSetting: meta.networkSetting ?? null,

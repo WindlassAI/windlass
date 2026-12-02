@@ -24,7 +24,7 @@ function candidates(c: ItemsCtx, personal = false) {
 		if (session.item && !Number.isFinite(due)) return [];
 		const place = session.place;
 		const box =
-			place.kind === "machine" && machines.get(place.machineId)?.sandboxes.find(box => box.sessionId === session.id);
+			typeof place === "object" && machines.get(place.machine)?.sandboxes.find(box => box.sessionId === session.id);
 		if (session.sandbox === "none" && !box && !usage.keeps(session.id)) return [];
 		const used = Math.max(session.updatedAt, box ? box.usedAt : 0);
 		return [{ session, item, due, used }];
@@ -46,7 +46,7 @@ async function free(c: ItemsCtx, session: SessionSummary, reason: string, pressu
 			const due = releaseAt(live);
 			if (!Number.isFinite(due) || (!pressure && due > Date.now())) return false;
 		}
-		const machine = session.place.kind === "machine" && c.vars.machines.get(session.place.machineId);
+		const machine = typeof session.place === "object" && c.vars.machines.get(session.place.machine);
 		const box = machine && machine.sandboxes.find(box => box.sessionId === session.id);
 		const cutoff = session.item ? undefined : Date.now() - ITEM_SANDBOX_IDLE_MS;
 		const { freed } = await sessionActor(c, c.key[0]!, session.id).internalFreeSandbox(undefined, undefined, {
@@ -80,8 +80,8 @@ export async function releaseDueSandboxes(c: ItemsCtx) {
 }
 
 export function keptFull(c: ItemsCtx, session: SessionSummary): boolean {
-	if (session.place.kind === "hosted") return c.vars.usage.atCap(session.id);
-	const machine = c.vars.machines.get(session.place.machineId);
+	if (session.place === "hosted") return c.vars.usage.atCap(session.id);
+	const machine = c.vars.machines.get(session.place.machine);
 	return (
 		!!machine &&
 		machine.maxSandboxes !== undefined &&
@@ -99,7 +99,7 @@ export async function makeSandboxRoom(c: ItemsCtx, asking: SessionSummary): Prom
 		if (session.id === asking.id || (session.item && session.item.id === asking.item?.id)) continue;
 		if (placeKey(session.place) !== placeKey(place)) continue;
 		if (!item && used >= Date.now() - ITEM_SANDBOX_IDLE_MS) continue;
-		if (place.kind === "hosted" && !c.vars.usage.keeps(session.id)) continue;
+		if (place === "hosted" && !c.vars.usage.keeps(session.id)) continue;
 		const said = `Freed the sandbox of “${item?.title ?? session.title}” to make room.`;
 		if (!(await free(c, session, said, true))) continue;
 		if (asking.item)

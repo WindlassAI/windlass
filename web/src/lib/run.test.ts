@@ -57,7 +57,7 @@ describe("the run with only machines linked", () => {
 	it("keeps a saved place and a chosen agent, and says why where nothing pays", () => {
 		const onNas = shownRun(account, runContext({ item: { place: { machine: "m_nas" } } }));
 		expect([onNas.place, onNas.agent, onNas.payer]).toEqual([{ machine: "m_nas" }, "codex", "machine"]);
-		const chosen = shownRun(account, runContext({ item: { harness: "codex" } }));
+		const chosen = shownRun(account, runContext({ item: { agent: "codex" } }));
 		expect([chosen.place, chosen.agent]).toEqual([{ machine: "m_nas" }, "codex"]);
 		const hosted = shownRun(account, runContext({ account: { place: "hosted" } as AccountDefaults }));
 		expect(hosted.place).toBe("hosted");

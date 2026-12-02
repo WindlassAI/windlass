@@ -70,7 +70,7 @@ export async function setupRevision(
 export function usesScreenshotImage(meta: SessionMeta, sandbox: SandboxHandle, allowed = false): boolean {
 	return (
 		sessionSandboxInput(meta, allowed).screenshots === true &&
-		(meta.place.kind === "hosted"
+		(meta.place === "hosted"
 			? hostedAgentScreenshots(meta.harness, config.hostedAgentScreenshots)
 			: sandbox.runnerScreenshots === true)
 	);
@@ -545,7 +545,7 @@ async function buildEnvironment(
 			project.key,
 			plan.updatedAt,
 			connection.connectedAt,
-			meta.place.kind === "hosted" ? "hosted" : meta.place.machineId,
+			meta.place === "hosted" ? "hosted" : meta.place.machine,
 		)
 		.catch(() => undefined);
 	note(c, turn, "info", `Saved the prepared sandbox in ${Math.round((Date.now() - began) / 1000)} seconds.`);

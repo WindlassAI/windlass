@@ -628,7 +628,7 @@ agent turn and calls no model, so nothing has to pay for it, whatever its agent.
 the repository's latest own session at the place: a person's session or an item's builder, never the plan critic, the
 reviewer, repository setup or a demo account's. Where the place cannot build for that agent (hosted without the
 platform model relay, or a runner that does not name the `harness-snapshots` capability or offer the agent), the build
-is Windlass's, before any setup runs. The record keeps the agent (`harness`) beside the screenshots variant and the
+is Windlass's, before any setup runs. The record keeps the agent (`agent`) beside the screenshots variant and the
 size: only that agent's sessions start from it, and another agent's start cold without marking it stale. A cold start
 of the person's own work with another agent asks for one build for it once the ready one is a day old
 (`AGENT_SWITCH_MS`), so two agents used in turn switch the environment at most once a day. The snapshot key holds the

@@ -41,13 +41,13 @@ export function launchModes(harness: HarnessId, profile: LaunchProfile): LaunchM
 }
 
 /** The modes a session can be put in: the ones it reported, or before that the ones its agent is launched with. */
-export function sessionModes(summary: Pick<SessionSummary, "harness" | "availableModes">): SessionMode[] {
+export function sessionModes(summary: Pick<SessionSummary, "agent" | "availableModes">): SessionMode[] {
 	if (summary.availableModes.length > 0) return summary.availableModes;
-	return launchModes(summary.harness ?? "windlass", {})?.modes ?? [];
+	return launchModes(summary.agent ?? "windlass", {})?.modes ?? [];
 }
 
 /** The session's current mode, by its name; a mode its list does not have is shown by its id. */
-export function currentMode(summary: Pick<SessionSummary, "harness" | "availableModes" | "mode">): SessionMode {
+export function currentMode(summary: Pick<SessionSummary, "agent" | "availableModes" | "mode">): SessionMode {
 	return (
 		sessionModes(summary).find(mode => mode.id === summary.mode) ?? {
 			id: summary.mode,

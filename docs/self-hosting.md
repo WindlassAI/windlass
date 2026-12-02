@@ -102,6 +102,12 @@ Settings a release turns off by default stay off on upgrade until the server env
 a stack that used it must set `WLP_REPO_SETUP=1` in its server env file before upgrading to a release that has the
 setting ([configuration.md, "Repo setup"](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#repo-setup)).
 
+### Deploying the one place and agent field change
+
+The release that writes one place shape and names the run's agent `agent` (formerly `harness`) does not read data
+stored in the older shapes. Before deploying it, end or delete existing sessions and work items. After it is up,
+choose the default agent again in **Settings → Runs**.
+
 ## Roll back
 
 Run the same three commands from the previous release's bundle. If the release you are leaving changed the engine,

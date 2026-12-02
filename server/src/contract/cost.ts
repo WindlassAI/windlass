@@ -25,7 +25,7 @@ export interface UsageTokens {
  * the tokens of every other turn go to `priced`, to be priced from the catalog.
  */
 export interface ModelUse extends UsageTokens {
-	harness: HarnessId;
+	agent: HarnessId;
 	/** The model id the turn ran with: "anthropic/claude-sonnet-4-5" (Windlass, OpenCode), "gpt-5.3-codex", "default". */
 	model: string;
 	provider: ModelProvider | null;

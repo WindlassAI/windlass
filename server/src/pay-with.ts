@@ -58,7 +58,7 @@ const isPayWith = (value: unknown): value is PayWith => (PAY_WITH as readonly un
 const isWhenLimited = (value: unknown): value is WhenLimited => (WHEN_LIMITED as readonly unknown[]).includes(value);
 
 const defaultChoice = (harness: HarnessId): PayWithChoice => ({
-	harness,
+	agent: harness,
 	payWith: "plan-then-key",
 	whenLimited: null,
 	keyIfStopped: false,
@@ -67,7 +67,7 @@ const defaultChoice = (harness: HarnessId): PayWithChoice => ({
 
 export function payWithPatchOf(raw: unknown): Required<PayWithPatch> {
 	const input = (typeof raw === "object" && raw !== null ? raw : {}) as Partial<Record<keyof PayWithPatch, unknown>>;
-	const harness = PAY_WITH_HARNESSES.find(id => id === input.harness);
+	const harness = PAY_WITH_HARNESSES.find(id => id === input.agent);
 	if (!harness) throw new PayWithProblem("Choose an agent that can pay with a plan.");
 	if (!isPayWith(input.payWith))
 		throw new PayWithProblem("Choose what pays: the plan, the key, or the plan then the key.");
@@ -78,7 +78,7 @@ export function payWithPatchOf(raw: unknown): Required<PayWithPatch> {
 	if (typeof keyIfStopped !== "boolean") throw new PayWithProblem("Say whether your key pays if the plan stops.");
 	// The box is under "Plan first, then key" only: elsewhere it is off.
 	return {
-		harness,
+		agent: harness,
 		payWith: input.payWith,
 		whenLimited,
 		keyIfStopped: input.payWith === "plan-then-key" && keyIfStopped,
@@ -103,7 +103,7 @@ export async function readPayWith(db: DefaultsDb): Promise<PayWithChoice[]> {
 		if (!row || !isPayWith(row.pay_with) || (row.when_limited !== null && !isWhenLimited(row.when_limited)))
 			return defaultChoice(harness);
 		return {
-			harness,
+			agent: harness,
 			payWith: row.pay_with,
 			whenLimited: row.when_limited,
 			keyIfStopped: row.pay_with === "plan-then-key" && row.key_if_stopped === 1,
@@ -115,7 +115,7 @@ export async function readPayWith(db: DefaultsDb): Promise<PayWithChoice[]> {
 export async function savePayWith(db: DefaultsDb, patch: PayWithPatch, now = Date.now()): Promise<PayWithChoice[]> {
 	await db.execute(
 		"INSERT OR REPLACE INTO pay_with (harness, pay_with, when_limited, key_if_stopped, updated_at) VALUES (?, ?, ?, ?, ?)",
-		patch.harness,
+		patch.agent,
 		patch.payWith,
 		patch.whenLimited,
 		patch.payWith === "plan-then-key" && patch.keyIfStopped ? 1 : 0,
@@ -154,7 +154,7 @@ export interface PayRule {
  * plan to pay for it was decided to pay with the key (`Via`), so this never stands between a key-only account and its key.
  */
 export function keyStandsIn(choices: readonly PayWithChoice[], harness: HarnessId): boolean {
-	return choices.some(one => one.harness === harness && one.payWith === "plan-then-key" && one.keyIfStopped);
+	return choices.some(one => one.agent === harness && one.payWith === "plan-then-key" && one.keyIfStopped);
 }
 
 /**
@@ -169,7 +169,7 @@ export function payWithFor(
 ): PayRule {
 	// No plan can pay for it, so only a key does; a key is never "limited" in this sense.
 	if (!PAY_WITH_HARNESSES.includes(harness)) return { payWith: "key", whenLimited: "wait" };
-	const choice = choices.find(one => one.harness === harness) ?? defaultChoice(harness);
+	const choice = choices.find(one => one.agent === harness) ?? defaultChoice(harness);
 	// Key only: the plan never pays, so its limit never matters. Plan only: the key is never used, nor offered.
 	// Without a saved key there is nothing to switch to or ask about.
 	if (choice.payWith !== "plan-then-key" || !hasKey) return { payWith: choice.payWith, whenLimited: "wait" };
@@ -205,7 +205,7 @@ export function narrowingChoice(
 	harness: HarnessId,
 ): "plan" | "key" | null {
 	if (!PAY_WITH_HARNESSES.includes(harness)) return null;
-	const payWith = choices?.find(one => one.harness === harness)?.payWith;
+	const payWith = choices?.find(one => one.agent === harness)?.payWith;
 	return payWith === "key" || payWith === "plan" ? payWith : null;
 }
 
@@ -433,7 +433,7 @@ export interface TurnPayerContext {
 
 /** One turn: its agent and model, and what the actor knows of it that the context does not. */
 export interface TurnPayerAsk {
-	harness: HarnessId;
+	agent: HarnessId;
 	model: string;
 	origin: TurnOrigin;
 	/** Whether this user may pay with plans (`WLP_PLAN_USERS`): the key sentence offers a plan only where it may pay. */
@@ -508,7 +508,7 @@ function keyFor(
  * applied to the plan and key this turn has (`decidePayer`, whose first question is `payerUnder`, as launch's is).
  */
 export function turnPayerDecision(context: TurnPayerContext, ask: TurnPayerAsk): TurnPayerAnswer {
-	const { harness, model, origin } = ask;
+	const { agent: harness, model, origin } = ask;
 	const on = ask.on ?? ON_CONNECTIONS;
 	const keyed = keyFor(harness, model, context, ask.via);
 	const key = keyed?.key ?? null;

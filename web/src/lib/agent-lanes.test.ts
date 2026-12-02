@@ -23,7 +23,7 @@ function session(patch: Partial<SessionSummary> = {}): SessionSummary {
 		id: `s${made}`,
 		capabilities: sessionCapabilities("windlass"),
 		title: `Agent ${made}`,
-		place: { kind: "hosted" },
+		place: "hosted",
 		profile: "docker-hardened",
 		model: "gpt-6.1-sol",
 		mode: "auto",

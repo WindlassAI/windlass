@@ -149,7 +149,7 @@ export function sampleItem(now: number): ItemSummary {
 			private: true,
 			url: "https://github.com/acme/harbor",
 		},
-		place: { kind: "hosted" },
+		place: "hosted",
 		source: "web",
 		origin: null,
 		state: "review",
@@ -159,7 +159,7 @@ export function sampleItem(now: number): ItemSummary {
 		verdict: { result: "pass", flags: [], ci: "passed" },
 		review: { state: "filed", recommendation: "approve" },
 		agent: {
-			harness: "claude",
+			agent: "claude",
 			model: "default",
 			tokens: "counted",
 			reportedTokens: 1_744_000,

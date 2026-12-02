@@ -13,7 +13,7 @@ import type {
 	MachineSummary,
 	ModelList,
 	PlanSubtask,
-	SandboxPlace,
+	ConcretePlace,
 } from "../contract.js";
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
@@ -28,8 +28,6 @@ import {
 	decideRun,
 	isRefused,
 	partContext,
-	runAgent,
-	runPlace,
 } from "./decide-run.js";
 import { type Connections, type PayingAccount, hostedCredentialsOf, payerView } from "../paying.js";
 import { type PlaceList, modelsAt, placeListOf } from "./agent-models.js";
@@ -187,7 +185,7 @@ export function replacementChoices(
 			!subtaskHarnessProblem(agent) &&
 			!isRefused(
 				decideRun(account, partContext(context, task.repo), role, {
-					part: { ...task, agent: { harness: agent } },
+					part: { ...task, agent: { agent } },
 					...(task.place && { place: namedPlace(task, []) }),
 				}),
 			),
@@ -246,8 +244,8 @@ export interface PlacementInventory {
 export const SNAPSHOT_BONUS = 2;
 export interface PlacementRoute {
 	waitForMachine?: boolean;
-	preferred: SandboxPlace;
-	alternatives: SandboxPlace[];
+	preferred: ConcretePlace;
+	alternatives: ConcretePlace[];
 	/** Display names at approval, for a destination later removed from inventory. */
 	names?: Record<string, string>;
 }
@@ -256,12 +254,12 @@ export function limitApplies(limit: NonNullable<PlacementInventory["limited"]>[n
 	return limit.machineId === place || (limit.machineId.startsWith("plan/") && limit.harness === "windlass");
 }
 const GiB = 2 ** 30;
-export function placeKey(place: SandboxPlace) {
-	return place.kind === "hosted" ? "hosted" : place.machineId;
+export function placeKey(place: ConcretePlace) {
+	return place === "hosted" ? "hosted" : place.machine;
 }
 
-function resolve(name: string, machines: Machine[]): SandboxPlace {
-	if (name === "hosted") return { kind: "hosted" };
+function resolve(name: string, machines: Machine[]): ConcretePlace {
+	if (name === "hosted") return "hosted";
 	const matches = machines.filter(m => m.name === name);
 	if (matches.length !== 1)
 		throw new PlanError(
@@ -269,40 +267,39 @@ function resolve(name: string, machines: Machine[]): SandboxPlace {
 				? `More than one machine is named ‘${name}’. Rename one before approval.`
 				: `‘${name}’ is not one of your machines.`,
 		);
-	return { kind: "machine", machineId: matches[0]!.machineId };
+	return { machine: matches[0]!.machineId };
 }
 
 export function bindRoute(
 	task: PlanSubtask,
-	parent: SandboxPlace,
+	parent: ConcretePlace,
 	overflow: boolean,
 	machines: Machine[],
 ): PlacementRoute {
 	const inherited = task.resolved?.place;
 	const first = inherited === "any-machine" ? machines[0]?.machineId : undefined;
-	const preferred: SandboxPlace = task.place
+	const preferred: ConcretePlace = task.place
 		? resolve(task.place.prefer, machines)
 		: inherited === "hosted"
-			? { kind: "hosted" }
+			? "hosted"
 			: typeof inherited === "object"
-				? { kind: "machine", machineId: inherited.machine }
+				? inherited
 				: inherited === "any-machine"
-					? { kind: "machine", machineId: first ?? "any-machine" }
+					? { machine: first ?? "any-machine" }
 					: parent;
 	const allowed = task.place?.allow?.map(name => resolve(name, machines)) ?? [];
-	const alternatives: SandboxPlace[] =
+	const alternatives: ConcretePlace[] =
 		!task.place && inherited === "any-machine"
-			? machines.slice(1).map(m => ({ kind: "machine" as const, machineId: m.machineId }))
+			? machines.slice(1).map(m => ({ machine: m.machineId }))
 			: overflow
 				? allowed.filter(p => placeKey(p) !== placeKey(preferred))
 				: [];
-	if (!task.place && preferred.kind === "machine" && task.resolved?.fallback === "hosted")
-		alternatives.push({ kind: "hosted" });
+	if (!task.place && typeof preferred === "object" && task.resolved?.fallback === "hosted") alternatives.push("hosted");
 	const names: Record<string, string> = {};
 	for (const place of [preferred, ...alternatives]) {
-		if (place.kind !== "machine") continue;
-		const machine = machines.find(m => m.machineId === place.machineId);
-		if (machine) names[place.machineId] = machine.name;
+		if (typeof place !== "object") continue;
+		const machine = machines.find(m => m.machineId === place.machine);
+		if (machine) names[place.machine] = machine.name;
 	}
 	return { preferred, alternatives, names };
 }
@@ -376,7 +373,7 @@ function agentOnMachine(m: Machine, task: PlanSubtask, inventory: PlacementInven
 			(inventory.hostedCredentials ?? []).filter(one => one.plan && one.stopped),
 			inventory.connections?.payWith,
 		),
-		model: task.agent?.model,
+		model: task.agent?.model ?? undefined,
 		repo: false,
 	});
 }
@@ -421,19 +418,19 @@ function capabilityFit(machine: Machine, task: PlanSubtask, verdict: Availabilit
 }
 
 /** The terms shown for an allowed destination are the terms a child receives there: what pays is decideRun's there. */
-function destinationTerms(place: SandboxPlace, machine: Machine | undefined, payer: RunPayer | null) {
+function destinationTerms(place: ConcretePlace, machine: Machine | undefined, payer: RunPayer | null) {
 	return {
 		place,
 		name: machine?.name ?? placeKey(place),
 		...(payer && { payer }),
-		sendSecrets: place.kind === "hosted" || (machine?.repositorySecrets ?? null),
+		sendSecrets: place === "hosted" || (machine?.repositorySecrets ?? null),
 	} as const;
 }
 
 function candidate(
 	task: PlanSubtask,
 	payer: RunPayer | null,
-	place: SandboxPlace,
+	place: ConcretePlace,
 	inventory: PlacementInventory,
 	preferred: boolean,
 	warm: string[],
@@ -458,13 +455,13 @@ function candidate(
 	}
 	const bonus = (preferred ? 3 : 0) + Number(warm.includes(placeKey(place)));
 	// Usage limits are an account's: only those of the subtask's own agent there hold it back.
-	const m = place.kind === "machine" ? inventory.machines.find(m => m.machineId === place.machineId) : undefined;
+	const m = typeof place === "object" ? inventory.machines.find(m => m.machineId === place.machine) : undefined;
 	const terms = destinationTerms(place, m, payer);
 	const destination = {
 		place,
 		name: terms.name,
 		sendSecrets: terms.sendSecrets === true,
-		harness,
+		agent: harness,
 		...(payer && { payer }),
 	};
 	const offered = m?.harnesses?.find(h => h.id === harness);
@@ -493,7 +490,7 @@ function candidate(
 		: `Approved overflow from ‘${task.place?.prefer ?? "the preferred machine"}’`;
 	const notForSubtasks = subtaskHarnessProblem(harness);
 	if (notForSubtasks) return { refused: notForSubtasks, permanent: true };
-	if (place.kind === "hosted") {
+	if (place === "hosted") {
 		if (machineHarness(harness)) {
 			const verdict = availability({
 				agent: harness,
@@ -504,7 +501,7 @@ function candidate(
 					agentScreenshots: inventory.hostedAgentScreenshots,
 				},
 				credentials: credentialsOf(inventory.hostedCredentials ?? [], inventory.connections?.payWith),
-				model: task.agent?.model,
+				model: task.agent?.model ?? undefined,
 				repo: false,
 			});
 			if (!verdict.ok) return { refused: refusalText(verdict), permanent: true, cannotRun: true };
@@ -625,17 +622,16 @@ function candidate(
 function decidedAt(
 	account: RunAccount,
 	task: PlanSubtask,
-	place: SandboxPlace,
+	place: ConcretePlace,
 	defaults?: RunContext,
 	role: "part" | "repair" = "part",
 ) {
-	const at = runPlace(place);
-	if (defaults) return decideRun(account, partContext(defaults, task.repo), role, { part: task, place: at });
+	if (defaults) return decideRun(account, partContext(defaults, task.repo), role, { part: task, place });
 	const stored = task.resolved;
 	// Neither the feature's settings nor a stored run: the part's own choices alone, judged at the place.
-	if (!stored) return decideRun(account, {}, role, { part: task, place: at });
-	const own = { harness: stored.agent, model: canonicalModelId(stored.model, stored.agent), effort: stored.effort };
-	return decideRun(account, { item: { ...own, hostedSize: stored.size } }, role, { part: task, place: at });
+	if (!stored) return decideRun(account, {}, role, { part: task, place });
+	const own = { agent: stored.agent, model: canonicalModelId(stored.model, stored.agent), effort: stored.effort };
+	return decideRun(account, { item: { ...own, hostedSize: stored.size } }, role, { part: task, place });
 }
 
 /**
@@ -657,7 +653,7 @@ export function choosePlacement(
 		// without the feature's settings keeps its stored run as its choice.
 		const decided = decidedAt(account, task, place, inventory.defaults, role);
 		if (decided && isRefused(decided)) return { refused: decided.refused, permanent: true, cannotRun: true };
-		const own = decided ? { ...task, agent: runAgent(decided) } : task;
+		const own = decided ? { ...task, agent: decided } : task;
 		return candidate(
 			own,
 			decided?.payer ?? null,
@@ -682,14 +678,14 @@ export function choosePlacement(
 	);
 	decided.sort(
 		(a, b) =>
-			(route.preferred.kind === "machine"
-				? Number(a.decision.place.kind === "hosted") - Number(b.decision.place.kind === "hosted")
+			(typeof route.preferred === "object"
+				? Number(a.decision.place === "hosted") - Number(b.decision.place === "hosted")
 				: 0) || b.score + (b.snapshot ? SNAPSHOT_BONUS : 0) - (a.score + (a.snapshot ? SNAPSHOT_BONUS : 0)),
 	);
 	const ready = decided.find(c => !changesPayer(c.decision)) ?? decided[0];
 	const reason =
 		"wait" in first ? first.wait : "refused" in first ? first.refused : "The selected payer is unavailable.";
-	if (ready?.decision.place.kind === "hosted" && route.preferred.kind === "machine") {
+	if (ready?.decision.place === "hosted" && typeof route.preferred === "object") {
 		if (!route.waitForMachine) return { wait: reason, askMachine: true, offerHosted: true };
 	} else if (ready) return { decision: ready.decision } as const;
 	const waits = candidates.filter(c => "wait" in c);
@@ -733,7 +729,7 @@ const offerOf = (task: PlanSubtask) =>
 export function reviewPart(
 	task: PlanSubtask,
 	context: RunContext | undefined,
-	parent: SandboxPlace,
+	parent: ConcretePlace,
 	overflow: boolean,
 	inventory: PlacementInventory,
 ) {
@@ -759,13 +755,13 @@ export function reviewPart(
 			const decided = decidedAt(account, task, place, context);
 			return destinationTerms(
 				place,
-				place.kind === "machine" ? inventory.machines.find(m => m.machineId === place.machineId) : undefined,
+				typeof place === "object" ? inventory.machines.find(m => m.machineId === place.machine) : undefined,
 				decided && !isRefused(decided) ? decided.payer : null,
 			);
 		});
 		const inherited = partRunAt(account, context ?? {}, { repo: task.repo });
 		task.review = { places, inherited };
-		if (places.some(p => p.place.kind === "hosted") && (inventory.hostedSizes?.length || task.needs?.hostedSize)) {
+		if (places.some(p => p.place === "hosted") && (inventory.hostedSizes?.length || task.needs?.hostedSize)) {
 			const saved = inherited.size;
 			const size = fit.larger ?? run?.size ?? task.needs?.hostedSize ?? saved;
 			task.review.hosted = hostedTerms(saved, size, inventory);
@@ -779,7 +775,7 @@ export function reviewPart(
 
 export function approveRoutes(
 	plan: FeaturePlanEdit,
-	parent: SandboxPlace,
+	parent: ConcretePlace,
 	inventory: PlacementInventory,
 	completed: Set<string>,
 ) {

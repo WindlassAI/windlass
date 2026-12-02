@@ -476,7 +476,7 @@ export function Connections() {
 								limits={limits}
 								machines={list}
 								target={target}
-								onLetPay={harness => void payWith.save({ harness, payWith: "plan-then-key", whenLimited: null })}
+								onLetPay={harness => void payWith.save({ agent: harness, payWith: "plan-then-key", whenLimited: null })}
 							/>
 							{upgrades.length > 0 ? (
 								<div className="settings-row settings-row-notes">

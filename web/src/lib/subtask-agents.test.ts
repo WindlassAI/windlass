@@ -16,8 +16,8 @@ describe("agent edits", () => {
 			resolved: { agent: "codex" } as ResolvedRun,
 			placementProblem: "Codex cannot build parts.",
 		};
-		const edited = withAgent(task, { harness: "windlass" });
-		expect(edited.agent?.harness).toBe("windlass");
+		const edited = withAgent(task, { agent: "windlass" });
+		expect(edited.agent?.agent).toBe("windlass");
 		expect(edited.resolved).toBeUndefined();
 		expect(edited.placementProblem).toBeUndefined();
 		expect(task.resolved?.agent).toBe("codex");

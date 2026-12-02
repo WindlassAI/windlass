@@ -7,7 +7,7 @@ import type {
 	PendingQuestion,
 	PullRequestInfo,
 	RepositoryCheck,
-	SandboxPlace,
+	ConcretePlace,
 	SandboxProfileId,
 	SessionSnapshot,
 	SessionStatus,
@@ -88,7 +88,7 @@ export interface SessionMeta {
 	titleIsTyped?: boolean;
 	/** An agent has titled the session (`generatedSessionTitle`): its turns stop waiting for one. Absent on older sessions. */
 	titleGenerated?: boolean;
-	place: SandboxPlace;
+	place: ConcretePlace;
 	profile: SandboxProfileId;
 	model: string;
 	/** What pays for its turns, as decideRun decided it at launch. */

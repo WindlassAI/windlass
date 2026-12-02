@@ -491,7 +491,7 @@ const IDLE_RETRY_MS = 60_000;
 
 // Never remove a user's machine sandbox merely because this actor was idle.
 function removedWhenIdle(meta: SessionMeta): boolean {
-	return meta.place.kind === "hosted";
+	return meta.place === "hosted";
 }
 
 /** When the sandbox is next due: to be suspended while it runs, to be removed while it exists. Null when there is none. */

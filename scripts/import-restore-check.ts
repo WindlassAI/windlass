@@ -152,7 +152,7 @@ test("an ordinary session creation is unchanged by the restore branch", async t 
 	const made = await created(t, "agentSession", key, {
 		grant: createGrant("agentSession", key),
 		title: "New",
-		place: { kind: "hosted" },
+		place: "hosted",
 		profile: "docker-windlass-sandbox",
 		harness: "windlass",
 		model: "m",

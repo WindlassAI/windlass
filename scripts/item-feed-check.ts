@@ -64,7 +64,7 @@ function item(
 		id: `i_${String(n).padStart(4, "0")}`,
 		title: `Item ${n}`,
 		repository,
-		place: { kind: "hosted" },
+		place: "hosted",
 		source: n % 3 === 0 ? "api" : "web",
 		mode: "single",
 		parent: null,

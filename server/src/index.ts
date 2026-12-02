@@ -115,7 +115,7 @@ if (layer.sandboxes.sweepSnapshots) {
 			client ??= createClient<Registry>({ endpoint: ownEngineEndpoint() });
 			try {
 				const generations = await client.user.get([uid], { params: serviceParams() }).internalSnapshotGenerations();
-				return new Set(snapshotsFor({ kind: "hosted" }) ? generations : []);
+				return new Set(snapshotsFor("hosted") ? generations : []);
 			} catch (error) {
 				if (isActorGone(error)) return null;
 				throw error;

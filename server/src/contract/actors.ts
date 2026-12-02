@@ -344,7 +344,7 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	 */
 	removeMachine(input: { machineId: string; removeSandboxes: boolean }): Promise<MachineSummary[]>;
 	/** Asks the machine's runner to remove the login of `harness` (one with `ownMachineLogin`) kept there. Throws with code `bad_input`, `machine_not_found`, `machine_not_connected` or `login_kept`. */
-	removeMachineLogin(input: { machineId: string; harness: MachineHarnessId }): Promise<MachineSummary[]>;
+	removeMachineLogin(input: { machineId: string; agent: MachineHarnessId }): Promise<MachineSummary[]>;
 	/** Turns the sending of saved secrets to a machine's agents on or off, from each one's next turn. Throws as `removeMachine` does. */
 	setMachineDetails(input: { machineId: string } & MachineDetails): Promise<MachineSummary[]>;
 	setMachineSecrets(input: { machineId: string; send: boolean }): Promise<MachineSummary[]>;

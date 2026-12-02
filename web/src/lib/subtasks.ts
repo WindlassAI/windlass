@@ -351,7 +351,7 @@ function runningPhase(
 }
 
 const placeOf = (child: ItemSummary | null): string | null =>
-	child?.placement?.name ?? (child?.place.kind === "hosted" && child.state !== "draft" ? "hosted" : null);
+	child?.placement?.name ?? (child?.place === "hosted" && child.state !== "draft" ? "hosted" : null);
 
 /**
  * A feature's subtasks grouped as its page shows them: what runs now (holding the feature's

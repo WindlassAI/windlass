@@ -93,7 +93,7 @@ function mock(
 			...api,
 			createSession: (input: CreateSessionInput) => (
 				created.push(input),
-				api.createSession(machines && input.harness === "claude" ? { ...input, model: undefined } : input)
+				api.createSession(machines && input.agent === "claude" ? { ...input, model: undefined } : input)
 			),
 			...(machines
 				? {
@@ -295,8 +295,8 @@ describe("the start composer", () => {
 			model: "gpt-6-luna",
 			mode: "full",
 		});
-		expect(created[0]?.place).toEqual({ kind: "hosted" });
-		expect(created[0]?.harness).toBe("windlass");
+		expect(created[0]?.place).toEqual("hosted");
+		expect(created[0]?.agent).toBe("windlass");
 		expect(prompted).toEqual([expect.objectContaining({ text: "Run the tests and fix what fails" })]);
 		expect(prompted[0]?.effort).toBeUndefined();
 		expect(location.pathname).toMatch(/^\/agents\/[0-9a-f]+$/);
@@ -506,7 +506,7 @@ describe("each picker of the start composer", () => {
 		expect(value("on")).toContain("nas");
 		write("Run the tests on my machine");
 		await enter();
-		expect(created[0]).toMatchObject({ place: { kind: "machine", machineId: "m_nas" } });
+		expect(created[0]).toMatchObject({ place: { machine: "m_nas" } });
 		expect(created[0]).not.toHaveProperty("profile");
 	});
 
@@ -538,9 +538,9 @@ describe("each picker of the start composer", () => {
 		expect(agentLine()).toBe("Automatic · picks Claude Code");
 		write("Run the hosted task");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "claude" });
+		expect(created[0]).toMatchObject({ agent: "claude" });
 		expect(created[0]?.model).toContain("sonnet");
-		expect(created[0]?.place).toEqual({ kind: "hosted" });
+		expect(created[0]?.place).toEqual("hosted");
 		expect(prompted).toHaveLength(1);
 	});
 
@@ -562,7 +562,7 @@ describe("each picker of the start composer", () => {
 		// What is shown is what is sent: the automatic agent, by name.
 		write("Look around");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "windlass", place: { kind: "machine", machineId: "m_nas" } });
+		expect(created[0]).toMatchObject({ agent: "windlass", place: { machine: "m_nas" } });
 	});
 
 	it("draws Auto pressed and its pick dashed, for an automatic agent other than Windlass", async () => {
@@ -584,7 +584,7 @@ describe("each picker of the start composer", () => {
 		shut("agent");
 		write("Look around");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "windlass", model: "gpt-6-sol" });
+		expect(created[0]).toMatchObject({ agent: "windlass", model: "gpt-6-sol" });
 	});
 
 	it("runs the agent decideRun gives a model picked, there", async () => {
@@ -596,9 +596,9 @@ describe("each picker of the start composer", () => {
 		write("Look around");
 		await enter();
 		expect(created[0]).toMatchObject({
-			harness: "claude",
+			agent: "claude",
 			model: "opus",
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 		});
 	});
 
@@ -620,7 +620,7 @@ describe("each picker of the start composer", () => {
 		expect(host.querySelector(".start-line-note.tone-warn")).toBeNull();
 		write("Look around");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "claude", model: "opus" });
+		expect(created[0]).toMatchObject({ agent: "claude", model: "opus" });
 	});
 
 	it("lists a model only a machine runs under Hosted, and picking it moves the run there in one step", async () => {
@@ -650,7 +650,7 @@ describe("each picker of the start composer", () => {
 		expect(value("agent")).toBe("Claude Code · Opus");
 		write("Look around");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "claude", model: "opus" });
+		expect(created[0]).toMatchObject({ agent: "claude", model: "opus" });
 	});
 
 	it("brings a picked model back from the visit to GitHub", async () => {
@@ -705,8 +705,8 @@ describe("each picker of the start composer", () => {
 		write("Add the test command to the README");
 		await enter();
 		expect(created[0]).toMatchObject({
-			harness: "claude",
-			place: { kind: "machine", machineId: "m_nas" },
+			agent: "claude",
+			place: { machine: "m_nas" },
 			mode: "auto",
 		});
 	});
@@ -751,7 +751,7 @@ describe("each picker of the start composer", () => {
 		expect(offeredModes()).toEqual(["build", "full", "plan"]);
 		write("Add the test command to the README");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "opencode", mode: "full" });
+		expect(created[0]).toMatchObject({ agent: "opencode", mode: "full" });
 	});
 
 	it("sends Build for OpenCode on a machine when that is chosen, so that it asks first", async () => {
@@ -760,7 +760,7 @@ describe("each picker of the start composer", () => {
 		expect(value("mode")).toBe("build");
 		write("Add the test command to the README");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "opencode", mode: "build" });
+		expect(created[0]).toMatchObject({ agent: "opencode", mode: "build" });
 	});
 
 	it("does not offer Full for OpenCode on a machine whose image is from before it, and starts in Build", async () => {
@@ -769,7 +769,7 @@ describe("each picker of the start composer", () => {
 		expect(offeredModes()).toEqual(["build", "plan"]);
 		write("Add the test command to the README");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "opencode", mode: "build" });
+		expect(created[0]).toMatchObject({ agent: "opencode", mode: "build" });
 	});
 
 	it("switches agent in one press from the logo row above the models in the agent's menu", async () => {
@@ -852,7 +852,7 @@ describe("each picker of the start composer", () => {
 		expect(value("effort")).toBe("high");
 		write("Add the test command to the README");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "claude", model: "sonnet" });
+		expect(created[0]).toMatchObject({ agent: "claude", model: "sonnet" });
 		expect(created[0]?.effort).toBe("high");
 		expect(prompted[0]?.effort).toBeUndefined();
 	});
@@ -886,7 +886,7 @@ describe("each picker of the start composer", () => {
 		write("Add the test command to the README");
 		await enter();
 		// Opus chosen is sent by name, as decideRun spells it.
-		expect(created[0]).toMatchObject({ harness: "claude", model: "opus" });
+		expect(created[0]).toMatchObject({ agent: "claude", model: "opus" });
 		expect(created[0]?.effort).toBe("high");
 		expect(prompted[0]?.effort).toBeUndefined();
 	});
@@ -906,7 +906,7 @@ describe("what the start composer starts on", () => {
 	/** An agent of the user's launched on no repository, on "nas", on the second model and in Ask: the newest of all. */
 	const lastOnNas = async (mock: MockClient) => {
 		await mock.user(ada).createSession({
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 			model: "gpt-6-sol",
 			mode: "ask",
 		});
@@ -939,7 +939,7 @@ describe("what the start composer starts on", () => {
 		write("Look around");
 		await enter();
 		// The agent and place shown, named: never left for the server to choose again.
-		expect(created[0]).toMatchObject({ harness: "claude", place: { kind: "machine", machineId: "m_nas" } });
+		expect(created[0]).toMatchObject({ agent: "claude", place: { machine: "m_nas" } });
 	});
 
 	it("launches with the repository's machine over the account place", async () => {
@@ -954,7 +954,7 @@ describe("what the start composer starts on", () => {
 		expect(value("on")).toBe("nas");
 		write("Run the tests");
 		await enter();
-		expect(created[0]).toMatchObject({ place: { kind: "machine", machineId: "m_nas" } });
+		expect(created[0]).toMatchObject({ place: { machine: "m_nas" } });
 	});
 
 	it("starts from deployment defaults after a launch on another machine", async () => {
@@ -963,7 +963,7 @@ describe("what the start composer starts on", () => {
 		expect(value("repo")).toBe("none");
 		write("Look around");
 		await enter();
-		expect(created[0]?.place).toEqual({ kind: "hosted" });
+		expect(created[0]?.place).toEqual("hosted");
 		expect(created[0]).toMatchObject({ model: "gpt-6.1-sol", mode: "full" });
 	});
 
@@ -976,7 +976,7 @@ describe("what the start composer starts on", () => {
 		created = [];
 		write("Look around");
 		await enter();
-		expect(created[0]?.place).toEqual({ kind: "hosted" });
+		expect(created[0]?.place).toEqual("hosted");
 		expect(created[0]).toMatchObject({ model: "gpt-6.1-sol" });
 		act(() => root?.unmount());
 		root = null;
@@ -1028,7 +1028,7 @@ describe("the start composer and the visit to GitHub", () => {
 		expect(value("on")).toContain("nas");
 		expect(value("mode")).toBe("Ask");
 		await enter();
-		expect(created[0]).toMatchObject({ place: { kind: "machine", machineId: "m_nas" }, mode: "ask" });
+		expect(created[0]).toMatchObject({ place: { machine: "m_nas" }, mode: "ask" });
 	});
 });
 
@@ -1155,7 +1155,7 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	await user.saveAccountDefaults({ place: "hosted" });
 	await user.saveRepositoryDefaults(7101, {
 		place: { machine: "m_nas" },
-		harness: "claude",
+		agent: "claude",
 		model: null,
 		reviewModel: null,
 	});
@@ -1198,7 +1198,7 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	await launchMenu("File as a draft");
 	await settle();
 	const filed = (await user.listItems()).find(i => i.title === "Check  hosted placement");
-	expect(filed?.place).toEqual({ kind: "hosted" });
+	expect(filed?.place).toEqual("hosted");
 });
 
 /** The item composer on 7101 for an account with nothing saved; `filed` collects what it sends. */
@@ -1245,9 +1245,9 @@ describe("what the item composer shows is what is filed", () => {
 		await launchMenu("File as a draft");
 		await settle();
 		// Nothing chosen: nothing named, and the mock files what the server's default gives, which is what was shown.
-		expect(filed[0]).not.toHaveProperty("harness");
+		expect(filed[0]).not.toHaveProperty("agent");
 		const first = (await client.user(ada).listItems()).find(i => i.title === "Log the build's duration");
-		expect([first?.agent?.harness, first?.place]).toEqual(["claude", { kind: "machine", machineId: "m_nas" }]);
+		expect([first?.agent?.agent, first?.place]).toEqual(["claude", { machine: "m_nas" }]);
 		// A model chosen is sent canonical, and no agent: the server decides the one the line shows.
 		open("agent");
 		pick("anthropic/opus");
@@ -1255,9 +1255,9 @@ describe("what the item composer shows is what is filed", () => {
 		await launchMenu("File as a draft");
 		await settle();
 		expect(filed[1]).toMatchObject({ model: "anthropic/opus" });
-		expect(filed[1]).not.toHaveProperty("harness");
+		expect(filed[1]).not.toHaveProperty("agent");
 		const second = (await client.user(ada).listItems()).find(i => i.title === "Log the test count");
-		expect(second?.agent).toMatchObject({ harness: "claude", model: "opus" });
+		expect(second?.agent).toMatchObject({ agent: "claude", model: "opus" });
 	});
 
 	const fileButton = () => host.querySelector(".ui-split-main") as HTMLButtonElement;
@@ -1333,7 +1333,7 @@ describe("what the item composer shows is what is filed", () => {
 		await launchMenu("File as a draft");
 		await settle();
 		expect(filed).toHaveLength(1);
-		expect(filed[0]).toMatchObject({ place: { kind: "hosted" } });
+		expect(filed[0]).toMatchObject({ place: "hosted" });
 	});
 
 	it("keeps the last connections read when reading them again fails, says so quietly, and files", async () => {
@@ -1385,7 +1385,7 @@ describe("an item whose machine cannot take it now", () => {
 		expect(text).toContain("The item waits and asks before it runs anywhere else.");
 		await launchMenu("File as a draft");
 		await settle();
-		expect(filed[0]?.place).toEqual({ kind: "machine", machineId: "m_nas" });
+		expect(filed[0]?.place).toEqual({ machine: "m_nas" });
 	});
 });
 
@@ -1435,7 +1435,7 @@ describe("no option of the tray is a dead end", () => {
 		expect(host.querySelector(".start-line-note.tone-warn")).toBeNull();
 		write("Look around");
 		await enter();
-		expect(created[0]).toMatchObject({ harness: "claude", place: { kind: "machine", machineId: "m_nas" } });
+		expect(created[0]).toMatchObject({ agent: "claude", place: { machine: "m_nas" } });
 		expect(created[0]?.model ?? "").not.toContain("gpt");
 	});
 

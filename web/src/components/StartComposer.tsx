@@ -430,7 +430,7 @@ export function StartComposer({
 		runAccount ? shownRun(runAccount, runContext({ ...layers, item: choice }), as, ask) : null;
 	const chosenLayer: RunSettings = {
 		...(placeChoice !== undefined && { place: placeChoice === null ? "hosted" : { machine: placeChoice } }),
-		harness: harnessChoice,
+		agent: harnessChoice,
 		...(item && sizeChoice && { hostedSize: sizeChoice }),
 		model: modelChoice || null,
 	};
@@ -466,7 +466,7 @@ export function StartComposer({
 	const destination = item && run ? checkRunPlace(run, mine) : undefined;
 	// An item's machine is the one it is decided for: one that cannot take it now is still where it goes, and it waits
 	// there, as the server's check of the place says (`destination.wait`).
-	const itemMachineId = destination?.place.kind === "machine" ? destination.place.machineId : null;
+	const itemMachineId = typeof destination?.place === "object" ? destination.place.machine : null;
 	const sessionMachineId = !item && run && typeof run.place === "object" ? run.place.machine : null;
 	const chosenMachine = mine.find(machine => machine.machineId === (itemMachineId ?? sessionMachineId)) ?? null;
 	const placeProblem =
@@ -613,9 +613,9 @@ export function StartComposer({
 				// The run shown, named: decideRun's answer over your defaults, as the server's own decision gives it. With no
 				// machine online for a saved "any machine", no place is named and the server says why.
 				...(chosenMachine
-					? { place: { kind: "machine" as const, machineId: chosenMachine.machineId } }
-					: run?.place === "hosted" && { place: { kind: "hosted" as const } }),
-				...(harness && { harness }),
+					? { place: { machine: chosenMachine.machineId } }
+					: run?.place === "hosted" && { place: "hosted" as const }),
+				...(harness && { agent: harness }),
 				mode: mode?.id,
 				model: run?.model ?? undefined,
 				...(effort && { effort }),
@@ -661,10 +661,10 @@ export function StartComposer({
 			acceptance,
 			start: now,
 			...(placeChoice !== undefined && {
-				place: placeChoice === null ? { kind: "hosted" } : { kind: "machine", machineId: placeChoice },
+				place: placeChoice === null ? "hosted" : { machine: placeChoice },
 			}),
 			// The model canonical and the agent only where overridden: the server decides the rest as the run line shows.
-			...(harnessChoice && { harness: harnessChoice }),
+			...(harnessChoice && { agent: harnessChoice }),
 			...(modelChoice && { model: modelChoice }),
 			...(usedEffort && usedEffort !== "default" && { effort: usedEffort }),
 			...(sizeChoice && { hostedSize: sizeChoice }),

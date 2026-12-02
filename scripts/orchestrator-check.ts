@@ -38,7 +38,7 @@ test("an orchestrated filing starts with a planner and one item's budget as its 
 		id: "i_feature",
 		task,
 		mode: "orchestrate",
-		place: { kind: "hosted" },
+		place: "hosted",
 		budget: single,
 		reviewer: { on: true },
 	});
@@ -54,7 +54,7 @@ test("every planning turn's prompt gives the planner its budget figures", () => 
 		id: "i_feature",
 		task,
 		mode: "orchestrate",
-		place: { kind: "hosted" },
+		place: "hosted",
 		budget: single,
 		reviewer: { on: true },
 	});
@@ -97,10 +97,11 @@ test("every planning turn's prompt gives the planner its budget figures", () => 
 		/allowance for planning, the summary and the review: 20,000 tokens, of which 10,000 are spent\./,
 	);
 	// A builder's turn is not given them.
-	const quick = advance(
-		createItem({ id: "i_quick", task, place: { kind: "hosted" }, budget: single, reviewer: { on: true } }),
-		{ kind: "start", at: 1, by: "person" },
-	);
+	const quick = advance(createItem({ id: "i_quick", task, place: "hosted", budget: single, reviewer: { on: true } }), {
+		kind: "start",
+		at: 1,
+		by: "person",
+	});
 	assert.doesNotMatch(quick.effects.find(e => e.kind === "deliver")!.text, /One item's budget/);
 });
 test("issues plan first unless the bug label, quick label or leading quick command opts out", () => {
@@ -162,7 +163,7 @@ function started(budget = single) {
 		id: "i_feature",
 		task,
 		mode: "orchestrate",
-		place: { kind: "hosted" },
+		place: "hosted",
 		budget,
 		reviewer: { on: true },
 	});
@@ -582,7 +583,7 @@ test("child integration needs both gates, ignores duplicate receipts, and merges
 		id: "i_child",
 		task: { ...task, base: "windlass/feature-i_feature" },
 		budget: single,
-		place: { kind: "hosted" },
+		place: "hosted",
 		reviewer: { off: "deployment" },
 	});
 	child.parent = { itemId: "i_feature", key: "index", title: task.title };
@@ -1038,7 +1039,7 @@ test("a part that joins on its gate is never offered integration on CI alone", a
 		id: "i_child",
 		task: { ...task, base: "windlass/feature-i_feature" },
 		budget: single,
-		place: { kind: "hosted" },
+		place: "hosted",
 		reviewer: { off: "deployment" },
 	});
 	child.parent = { itemId: "i_feature", key: "index", title: task.title };
@@ -1059,7 +1060,7 @@ test("a part joins on its gate, and with no saved checks in the repository joins
 			id: "i_child",
 			task: { ...task, base: "windlass/feature-i_feature" },
 			budget: single,
-			place: { kind: "hosted" },
+			place: "hosted",
 			reviewer: { off: "deployment" },
 		});
 		child.parent = { itemId: "i_feature", key: "index", title: task.title };
@@ -1603,7 +1604,7 @@ test("an exhausted subtask asks for more, and its new budget grows its feature's
 		task,
 		budget: single,
 		reviewer: { off: "deployment" },
-		place: { kind: "hosted" },
+		place: "hosted",
 	});
 	child.parent = { itemId: "i_feature", key: "index", title: task.title };
 	child.spent = { ...zero, tokens: single.tokens, rawTokens: single.tokens };
@@ -1923,7 +1924,7 @@ test("placement 1 binds the approved Mac by id and keeps the reason after a rena
 	const mac = machineReport();
 	const item = placementFeature([mac]);
 	const placed = dispatch(item, [{ ...mac, name: "Renamed" }]).jobs![0].placement;
-	assert.deepEqual(placed?.place, { kind: "machine", machineId: macId });
+	assert.deepEqual(placed?.place, { machine: macId });
 	assert.equal(placed?.reason, "Build on the owner's machine");
 	assert.equal(placed?.sendSecrets, false);
 	assert.throws(() => placementFeature([]), /Mac/);
@@ -1938,7 +1939,7 @@ test("placement 2 refuses approval for missing screenshots, tags, egress or sign
 	] as const)
 		assert.throws(() => placementFeature([mac], needs as PlacementNeeds), reason);
 	assert.throws(
-		() => placementFeature([mac], {}, [], false, "Mac", { harness: "claude" }),
+		() => placementFeature([mac], {}, [], false, "Mac", { agent: "claude" }),
 		/was not started with Claude Code/,
 	);
 	assert.doesNotThrow(() =>
@@ -1947,7 +1948,7 @@ test("placement 2 refuses approval for missing screenshots, tags, egress or sign
 });
 test("hosted placement matches the requested network policy and explains each refusal", () => {
 	const task = proposal().subtasks[0]!;
-	const route = { preferred: { kind: "hosted" as const }, alternatives: [] };
+	const route = { preferred: "hosted" as const, alternatives: [] };
 	const fit = (hostedEgress: "restricted" | "open" | "none" | undefined, needs: PlacementNeeds) =>
 		choosePlacement({ ...task, needs }, route, {
 			machines: [],
@@ -2004,7 +2005,7 @@ test("placement 4 waits for slots unless both overflow and that alternative are 
 		assert.equal(item.question, null);
 	}
 	const alternative = dispatch(placementFeature(machines, {}, ["Linux box"], true), machines);
-	assert.deepEqual(alternative.jobs![0].placement?.place, { kind: "machine", machineId: linuxId });
+	assert.deepEqual(alternative.jobs![0].placement?.place, { machine: linuxId });
 });
 test("approval refuses only a permanent placement problem: busy, offline or short of disk waits or asks after approval", () => {
 	const mac = machineReport(),
@@ -2045,7 +2046,7 @@ test("approval refuses only a permanent placement problem: busy, offline or shor
 	const waiting = dispatch(placementFeature([full]), [full]);
 	assert.equal(waiting.question, null);
 	assert.match(waiting.wait!.sentence, /disk/);
-	assert.deepEqual(dispatch(waiting, [mac]).jobs![0].placement?.place, { kind: "machine", machineId: macId });
+	assert.deepEqual(dispatch(waiting, [mac]).jobs![0].placement?.place, { machine: macId });
 });
 test("a removed machine or changed policy asks the owner at dispatch and at launch", () => {
 	const mac = machineReport();
@@ -2091,7 +2092,7 @@ test("retrying a refused placement can launch on a newly available approved alte
 		by: "owner",
 	}).item;
 	const placed = dispatch(retry, [linux]);
-	assert.deepEqual(placed.jobs![0].placement?.place, { kind: "machine", machineId: linuxId });
+	assert.deepEqual(placed.jobs![0].placement?.place, { machine: linuxId });
 });
 
 test("placement 5 enforces owner participation and explicit naming", () => {
@@ -2099,13 +2100,10 @@ test("placement 5 enforces owner participation and explicit naming", () => {
 	assert.equal(machineDetails({ whenToUse: "", tags: [] }).orchestrator, "yes");
 	assert.throws(() => machineDetails({ whenToUse: "", tags: [], orchestrator: "sometimes" } as never));
 	assert.throws(() => placementFeature([{ ...named, orchestrator: "never" }]), /never/i);
-	assert.deepEqual(dispatch(placementFeature([named]), [named]).jobs![0].placement?.place, {
-		kind: "machine",
-		machineId: macId,
-	});
+	assert.deepEqual(dispatch(placementFeature([named]), [named]).jobs![0].placement?.place, { machine: macId });
 	const p = proposal(),
 		pending = proposed(p);
-	pending.place = { kind: "machine", machineId: macId };
+	pending.place = { machine: macId };
 	assert.throws(
 		() =>
 			advance(pending, {
@@ -2145,14 +2143,14 @@ test("placement 6 keeps the running child pinned and waits for an offline machin
 	}).item;
 	const waiting = dispatch(second, [{ ...offline, profile: null, freeDiskBytes: null }]);
 	assert.match(waiting.wait!.sentence, /Mac.*online/);
-	assert.deepEqual(waiting.jobs![0].placement?.place, { kind: "machine", machineId: macId });
+	assert.deepEqual(waiting.jobs![0].placement?.place, { machine: macId });
 });
 test("a preferred machine with room wins before approved overflow", () => {
 	const mac = machineReport("Mac", macId, { turns: { max: 4, running: 4, queued: 0 } });
 	const linux = machineReport("Linux box", linuxId, { host: { ...mac.host!, cpus: 2 } });
 	const machines = [mac, linux];
 	const chosen = dispatch(placementFeature(machines, {}, ["Linux box"], true), machines);
-	assert.deepEqual(chosen.jobs![0].placement?.place, { kind: "machine", machineId: linuxId });
+	assert.deepEqual(chosen.jobs![0].placement?.place, { machine: linuxId });
 	const next = advance(chosen, {
 		kind: "child_update",
 		key: currentKey(chosen)!,
@@ -2164,10 +2162,9 @@ test("a preferred machine with room wins before approved overflow", () => {
 		at: 7,
 	}).item;
 	const busy = { ...mac, turns: { max: 4, running: 3, queued: 1 } }; // 3 preferred + 1 free - 1 queued = 3
-	assert.deepEqual(dispatch(next, [busy, linux]).jobs![1].placement?.place, { kind: "machine", machineId: macId });
+	assert.deepEqual(dispatch(next, [busy, linux]).jobs![1].placement?.place, { machine: macId });
 	assert.deepEqual(dispatch(next, [busy, { ...linux, personalRunning: 2 }]).jobs![1].placement?.place, {
-		kind: "machine",
-		machineId: macId,
+		machine: macId,
 	});
 });
 
@@ -2210,7 +2207,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 	);
 	if (options.featureEffort)
 		feature.agent = {
-			harness: "windlass",
+			agent: "windlass",
 			model: options.featureModel ?? "default",
 			effort: options.featureEffort,
 			tokens: "counted",
@@ -2248,7 +2245,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 		feature: { ...feature, title: "Feature", repository, source: "web" },
 		featureBody: feature.task.body,
 		context: "{}",
-		previous: { place: { kind: "machine", machineId: macId }, head, report: "Prior subtask report" },
+		previous: { place: { machine: macId }, head, report: "Prior subtask report" },
 	};
 	const machines = new Map([[macId, mac], ...(overflow ? [[linuxId, linux] as const] : [])]);
 	const itemIndex = new Map();
@@ -2272,9 +2269,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 			usage: { modelTokens: () => 0 },
 			items: { items: itemIndex, limits: { id: 0, overrides: {} }, changed: new Map(), mark: 0 },
 			profile: { uid: owner },
-			sessions: new Map([
-				[sessionId, { profile: "docker-hardened", place: { kind: "hosted" }, model: options.featureModel }],
-			]),
+			sessions: new Map([[sessionId, { profile: "docker-hardened", place: "hosted", model: options.featureModel }]]),
 			machines,
 		},
 		db: { execute: async (sql: string, ...args: never[]) => raw.prepare(sql).all(...args) },
@@ -2319,7 +2314,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 					delivered.push({ place: input.place, size: origin.size });
 					// The session runs its run's model, whatever was sent (user.ts `makeSession`).
 					const model = origin.run.model ?? undefined;
-					sessions.push({ harness: input.harness, model, effort: origin.run.effort ?? undefined });
+					sessions.push({ harness: input.agent, model, effort: origin.run.effort ?? undefined });
 					return { ...input, model: model ?? "default", repository, id: origin.sessionId } as never;
 				},
 				{
@@ -2392,7 +2387,7 @@ test("session sandbox creation retains a reported multi-slot size for replacemen
 test("child creation sends the chosen machine and size to its session and preserves them on replay", async t => {
 	const { create, delivered, machines, mac, child } = await childCreation(t);
 	await create();
-	assert.deepEqual(delivered, [{ place: { kind: "machine", machineId: macId }, size: 2 }]);
+	assert.deepEqual(delivered, [{ place: { machine: macId }, size: 2 }]);
 	assert.deepEqual(child()?.place, delivered[0].place);
 	assert.equal(child()?.task.featureBody, task.body);
 	assert.equal(child()?.placement?.reason, "Build on the owner's machine");
@@ -2416,10 +2411,10 @@ test("a part of an account that connected nothing but a machine's signed-in agen
 	await any.create();
 	assert.deepEqual(
 		[any.delivered.map(d => d.place), any.sessions.map(s => s.harness)],
-		[[{ kind: "machine", machineId: macId }], ["claude"]],
+		[[{ machine: macId }], ["claude"]],
 	);
 	// Windlass chosen for the part: refused at creation, saying what to connect, as its launch would be.
-	const windlass = await childCreation(t, false, { signedOut: true, agent: { harness: "windlass" } });
+	const windlass = await childCreation(t, false, { signedOut: true, agent: { agent: "windlass" } });
 	const why = await windlass.create().then(
 		() => windlass.facts.find(f => f.kind === "placement_wait")?.sentence,
 		(error: Error) => error.message,
@@ -2463,7 +2458,7 @@ test("a limited account waits or uses an approved alternative at the child bound
 				limited: [{ machineId: macId, harness: "windlass" }],
 			},
 		}).item;
-		if (overflow) assert.deepEqual(selected.jobs![0].placement?.place, { kind: "machine", machineId: linuxId });
+		if (overflow) assert.deepEqual(selected.jobs![0].placement?.place, { machine: linuxId });
 		else assert.match(selected.wait!.sentence, /usage limit.*Mac/);
 	}
 });
@@ -2597,26 +2592,26 @@ const windlassModels = {
 function mixedPlan() {
 	const p = proposal();
 	for (const sub of p.subtasks) sub.place = { prefer: "Mac", reason: "Build on the owner's machine" };
-	p.subtasks[0].agent = { harness: "claude", model: "sonnet", effort: "high" };
+	p.subtasks[0].agent = { agent: "claude", model: "sonnet", effort: "high" };
 	return p;
 }
 
 test("plan proposals preserve an explicit agent for the approval check", () => {
 	for (const harness of ["claude", "opencode"] as const) {
 		const p = proposal();
-		p.subtasks[0].agent = { harness, model: "m-1", effort: "high" };
-		assert.deepEqual(proposed(p).featurePlan?.subtasks[0].agent, { harness, model: "m-1", effort: "high" });
+		p.subtasks[0].agent = { agent: harness, model: "m-1", effort: "high" };
+		assert.deepEqual(proposed(p).featurePlan?.subtasks[0].agent, { agent: harness, model: "m-1", effort: "high" });
 	}
 	const codex = proposal();
-	codex.subtasks[0].agent = { harness: "codex" };
-	assert.equal(proposed(codex).featurePlan?.subtasks[0].agent?.harness, "codex");
+	codex.subtasks[0].agent = { agent: "codex" };
+	assert.equal(proposed(codex).featurePlan?.subtasks[0].agent?.agent, "codex");
 	const windlass = proposal();
-	windlass.subtasks[0].agent = { harness: "windlass" };
-	assert.deepEqual(proposed(windlass).featurePlan?.subtasks[0].agent, { harness: "windlass" });
+	windlass.subtasks[0].agent = { agent: "windlass" };
+	assert.deepEqual(proposed(windlass).featurePlan?.subtasks[0].agent, { agent: "windlass" });
 	// A plan filed before subtasks named their agent: its harness need is read as the agent.
 	const older = proposal();
 	Object.assign(older.subtasks[0], { needs: { harness: "opencode" } });
-	assert.deepEqual(proposed(older).featurePlan?.subtasks[0].agent, { harness: "opencode" });
+	assert.deepEqual(proposed(older).featurePlan?.subtasks[0].agent, { agent: "opencode" });
 	// A part's model, effort and agent are independent: an effort alone keeps Automatic, and nothing named is no choice.
 	const effortOnly = proposal();
 	effortOnly.subtasks[0].agent = { effort: "high" } as never;
@@ -2625,10 +2620,10 @@ test("plan proposals preserve an explicit agent for the approval check", () => {
 	Object.assign(none.subtasks[0], { agent: {} });
 	assert.equal(proposed(none).featurePlan?.subtasks[0].agent, undefined);
 	for (const bad of [
-		{ harness: "nonesuch" },
-		{ harness: "claude", model: "a b" },
-		{ harness: "claude", extra: 1 },
-		{ harness: "claude", effort: "x".repeat(65) },
+		{ agent: "nonesuch" },
+		{ agent: "claude", model: "a b" },
+		{ agent: "claude", extra: 1 },
+		{ agent: "claude", effort: "x".repeat(65) },
 	]) {
 		const p = proposal();
 		Object.assign(p.subtasks[0], { agent: bad });
@@ -2636,7 +2631,7 @@ test("plan proposals preserve an explicit agent for the approval check", () => {
 	}
 	// A profile a plan still names for a part is not kept: a place has one.
 	const profile = proposal();
-	Object.assign(profile.subtasks[0], { agent: { harness: "claude" }, needs: { profile: "docker-windlass-sandbox" } });
+	Object.assign(profile.subtasks[0], { agent: { agent: "claude" }, needs: { profile: "docker-windlass-sandbox" } });
 	assert.equal("profile" in (proposed(profile).featurePlan?.subtasks[0]?.needs ?? {}), false);
 });
 
@@ -2660,11 +2655,11 @@ test("approval names each part's agent and approves a Claude Code part with noth
 		inventory,
 	}).item;
 	assert.equal(answered.featurePlan?.status, "approved");
-	assert.equal(answered.approvedPlan?.subtasks[0]?.agent?.harness, "claude");
+	assert.equal(answered.approvedPlan?.subtasks[0]?.agent?.agent, "claude");
 });
 
 test("the planner's proposal cannot pick an agent the place does not offer, one its runner says is signed out, or a model it does not list", () => {
-	const route = { preferred: { kind: "machine" as const, machineId: macId }, alternatives: [] };
+	const route = { preferred: { machine: macId }, alternatives: [] };
 	const task = (agent: SubtaskAgent) => ({
 		...proposal().subtasks[0],
 		place: { prefer: "Mac", reason: "here" },
@@ -2684,44 +2679,44 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 		assert.match(String(fit.refused), pattern);
 	};
 	refused(
-		{ harness: "opencode" },
+		{ agent: "opencode" },
 		agentMac({ harnesses: [signedIn[0]] }),
 		/The runner on “Mac” was not started with OpenCode/,
 	);
 	refused(
-		{ harness: "claude" },
+		{ agent: "claude" },
 		agentMac({ harnesses: [{ ...signedIn[0], signIn: "none" }] }),
 		/Nothing connected can pay for Claude Code on “Mac”/,
 	);
 	// A runner that could not check the sign-in holds the part back from nothing: a signed-out agent says so at its turn.
-	const unchecked = choosePlacement(task({ harness: "claude" }), route, {
+	const unchecked = choosePlacement(task({ agent: "claude" }), route, {
 		machines: plannerMachines([agentMac({ harnesses: [{ ...signedIn[0], signIn: "unknown" }] })]),
 		hosted: { id: "docker-hardened" as const, available: true },
 		models,
 	});
-	assert.equal(unchecked.decision?.harness, "claude");
-	refused({ harness: "claude", model: "opus" }, agentMac(), /Opus isn't offered to Claude Code on this machine/);
-	refused({ harness: "claude", model: "sonnet", effort: "max" }, agentMac(), /Sonnet doesn't take max effort/);
-	refused({ harness: "windlass", model: "o9" }, agentMac(), /o9 isn't offered to Windlass on this machine/);
+	assert.equal(unchecked.decision?.agent, "claude");
+	refused({ agent: "claude", model: "opus" }, agentMac(), /Opus isn't offered to Claude Code on this machine/);
+	refused({ agent: "claude", model: "sonnet", effort: "max" }, agentMac(), /Sonnet doesn't take max effort/);
+	refused({ agent: "windlass", model: "o9" }, agentMac(), /o9 isn't offered to Windlass on this machine/);
 	// Codex builds parts too: this machine was not started with it, which is the reason given.
-	refused({ harness: "codex" }, agentMac(), /The runner on “Mac” was not started with Codex/);
+	refused({ agent: "codex" }, agentMac(), /The runner on “Mac” was not started with Codex/);
 	const hosted = choosePlacement(
-		task({ harness: "claude" }),
-		{ preferred: { kind: "hosted" }, alternatives: [] },
+		task({ agent: "claude" }),
+		{ preferred: "hosted" as const, alternatives: [] },
 		{ machines: [], hosted: { id: "docker-hardened" as const, available: true, platformKeys: true as const } },
 	);
 	assert.match(String(hosted.refused), /Nothing connected can pay for Claude Code on Hosted/);
 	// Where no hosted isolation can use plans or keys at all, that is the reason: a key would not help.
 	const noRelay = choosePlacement(
-		task({ harness: "claude" }),
-		{ preferred: { kind: "hosted" }, alternatives: [] },
+		task({ agent: "claude" }),
+		{ preferred: "hosted" as const, alternatives: [] },
 		{ machines: [], hosted: { id: "docker-hardened" as const, available: true } },
 	);
 	assert.match(String(noRelay.refused), /can't use your plans or keys, which Claude Code needs/);
 	// An Anthropic key and no Claude plan, nothing saved in Pay with: the key pays for Claude Code on Hosted.
 	// SPEC: rule 4 ("on Hosted: plan then key by default"); decision A refuses only a plan stopped or switched off.
 	const anthropicKey = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-haiku-5-5"] };
-	const hostedRoute = { preferred: { kind: "hosted" as const }, alternatives: [] };
+	const hostedRoute = { preferred: "hosted" as const, alternatives: [] };
 	const inventory = {
 		machines: plannerMachines([agentMac()]),
 		hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
@@ -2733,31 +2728,26 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 		models,
 		defaults: {},
 	};
-	const keyed = choosePlacement(task({ harness: "claude" }), hostedRoute, inventory);
-	assert.deepEqual(
-		[keyed.decision?.harness, keyed.decision?.payer],
-		["claude", "key anthropic"],
-		JSON.stringify(keyed),
-	);
+	const keyed = choosePlacement(task({ agent: "claude" }), hostedRoute, inventory);
+	assert.deepEqual([keyed.decision?.agent, keyed.decision?.payer], ["claude", "key anthropic"], JSON.stringify(keyed));
 	assert.equal(
-		choosePlacement(task({ harness: "claude", model: "haiku" }), hostedRoute, inventory).decision?.place.kind,
+		choosePlacement(task({ agent: "claude", model: "haiku" }), hostedRoute, inventory).decision?.place,
 		"hosted",
 	);
-	const withModel = task({ harness: "claude", model: "sonnet" });
+	const withModel = task({ agent: "claude", model: "sonnet" });
 	assert.match(
 		String(choosePlacement(withModel, hostedRoute, inventory).refused),
 		/isn't offered to Claude Code on Hosted/,
 	);
 	// Claude Code files screenshots where its screenshots image is: hosted where the deployment lists it, on a
 	// machine whose runner says it has it. Elsewhere the part is refused up front, saying what is missing.
-	const withScreenshots = { ...task({ harness: "claude" }), needs: { screenshots: true } };
+	const withScreenshots = { ...task({ agent: "claude" }), needs: { screenshots: true } };
 	assert.match(
 		String(choosePlacement(withScreenshots, hostedRoute, inventory).refused),
 		/no Claude Code screenshots image/,
 	);
 	assert.equal(
-		choosePlacement(withScreenshots, hostedRoute, { ...inventory, hostedAgentScreenshots: ["claude"] }).decision?.place
-			.kind,
+		choosePlacement(withScreenshots, hostedRoute, { ...inventory, hostedAgentScreenshots: ["claude"] }).decision?.place,
 		"hosted",
 	);
 	const machineOnly = { preferred: route.preferred, alternatives: [] };
@@ -2793,16 +2783,16 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 		"Mac",
 	);
 	// What the place offers is placed, in the hardened container, naming its agent.
-	const placed = choosePlacement(task({ harness: "claude", model: "sonnet", effort: "high" }), route, {
+	const placed = choosePlacement(task({ agent: "claude", model: "sonnet", effort: "high" }), route, {
 		machines: plannerMachines([agentMac()]),
 		hosted: null,
 		models,
 	}).decision;
-	assert.equal(placed?.harness, "claude");
+	assert.equal(placed?.agent, "claude");
 	// Approval refuses such a proposal, with the reason, before any subtask runs.
 	const p = proposal();
 	p.subtasks[0].place = { prefer: "Mac", reason: "here" };
-	p.subtasks[0].agent = { harness: "opencode" };
+	p.subtasks[0].agent = { agent: "opencode" };
 	assert.throws(
 		() =>
 			advance(proposed(p), {
@@ -2816,13 +2806,13 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 	);
 	// Windlass children name their agent like any other, and no placement names a profile: a session's is its place's.
 	const windlass = dispatch(placementFeature([agentMac()]), [agentMac()]).jobs![0].placement;
-	assert.equal(windlass?.harness, "windlass");
+	assert.equal(windlass?.agent, "windlass");
 	assert.equal("profile" in (windlass ?? {}), false);
 });
 
 test("usage-limit routing picks among accounts of the subtask's own agent", () => {
 	const machines = [agentMac(), { ...agentMac(), name: "Linux box", machineId: linuxId }];
-	const item = placementFeature(machines, {}, ["Linux box"], true, "Mac", { harness: "claude" });
+	const item = placementFeature(machines, {}, ["Linux box"], true, "Mac", { agent: "claude" });
 	const place = (limited: { machineId: string; harness: string; limitedUntil?: number }[]) =>
 		advance(item, {
 			kind: "place_child",
@@ -2833,13 +2823,11 @@ test("usage-limit routing picks among accounts of the subtask's own agent", () =
 	// Windlass's limit on the Mac (or everywhere) is not Claude Code's: the Mac takes it.
 	for (const machineId of [macId, "plan/openai"])
 		assert.deepEqual(place([{ machineId, harness: "windlass", limitedUntil: 1000 }]).jobs![0].placement?.place, {
-			kind: "machine",
-			machineId: macId,
+			machine: macId,
 		});
 	// Claude Code limited on the Mac: the approved alternative's Claude Code account takes it.
 	assert.deepEqual(place([{ machineId: macId, harness: "claude", limitedUntil: 1000 }]).jobs![0].placement?.place, {
-		kind: "machine",
-		machineId: linuxId,
+		machine: linuxId,
 	});
 	// Limited on both: it waits for the soonest reset of Claude Code.
 	const waiting = place([
@@ -2877,14 +2865,14 @@ test("a re-plan keeps each remaining subtask's agent unless the person changes i
 	assert.equal(item.run?.step.kind, "refine");
 	// The planner files the re-plan moving both subtasks to other agents: the approved ones are kept.
 	const replan = mixedPlan();
-	replan.subtasks[0].agent = { harness: "opencode" };
-	replan.subtasks[1].agent = { harness: "claude" };
+	replan.subtasks[0].agent = { agent: "opencode" };
+	replan.subtasks[1].agent = { agent: "claude" };
 	replan.subtasks[0].budget.tokens -= 1000;
 	const key = currentKey(item)!;
 	let filed = advance(item, { kind: "file_plan", key, plan: replan, at: 8 }).item;
 	assert.deepEqual(
 		filed.featurePlan?.subtasks.map(s => s.agent),
-		[{ harness: "claude", model: "sonnet", effort: "high" }, undefined],
+		[{ agent: "claude", model: "sonnet", effort: "high" }, undefined],
 	);
 	filed = advance(filed, {
 		kind: "turn_ended",
@@ -2900,7 +2888,7 @@ test("a re-plan keeps each remaining subtask's agent unless the person changes i
 	assert.equal(filed.question?.kind, "replan_approval");
 	// The person changes one on the card: their choice is the plan's.
 	const edit = structuredClone(filed.featurePlan!);
-	edit.subtasks[1].agent = { harness: "opencode" };
+	edit.subtasks[1].agent = { agent: "opencode" };
 	const edited = advance(filed, {
 		kind: "edit_plan",
 		version: filed.featurePlan!.version,
@@ -2909,7 +2897,7 @@ test("a re-plan keeps each remaining subtask's agent unless the person changes i
 		by: "person",
 	}).item;
 	assert.deepEqual(
-		edited.featurePlan?.subtasks.map(s => s.agent?.harness),
+		edited.featurePlan?.subtasks.map(s => s.agent?.agent),
 		["claude", "opencode"],
 	);
 	const approvedAgain = advance(edited, {
@@ -2925,16 +2913,16 @@ test("a re-plan keeps each remaining subtask's agent unless the person changes i
 test("a plan that still names a sandbox profile for a part is taken without it", () => {
 	const inventory = { machines: plannerMachines([agentMac()]), hosted: null };
 	const task = { ...mixedPlan().subtasks[0], needs: { profile: "docker-windlass-sandbox" } } as never;
-	const fit = choosePlacement(task, { preferred: { kind: "machine", machineId: macId }, alternatives: [] }, inventory);
-	assert.equal(fit.decision?.place.kind, "machine");
+	const fit = choosePlacement(task, { preferred: { machine: macId }, alternatives: [] }, inventory);
+	assert.equal(typeof fit.decision?.place, "object");
 });
 
 test("a Windlass subtask choosing only an effort is held to the model its place runs at approval", () => {
-	const route = { preferred: { kind: "machine" as const, machineId: macId }, alternatives: [] };
+	const route = { preferred: { machine: macId }, alternatives: [] };
 	const task = (effort: string) => ({
 		...proposal().subtasks[0],
 		place: { prefer: "Mac", reason: "here" },
-		agent: { harness: "windlass" as const, effort },
+		agent: { agent: "windlass" as const, effort },
 	});
 	// The model a part naming none runs is its place's default, as its session is made there; the effort chosen for
 	// the part that model does not take is refused (decideRun, rule 6).
@@ -2947,13 +2935,13 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 		});
 	assert.match(String(fit("max", "gpt-5.5").refused), /GPT-5\.5 doesn't take max effort/);
 	assert.match(String(fit("high", "gpt-5.5-mini").refused), /GPT-5\.5 Mini doesn't take high effort/);
-	assert.equal(fit("high", "gpt-5.5").decision?.place.kind, "machine");
+	assert.equal(typeof fit("high", "gpt-5.5").decision?.place, "object");
 	// No list known: the child's creation judges it.
-	assert.equal(fit("max").decision?.place.kind, "machine");
+	assert.equal(typeof fit("max").decision?.place, "object");
 	// Approval refuses it with the reason, before any subtask runs.
 	const p = proposal();
 	for (const sub of p.subtasks) sub.place = { prefer: "Mac", reason: "here" };
-	p.subtasks[0].agent = { harness: "windlass", effort: "max" };
+	p.subtasks[0].agent = { agent: "windlass", effort: "max" };
 	const filed = proposed(p);
 	filed.context = {};
 	assert.throws(
@@ -2976,16 +2964,16 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 test("dispatch places a subtask by its agent's models: overflow skips a machine that doesn't offer the model", async t => {
 	const without = { ...claudeModels, models: claudeModels.models.filter(m => m.id !== "sonnet") };
 	const models = { machines: { [macId]: { claude: without }, [linuxId]: { claude: claudeModels } } };
-	const run = await childCreation(t, true, { agent: { harness: "claude", model: "sonnet" }, models });
+	const run = await childCreation(t, true, { agent: { agent: "claude", model: "sonnet" }, models });
 	await run.create();
 	assert.deepEqual(
 		run.delivered.map(d => d.place),
-		[{ kind: "machine", machineId: linuxId }],
+		[{ machine: linuxId }],
 	);
-	assert.equal(run.child()?.placement?.harness, "claude");
+	assert.equal(run.child()?.placement?.agent, "claude");
 	// No place offers it: the feature hears the reason, and nothing is made.
 	const nowhere = await childCreation(t, true, {
-		agent: { harness: "claude", model: "sonnet" },
+		agent: { agent: "claude", model: "sonnet" },
 		models: { machines: { [macId]: { claude: without }, [linuxId]: { claude: without } } },
 	});
 	const why = await nowhere.create().then(
@@ -3048,10 +3036,10 @@ test("child items count tokens by what paid the turn, for every agent; a counted
 		const made = createItem({
 			id: "i_child_" + harness,
 			task,
-			place: { kind: "machine", machineId: macId },
+			place: { machine: macId },
 			budget: single,
 			reviewer: { off: "deployment" },
-			agent: { harness, model: "default" },
+			agent: { agent: harness, model: "default" },
 		});
 		made.parent = { itemId: "i_feature", key: "index", title: "Feature" };
 		let o = advance(made, { kind: "start", at: 1, by: "platform" });
@@ -3095,35 +3083,35 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	// The Claude Code subtask: its own model and effort, never the feature's Windlass model.
 	const claude = await childCreation(t, false, {
 		...feature,
-		agent: { harness: "claude", model: "sonnet", effort: "high" },
+		agent: { agent: "claude", model: "sonnet", effort: "high" },
 	});
 	await claude.create();
 	assert.deepEqual(claude.sessions, [{ harness: "claude", model: "sonnet", effort: "high" }]);
 	assert.deepEqual(
-		[claude.child()?.agent?.harness, claude.child()?.agent?.model, claude.child()?.agent?.effort],
+		[claude.child()?.agent?.agent, claude.child()?.agent?.model, claude.child()?.agent?.effort],
 		["claude", "sonnet", "high"],
 	);
-	assert.equal(claude.child()?.placement?.harness, "claude");
+	assert.equal(claude.child()?.placement?.agent, "claude");
 	assert.deepEqual(claude.started, ["start"]);
 	// An OpenCode subtask with no model chosen or saved starts on OpenCode's own default.
-	const openCode = await childCreation(t, false, { agent: { harness: "opencode" } });
+	const openCode = await childCreation(t, false, { agent: { agent: "opencode" } });
 	await openCode.create();
 	assert.deepEqual(openCode.sessions, [{ harness: "opencode", model: undefined, effort: undefined }]);
 	assert.equal(openCode.child()?.agent?.model, "default");
 	// The feature's saved model is one the part's own agent can't run: OpenCode, chosen nearer, runs its own default (5b).
-	const inherited = await childCreation(t, false, { ...feature, agent: { harness: "opencode" } });
+	const inherited = await childCreation(t, false, { ...feature, agent: { agent: "opencode" } });
 	await inherited.create();
 	assert.deepEqual(inherited.sessions, [{ harness: "opencode", model: undefined, effort: undefined }]);
 	// The fixture’s saved Windlass model and effort apply to a part with no override.
 	const windlass = await childCreation(t, false, feature);
 	await windlass.create();
 	assert.deepEqual(windlass.sessions, [{ harness: "windlass", model: "gpt-5.5", effort: "medium" }]);
-	assert.equal(windlass.child()?.agent?.harness, "windlass");
+	assert.equal(windlass.child()?.agent?.agent, "windlass");
 	// A Windlass subtask with its own model takes only the effort chosen with it: the feature's saved effort was saved
 	// with the feature's saved model, which is not the one this part runs (decideRun, rule 6).
 	const mini = await childCreation(t, false, {
 		...feature,
-		agent: { harness: "windlass", model: "gpt-5.5-mini" },
+		agent: { agent: "windlass", model: "gpt-5.5-mini" },
 		models: { windlass: windlassModels },
 	});
 	await mini.create();
@@ -3143,7 +3131,7 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	}).item;
 	item = advance(item, { kind: "feature_ready", key: currentKey(item)!, at: 5, head, pr }).item;
 	item = advance(item, { kind: "place_child", key: currentKey(item)!, at: 6, inventory }).item;
-	assert.equal(item.jobs![0].placement?.harness, "claude");
+	assert.equal(item.jobs![0].placement?.agent, "claude");
 	const { partRunAt, runAccountOf } = await import("../server/src/factory/placement.js");
 	const context = { account: { model: "openai/gpt-5.5", effort: "medium" } };
 	const account = runAccountOf(inventory.models, [agentMac()]);
@@ -3154,7 +3142,7 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 
 test("a child its place refuses at creation can't be placed: the feature asks with the reason, and nothing stays pinned", async t => {
 	const refusal = await childCreation(t, false, {
-		agent: { harness: "claude", model: "opus" },
+		agent: { agent: "claude", model: "opus" },
 		refuse: { code: "bad_input", message: "That model is not offered. Choose one of: default, sonnet" },
 	});
 	await refusal.create();
@@ -3168,7 +3156,7 @@ test("a child its place refuses at creation can't be placed: the feature asks wi
 	);
 	assert.equal(refusal.raw.prepare("SELECT count(*) AS n FROM child_launch").get()?.n, 0);
 	// The feature takes that fact as a "can't place" question naming the subtask and the reason.
-	const item = placementFeature([agentMac()], {}, [], false, "Mac", { harness: "claude" });
+	const item = placementFeature([agentMac()], {}, [], false, "Mac", { agent: "claude" });
 	const placed = dispatch(item, [agentMac()]);
 	const asked = advance(placed, {
 		kind: "placement_wait",
@@ -3182,7 +3170,7 @@ test("a child its place refuses at creation can't be placed: the feature asks wi
 	assert.equal(asked.question?.text, "index: ‘Mac’: That model is not offered. Choose one of: default, sonnet");
 	// A failure that is not a refusal is retried, not asked about.
 	const outage = await childCreation(t, false, {
-		agent: { harness: "claude" },
+		agent: { agent: "claude" },
 		refuse: { code: "internal_error", message: "engine away" },
 	});
 	await assert.rejects(() => outage.create(), /engine away/);
@@ -3274,7 +3262,7 @@ test("legacy Windlass sign-in rows move their longest running cooldown onto the 
 	] as const) {
 		const account = {
 			key: `${place}/windlass/${generation}`,
-			harness: "windlass",
+			agent: "windlass",
 			state: "limited",
 			limitedUntil: until,
 			windows: [],
@@ -3457,7 +3445,7 @@ const crossItem = () =>
 		task,
 		mode: "orchestrate",
 		repos: crossRepos(),
-		place: { kind: "hosted" },
+		place: "hosted",
 		budget: crossSingle,
 		reviewer: { on: true },
 	});
@@ -3555,7 +3543,7 @@ test("a one-repository planning turn's file_plan offers only single-repository f
 			id: "i_feature",
 			task,
 			mode: "orchestrate",
-			place: { kind: "hosted" },
+			place: "hosted",
 			budget: single,
 			reviewer: { on: true },
 		}),
@@ -3756,7 +3744,7 @@ test("cross-repo: children integrate into their own repository's head, and the c
 				id: "i_one",
 				task,
 				mode: "orchestrate",
-				place: { kind: "hosted" },
+				place: "hosted",
 				budget: single,
 				reviewer: { on: true },
 			}),
@@ -4468,14 +4456,14 @@ test("cross-repo: the planner's copy of the sibling holds its files read-only wi
 test("approval resolves the current defaults before placing each part", () => {
 	const item = proposed(proposal());
 	const approve = { kind: "approve_plan", at: 4, version: 1, by: "owner" } as const;
-	const inventory = { machines: [], hosted: null, defaults: { repository: { harness: "claude" as const } } };
+	const inventory = { machines: [], hosted: null, defaults: { repository: { agent: "claude" as const } } };
 	const refreshed = advance(item, { ...approve, inventory }).item;
 	assert.equal(refreshed.featurePlan?.status, "proposed");
 	assert.equal(refreshed.featurePlan?.version, 2);
 	assert.equal(advance(refreshed, { ...approve, inventory }).item, refreshed);
 	const changed = advance(item, {
 		...approve,
-		inventory: { ...inventory, defaults: { repository: { harness: "codex" } } },
+		inventory: { ...inventory, defaults: { repository: { agent: "codex" } } },
 	});
 	// A default of Codex is an agent that builds parts: the plan is offered for approval, with no other agent to choose first.
 	assert.equal(changed.item.featurePlan?.status, "proposed");
@@ -4484,7 +4472,7 @@ test("approval resolves the current defaults before placing each part", () => {
 
 test("a sibling's Hosted route, secrets and explicit size are bound to the reviewed version", () => {
 	const item = crossProposed();
-	item.place = { kind: "machine", machineId: macId };
+	item.place = { machine: macId };
 	const task = item.featurePlan!.subtasks[0]!;
 	task.needs = { hostedSize: "large" };
 	const inventory = {
@@ -4501,7 +4489,7 @@ test("a sibling's Hosted route, secrets and explicit size are bound to the revie
 	const review = advance(item, { kind: "refresh_plan", at: 4, version: 1, inventory }).item;
 	const result = review.featurePlan!.subtasks[0]!;
 	assert.deepEqual(result.review!.places, [
-		{ place: { kind: "hosted" }, name: "hosted", sendSecrets: true, payer: "plan openai" },
+		{ place: "hosted", name: "hosted", sendSecrets: true, payer: "plan openai" },
 	]);
 	assert.deepEqual(result.review!.hosted, { saved: "small", size: "large", rate: 2, usdPerHour: 0.33 });
 	const repriced = advance(review, {
@@ -4530,7 +4518,7 @@ test("a sibling's Hosted route, secrets and explicit size are bound to the revie
 
 test("a default of Codex builds the parts: the plan is offered for approval, with no other agent to choose first", () => {
 	const item = started();
-	item.context = { account: { harness: "codex" } };
+	item.context = { account: { agent: "codex" } };
 	const key = currentKey(item)!;
 	const filed = advance(item, { kind: "file_plan", key, at: 2, plan: proposal() });
 	const done = advance(filed.item, {
@@ -4564,7 +4552,7 @@ test("a part asks for Hosted when its machine is offline and the owner allowed H
 		question: item.question!.id,
 		choice: "use_hosted",
 	});
-	assert.equal(chosen.item.jobs![0].route?.preferred.kind, "hosted");
+	assert.equal(chosen.item.jobs![0].route?.preferred, "hosted");
 });
 
 test("a Hosted fallback uses its own isolation while an explicit part profile stays required", async () => {
@@ -4579,7 +4567,7 @@ test("a Hosted fallback uses its own isolation while an explicit part profile st
 	const machines = plannerMachines([machineReport("Mac", macId, { status: "offline" })]);
 	const inventory = { machines, defaults: context, hosted: { id: "e2b-open" as const, available: true } };
 	const task = { ...proposal().subtasks[0], resolved: itemPartRun(undefined, context, {}) };
-	const route = bindRoute(task, { kind: "hosted" }, false, machines);
+	const route = bindRoute(task, "hosted", false, machines);
 	const offered = choosePlacement(task, route, inventory);
 	assert.equal(offered.offerHosted, true);
 	const stored = {
@@ -4619,7 +4607,7 @@ test("filing reads the current catalog and runs on a second machine when the fir
 	assert.equal(lists[macId]?.claude, undefined);
 	assert.equal(lists[linuxId]?.claude?.defaultModel, "opus");
 	const account = runAccountOf({ machines: lists }, machines);
-	const run = decideRun(account, { account: { harness: "claude", model: "anthropic/opus" } }, "builder", {
+	const run = decideRun(account, { account: { agent: "claude", model: "anthropic/opus" } }, "builder", {
 		place: { machine: linuxId },
 	});
 	assert.deepEqual("refused" in run ? run.refused : [run.agent, run.model, run.place], [
@@ -4641,17 +4629,14 @@ test("placement identifies screenshot permission, storage, runner flag and hoste
 		resolved: itemRun(undefined, { item: { hostedSize: "small" } }, "part"),
 		needs: { screenshots: true },
 	};
-	const route = { preferred: { kind: "hosted" as const }, alternatives: [] };
+	const route = { preferred: "hosted" as const, alternatives: [] };
 	assert.match(
 		choosePlacement(task, route, { ...inventory, repositoryScreenshots: { "": false } }).refused!,
 		/for this repository/,
 	);
 	assert.match(choosePlacement(task, route, { ...inventory, screenshotStorage: false }).refused!, /storage/);
 	assert.match(choosePlacement(task, route, { ...inventory, screenshotsEnabled: false }).refused!, /deployment/);
-	assert.match(
-		choosePlacement(task, { ...route, preferred: { kind: "machine", machineId: macId } }, inventory).refused!,
-		/--screenshots/,
-	);
+	assert.match(choosePlacement(task, { ...route, preferred: { machine: macId } }, inventory).refused!, /--screenshots/);
 	assert.match(choosePlacement({ ...task, needs: { cpus: 4 } }, route, inventory).refused!, /needs Large/);
 	assert.equal(choosePlacement(task, route, inventory).decision?.hostedSize, "small");
 });
@@ -4705,7 +4690,7 @@ test("both sandbox caps exclude a machine with free slots", () => {
 		const blocked = dispatch(placementFeature([mac]), [mac]);
 		assert.match(blocked.wait!.sentence, /sandbox limit/);
 		const moved = dispatch(placementFeature([mac, linux], {}, ["Linux box"], true), [mac, linux]);
-		assert.deepEqual(moved.jobs![0].placement?.place, { kind: "machine", machineId: linuxId });
+		assert.deepEqual(moved.jobs![0].placement?.place, { machine: linuxId });
 	}
 });
 
@@ -4722,9 +4707,9 @@ test("a Plan-first item's planner runs where its builder runs, as decideRun deci
 		title: "Feature",
 		item: { id: "i_planner", role: "builder" },
 		repository: { provider: "github", id: 42, owner: "u", name: "r", branch: "main", private: true, url: "" },
-		place: { kind: "hosted" },
+		place: "hosted",
 		profile: "docker-hardened",
-		harness: "windlass",
+		agent: "windlass",
 	};
 	// The ordinary account: a ChatGPT sign-in with plans off on Hosted, and maybe an Anthropic key.
 	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
@@ -4765,7 +4750,7 @@ test("a Plan-first item's planner runs where its builder runs, as decideRun deci
 	assert.equal(paid.done, null, String(paid.done));
 	const run = paid.made[0]!.item.run;
 	assert.deepEqual(
-		[run.agent, run.place, run.payer, paid.made[0]!.input.place?.kind, paid.made[0]!.item.planner],
+		[run.agent, run.place, run.payer, paid.made[0]!.input.place, paid.made[0]!.item.planner],
 		["windlass", "hosted", "key anthropic", "hosted", true],
 	);
 	assert.equal(paid.sessions.size, 2);

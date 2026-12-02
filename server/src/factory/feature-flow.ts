@@ -1,7 +1,6 @@
 // A feature's parts: dispatching subtasks, the feature branch's CI and updates, and approving the plan.
 import { isDeepStrictEqual } from "node:util";
 import { ciPollEvery } from "../codehost/ci.js";
-import { runPlace } from "./decide-run.js";
 import {
 	approveRoutes,
 	reviewPart,
@@ -251,7 +250,7 @@ export function retryFeature(c: Change) {
 }
 
 function canUseHosted(item: FactoryItem, route?: PlacementRoute) {
-	return [route?.preferred ?? item.place, ...(route?.alternatives ?? [])].some(place => place.kind === "hosted");
+	return [route?.preferred ?? item.place, ...(route?.alternatives ?? [])].some(place => place === "hosted");
 }
 export const watchingParts = (item: FactoryItem) =>
 	item.run?.step.kind === "subtasks" &&
@@ -613,7 +612,7 @@ export function runSingle(c: Change) {
 	c.item.runRole = "builder";
 	if (c.item.context) {
 		const context = c.item.context;
-		context.item = { ...context.item, harness: c.item.agent?.harness, place: runPlace(c.item.place) };
+		context.item = { ...context.item, agent: c.item.agent?.agent, place: c.item.place };
 		c.item.resolved = itemRun(c.item.windlassModels, context, "builder");
 	}
 	c.item.budget = singleAfterPlanning(c.item.singleBudget!, c.item.spent);

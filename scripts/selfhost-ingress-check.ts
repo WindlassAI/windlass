@@ -136,11 +136,11 @@ try {
 	await runner.pair(user);
 	try {
 		await runner.connectControl();
-		const place = { kind: "machine" as const, machineId: runner.id.machineId };
+		const place = { machine: runner.id.machineId };
 		await until("machine report", async () =>
-			(await user.machines()).some(m => m.machineId === place.machineId && m.profile !== null),
+			(await user.machines()).some(m => m.machineId === place.machine && m.profile !== null),
 		);
-		const { id } = await user.createSession({ harness: "claude", place });
+		const { id } = await user.createSession({ agent: "claude", place });
 		const socket = client.agentSession.get([uid, id], { params: { token } }).connect();
 		try {
 			const { turn } = await socket.prompt({ text: "stream" });
