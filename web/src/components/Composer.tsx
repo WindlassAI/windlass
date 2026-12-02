@@ -48,11 +48,12 @@ import {
 	offeredAt,
 	runEfforts,
 	runOptions,
+	unpaidAt,
 	type RunAccount,
 } from "../../../server/src/factory/decide-run";
 import { canonicalModelId } from "../../../server/src/sandbox/harnesses.js";
 import { AgentModelMenu } from "./AgentModelMenu";
-import { offeredGroups } from "./ModelPicker";
+import { offeredGroups, unpaidGroup } from "./ModelPicker";
 import { effortGroup } from "./TrayControls";
 import { linkProps } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
@@ -266,12 +267,11 @@ export function Composer({
 	const account = run?.account ?? null;
 	const placeKey = JSON.stringify(run?.place ?? null);
 	// The models decideRun runs on the session's agent at its place, each with what pays: as the server decides a switch.
-	const offered = useMemo(() => {
-		if (!account || !run) return null;
-		return offeredAt(
-			runOptions(account, { item: { harness: agent } }, "session", { agent, place: run.place }),
-			run.place,
-		);
+	// Those its agent lists that nothing pays for are shown too, disabled, each saying why.
+	const { offered, unpaid } = useMemo(() => {
+		if (!account || !run) return { offered: null, unpaid: null };
+		const options = runOptions(account, { item: { harness: agent } }, "session", { agent, place: run.place });
+		return { offered: offeredAt(options, run.place), unpaid: unpaidGroup(unpaidAt(options)) };
 	}, [account, agent, placeKey]);
 	const chosenRun = chosenModel ? offered?.find(one => one.model === chosenModel)?.run : undefined;
 	// The model as the agent spells it: the session's, or the chosen one as decideRun spelled it.
@@ -450,7 +450,10 @@ export function Composer({
 			auto={false}
 			locked={agent}
 			onAgent={() => undefined}
-			groups={offeredGroups({ offered, chosen: currentModel ?? "", onChoose: setChosenModel })}
+			groups={[
+				...offeredGroups({ offered, chosen: currentModel ?? "", onChoose: setChosenModel }),
+				...(unpaid ? [unpaid] : []),
+			]}
 			empty={offered === null ? "Reading the models…" : "No model runs here with what you connected."}
 			side="top"
 			trigger={props => (

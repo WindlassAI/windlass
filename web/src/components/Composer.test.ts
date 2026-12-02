@@ -7,6 +7,7 @@ import { PlatformError } from "../api/client";
 import { createMockClient } from "../api/mock";
 import { handOver, takeHandover } from "../state/handover";
 import type { RunAccount } from "../../../server/src/factory/decide-run";
+import type { PayingAccount } from "../../../server/src/paying";
 import { Composer, type ComposerProps } from "./Composer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -313,6 +314,53 @@ describe("the model menu", () => {
 		show({ harness: "Claude Code", model: "opus", models: claudeModels, run: { ...run, account: null } });
 		act(() => pill().click());
 		expect(document.querySelector(".ui-pop")?.textContent).toContain("Reading the models…");
+	});
+
+	it("lists a model nothing pays for, disabled, with why", () => {
+		// Windlass held to the ChatGPT plan: Sonnet would need the Anthropic key, so nothing pays for it.
+		const windlass = {
+			source: "harness" as const,
+			fetchedAt: null,
+			defaultModel: "gpt-6-sol",
+			models: [
+				{ id: "gpt-6-sol", name: "GPT-6 Sol", efforts: [] },
+				{ id: "anthropic/claude-sonnet-4-5", name: "Sonnet 4.5", efforts: [] },
+			],
+		};
+		const paying: PayingAccount = {
+			keys: [],
+			plans: [
+				{
+					provider: "openai",
+					account: null,
+					addedAt: 0,
+					checkedAt: 1,
+					ok: true,
+					health: "ok",
+					limitedUntil: null,
+					resetKnown: false,
+					windows: [],
+					healthAt: null,
+					models: ["gpt-6-sol"],
+				},
+			],
+			plansAllowed: true,
+			payWith: [{ harness: "windlass", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+			machinesOffered: true,
+		};
+		const held: RunAccount = { paying, machines: [], models: () => ({ windlass }) };
+		show({
+			harness: null,
+			model: "gpt-6-sol",
+			models: windlass,
+			run: { account: held, agent: "windlass", place: "hosted" },
+		});
+		act(() => pill().click());
+		expect(rows().map(row => row.dataset.value)).toEqual(["openai/gpt-6-sol"]);
+		const unpaid = document.querySelector<HTMLElement>('.ui-pop [data-value="unpaid:anthropic/claude-sonnet-4-5"]');
+		expect(unpaid?.getAttribute("aria-disabled")).toBe("true");
+		expect(unpaid?.textContent).toContain("Plan only");
+		expect(document.querySelector(".ui-pop")?.textContent).toContain("Nothing pays for these");
 	});
 });
 

@@ -1253,6 +1253,64 @@ describe("agents in a feature's plan", () => {
 		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ model: model?.model });
 	});
 
+	/** The sender part drafted on the feature's Windlass model, which Claude Code doesn't run. */
+	async function senderOnLuna(feature: ItemView) {
+		const plan = feature.plan!;
+		await api().actOnItem(feature.id, {
+			kind: "edit_plan",
+			version: plan.version,
+			plan: { ...plan, subtasks: [plan.subtasks[0]!, { ...plan.subtasks[1]!, agent: { model: "openai/gpt-6-luna" } }] },
+		});
+	}
+	/** The tooltip a logo shows on hover. */
+	async function tipOf(target: Element) {
+		const over = new Event("pointerover", { bubbles: true });
+		Object.defineProperty(over, "pointerType", { value: "mouse" });
+		await act(async () => {
+			target.dispatchEvent(over);
+			await new Promise(done => setTimeout(done, 500));
+		});
+		return document.querySelector('[role="tooltip"]')?.textContent;
+	}
+
+	it("switches a part to an agent its model refuses, on the agent's default, in one click", async () => {
+		make({ items: "features" });
+		const feature = await featureNamed("Email tide alerts to subscribers");
+		await senderOnLuna(feature);
+		await show(`/items/${feature.id}`);
+		act(() => modelPill("sender").click());
+		// Claude Code doesn't run GPT-6 Luna, but runs on its own default: open, saying what taking it changes.
+		expect(logo("claude").getAttribute("aria-disabled")).toBeNull();
+		expect(logo("claude").getAttribute("aria-description")).toBe("switches to its default model");
+		act(() => logo("claude").click());
+		await act(async () => button("Save as version 3")?.click());
+		await settle();
+		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ harness: "claude" });
+	});
+
+	it("keeps an agent that runs only at another place refused, saying where it runs", async () => {
+		make({ items: "features" });
+		const feature = await featureNamed("Email tide alerts to subscribers");
+		await senderOnLuna(feature);
+		await show(`/items/${feature.id}`);
+		act(() => modelPill("sender").click());
+		// "nas" has no Codex; the part's place is the plan's, so Codex is not taken from here.
+		expect(logo("codex").getAttribute("aria-disabled")).toBe("true");
+		expect(await tipOf(logo("codex"))).toBe("Codex: Runs on Hosted on its default model; this part runs on nas");
+	});
+
+	it("lists the models nothing pays for, each with why", async () => {
+		make({ items: "features" });
+		const feature = await featureNamed("Email tide alerts to subscribers");
+		await api().savePayWith({ harness: "windlass", payWith: "key", whenLimited: null });
+		await show(`/items/${feature.id}`);
+		act(() => modelPill("sender").click());
+		const unpaid = document.querySelector<HTMLElement>('.ui-pop [data-value="unpaid:openai/gpt-6-sol"]');
+		expect(unpaid?.getAttribute("aria-disabled")).toBe("true");
+		expect(unpaid?.textContent).toContain("Windlass is set to pay with your key only, and no OpenAI key is saved.");
+		expect(document.querySelector(".ui-pop")?.textContent).toContain("Nothing pays for these");
+	});
+
 	it("locks an approved agent when its job is queued before the child appears", async () => {
 		make({ items: "features" }, view => {
 			if (view.plan?.status !== "approved") return view;

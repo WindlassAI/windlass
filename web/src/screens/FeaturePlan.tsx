@@ -34,6 +34,8 @@ import {
 	offeredAt,
 	runEfforts,
 	runOptions,
+	unpaidAt,
+	type AgentChoiceRun,
 	type ResolvedRun,
 	type RunAccount,
 	type RunAsk,
@@ -63,7 +65,8 @@ import {
 import { compact, plural } from "../lib/format";
 import { subscriptionSpend } from "../lib/item-agent";
 import { useCostRates } from "../state/hooks";
-import { offeredGroups } from "../components/ModelPicker";
+import { offeredGroups, unpaidGroup } from "../components/ModelPicker";
+import { agentNote } from "../lib/choices";
 import { effortGroup } from "../components/TrayControls";
 import { agentChanged, agentParts, cleanAgent, preferredMachine } from "../lib/subtask-agents";
 import { subtaskFloor, sumBudgets } from "../lib/feature";
@@ -617,6 +620,7 @@ function PlanBody({
 			place: machine ? { machine: machine.machineId } : "hosted",
 			account: review.account,
 			context: review.context,
+			machines,
 			onAgent: agent =>
 				later ? void acting.act({ kind: "set_subtask_agent", key: task.key, agent }) : review.setAgent(task.key, agent),
 		};
@@ -1288,6 +1292,7 @@ interface AgentRow {
 	place: DefaultPlace;
 	account: RunAccount | null;
 	context: RunContext;
+	machines: readonly MachineSummary[] | null;
 	onAgent(agent: SubtaskAgent | null): void;
 }
 
@@ -1313,33 +1318,62 @@ function partMenu(row: AgentRow, account: RunAccount | null) {
 	const unpinned = cleanAgent({ ...row.draft, harness: undefined });
 	const automatic = account ? chosenRun(partOptions(account, row, unpinned)) : row.inherited;
 	const choices = account ? agentChoices(partOptions(account, row), model ?? undefined) : [];
-	const agents: AgentChoice[] = choices.map(({ agent, refused }) => ({
-		id: agent,
-		state:
-			agent === harness
-				? "chosen"
-				: refused
-					? "refused"
-					: !harness && automatic && !automatic.refused && automatic.agent === agent
-						? "auto-pick"
-						: "available",
-		...(refused && { reason: refused }),
-	}));
-	const offered = account ? offeredAt(partOptions(account, row, harness && { harness })) : null;
+	const agents: AgentChoice[] = choices.map(choice => partAgent(row, choice, harness, automatic));
+	// An agent the model refuses but its own default runs: taking it clears the model and effort in the same save.
+	const onDefault = new Set(choices.filter(choice => choice.refused && choice.onDefault).map(choice => choice.agent));
+	const chosenOptions = account ? partOptions(account, row, harness && { harness }) : null;
+	const offered = chosenOptions ? offeredAt(chosenOptions) : null;
+	const unpaid = chosenOptions ? unpaidGroup(unpaidAt(chosenOptions)) : null;
+	const onAgent = (agent: HarnessId | null) => {
+		if (!agent) return row.onAgent(unpinned ?? null);
+		if (onDefault.has(agent)) return row.onAgent(cleanAgent({ harness: agent }) ?? null);
+		row.onAgent(cleanAgent({ ...row.draft, harness: agent }) ?? null);
+	};
 	return {
 		agents,
 		auto: !harness,
-		onAgent: (agent: HarnessId | null) =>
-			row.onAgent((agent ? cleanAgent({ ...row.draft, harness: agent }) : unpinned) ?? null),
-		groups: offeredGroups({
-			offered,
-			chosen: model ?? "",
-			inherit: { label: "The feature's model" },
-			// The model alone: the agent stays as it was, chosen or decideRun's. A new model drops the old one's effort.
-			onChoose: chosen => row.onAgent(cleanAgent({ harness, model: chosen }) ?? null),
-		}),
+		onAgent,
+		groups: [
+			...offeredGroups({
+				offered,
+				chosen: model ?? "",
+				inherit: { label: "The feature's model" },
+				// The model alone: the agent stays as it was, chosen or decideRun's. A new model drops the old one's effort.
+				onChoose: chosen => row.onAgent(cleanAgent({ harness, model: chosen }) ?? null),
+			}),
+			...(unpaid ? [unpaid] : []),
+		],
 		empty: offered === null ? "Reading the models…" : "No model runs here with what you connected.",
 	};
+}
+
+/**
+ * One agent of the part's row. One the model refuses but its own default runs stays open, saying so. The part's place
+ * is the plan's, so one that runs only at another place stays refused, saying where it runs.
+ */
+function partAgent(
+	row: AgentRow,
+	choice: AgentChoiceRun,
+	harness: HarnessId | undefined,
+	automatic: ResolvedRun | undefined,
+): AgentChoice {
+	const { agent, refused, onDefault, elsewhere } = choice;
+	if (agent === harness) return { id: agent, state: "chosen", ...(refused && { reason: refused }) };
+	if (refused && onDefault)
+		return { id: agent, state: "available", note: agentNote(choice, row.machines) ?? undefined };
+	if (refused) {
+		const reason = elsewhere ? elsewhereWords(elsewhere, row) : refused;
+		return { id: agent, state: "refused", reason };
+	}
+	const picked = !harness && automatic && !automatic.refused && automatic.agent === agent;
+	return { id: agent, state: picked ? "auto-pick" : "available" };
+}
+
+/** "Runs on nas; this part runs on Hosted": where an agent the part's place refuses runs instead. */
+function elsewhereWords(elsewhere: NonNullable<AgentChoiceRun["elsewhere"]>, row: AgentRow): string {
+	const there = placeName(elsewhere.place, row.machines);
+	const model = elsewhere.onDefault ? " on its default model" : "";
+	return `Runs on ${there}${model}; this part runs on ${placeName(row.place, row.machines)}`;
 }
 
 function effortMenu(row: AgentRow, efforts: string[], model: string): MenuSpec {
