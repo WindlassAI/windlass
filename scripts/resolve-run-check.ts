@@ -249,6 +249,27 @@ test("an agent chosen nearer than the model runs its own default over an inherit
 		"bad_effort",
 		/default model doesn't take max effort/,
 	);
+	// An inherited model nothing pays for on the chosen agent ("Plan only" and a key-only model) gives way the same way
+	// where the agent's own default is paid; with nothing paying for the default either, the model's refusal stands.
+	const planOnly = accountOf(
+		paying(["openai", "anthropic"], ["openai"], {
+			payWith: [{ harness: "codex", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+		}),
+	);
+	const unpaid = ran(
+		decide({ account: { model: "anthropic/claude-sonnet-4-5" }, item: { harness: "codex" } }, "builder", {}, planOnly),
+	);
+	assert.deepEqual([unpaid.agent, unpaid.model, unpaid.payer], ["codex", null, "plan openai"]);
+	const nothing = accountOf(
+		paying([], [], {
+			payWith: [{ harness: "codex", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+		}),
+	);
+	refused(
+		decide({ account: { model: "anthropic/claude-sonnet-4-5" }, item: { harness: "codex" } }, "builder", {}, nothing),
+		"nothing_pays",
+		/./,
+	);
 	// The model chosen on the agent's own layer, or nearer, is still refused: no substitution (rule 5).
 	refused(decide({ item: { harness: "claude", model: "openai/gpt-6-sol" } }), "bad_model", /Claude Code/);
 	refused(

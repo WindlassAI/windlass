@@ -16,7 +16,8 @@
  *    unless Pay with says otherwise; a key pays only where Pay with lets it, or the model is one no plan of theirs runs.
  * 5. No substitution: a saved or chosen model the agent can't run there is refused, saying to pick another; nothing
  *    saved runs the agent's default. 5b: an agent chosen on a nearer layer than the model (a session naming Claude Code
- *    over an account's GPT model) runs its own default instead, dropping the effort saved with that model. A list not known offers nothing it doesn't name, except a machine's catalog still
+ *    over an account's GPT model) runs its own default instead, dropping the effort saved with that model; so does one
+ *    that nothing it may use pays for that model, where its default is paid. A list not known offers nothing it doesn't name, except a machine's catalog still
  *    being read.
  * 6. The effort goes with the model it was saved beside; an effort the model does not take is refused, saved or chosen.
  */
@@ -504,10 +505,17 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			sources,
 		});
 		let found = target ? spell(agent, place, target) : byDefault(agent, place);
-		// Rule 5b: an agent chosen nearer than the model gives way to an inherited model it can't run: its own default
-		// runs, with the effort saved beside that model dropped (decided by the owner, 2026-12-02).
-		const yields = target && "why" in found && found.code === "bad_model" && modelYields;
-		if (yields) found = byDefault(agent, place);
+		// Rule 5b: an agent chosen nearer than the model gives way to an inherited model it can't run (or that nothing it
+		// may use pays for): its own default runs, with the effort saved beside that model dropped (decided by the owner,
+		// 2026-12-02). An unpaid model gives way only where the default is paid; otherwise the model's refusal stands.
+		let yields = false;
+		if (target && "why" in found && modelYields && (found.code === "bad_model" || found.code === "nothing_pays")) {
+			const own = byDefault(agent, place);
+			if (found.code === "bad_model" || !("why" in own)) {
+				found = own;
+				yields = true;
+			}
+		}
 		if ("why" in found) {
 			if (found.held) held.add(agent);
 			return refusal(found.why, found.code);
