@@ -157,8 +157,9 @@ export interface MachineClaim {
 	os: string;
 	arch: string;
 	runnerVersion: string;
-	/** Platform-derived fingerprint of the pairing key, comparable with a runner that prints it. */
-	keyFingerprint?: string;
-	/** Whether this runner's version prints the key's fingerprint while it pairs. Older ones show only the code. */
-	keyPrinted?: boolean;
+	/**
+	 * The first half of the pairing key's fingerprint ("K7Q2M"), platform-derived. The second half is never sent
+	 * to the page: the person reads it from the machine's terminal and types it to approve (`machineKeyParts`).
+	 */
+	keyStart: string;
 }

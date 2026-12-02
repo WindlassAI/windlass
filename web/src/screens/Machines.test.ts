@@ -83,7 +83,7 @@ it.each(["/machines", "/connections"])("shows the Settings key upgrade on %s for
 });
 
 describe("adding a machine", () => {
-	it("shows the machine key and connects only once the person says their terminal shows the same", async () => {
+	it("shows the start of the machine key and connects only with its end, as the terminal shows it", async () => {
 		history.replaceState(null, "", "/machines");
 		client = createMockClient({ pace: 0, origin: "http://localhost:5173" });
 		saveAuth("mock", ada);
@@ -92,22 +92,29 @@ describe("adding a machine", () => {
 		await settle();
 		act(() => button("Add a machine")?.click());
 		act(() => button("Enter the code")?.click());
-		const field = document.body.querySelector<HTMLInputElement>("input.machine-code");
-		expect(field).not.toBeNull();
-		act(() => {
-			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "WXYZ-1210");
-			field!.dispatchEvent(new Event("input", { bubbles: true }));
-		});
+		const field = () => document.body.querySelector<HTMLInputElement>("input.machine-code");
+		const type = (text: string) =>
+			act(() => {
+				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field(), text);
+				field()!.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+		expect(field()).not.toBeNull();
+		type("WXYZ-1210");
 		act(() => button("Check code")?.click());
 		await settle(40);
-		expect(document.body.querySelector(".machine-key-value")?.textContent).toBe("K7Q2M-XR4TD");
-		expect(document.body.textContent).toContain("The runner's terminal shows the same machine key");
-		const connect = button("Connect");
-		expect(connect?.disabled).toBe(true);
-		const box = document.body.querySelector<HTMLInputElement>(".machine-key input.check-input");
-		act(() => box?.click());
-		expect(button("Connect")?.disabled).toBe(false);
+		expect(document.body.querySelector(".machine-key-row span")?.textContent).toBe("K7Q2M-");
+		expect(document.body.textContent).not.toContain("XR4TD");
+		expect(button("Connect")?.disabled).toBe(true);
 		const before = (await client.user(ada).machines()).length;
+		type("k7q2m");
+		expect(button("Connect")?.disabled).toBe(false);
+		act(() => button("Connect")?.click());
+		await settle(80);
+		expect(document.body.querySelector("[role=alert]")?.textContent).toContain("Tries left: 4.");
+		expect((await client.user(ada).machines()).length).toBe(before);
+		// The whole key pasted in: its end is what is kept and sent.
+		type("k7q2m-xr4td");
+		expect(field()?.value).toBe("XR4TD");
 		act(() => button("Connect")?.click());
 		await settle(80);
 		expect((await client.user(ada).machines()).length).toBe(before + 1);
@@ -153,7 +160,7 @@ describe("adding a machine", () => {
 		// The connect page, in another tab, approves the code the command printed.
 		const user = client.user(ada);
 		await user.claimMachine({ code: "KQ2M-8XF4" });
-		await act(async () => void (await user.confirmMachine({ code: "KQ2M-8XF4", keyConfirmed: true })));
+		await act(async () => void (await user.confirmMachine({ code: "KQ2M-8XF4", keyEnd: "XR4TD" })));
 		await settle(40);
 		expect(status()).toBe("Paired: workstation.");
 		act(() => button("Done")?.click());
@@ -161,13 +168,13 @@ describe("adding a machine", () => {
 		expect(document.body.querySelector(".machine-dialog")).toBeNull();
 	});
 
-	it("is refused by the mock, as by the platform, without the person's word", async () => {
+	it("is refused by the mock, as by the platform, without the end of the machine key", async () => {
 		client = createMockClient({ pace: 0 });
 		const user = client.user(ada);
 		await user.claimMachine({ code: "WXYZ-1211" });
-		await expect(
-			user.confirmMachine({ code: "WXYZ-1211" } as { code: string; keyConfirmed: true }),
-		).rejects.toMatchObject({ reason: "key_not_confirmed" });
+		await expect(user.confirmMachine({ code: "WXYZ-1211" } as { code: string; keyEnd: string })).rejects.toMatchObject({
+			reason: "key_mismatch",
+		});
 		root = createRoot(host);
 	});
 });

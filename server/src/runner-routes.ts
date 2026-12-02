@@ -12,6 +12,7 @@ import { OLD_RUNNER } from "./runner/protocol.js";
 import {
 	CLOCK_TOLERANCE_MS,
 	PAIRING_TTL_MS,
+	PRINTS_KEY_RUNNER_VERSION,
 	RUNNER_CONNECTION_PATH,
 	RUNNER_PAIR_PATH,
 	RUNNER_PAIR_POLL_PATH,
@@ -19,6 +20,7 @@ import {
 	parseConnectionRequest,
 	parsePairPoll,
 	parsePairRequest,
+	versionAtLeast,
 } from "./runner/control.js";
 
 const polls = new AddressBudget(config.httpLimits.runnerPoll);
@@ -57,7 +59,11 @@ export async function runnerResponse(request: Request): Promise<Response> {
 			const input = parsePairRequest(body.value);
 			const publicKey = input && publicSpki(input.publicKey);
 			if (!input || !publicKey) return json(400, { code: "bad_input" });
-			if (config.machines.identity && input.protocol !== 2)
+			// A runner that does not print its machine key leaves the person nothing to type on the approval page.
+			if (
+				(config.machines.identity && input.protocol !== 2) ||
+				!versionAtLeast(input.runnerVersion, PRINTS_KEY_RUNNER_VERSION)
+			)
 				return json(426, { code: "runner_outdated", message: OLD_RUNNER });
 			if (input.protocol === 2 && !config.machines.identity) return json(409, { code: "signing_disabled" });
 			const code = newPairCode();

@@ -324,11 +324,12 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	/**
 	 * Pairs the machine of a code this user looked up. Its runner is told the GitHub login of the
 	 * account it joined (none when GitHub is not connected), prints it, and connects. Asked again for the
-	 * same code, it answers with the same machine. Throws as `claimMachine` does. `keyConfirmed`: the
-	 * person said the machine's terminal shows the claim's `keyFingerprint` (or, for a runner that does not
-	 * print it, that they started it themselves); without it the platform refuses with `key_not_confirmed`.
+	 * same code, it answers with the same machine. Throws as `claimMachine` does. `keyEnd`: the second half
+	 * of the machine key, which only the machine's terminal shows, as the person typed it (case, spaces and
+	 * dashes do not matter). Other characters are refused with `key_mismatch`; the fifth refusal ends the
+	 * pairing with `too_many_key_tries`.
 	 */
-	confirmMachine(input: { code: string; keyConfirmed: true }): Promise<MachineSummary>;
+	confirmMachine(input: { code: string; keyEnd: string }): Promise<MachineSummary>;
 	/**
 	 * Refuses the machine of a code this user looked up (the connect page's Deny): its pairing ends at once, so
 	 * its runner stops waiting and pairs with nobody. Throws as `claimMachine` does for a code this user did not

@@ -10,6 +10,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { hasReason } from "../api/client";
 import { CopyButton } from "../components/Copy";
 import { Command } from "../components/Command";
+import { MachineKeyEnd } from "../components/MachineKeyEnd";
 import { Waiting } from "../components/ui/StatusTag";
 import { Dialog } from "../components/Dialog";
 import {
@@ -33,6 +34,7 @@ import { DefaultPlace, DefaultPlaceSkeleton } from "../components/RunSettings";
 import { LoadError, Segmented, SkeletonRows } from "../components/ui";
 import { SOURCE_NAMES } from "../lib/models";
 import {
+	KEY_END_LENGTH,
 	MAX_WHEN_TO_USE,
 	diskSize,
 	machineDetailsProblem,
@@ -690,13 +692,14 @@ function AddDialog({
 	const aim = (element: HTMLElement | null) => {
 		start.current = element;
 	};
-	const ids = { form: useId(), code: useId(), codeNote: useId(), trust: useId() };
+	const ids = { form: useId(), confirm: useId(), code: useId(), codeNote: useId(), trust: useId() };
 	const [claude, setClaude] = useState(false);
 	const [codex, setCodex] = useState(false);
 	const [openCode, setOpenCode] = useState(false);
 	const [importKeys, setImportKeys] = useState(false);
-	/** The person says the runner's terminal shows the same machine key (or, for a runner that prints none, that they started it). */
-	const [keyMatches, setKeyMatches] = useState(false);
+	/** The end of the machine key, as the person typed it from the runner's terminal, and whether the platform refused it. */
+	const [keyEnd, setKeyEnd] = useState("");
+	const [wrongKey, setWrongKey] = useState(false);
 	const offersCodex = info.runnerHarnesses?.includes("codex") === true;
 	const offersOpenCode = info.runnerHarnesses?.includes("opencode") === true;
 	const offersClaude = info.runnerHarnesses?.includes("claude") ?? true;
@@ -730,7 +733,8 @@ function AddDialog({
 		setError(null);
 		try {
 			const claim = await client.user(auth).claimMachine({ code });
-			setKeyMatches(false);
+			setKeyEnd("");
+			setWrongKey(false);
 			setStep({ step: "confirm", claim });
 		} catch (failure) {
 			setError(explain(failure));
@@ -740,15 +744,20 @@ function AddDialog({
 		}
 	};
 
-	const connect = async () => {
-		if (!keyMatches) return;
+	const keyTyped = keyEnd.length === KEY_END_LENGTH;
+	const connect = async (event?: FormEvent) => {
+		event?.preventDefault();
+		if (!keyTyped || busy) return;
 		setBusy(true);
 		setError(null);
 		try {
-			onAdded(await client.user(auth).confirmMachine({ code, keyConfirmed: true }));
+			onAdded(await client.user(auth).confirmMachine({ code, keyEnd }));
 			onClose();
 		} catch (failure) {
 			setError(explain(failure));
+			setWrongKey(hasReason(failure, "key_mismatch"));
+			// The pairing ended: the runner prints a new code when it pairs again.
+			if (hasReason(failure, "too_many_key_tries")) setStep({ step: "code" });
 			setBusy(false);
 		}
 	};
@@ -774,10 +783,10 @@ function AddDialog({
 							Back
 						</button>
 						<button
-							type="button"
+							type="submit"
+							form={ids.confirm}
 							className="button button-primary"
-							onClick={connect}
-							disabled={busy || !keyMatches}
+							disabled={busy || !keyTyped}
 							aria-describedby={ids.trust}
 						>
 							{busy ? "Connecting…" : "Connect"}
@@ -785,31 +794,18 @@ function AddDialog({
 					</>
 				}
 			>
-				<div className="machine-dialog">
-					<div className="machine-key">
-						<p className="eyebrow">Machine key</p>
-						<p className="machine-key-value">{claim.keyFingerprint ?? <span className="tone-faint">not known</span>}</p>
-						<Check checked={keyMatches} disabled={busy} onChange={on => setKeyMatches(on)} inputRef={aim}>
-							{claim.keyPrinted ? (
-								<>
-									<span className="check-name">The runner's terminal shows the same machine key</span>
-									<span className="check-means">
-										The runner prints it under the code. If it shows another key, or someone gave you this code, press
-										Back: connecting would send your agents' work to their machine.
-									</span>
-								</>
-							) : (
-								<>
-									<span className="check-name">I started this runner myself, in the last few minutes</span>
-									<span className="check-means">
-										Runner {claim.runnerVersion} does not print its machine key, so it cannot be compared. A newer
-										runner prints it under the code. If someone gave you this code, press Back: connecting would send
-										your agents' work to their machine.
-									</span>
-								</>
-							)}
-						</Check>
-					</div>
+				<form id={ids.confirm} className="machine-dialog" onSubmit={connect}>
+					<MachineKeyEnd
+						start={claim.keyStart}
+						value={keyEnd}
+						readOnly={busy}
+						invalid={wrongKey}
+						onChange={value => {
+							setKeyEnd(value);
+							setWrongKey(false);
+						}}
+						inputRef={aim}
+					/>
 					<div>
 						<p className="eyebrow">What the machine says about itself</p>
 						<dl className="machine-claim">
@@ -834,7 +830,7 @@ function AddDialog({
 						secrets and a one-hour ChatGPT token for each turn.
 					</p>
 					{failed}
-				</div>
+				</form>
 			</Dialog>
 		);
 	}

@@ -31,11 +31,19 @@ async function render(code: string | undefined, plan: PlanProvider | undefined, 
 		await act(async () => button!.click());
 		await settle();
 	};
+	/** Types into the page's one field: the end of the machine key. */
+	const type = (text: string) =>
+		act(() => {
+			const field = host.querySelector("input")!;
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, text);
+			field.dispatchEvent(new Event("input", { bubbles: true }));
+		});
 	return {
 		host,
 		client,
 		auth,
 		press,
+		type,
 		settle,
 		done() {
 			act(() => root.unmount());
@@ -98,16 +106,24 @@ it("denies a code, and explains a link without one", async () => {
 	}
 });
 
-it("shows a machine's code, key and name, and Approve pairs it with the account", async () => {
+it("shows a machine's code, name and the start of its key, and Approve pairs it only with the key's end", async () => {
 	const page = await render("wxyz-1210", undefined, "machine");
 	try {
 		await page.settle();
 		expect(page.host.querySelector("h1")?.textContent).toBe("Connect this machine to your account?");
 		expect(page.host.querySelector(".connect-code")?.textContent).toBe("WXYZ-1210");
-		expect(page.host.querySelector(".connect-machine-key")?.textContent).toBe("K7Q2M-XR4TD");
+		expect(page.host.querySelector(".machine-key-row span")?.textContent).toBe("K7Q2M-");
+		expect(page.host.textContent).not.toContain("XR4TD");
 		expect(page.host.textContent).toContain("workstation");
 		expect(page.host.textContent).toContain("Linux · x64");
 		expect(page.host.textContent).toContain("Approve only if you just ran the command yourself");
+		const approve = () => [...page.host.querySelectorAll("button")].find(one => one.textContent === "Approve");
+		expect(approve()?.disabled).toBe(true);
+		page.type("k7q2m");
+		await page.press("Approve");
+		expect(page.host.querySelector("[role=alert]")?.textContent).toContain("Tries left: 4.");
+		expect(await page.client.user(page.auth).machines()).toEqual([]);
+		page.type("xr4td");
 		await page.press("Approve");
 		expect(page.host.querySelector("[role=status]")?.textContent).toMatch(/Approved\. Go back to your terminal/);
 		expect(page.host.querySelector(".connect-card button")).toBeNull();
@@ -126,10 +142,25 @@ it("denies a machine, after which its code pairs nothing", async () => {
 			"Denied. Nothing was connected; the terminal stops.",
 		);
 		const user = page.client.user(page.auth);
-		await expect(user.confirmMachine({ code: "WXYZ-1210", keyConfirmed: true })).rejects.toMatchObject({
+		await expect(user.confirmMachine({ code: "WXYZ-1210", keyEnd: "XR4TD" })).rejects.toMatchObject({
 			reason: "pairing_not_found",
 		});
 		expect(await user.machines()).toEqual([]);
+	} finally {
+		page.done();
+	}
+});
+
+it("ends a machine's pairing at the fifth wrong end of its key, leaving nothing to approve", async () => {
+	const page = await render("WXYZ-1210", undefined, "machine");
+	try {
+		await page.settle();
+		page.type("AAAAA");
+		for (let i = 0; i < 5; i++) await page.press("Approve");
+		expect(page.host.querySelector("[role=alert]")?.textContent).toContain("this pairing has ended");
+		expect(page.host.querySelector(".connect-card button")).toBeNull();
+		expect(page.host.querySelector(".connect-next")?.textContent).toBe("Go to Machines");
+		expect(await page.client.user(page.auth).machines()).toEqual([]);
 	} finally {
 		page.done();
 	}

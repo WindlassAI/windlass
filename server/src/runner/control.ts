@@ -96,10 +96,11 @@ export const PAIRING_TTL_MS = 10 * 60_000;
 export const PAIRING_POLL_MS = 2_000;
 
 /**
- * The machine key's fingerprint, as the runner prints it while it pairs and the Machines page shows it
- * before Connect: the first 50 bits of SHA-256 over the key's SPKI DER, in base32 (RFC 4648), in two
- * groups of five ("K7Q2M-XR4TD"). Both sides compute it from the key itself, so it is never sent. A
- * person who compares them sees that the code they typed is the one of the machine in front of them.
+ * The machine key's fingerprint, as the runner prints it while it pairs: the first 50 bits of SHA-256
+ * over the key's SPKI DER, in base32 (RFC 4648), in two groups of five ("K7Q2M-XR4TD"). Both sides
+ * compute it from the key itself, so it is never sent. The page shows the first group and the person
+ * types the second (25 bits) from the terminal, which proves the machine in front of them is the one
+ * being approved (`machineKeyParts` in contract/machine-setup.ts).
  * `key` is the PEM the runner sends or the base64 SPKI DER the platform keeps. Null for anything else.
  */
 export function machineKeyFingerprint(key: string): string | null {
@@ -122,9 +123,8 @@ export function machineKeyFingerprint(key: string): string | null {
 	return `${out.slice(0, 5)}-${out.slice(5)}`;
 }
 /**
- * The first runner release that prints the machine key's fingerprint while it pairs. Older runners print
- * only the code: the confirm step then asks the person to vouch for the machine another way. Raise it if
- * the release that ships the print is another.
+ * The first runner release that prints the machine key's fingerprint while it pairs. An older one is
+ * refused at `/runner/pair`: its terminal could not show what the approval asks the person to type.
  */
 export const PRINTS_KEY_RUNNER_VERSION = "0.3.2";
 
@@ -670,7 +670,7 @@ const pairRequest = object({
 	protocol: optional(oneOf(2)),
 	/** The machine's Ed25519 public key, SPKI PEM. */
 	publicKey: text(512),
-	name: line(64),
+	name: validMachineName,
 	os: line(32),
 	arch: line(32),
 	runnerVersion: version,

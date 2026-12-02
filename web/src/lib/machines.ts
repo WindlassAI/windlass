@@ -31,6 +31,15 @@ export function machineHostNote(machine: Described): string | null {
 }
 
 /** The most an owner may write of when to use a machine, and of its tags (server/src/machines/details.ts, `machineDetails`). */
+/** How many characters the end of a machine key has: the half the person types to approve it (`machineKeyParts`). */
+export const KEY_END_LENGTH = 5;
+
+/** What was typed as the key's end: its letters and digits, and of a whole key pasted in, the second half. */
+export function typedKeyEnd(raw: string): string {
+	const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+	return clean.length === 2 * KEY_END_LENGTH ? clean.slice(KEY_END_LENGTH) : clean.slice(0, KEY_END_LENGTH);
+}
+
 export const MAX_WHEN_TO_USE = 500;
 export const MAX_MACHINE_TAGS = 12;
 const TAG = /^[a-z0-9][a-z0-9_-]{0,23}$/i;

@@ -45,7 +45,8 @@ Needs Docker. Run it on the computer you want your agents to run on.
    container as the platform's `install.sh`. The runner makes the machine's key, which stays in Docker's
    `windlass-runner` volume on this computer.
 3. The command shows a pairing code and a machine key, and opens the connect page. Check that the page shows
-   the same code and key, and choose **Approve**. **Deny** stops it and connects nothing.
+   the same code, type the end of the machine key there, and choose **Approve**. **Deny** stops it and
+   connects nothing.
 4. The runner then starts in the background with the defaults: every agent in the image offered, restricted
    network access and limits sized for this computer. No agent signs in here: the
    machine's agents use the plans and keys connected to your account.

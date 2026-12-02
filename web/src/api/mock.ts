@@ -5614,6 +5614,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		claims: Map<string, string | null>;
 		/** The codes this user denied: their pairings ended, so no one can look them up again. */
 		denied: Set<string>;
+		/** How many wrong ends of the machine key each code was given; the fifth ends its pairing. */
+		keyTries: Map<string, number>;
 		/** When this user looked a code up, for the limit of five in ten minutes. */
 		lookups: number[];
 		/** For `stale`: whether the user's connection dropped yet, after which the list can no longer be read. */
@@ -5635,7 +5637,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		const world = worldOf(auth);
 		let set = machineSets.get(world.profile.uid);
 		if (!set) {
-			set = { list: seedMachines(machineState), claims: new Map(), denied: new Set(), lookups: [], dropped: "no" };
+			set = {
+				list: seedMachines(machineState),
+				claims: new Map(),
+				denied: new Set(),
+				keyTries: new Map(),
+				lookups: [],
+				dropped: "no",
+			};
 			machineSets.set(world.profile.uid, set);
 		}
 		return set;
@@ -6067,6 +6076,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		}
 	}
 
+	/** The machine key every mock runner prints ("K7Q2M-XR4TD"): the page gets its start, and Connect takes its end. */
+	const MOCK_MACHINE_KEY = { start: "K7Q2M", end: "XR4TD" };
+
 	/** A code as the server reads it: case, spaces and dashes do not matter, O reads as 0 and I and L as 1. */
 	const pairingCode = (code: string) =>
 		code.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
@@ -6150,21 +6162,31 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					os: "Linux",
 					arch: "x64",
 					runnerVersion: MOCK_RUNNER_VERSION,
-					keyFingerprint: "K7Q2M-XR4TD",
-					keyPrinted: true,
+					keyStart: MOCK_MACHINE_KEY.start,
 				};
 			},
-			async confirmMachine({ code, keyConfirmed }) {
+			async confirmMachine({ code, keyEnd }) {
 				machinesOn();
-				if (keyConfirmed !== true)
-					throw new PlatformError(
-						"user",
-						"Check that the machine's terminal shows the same machine key, then connect it.",
-						{ reason: "key_not_confirmed" },
-					);
 				await latency(520);
 				const set = machinesOf(auth);
 				const clean = lookUp(auth, code);
+				if (String(keyEnd).toUpperCase().replace(/[\s-]/g, "") !== MOCK_MACHINE_KEY.end) {
+					const tries = (set.keyTries.get(clean) ?? 0) + 1;
+					set.keyTries.set(clean, tries);
+					if (tries < 5)
+						throw new PlatformError(
+							"user",
+							`Those are not the last characters of this machine's key. Read them from the terminal where the machine is being connected. Tries left: ${5 - tries}.`,
+							{ reason: "key_mismatch" },
+						);
+					set.claims.delete(clean);
+					set.denied.add(clean);
+					throw new PlatformError(
+						"user",
+						"Too many wrong tries, so this pairing has ended. Start pairing again on the machine.",
+						{ reason: "too_many_key_tries" },
+					);
+				}
 				const made = set.claims.get(clean);
 				if (made) return machinesView(auth).find(one => one.machineId === made) ?? machineOf(auth, made);
 				const machineId = `m_${hex(12)}`;

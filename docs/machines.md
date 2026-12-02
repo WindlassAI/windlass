@@ -27,11 +27,18 @@ in-app docs ([Use your own machine](../web/src/docs/content/machines.md#add-a-ma
 
 - The runner makes an Ed25519 key pair and keeps the private key in its state volume. It sends the public
   key with its machine's host name, system, architecture and its own version to `POST /runner/pair`, and
-  prints the code with the address to enter it at ("Open https://.../machines/add and enter XXXX-XXXX").
+  prints the code with the address to enter it at ("Open https://.../machines/add and enter XXXX-XXXX") and
+  the machine key, a fingerprint of the public key ("Machine key: XXXXX-XXXXX. ..."). A runner older than
+  0.3.2 printed no machine key and is refused there (426 `runner_outdated`); a name with control or format
+  characters is refused as malformed.
 - While the user decides, the runner asks `POST /runner/pair/poll`. After **Connect** it prints whose
   account it joined ("Paired with ada. ..."; "an account without a GitHub login" where GitHub is not
   connected) and connects.
 - A code belongs to the first account that types it; for any other account it is not found.
+- **Connect** takes the second half of the machine key (`confirmMachine`'s `keyEnd`). The page is sent only
+  the first half (`claimMachine`'s `keyStart`) and the person types the rest from the runner's terminal, so a
+  code or link someone else sent cannot be approved with a click. The pairing compares what was typed
+  (`key_mismatch`); its fifth wrong try ends the pairing (`too_many_key_tries`).
 - **Deny** on the connect page (`denyMachine`) ends a pairing whose code this account looked up and has not
   confirmed: the runner's next poll finds it gone and it stops ("The pairing code expired or was denied, ...").
 - A name given with `--name` is kept in the state volume. A paired runner restarted with a new name updates
@@ -54,8 +61,8 @@ The pairing is the one above, unchanged: the runner in that container makes its 
 `POST /runner/pair` and polls. `setup --connect` asks nothing ([setup-events.ts](../runner/src/setup-events.ts)): it
 writes one JSON line per event (`SetupEvent`), and the CLI shows them. For the `pairing` event (code and machine
 key) the CLI opens `<address>/connect?code=XXXX-XXXX&kind=machine`. That page looks the code up (`claimMachine`,
-so the code becomes this account's), shows the code, the machine key, name and system to compare with the
-terminal, and **Approve** is `confirmMachine` with `keyConfirmed`, **Deny** is `denyMachine`. The machine's key
+so the code becomes this account's), shows the code, the name and system and the start of the machine key, and
+asks for the key's end from the terminal: **Approve** is `confirmMachine` with it, **Deny** is `denyMachine`. The machine's key
 never leaves the container and its volume; the CLI sees only what install.sh's terminal shows. After the
 pairing the setup takes its defaults: every agent in the image (or the saved ones), restricted network and
 automatic limits, signs no agent in (the agents pay with the account's plans and keys, see

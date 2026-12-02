@@ -29,7 +29,7 @@ curl -fsSL <platform address>/install.sh | sh
 
 If the VM has Node, the dialog's first command, `npx @windlassai/cli connect --machine`, pairs it with the defaults instead: see [Connect it with one command](/docs/machines#connect-it-with-one-command).
 
-1. When setup shows a pairing code, choose **Enter the code** in the browser, enter it and choose **Check code**. Compare the machine key on the page with the one in your terminal. If they match, tick the confirmation and choose **Connect**.
+1. When setup shows a pairing code, choose **Enter the code** in the browser, enter it and choose **Check code**. The page shows the start of the machine key: type the five characters after the dash from your terminal and choose **Connect**.
 2. Give the VM a name you will recognize. Pick your agents. Claude Code and Codex can use your plans and keys from Windlass (**Use your plans and keys**) or a login kept on the VM; OpenCode signs in to a provider on the VM.
 3. At the network question, keep **Restricted** (`--egress restricted`), the default for a new pairing. Commands can reach public sites through the runner's proxy. The VM itself, private networks and cloud metadata addresses are blocked by default. Choose **Only some public hosts** to narrow public access. **Open** allows local network access too. See [Network access](/docs/machines#network-access).
 4. Review the limits (**Use these limits** or **Change them**) and start the runner. Setup waits for **Online**. When you start an agent, choose the VM under **where**.

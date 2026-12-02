@@ -321,10 +321,6 @@
 .connect-facts code {
 	white-space: nowrap;
 }
-.connect-machine-key {
-	font-family: var(--font-mono);
-	font-size: var(--text-12);
-}
 .connect-actions {
 	display: grid;
 	grid-template-columns: 1fr 1fr;

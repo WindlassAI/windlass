@@ -1,11 +1,13 @@
 import { MACHINE_CONNECT_COMMAND, type MachineClaim, PLAN_NAMES, type PlanProvider } from "@contract";
 import { useEffect, useState } from "react";
+import { hasReason } from "../api/client";
 import { AnthropicLogo, OpenAILogo } from "../components/AgentLogos";
 import { CheckIcon, CrossIcon, MachineIcon, WarnIcon } from "../components/Icons";
+import { MachineKeyEnd } from "../components/MachineKeyEnd";
 import { Waiting } from "../components/ui/StatusTag";
 import { CONNECT_COMMANDS } from "../components/PlanConnect";
 import { ThemeToggle, Wordmark } from "../components/TopBar";
-import { machineLabel } from "../lib/machines";
+import { KEY_END_LENGTH, machineLabel } from "../lib/machines";
 import { linkProps } from "../lib/router";
 import type { Theme } from "../lib/theme";
 import { useApp, useAuth } from "../state/app";
@@ -152,14 +154,22 @@ function ShownCode({ code, label }: { code: string; label: string }) {
 	);
 }
 
-/** Approve and Deny, side by side. */
-function Decide({ busy, onDecide }: { busy: Outcome | null; onDecide(choice: Outcome): void }) {
+/** Approve and Deny, side by side. `approvable`: false while something Approve needs is still missing. */
+function Decide({
+	busy,
+	approvable = true,
+	onDecide,
+}: {
+	busy: Outcome | null;
+	approvable?: boolean;
+	onDecide(choice: Outcome): void;
+}) {
 	return (
 		<div className="connect-actions">
 			<button
 				type="button"
 				className="button button-primary"
-				disabled={busy !== null}
+				disabled={busy !== null || !approvable}
 				onClick={() => onDecide("approved")}
 			>
 				{busy === "approved" ? "Approving…" : "Approve"}
@@ -233,9 +243,9 @@ function Failed({ error }: { error: string | null }) {
 }
 
 /**
- * Where `npx @windlassai/cli connect --machine` sends its user: the machine's pairing code and machine key, as its
- * terminal shows them, to compare and approve. Approving pairs the machine with this account; denying ends the
- * pairing, and the terminal stops.
+ * Where `npx @windlassai/cli connect --machine` sends its user: the machine's pairing code, as its terminal shows
+ * it, and the start of its machine key. Approving takes the end of the key, typed from that terminal, and pairs
+ * the machine with this account; denying ends the pairing, and the terminal stops.
  */
 function ConnectMachine({
 	code,
@@ -250,6 +260,8 @@ function ConnectMachine({
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const [claim, setClaim] = useState<MachineClaim | null>(null);
+	const [keyEnd, setKeyEnd] = useState("");
+	const [wrongKey, setWrongKey] = useState(false);
 	const [busy, setBusy] = useState<Outcome | null>(null);
 	const [outcome, setOutcome] = useState<Outcome | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -275,11 +287,14 @@ function ConnectMachine({
 		setError(null);
 		try {
 			const user = client.user(auth);
-			if (choice === "approved") await user.confirmMachine({ code, keyConfirmed: true });
+			if (choice === "approved") await user.confirmMachine({ code, keyEnd });
 			else await user.denyMachine({ code });
 			setOutcome(choice);
 		} catch (failure) {
 			setError(explain(failure));
+			setWrongKey(hasReason(failure, "key_mismatch"));
+			// The pairing ended: nothing is left to approve or deny.
+			if (hasReason(failure, "too_many_key_tries")) setClaim(null);
 		} finally {
 			setBusy(null);
 		}
@@ -321,12 +336,6 @@ function ConnectMachine({
 					<ShownCode code={code} label="Pairing code" />
 					<dl className="connect-facts">
 						<div>
-							<dt>Machine key</dt>
-							<dd className="connect-machine-key">
-								{claim.keyFingerprint ?? <span className="tone-faint">not known</span>}
-							</dd>
-						</div>
-						<div>
 							<dt>Name</dt>
 							<dd>{machineLabel(claim)}</dd>
 						</div>
@@ -341,12 +350,20 @@ function ConnectMachine({
 							<dd>{auth.profile.email ?? "this account"}</dd>
 						</div>
 					</dl>
-					<Decide busy={busy} onDecide={choice => void decide(choice)} />
+					<MachineKeyEnd
+						start={claim.keyStart}
+						value={keyEnd}
+						readOnly={busy !== null}
+						invalid={wrongKey}
+						onChange={value => {
+							setKeyEnd(value);
+							setWrongKey(false);
+						}}
+					/>
+					<Decide busy={busy} approvable={keyEnd.length === KEY_END_LENGTH} onDecide={choice => void decide(choice)} />
 					<p className="connect-warn">
-						{claim.keyPrinted
-							? "Approve only if you just ran the command yourself and the code and key match. If someone gave you this link, deny it."
-							: `Runner ${claim.runnerVersion} does not print its machine key, so it cannot be compared. Approve only if you started it yourself in the last few minutes.`}{" "}
-						Its agents get your repositories' files and saved secrets.
+						Approve only if you just ran the command yourself and the code matches. If someone gave you this link, deny
+						it. Its agents get your repositories' files and saved secrets.
 					</p>
 				</>
 			) : null}

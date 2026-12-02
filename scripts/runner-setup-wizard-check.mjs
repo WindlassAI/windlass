@@ -40,7 +40,10 @@ test("the setup wizard in lines pairs, signs in OpenCode, offers Codex's login, 
 		assert.ok(!first.output.includes(secret));
 		assert.match(first.output, /docker-desktop" is the name of Docker's VM/);
 		assert.match(first.output, /2\. Enter {5}WXYZ-1210/);
-		assert.match(first.output, /3\. Check {5}the page shows machine key [A-Z0-9]{5}-[A-Z0-9]{5}/);
+		assert.match(
+			first.output,
+			/3\. Type {6}([A-Z0-9]{5}) where the page asks for the end of machine key [A-Z0-9]{5}-\1/,
+		);
 		assert.match(first.output, /OpenCode: signed in\./);
 		assert.doesNotMatch(first.output, /Claude Code: sign in|login claude/);
 		// Codex's own login is offered; Enter keeps its plans and keys.

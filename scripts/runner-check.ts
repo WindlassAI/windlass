@@ -121,6 +121,8 @@ async function scripted(ch: ServerChannel, id: string, interrupt: () => Promise<
 	assert.equal((await process.ended).code, 0);
 	return sessionId;
 }
+/** The end of the machine key the runner printed last, as a person reads it to approve the machine. */
+const printedKeyEnd = (output: string) => [...output.matchAll(/Machine key: \w{5}-(\w{5})\./g)].at(-1)![1];
 // One integration against the actual platform routes, user and machine actors. The demo
 // account has no GitHub link, so this also exercises the nullable login in PairStatus.
 async function realMachine(runnerImage: string) {
@@ -212,12 +214,12 @@ async function realMachine(runnerImage: string) {
 		await until(() => /enter [A-Z0-9]{4}-[A-Z0-9]{4}/.test(output), "Real platform did not start pairing.");
 		const code = /enter ([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(output)![1];
 		const claim = await user.claimMachine({ code });
-		// The runner prints the machine key's fingerprint, and the page is shown the same one, worked out from the key it paired with.
+		// The runner prints the machine key's fingerprint. The page is shown its first half, worked out from the key it paired with, and Connect takes the second.
 		await until(
-			() => output.includes(`Machine key: ${claim.keyFingerprint}.`),
-			`The runner did not print the machine key the page shows (${claim.keyFingerprint}).`,
+			() => output.includes(`Machine key: ${claim.keyStart}-`),
+			`The runner did not print the machine key the page shows the start of (${claim.keyStart}).`,
 		);
-		const machine = await user.confirmMachine({ code, keyConfirmed: true });
+		const machine = await user.confirmMachine({ code, keyEnd: printedKeyEnd(output) });
 		await until(
 			async () => {
 				const current = (await user.machines()).find(m => m.machineId === machine.machineId);
@@ -260,7 +262,8 @@ async function realMachine(runnerImage: string) {
 			);
 			const code = /enter ([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(output)![1];
 			await user.claimMachine({ code });
-			const paired = await user.confirmMachine({ code, keyConfirmed: true });
+			await until(() => /Machine key: /.test(output), "The local pair command did not print its machine key.");
+			const paired = await user.confirmMachine({ code, keyEnd: printedKeyEnd(output) });
 			assert.match((await pairing).stdout, /Paired with/);
 			await until(
 				async () => (await user.machines()).some(m => m.machineId === paired.machineId && m.status === "online"),

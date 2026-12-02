@@ -9,6 +9,7 @@ import {
 	type SetupChoices,
 } from "./setup-choices.js";
 import type { MachineHarness } from "./policy.js";
+import { machineKeyParts } from "../../server/src/contract/machine-setup.js";
 
 export type SignInState = "signed-in" | "signed-out" | "unknown";
 export type PairEvent =
@@ -322,10 +323,10 @@ export async function runWizard(
 								[
 									"1. Open      " + code.url + "/machines/add",
 									"2. Enter     " + code.code,
-									"3. Check     the page shows machine key " + event.key,
+									`3. Type      ${machineKeyParts(event.key).end} where the page asks for the end of machine key ${event.key}`,
 									"Only enter a code this terminal printed. If someone gave you a code, stop.",
 								],
-								[code.code, event.key],
+								[code.code, machineKeyParts(event.key).end],
 							);
 						else if (event.kind === "paired") account = event.account;
 						else if (event.kind === "line") update(event.text);

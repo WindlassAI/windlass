@@ -238,7 +238,7 @@ test("a first setup: Back keeps choices, a failed and a skipped sign-in carry on
 	assert.deepEqual(pairing.lines.slice(0, 3), [
 		`1. Open      ${platform}/machines/add`,
 		"2. Enter     WXYZ-1210",
-		"3. Check     the page shows machine key K7Q2M-XR4TD",
+		"3. Type      XR4TD where the page asks for the end of machine key K7Q2M-XR4TD",
 	]);
 	const summary = p.notes.find(n => n.title === "Summary")!.lines.join("\n");
 	assert.match(summary, /Agents {7}Windlass, Codex, OpenCode \(not signed in\)/);
