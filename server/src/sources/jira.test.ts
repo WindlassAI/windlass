@@ -218,7 +218,7 @@ test("a plan notice shows the goal, the parts, a few checks, the budget and the 
 	assert.match(plan.lines[0]!, /, the plan for this issue is ready; 1 question to answer before it can be approved: /);
 	assert.deepEqual(plan.blocks, [
 		{ kind: "paragraph", label: "Goal:", text: "Rate-limit login" },
-		{ kind: "list", label: "2 parts:", items: ["API", "UI"] },
+		{ kind: "list", label: "2 subtasks:", items: ["API", "UI"] },
 		{ kind: "list", label: "Checks:", items: ["one", "two", "three", "four", "and 2 more"] },
 		{ kind: "paragraph", label: "Budget:", text: "up to about $6 on API keys. Work your plan pays for doesn't count." },
 		{
@@ -242,10 +242,10 @@ test("a plan notice shows the goal, the parts, a few checks, the budget and the 
 	)!;
 	assert.deepEqual(single.blocks![1], {
 		kind: "quote",
-		label: "The planner suggests building this in one piece instead of 2 parts. Its reason:",
+		label: "The planner suggests building this in one piece instead of 2 subtasks. Its reason:",
 		text: "Both parts touch one file.",
 	});
-	assert.ok(!single.blocks!.some(block => block.label === "2 parts:"));
+	assert.ok(!single.blocks!.some(block => block.label === "2 subtasks:"));
 });
 
 test("refusals are the shared sentences, signed, with the way to ask again on Jira", () => {

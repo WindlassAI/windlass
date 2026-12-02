@@ -333,7 +333,7 @@ async function run() {
 			["plan_write:heading", "Answer…"],
 			["plan_write:audience", "Answer…"],
 			["plan_recommended", "Use the recommended answers"],
-			["choice:orchestrate_anyway", "Plan it in parts"],
+			["choice:orchestrate_anyway", "Split it into subtasks"],
 			["open", "Open in Windlass"],
 		]);
 		// A button for one implementer made before the questions were added is refused too. (Pressed on a copy: what
@@ -388,7 +388,7 @@ async function run() {
 			["plan_write:heading", "Answer…"],
 			["plan_write:audience", "Answer…"],
 			["plan_recommended", "Use the recommended answer"],
-			["choice:orchestrate_anyway", "Plan it in parts"],
+			["choice:orchestrate_anyway", "Split it into subtasks"],
 			["open", "Open in Windlass"],
 		]);
 		// A question without options is answered in a dialog, as on the web's text field.
@@ -411,7 +411,7 @@ async function run() {
 		// Answered, the plan is approved from the same card: one plan message, edited in place, never a second post.
 		assert.deepEqual(labels(suggestion), [
 			["choice:run_single", "Approve: one agent"],
-			["choice:orchestrate_anyway", "Plan it in parts"],
+			["choice:orchestrate_anyway", "Split it into subtasks"],
 			["open", "Open in Windlass"],
 		]);
 		assert.equal(plansIn(singleAsk.event.thread_ts, single.id).length, 1);

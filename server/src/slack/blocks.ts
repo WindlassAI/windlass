@@ -114,7 +114,7 @@ const CONFIRM: Partial<Record<ChoiceId, { title: string; text: string; yes: stri
 // Slack's words for the plan choices: plain words for one agent and for parts.
 const SLACK_LABELS: Partial<Record<ChoiceId, string>> = {
 	run_single: "Approve: one agent",
-	orchestrate_anyway: "Plan it in parts",
+	orchestrate_anyway: "Split it into subtasks",
 };
 
 function button(label: string, value: ButtonValue, primary: boolean, id = "choice:" + value.c): Block {
@@ -316,7 +316,7 @@ export function planPost(
 	if (plan.subtasks.length)
 		blocks.push(
 			listed(
-				"Parts",
+				"Subtasks",
 				plan.subtasks.map(s => s.title),
 				PARTS,
 			),

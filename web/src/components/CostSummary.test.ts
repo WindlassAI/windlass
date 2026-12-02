@@ -81,7 +81,7 @@ describe("the Usage summary", () => {
 		]);
 		expect(rows(host, "By size")).toEqual([
 			["Smallone item", "2", "$6.00", "$8.40", "20 min", "28 min", "$12.00"],
-			["Mediuma feature of up to 3 parts", "1", "$6.00", "$6.00", "1 h", "1 h", "$6.00"],
+			["Mediuma feature of up to 3 subtasks", "1", "$6.00", "$6.00", "1 h", "1 h", "$6.00"],
 		]);
 		expect(rows(host, "By type").map(row => row[0])).toEqual([
 			"Docsonly documentation",

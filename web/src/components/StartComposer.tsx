@@ -1825,7 +1825,7 @@ export function StartComposer({
 					<RunLine
 						run={run}
 						machines={machinesReading ? null : mine}
-						lead={itemRole === "part" ? "Parts run on" : "Runs on"}
+						lead={itemRole === "part" ? "Subtasks run on" : "Runs on"}
 						onChange={() => setOpen("agent")}
 						changeLabel="Change for this item"
 					/>
@@ -1847,7 +1847,7 @@ export function StartComposer({
 							<RunLine
 								run={run}
 								machines={machinesReading ? null : mine}
-								lead={itemRole === "part" ? "Parts run on" : "Runs on"}
+								lead={itemRole === "part" ? "Subtasks run on" : "Runs on"}
 								onChange={() => setOpen("agent")}
 								changeLabel="Change for this item"
 							/>

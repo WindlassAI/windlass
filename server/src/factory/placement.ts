@@ -489,7 +489,7 @@ function candidate(
 		return { wait, providerUntil: limit.limitedUntil, accountKey: limit.accountKey, dailyCap };
 	};
 	const reason = preferred
-		? (task.place?.reason ?? (task.resolved ? "Resolved default for this part" : "Same place as the feature"))
+		? (task.place?.reason ?? (task.resolved ? "Resolved default for this subtask" : "Same place as the feature"))
 		: `Approved overflow from ‘${task.place?.prefer ?? "the preferred machine"}’`;
 	const notForSubtasks = subtaskHarnessProblem(harness);
 	if (notForSubtasks) return { refused: notForSubtasks, permanent: true };
@@ -517,18 +517,18 @@ function candidate(
 			const available = inventory.hostedEgress
 				? `Hosted sandboxes here have ${network[inventory.hostedEgress]}.`
 				: "The hosted network policy is unknown.";
-			return { refused: `${available} This part asked for ${network[needs.egress]}.`, permanent: true };
+			return { refused: `${available} This subtask asked for ${network[needs.egress]}.`, permanent: true };
 		}
 		if (needs.tags?.length)
 			return {
-				refused: `This part needs the machine tag “${needs.tags[0]}”. Hosted sandboxes do not provide machine tags.`,
+				refused: `This subtask needs the machine tag “${needs.tags[0]}”. Hosted sandboxes do not provide machine tags.`,
 				permanent: true,
 			};
 		// `cpus` and `memoryGiB` choose a hosted size: the least that has them. Absent: the item's own size (standard by default).
 		const sized = hostedSizeFor(needs);
 		if (resolved && resolved.sources.size !== "deployment" && !inventory.hostedSizes?.includes(resolved.size))
 			return {
-				refused: `${HOSTED_SIZE_NAMES[resolved.size]} is unavailable. Choose an offered hosted size for this part.`,
+				refused: `${HOSTED_SIZE_NAMES[resolved.size]} is unavailable. Choose an offered hosted size for this subtask.`,
 				permanent: true,
 			};
 		if ((needs.cpus || needs.memoryGiB) && !sized)
@@ -538,7 +538,7 @@ function candidate(
 			};
 		if (sized && resolved && HOSTED_SIZE_SPECS[sized].cpus > HOSTED_SIZE_SPECS[resolved.size].cpus)
 			return {
-				refused: `This part needs ${HOSTED_SIZE_NAMES[sized]}. Choose that hosted size or reduce the part’s resource request.`,
+				refused: `This subtask needs ${HOSTED_SIZE_NAMES[sized]}. Choose that hosted size or reduce the subtask’s resource request.`,
 				permanent: true,
 				larger: inventory.hostedSizes?.includes(sized) ? sized : undefined,
 			};
@@ -555,7 +555,7 @@ function candidate(
 		if (tokenWait) return { wait: tokenWait, dailyCap: true };
 		if (needs.screenshots && machineHarness(harness) && !inventory.hostedAgentScreenshots?.includes(harness))
 			return {
-				refused: `Hosted sandboxes on this deployment have no ${harnessName(harness)} screenshots image. Run this part on a machine that has one, or choose Windlass.`,
+				refused: `Hosted sandboxes on this deployment have no ${harnessName(harness)} screenshots image. Run this subtask on a machine that has one, or choose Windlass.`,
 				permanent: true,
 			};
 		const noShots = needs.screenshots && screenshotsProblem(harness);

@@ -288,7 +288,7 @@ describe("a feature's plan on its page", () => {
 
 	it("shows why an approved plan still needs its owner", async () => {
 		const reason =
-			"The reviewer approved, but the plan still needs your decision. Hosted sandboxes here have restricted network access. This part asked for open internet access.";
+			"The reviewer approved, but the plan still needs your decision. Hosted sandboxes here have restricted network access. This subtask asked for open internet access.";
 		make({ items: "features" }, item =>
 			item.question
 				? { ...item, question: { ...item.question, criticReason: reason, text: reason + "\n" + item.question.text } }
@@ -305,11 +305,11 @@ describe("a feature's plan on its page", () => {
 		await show(`/items/${feature.id}`);
 		await settle();
 		const section = host.querySelector('[aria-labelledby="item-part-shots"]')!;
-		expect(section.querySelector("h2")?.textContent).toBe("Screenshots from the parts3 screenshots");
+		expect(section.querySelector("h2")?.textContent).toBe("Screenshots from the subtasks3 screenshots");
 		const parts = [...section.querySelectorAll(".item-report-title")];
 		expect(parts.map(part => part.textContent)).toEqual([
-			"Part 2: Render the table as a PDF",
-			"Part 1: Read the night's readings",
+			"Subtask 2: Render the table as a PDF",
+			"Subtask 1: Read the night's readings",
 		]);
 		expect(parts[0]?.getAttribute("href")).toBe(
 			`/items/${feature.children!.find(child => child.parent?.key === "render")!.id}`,

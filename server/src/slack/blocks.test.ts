@@ -117,7 +117,7 @@ test("plan post labels its sections, lists one item per line, cuts long lists an
 	const sections = richTexts(full);
 	assert.equal(sections[0], "*Goal*\nShip <!channel> search");
 	assert.ok(
-		sections.includes("*Parts*\n" + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `• Part ${n}`).join("\n") + "\nand 2 more"),
+		sections.includes("*Subtasks*\n" + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `• Part ${n}`).join("\n") + "\nand 2 more"),
 	);
 	assert.ok(sections.includes("*Checks*\n• pnpm test passes"));
 	assert.ok(sections.includes("*Questions*\nAnswer them here to approve the plan."));
@@ -136,8 +136,8 @@ test("plan post labels its sections, lists one item per line, cuts long lists an
 	const order = full.map(b => (b.type === "rich_text" ? shown(b).split("\n")[0] : b.type));
 	const main = full.indexOf(actionBlocks(full).at(-1)!);
 	assert.deepEqual(order.slice(0, 3), ["header", "section", "*Goal*"]);
-	assert.ok(order.indexOf("*Questions*") < main && main < order.indexOf("*Parts*"));
-	assert.ok(order.indexOf("*Parts*") < order.indexOf("*Checks*"));
+	assert.ok(order.indexOf("*Questions*") < main && main < order.indexOf("*Subtasks*"));
+	assert.ok(order.indexOf("*Subtasks*") < order.indexOf("*Checks*"));
 	// Approval waits for the open question.
 	assert.deepEqual(
 		elements(full).map(b => b.action_id),
@@ -655,7 +655,7 @@ test("a one-implementer plan is posted as a plan, listing its open questions and
 	);
 	assert.ok(sections.includes("Keep the old index?\nRecommended: No"));
 	assert.ok(sections.includes("*Checks*\n• pnpm test passes"));
-	assert.doesNotMatch(full, /Parts/, "no empty parts list");
+	assert.doesNotMatch(full, /Subtasks/, "no empty subtasks list");
 	assert.doesNotMatch(full, /in Windlass before approving/, "answered here");
 	assert.deepEqual(
 		actionBlocks(post.full!.blocks).flatMap(b => (b.elements as Block[]).map(e => e.action_id)),
@@ -663,7 +663,7 @@ test("a one-implementer plan is posted as a plan, listing its open questions and
 	);
 	for (const message of [post.brief, post.full!])
 		assert.deepEqual(labelled(message.blocks), [
-			["choice:orchestrate_anyway", "Plan it in parts", null],
+			["choice:orchestrate_anyway", "Split it into subtasks", null],
 			["open", "Open in Windlass", null],
 		]);
 	// What the button carries is the web's answer to that question.
@@ -685,7 +685,7 @@ test("with its questions answered, a one-implementer plan offers both of the web
 	const post = planPost("i_1", singleAsk(), answered, url, words);
 	assert.deepEqual(labelled(post.full!.blocks), [
 		["choice:run_single", "Approve: one agent", "primary"],
-		["choice:orchestrate_anyway", "Plan it in parts", null],
+		["choice:orchestrate_anyway", "Split it into subtasks", null],
 		["open", "Open in Windlass", null],
 	]);
 	assert.doesNotMatch(texts(post.full!.blocks), /Answer the open questions/);
@@ -721,7 +721,7 @@ test("resolution lines say one implementer and a split as what was done", () => 
 	const by = (picked: string) => ({ kind: "answer", question: "single-q", choice: picked, by: "person:u" }) as never;
 	assert.equal(resolvedLine(ask, by("run_single"), "U1"), "✓ Approved for one agent by <@U1>");
 	assert.equal(resolvedLine(ask, by("run_single")), "✓ Approved for one agent in Windlass");
-	assert.equal(resolvedLine(ask, by("orchestrate_anyway"), "U1"), "Asked for a plan in parts by <@U1>");
+	assert.equal(resolvedLine(ask, by("orchestrate_anyway"), "U1"), "Asked for a plan with subtasks by <@U1>");
 	// The plan question that did not list one implementer accepts it as well.
 	const planAsk = question({ id: "single-q", kind: "plan_approval", choices: [choice("revise")] });
 	assert.equal(resolvedLine(planAsk, by("run_single"), "U1"), "✓ Approved for one agent by <@U1>");

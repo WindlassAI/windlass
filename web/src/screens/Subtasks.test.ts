@@ -223,7 +223,7 @@ describe("subtasks in parallel, grouped", () => {
 		expect(text).toContain(`1 of ${parallel.plan!.subtasks.length} integrated`);
 		// It says why it is there and what it fixes, and is not numbered as a part of the plan.
 		expect(text.replace(/&#x27;/g, "'")).toContain(
-			"fix Fix failing feature checks Added by the factory: the feature's CI failed after its parts were integrated.",
+			"fix Fix failing feature checks Added by the factory: the feature's CI failed after its subtasks were integrated.",
 		);
 		const ended = groupSubtasks(
 			parallel.plan!,

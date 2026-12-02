@@ -38,7 +38,7 @@ export interface AskWords {
 /** The plain words for choices whose Windlass labels are the page's own terms. A question's own label is kept. */
 const PLAIN_CHOICES: Partial<Record<ChoiceId, string>> = {
 	run_single: "Build it in one piece",
-	orchestrate_anyway: "Split it into parts",
+	orchestrate_anyway: "Split it into subtasks",
 	approve: "Approve the plan",
 	revise: "Ask for changes to the plan",
 	ci_alone: "Rely on CI alone",
@@ -129,7 +129,7 @@ export function askWords(
 		case "ready_refused":
 			return words(`The code host kept refusing to mark ${request} ready for review.`);
 		case "feature_update":
-			return words("The branch that collects the parts' work could not be updated from its base branch.");
+			return words("The branch that collects the subtasks' work could not be updated from its base branch.");
 		case "integration":
 			return detail("The pull requests in the plan's repositories could not be brought together as planned.");
 		case "publish_refused":
@@ -142,7 +142,7 @@ export function askWords(
 		case "run_place":
 			return words("The place this item was set to run on can't take it. Choose where it runs instead.");
 		case "placement_refused":
-			return words("A part of the plan can't run where it was set to run.");
+			return words("A subtask of the plan can't run where it was set to run.");
 		case "sandboxes":
 			return words("The most sandboxes the account may run at once are running, so this work is waiting for one.");
 		case "machine_away":
@@ -254,7 +254,7 @@ export function planWords(plan: FeaturePlan, question: ItemQuestion | null): Pla
 /** The headings a place puts over a plan's lists. */
 export const planHeadings = {
 	goal: "Goal:",
-	parts: (count: number) => (count === 1 ? "1 part:" : `${count} parts:`),
+	parts: (count: number) => (count === 1 ? "1 subtask:" : `${count} subtasks:`),
 	checks: "Checks:",
 	budget: "Budget:",
 	/** The budget's amount, after its heading: it holds only what API keys pay for. */
@@ -262,7 +262,7 @@ export const planHeadings = {
 	/** Under the notice that says they hold the approval (wording.ts `questionsFirst`): only where they are answered. */
 	questions: (n: number) => (n === 1 ? "Question to answer in Windlass:" : "Questions to answer in Windlass:"),
 	single: (count: number) =>
-		`The planner suggests building this in one piece instead of ${count === 1 ? "1 part" : `${count} parts`}. Its reason:`,
+		`The planner suggests building this in one piece instead of ${count === 1 ? "1 subtask" : `${count} subtasks`}. Its reason:`,
 	more: (n: number) => `and ${n} more`,
 	choices: "In Windlass you can:",
 };
@@ -276,7 +276,7 @@ export function answeredWords(how: Resolution, who: string, choice: string | nul
 	const where = how.by === "web" ? "" : ` in ${sourceCaps(how.by.source).displayName}`;
 	if (how.approved) return `Plan approved by ${who}${where}.`;
 	if (how.picked === "run_single") return `${who} approved building it in one piece${where}.`;
-	if (how.picked === "orchestrate_anyway") return `${who} asked to split it into parts${where}.`;
+	if (how.picked === "orchestrate_anyway") return `${who} asked to split it into subtasks${where}.`;
 	if (how.picked === "revise") return `${who} asked for changes${where}${how.note ? ":" : "."}`;
 	if (how.picked === "reply") return `${who} answered the agent${where || " in Windlass"}.`;
 	if (how.picked === "add_secret") return `${who} added the secret in Windlass.`;

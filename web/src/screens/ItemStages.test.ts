@@ -54,7 +54,7 @@ it("never names the stage it is in by its done name", () => {
 	// Planning, the plan waiting for approval, and a feature's parts running: none of them is built.
 	expect(names(working, "refine")[0]).toBe("planning");
 	expect(names({ ...waiting, question }, "refine")[0]).toBe("asks you");
-	expect(names({ ...waiting, wait: { ...waiting.wait!, reason: "children" } }, "subtasks")[0]).toBe("parts running");
+	expect(names({ ...waiting, wait: { ...waiting.wait!, reason: "children" } }, "subtasks")[0]).toBe("subtasks running");
 	// A feature waiting for its whole-feature CI stands at CI.
 	expect(names({ ...waiting, wait: { ...waiting.wait!, reason: "ci" } }, "subtasks").slice(0, 3)).toEqual([
 		"built",

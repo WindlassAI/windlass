@@ -152,7 +152,7 @@ function pending(value: ButtonValue): string {
 	if (value.q === "") return "Retrying…";
 	if (isPlanPress(value.c)) return "Saving…";
 	if (APPROVALS.has(value.c)) return "Approving…";
-	if (value.c === "orchestrate_anyway") return "Asking for a plan in parts…";
+	if (value.c === "orchestrate_anyway") return "Asking for a plan with subtasks…";
 	return "Sending your answer…";
 }
 const verb = (value: ButtonValue) => (value.q === "" ? "retry" : APPROVALS.has(value.c) ? "approve" : "answer");

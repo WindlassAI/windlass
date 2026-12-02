@@ -221,7 +221,7 @@ The item is stuck on one failure. Read its log, then choose **Try it once more**
 
 **"This repository's CI does not run on pushes to windlass/\*\* branches: …"**\
 **"The platform could not read this repository's CI setup, so the feature goes on as if its CI did not run on pushes to windlass/\*\* branches: …"**\
-Said when a feature's branch opens. Nothing is wrong: each part joins on the repository's saved [checks](/docs/settings#checks), or as it is when there are none, and the feature is handed over on whatever CI its pull request shows. To have CI verify each step, add `windlass/**` to the push branches of a workflow. See [What you need first](/docs/factory#what-you-need-first).
+Said when a feature's branch opens. Nothing is wrong: each subtask joins on the repository's saved [checks](/docs/settings#checks), or as it is when there are none, and the feature is handed over on whatever CI its pull request shows. To have CI verify each step, add `windlass/**` to the push branches of a workflow. See [What you need first](/docs/factory#what-you-need-first).
 
 **"The plan changed while you read it, here or in another tab: version … is shown now. Check it, then approve again."**\
 Someone saved a new version of the plan. Read the version shown, then approve it.
@@ -230,7 +230,7 @@ Someone saved a new version of the plan. Read the version shown, then approve it
 A subtask's budget is below the least a subtask needs, or above what one item may spend.
 
 **"No passing CI reported on the subtask push. Wait for an external check or stop orchestration."**\
-**Wait for CI on each part** is enabled and no passing CI was found on this subtask’s branch. Check that your CI runs on pushes to `windlass/` branches. Choose **Keep waiting** or **Give up**.
+**Wait for CI on each subtask** is enabled and no passing CI was found on this subtask’s branch. Check that your CI runs on pushes to `windlass/` branches. Choose **Keep waiting** or **Give up**.
 
 **"Orchestration stopped because a subtask lacks passing local checks or push CI. Hand over the feature PR or give up."**\
 A subtask could not join the feature. The pull request holds the subtasks that did. Hand it over as it is, or give up.

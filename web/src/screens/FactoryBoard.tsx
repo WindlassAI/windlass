@@ -87,7 +87,7 @@ function Card({
 			</a>
 			{line && <p className={item.state === "review" && !asking ? "board-card-standing" : "board-card-why"}>{line}</p>}
 			{parts.length > 0 ? (
-				<ul className="board-parts" aria-label={`Open parts of ${item.title}`}>
+				<ul className="board-parts" aria-label={`Open subtasks of ${item.title}`}>
 					{parts.slice(0, 5).map(part => {
 						const state = subtaskState(part);
 						return (
@@ -100,7 +100,7 @@ function Card({
 						);
 					})}
 					{parts.length > 5 ? (
-						<li className="board-part board-part-more">{plural(parts.length - 5, "more part")}</li>
+						<li className="board-part board-part-more">{plural(parts.length - 5, "more subtask")}</li>
 					) : null}
 				</ul>
 			) : null}

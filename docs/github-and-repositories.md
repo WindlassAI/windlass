@@ -972,7 +972,7 @@ deleted.
 - **Factory** filters also take a GitLab project as `?repository=gitlab:<id>`; a GitLab project has no head,
   pull request list or saved settings here.
 - **Settings** (`/repositories/<id>/settings`, `web/src/screens/RepositorySettings.tsx`), in groups:
-  **Work items** (Screenshots, Work item approvals: "Auto-approve small plans" and "Wait for CI on each part";
+  **Work items** (Screenshots, Work item approvals: "Auto-approve small plans" and "Wait for CI on each subtask";
   [Work items](work-items.md)); **Workspace** (Setup command, Checks, Environment: the
   [prepared environment](#a-repositorys-prepared-environment)); **Access** (Network, Secrets, MCP server approvals
   with when given, until when, and "Forget"); **Overrides** (Place, Agent, Plans & reviews, Hosted size); and

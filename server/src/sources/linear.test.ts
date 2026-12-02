@@ -143,7 +143,7 @@ test("the notices: the plan, the question in plain words with its choices, ready
 		body(linearWrite({ key: "notice", id: "plan:q2", notice: "plan", question: "q2" }, scene({ featurePlan }))),
 		`Maya, the plan for this issue is ready; 1 question to answer before it can be approved: [Open in Windlass](${url}).\n\n` +
 			"**Goal:** Rate-limit \\`login\\`\n\n" +
-			"**3 parts:**\n\n- API\n- UI\n- Tests\n\n" +
+			"**3 subtasks:**\n\n- API\n- UI\n- Tests\n\n" +
 			"**Checks:**\n\n- one\n- two\n- three\n- four\n- and 1 more\n\n" +
 			"**Budget:** up to about $5 on API keys. Work your plan pays for doesn't count.\n\n" +
 			"**Question to answer in Windlass:**\n\n" +
@@ -171,7 +171,7 @@ test("the notices: the plan, the question in plain words with its choices, ready
 	)!;
 	assert.match(
 		single,
-		/\*\*The planner suggests building this in one piece instead of 3 parts\. Its reason:\*\*\n\n> One file\./,
+		/\*\*The planner suggests building this in one piece instead of 3 subtasks\. Its reason:\*\*\n\n> One file\./,
 	);
 	assert.ok(!single.includes("- API"));
 	assert.equal(

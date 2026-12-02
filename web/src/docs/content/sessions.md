@@ -258,6 +258,6 @@ On the Factory, each agent's card or row, under **Recent agents** (**Show all**)
 
 An agent that works for a work item cannot be deleted while the item has it. Cancel the item instead.
 
-The Factory sends the prompts in a work item’s session. To steer the builder, use **Send note** on the item or its running part. The first stands as **The factory's brief** (for the second reviewer, **The platform's brief for this review**), with its first lines and **Show all**.
+The Factory sends the prompts in a work item’s session. To steer the builder, use **Send note** on the item or its running subtask. The first stands as **The factory's brief** (for the second reviewer, **The platform's brief for this review**), with its first lines and **Show all**.
 
 Deleting an agent on one of your machines records that its sandbox must be removed, and the runner removes it now or when it is next online. If that record cannot be written, the delete is refused: "The agent could not be deleted: its machine's record of the sandbox to remove could not be written. Try again in a moment."

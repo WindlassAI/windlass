@@ -98,7 +98,7 @@ A command that runs once when a repository's workspace is created, before the ag
 A message you send to an agent while it works. It reads it after its current step.
 
 ### Subtask
-One part of a feature's plan. It runs as a work item of its own, under the feature.
+One piece of a feature's plan. It runs as a work item of its own, under the feature.
 
 ### Turn
 One run of the agent, from your prompt to its answer.

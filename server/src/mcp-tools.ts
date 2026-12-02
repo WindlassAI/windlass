@@ -385,7 +385,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	{
 		name: "get_work_item",
 		title: "Read a work item",
-		description: `Reads one work item's page: its state, its plan and the plan's parts, the open question with its choices, the pull request, what its checks and review came to, and its cost in dollars against its budget. Use it before acting on an item: the other tools take the question's id, the plan's version and the commit ("head") from here.${needs("items:read")}`,
+		description: `Reads one work item's page: its state, its plan and the plan's subtasks (its \`parts\`), the open question with its choices, the pull request, what its checks and review came to, and its cost in dollars against its budget. Use it before acting on an item: the other tools take the question's id, the plan's version and the commit ("head") from here.${needs("items:read")}`,
 		scope: "items:read",
 		inputSchema: { type: "object", properties: { id: ID }, required: ["id"] },
 		annotations: READS,
@@ -401,7 +401,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		name: "approve_plan",
 		title: "Approve a plan",
 		description:
-			"Approves the plan of a Plan-first work item, so its parts are built. Use it only when the person has read the plan and said to go ahead. A plan that changed since it was read is refused: read the item again.",
+			"Approves the plan of a Plan-first work item, so its subtasks are built. Use it only when the person has read the plan and said to go ahead. A plan that changed since it was read is refused: read the item again.",
 		action: "approve_plan",
 		fields: { version: 'The "version" of the plan that was read, as get_work_item gives it.' },
 	}),

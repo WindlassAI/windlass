@@ -14,7 +14,7 @@ both, because the push already ran them.
 - **CI heavy** (`.github/workflows/ci-heavy.yml`) selects groups by changed paths on agent branch pushes and
   other pull requests, and skips Dependabot. It runs all groups nightly on `main` and on a dispatch with
   `full` (run one before a deploy: `gh workflow run "CI heavy" --ref main -f full=true`). A newer heavy run
-  cancels a superseded run for the same event and ref. A feature's part branches
+  cancels a superseded run for the same event and ref. A feature's subtask branches
   (`windlass/feature-i_…-<part>-i_…`) get the light CI only; the heavy groups run on the feature branch.
 
 The other workflows build and release: `server-image.yml` (the server image on every push to `main`),

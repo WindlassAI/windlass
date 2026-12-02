@@ -236,7 +236,7 @@ export function PlanQuestion({
 							onChange={setAutoApprove}
 							label={`Approve small plans automatically in ${view.repository.owner}/${view.repository.name}`}
 						/>
-						<Tooltip content="Up to 3 parts and at most 3× a Quick item's budget. Any open question needs a recommended answer the reviewer accepts.">
+						<Tooltip content="Up to 3 subtasks and at most 3× a Quick item's budget. Any open question needs a recommended answer the reviewer accepts.">
 							<button
 								type="button"
 								className="icon-button icon-button-small"
@@ -311,8 +311,8 @@ function changeWords({ added, dropped }: { added: string[]; dropped: string[] })
 	const list = (titles: string[]) =>
 		titles.slice(0, 2).join("; ") + (titles.length > 2 ? ` and ${titles.length - 2} more` : "");
 	const words = [
-		added.length ? `Adds ${plural(added.length, "part")}: ${list(added)}` : null,
-		dropped.length ? `Drops ${plural(dropped.length, "part")}: ${list(dropped)}` : null,
+		added.length ? `Adds ${plural(added.length, "subtask")}: ${list(added)}` : null,
+		dropped.length ? `Drops ${plural(dropped.length, "subtask")}: ${list(dropped)}` : null,
 	].filter(Boolean);
 	return words.length ? `${words.join(". ")}.` : null;
 }
@@ -735,7 +735,7 @@ function PlanTotal({
 			</dl>
 			{expected ? (
 				<p className="usage-note plan-total-note">
-					The parts together are expected to use {expected}, every turn at API prices, whoever pays.
+					The subtasks together are expected to use {expected}, every turn at API prices, whoever pays.
 				</p>
 			) : null}
 			<p className="usage-note plan-total-note">

@@ -18,7 +18,7 @@ Four places choose what runs, each saving as soon as you change it:
 - **Settings → Models**. **Builds with** sets the **Model**, **Effort** and, optionally, the **Agent**: the agent otherwise follows from the model and what you connected. **Plans & reviews with** sets the **Planning model** and effort Windlass plans, summarizes and reviews with. Its default, **Same as building**, plans on the model you build with. It shows only where Windlass plans: where another agent builds and nothing pays for Windlass, a line says that agent plans, reviews and summarizes its own work, on the model it builds with. Its approval of a review never merges on its own.
 - **A repository's Overrides**: a different place, agent, planning model or hosted size for that repository only.
 
-An item's own choice comes first, then the repository's, then yours, then the deployment's. The composer and each part of a plan show one line of what will run and where it comes from, for example "nas · Codex · Astra — your default", with **Change** for that item only.
+An item's own choice comes first, then the repository's, then yours, then the deployment's. The composer and each subtask of a plan show one line of what will run and where it comes from, for example "nas · Codex · Astra — your default", with **Change** for that item only.
 
 ### Connections
 
@@ -143,7 +143,7 @@ Choose **Connect Jira…**, approve access in Atlassian, then choose a site. Und
 
 Choose **Connect Slack…**, approve the workspace, and invite Windlass to a public or private channel. In Settings, choose **#channel** and a repository you can push to, then **Map channel**. Installing the app [links](#linked-accounts) your own Slack account. Disconnecting removes the bot token, the workspace's linked accounts and mappings. Existing items stay. See [From Slack](/docs/factory#from-slack).
 
-**Post plan and question details** is set per channel. Every member of the channel can read what Windlass posts there. With it on, Windlass posts the plan's goal, parts, checks and budget, and a question's text. With it off, Windlass posts links and choice buttons, with a line in its own words for what is needed ("the agent could not run") and nothing taken from the plan or the question. A new mapping turns it on for a public repository and off for a private one.
+**Post plan and question details** is set per channel. Every member of the channel can read what Windlass posts there. With it on, Windlass posts the plan's goal, subtasks, checks and budget, and a question's text. With it off, Windlass posts links and choice buttons, with a line in its own words for what is needed ("the agent could not run") and nothing taken from the plan or the question. A new mapping turns it on for a public repository and off for a private one.
 
 Slack appears only when the deployment operator has [configured the Slack app](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#slack).
 
@@ -232,7 +232,7 @@ Choose a repository in the Factory's rail, then **Saved settings**. The page has
 
 **Auto-approve small plans** is an opt-in, for plans of up to three subtasks where a reviewer accepts the recommended answer to every open question. See [Automatic plan approval](/docs/factory#automatic-plan-approval). Reviews do not merge by themselves: you merge each pull request.
 
-**Wait for CI on each part** is off by default. With it off, parts can join the feature after their local checks pass, and the Factory watches CI on the assembled branch. Turn it on before the branch opens to have each part also wait for CI on its own push. It applies only where the repository's CI runs on pushes to the parts' branches; otherwise parts join on their saved checks, and the feature's log says so. See [Subtasks](/docs/factory#subtasks).
+**Wait for CI on each subtask** is off by default. With it off, subtasks can join the feature after their local checks pass, and the Factory watches CI on the assembled branch. Turn it on before the branch opens to have each subtask also wait for CI on its own push. It applies only where the repository's CI runs on pushes to the subtasks' branches; otherwise subtasks join on their saved checks, and the feature's log says so. See [Subtasks](/docs/factory#subtasks).
 
 ### Setup command
 

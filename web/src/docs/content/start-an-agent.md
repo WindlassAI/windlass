@@ -74,7 +74,7 @@ Claude Code reads the repository’s `CLAUDE.md` and `.claude/` settings, skills
 - A review runs none: a hook on the builder’s branch would be the builder’s code deciding what its reviewer runs or files.
 - A session that has one of your MCP servers set to ask first runs none, because a hook can answer Claude Code’s permission questions.
 
-Three things stay off. Dynamic workflows run in the background, and a turn’s process ends with the turn. Skills and plugins from your Claude.ai account are not synced, because your Claude sign-in never enters the sandbox. The built-in tools for code-review findings and loop wakeups are disabled: a session has nowhere to show the first, and nothing would fire the second. A machine with an older runner runs no hooks and has no bundled skills.
+Three things stay off. Dynamic workflows run in the background, and a turn’s process ends with the turn. Skills and plugins from your Claude.ai account are not synced, because your Claude sign-in never enters the sandbox. The built-in tools for code-review findings and loop wakeups are disabled: a session has nowhere to show the first, and nothing would fire the second.
 
 See [Agents on your machine](/docs/machines#agents-on-your-machine) to set them up on a machine.
 
@@ -111,7 +111,7 @@ Once a session has opened, Claude Code reports its own list of modes, and the se
 
 OpenCode sessions start in **full**, which runs and edits without asking; **build** asks.
 
-**Full** is the default, as the other agents’ default modes are. Choose **build** to have OpenCode ask you before it runs a command, edits a file or works outside the workspace, or **plan**, which allows no edits. The asking is OpenCode’s own setting, and its commands could change it: the sandbox holds what OpenCode does, not the question. A machine with an older runner lists **build** and **plan** only, and OpenCode starts in **build** there.
+**Full** is the default, as the other agents’ default modes are. Choose **build** to have OpenCode ask you before it runs a command, edits a file or works outside the workspace, or **plan**, which allows no edits. The asking is OpenCode’s own setting, and its commands could change it: the sandbox holds what OpenCode does, not the question.
 
 ### Codex modes
 

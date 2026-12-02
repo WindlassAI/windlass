@@ -70,7 +70,7 @@ export type SlackEffect = {
 // Answers said as what was done, like an approval.
 const DONE: Partial<Record<ChoiceId, string>> = {
 	run_single: "✓ Approved for one agent",
-	orchestrate_anyway: "Asked for a plan in parts",
+	orchestrate_anyway: "Asked for a plan with subtasks",
 };
 
 /** How a question closed, as mrkdwn. A Slack member is mentioned; Slack needs no "in Slack". */

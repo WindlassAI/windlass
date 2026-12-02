@@ -263,7 +263,7 @@ whose server names `session-backups` keeps a copy of the conversation on the mac
 for these agents ([Work items](work-items.md#checks-and-steps-for-claude-code-opencode-and-codex)):
 `sandbox/platform-checks.ts` runs the checks in the sandbox between the agent's prompts of a turn, and
 `sandbox/platform-steps.ts` counts tool calls. A personal session's reported tokens are recorded, not
-counted against any limit; a work item counts them only for an agent billed by token (OpenCode). Hosted sessions use Windlass. Machine reviewers use the builder's agent and profile. Claude Code and OpenCode can build Quick items or approved feature parts. Codex can build Quick items, paid with the ChatGPT plan or an OpenAI key as Pay with says. See
+counted against any limit; a work item counts them only for an agent billed by token (OpenCode). Hosted sessions use Windlass. Machine reviewers use the builder's agent and profile. Claude Code and OpenCode can build Quick items or approved feature subtasks. Codex can build Quick items, paid with the ChatGPT plan or an OpenAI key as Pay with says. See
 [Work items](work-items.md#the-items-agent).
 
 ### Warm spares
@@ -350,8 +350,7 @@ ChatGPT tokens of OpenCode's own ChatGPT login and checks each session's signed 
 configured providers. Adding a provider or changing a key keeps existing sessions working, because the
 relay looks up the current key on each request. A full `logout opencode` or a new pairing invalidates the
 placeholders, and affected sessions must be recreated. Open and restricted sessions both send inference
-through the loopback relay. Commands reach provider hosts as they reach any public host, as in every agent's session,
-from runner 0.3.15; older runners refuse them to commands.
+through the loopback relay. Commands reach provider hosts as they reach any public host, as in every agent's session.
 See [the relay's provider routes](../sandbox/relay/README.md#opencode-1196).
 
 Both relays answer a refusal or a provider error with a fixed message per status and never pass the

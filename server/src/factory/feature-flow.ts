@@ -289,7 +289,7 @@ export function followFeatureHead(c: Change, fact: Extract<Fact, { kind: "ci_rea
 
 export function queueReviewFix(c: Change, brief: string, owns: string[], reviewedHead?: string) {
 	c.enter("subtasks");
-	c.state("waiting", { reason: "children", sentence: "Addressing review feedback in a fix part.", retryAt: null });
+	c.state("waiting", { reason: "children", sentence: "Addressing review feedback in a fix subtask.", retryAt: null });
 	queueRepair(
 		c,
 		{
@@ -349,7 +349,7 @@ export function queueConflictFix(
 		},
 		{ conflictFix },
 	);
-	c.say("Queued a part to resolve conflicts with " + base + ".");
+	c.say("Queued a subtask to resolve conflicts with " + base + ".");
 }
 
 export function readFeatureCi(c: Change, fact: Extract<Fact, { kind: "ci_read" }>) {

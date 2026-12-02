@@ -162,7 +162,7 @@ to wait for it while it is offline or offer Hosted (**When it's offline**). Any 
 compatible online machine with room. Plan first plans with the item's agent: the planner and the reviewer run
 the builder's agent where it runs, on the planning model (`reviewModel`, `reviewEffort`); the plan's critic runs
 Windlass where something pays for it there, else the builder's agent where it has a verdict channel. The saved
-agent and model pass to parts. A caller can also choose the place explicitly: with `WLP_MACHINES=1`, send
+agent and model pass to subtasks. A caller can also choose the place explicitly: with `WLP_MACHINES=1`, send
 `"place": {"kind": "machine", "machineId": "…"}` with the item. A machine runs every item in its one profile,
 `docker-hardened`. When a turn is due and the machine is offline or does not answer, the item waits without
 spending its budget and resumes when the runner answers. Removing the machine stops outstanding work and asks
@@ -275,7 +275,7 @@ in fact signed out fails that one turn as `harness_signed_out`, by its own error
 the item asks with the same hint. A turn that only answers in words and reports no tokens is not taken as
 signed out: a working agent whose provider reports no usage ends the same way.
 What each agent may do is `AGENT_ROLES` in `server/src/sandbox/availability.ts`, from its record: Windlass every
-step; Claude Code, OpenCode and Codex Quick items, a Plan-first planner, parts and repairs
+step; Claude Code, OpenCode and Codex Quick items, a Plan-first planner, subtasks and repairs
 ([Subtask agents](#subtask-agents)), the second review and repo setup; only Claude Code the plan's critic
 (`planVerdict`). Such an agent starts every turn in its item mode (`itemMode`), which never
 asks (Claude Code `bypassPermissions`, OpenCode `build`, Codex `agent-full-access`), and the ACP
@@ -448,8 +448,8 @@ command with `quick`. An issue labelled `bug` always runs Quick.
 
 The planner reads the repository and proposes two to six subtasks with owned paths, dependencies,
 acceptance checks and token budgets. Planning, summary and review share one item's own allowance.
-Approval adds each part's budget to the feature's. A part gets between a tenth of one item's tokens
-(at least 1,000) and one full item allowance. Switching to one implementer keeps the planning spend. A planner has a session of its own (`plannerSessionId`, made the first time it plans, at the item session's place, isolation, repository and agent): the item's own session only ever builds, so a builder never goes on from a planner's conversation, whose first prompt fixes its instructions and tools. Its sandbox is given back once the plan goes on to be built, as parts or by one implementer, and when the item ends; a later replan makes it a new one. The planner's session pushes nothing and opens no pull request, and the item page links it once it is made.
+Approval adds each subtask's budget to the feature's. A subtask gets between a tenth of one item's tokens
+(at least 1,000) and one full item allowance. Switching to one implementer keeps the planning spend. A planner has a session of its own (`plannerSessionId`, made the first time it plans, at the item session's place, isolation, repository and agent): the item's own session only ever builds, so a builder never goes on from a planner's conversation, whose first prompt fixes its instructions and tools. Its sandbox is given back once the plan goes on to be built, as subtasks or by one implementer, and when the item ends; a later replan makes it a new one. The planner's session pushes nothing and opens no pull request, and the item page links it once it is made.
 The approval question shows
 the proposed split. A client can answer plan questions or edit the split using `edit_plan` with the
 displayed version. `approve_plan` requires that same version and answered questions. On
@@ -459,26 +459,26 @@ Approval of a one-repository feature needs neither saved checks nor push CI (a c
 needs both in each repository). The platform opens a draft PR on `windlass/feature-<item-id>` (an
 ordinary PR marked in progress if this single repository refuses drafts). When the branch opens it
 reads, once, whether CI runs on pushes to the feature branch and, with `waitForCiOnEachPart` on, to
-the part branches, and snapshots that setting. With push CI and the setting off, parts join after local
+the subtask branches, and snapshots that setting. With push CI and the setting off, subtasks join after local
 checks pass, and CI on each new feature head supersedes the previous result. A failure queues a fix
-part with the logs and diff; a repeated failure asks the owner. Handover waits for passing CI on the
-assembled head. With the setting on and push CI on the part branches, each part also waits for that
-evidence. Without push CI (or when GitHub would not show the CI setup) parts join on saved checks,
+subtask with the logs and diff; a repeated failure asks the owner. Handover waits for passing CI on the
+assembled head. With the setting on and push CI on the subtask branches, each subtask also waits for that
+evidence. Without push CI (or when GitHub would not show the CI setup) subtasks join on saved checks,
 or as they are when there are none, the setting is set aside, and the feature is handed over on
 whatever CI its pull request shows, its handover saying what verified it.
 
-Up to three parts with integrated dependencies and disjoint owned paths can run at once. A part
+Up to three subtasks with integrated dependencies and disjoint owned paths can run at once. A subtask
 without owned paths runs alone. Each has its own branch, placement and reserved budget. The
 builder receives its brief, the original feature body (including issue text) and predecessor reports.
-Integration is serialized by fast-forward or merge commit. A conflicting part updates from the feature
+Integration is serialized by fast-forward or merge commit. A conflicting subtask updates from the feature
 and goes through its gates again. Updating a single-repository feature from its target between
-integrations can queue a separate part to resolve conflicts. After two failed attempts the owner
+integrations can queue a separate subtask to resolve conflicts. After two failed attempts the owner
 chooses whether to check the branch again or give up.
 
 A note from the owner steers a running builder when possible, or goes with its next builder turn.
-The item records the note and the reviewer receives it as an owner decision. A stopped part can trigger
+The item records the note and the reviewer receives it as an owner decision. A stopped subtask can trigger
 a revised plan. Unchanged questions keep their approved answers; new questions and scope changes
-need answers. Completed parts stay done. Cancelling the feature cancels its children.
+need answers. Completed subtasks stay done. Cancelling the feature cancels its children.
 
 A repository can enable `autoApprovePlans` for small plans. The independent critic runs where the builder runs and must
 approve, and the usual preflight must pass. It is a Windlass session where something pays for Windlass there, with no
@@ -489,7 +489,7 @@ no process. Its verdict is its own last message, one JSON decision, as its ACP s
 returns comes as the tool's output, not as its message, and no process but the agent runs to write on that stream. A last
 message that is not one decision leaves the plan to the owner. Codex and OpenCode have no such channel yet: Codex cannot
 be kept from running commands, and OpenCode's local server lets any caller pick another agent, so their plans wait for
-the owner when nothing pays for Windlass. No agent's parts need a confirmation of their own.
+the owner when nothing pays for Windlass. No agent's subtasks need a confirmation of their own.
 For a two-repository feature each repository must opt in. Each gets its own draft PR and CI policy.
 The combined Actions run checks both pinned heads and records the approved merge order. See
 [Cross-repo features](../web/src/docs/content/factory.md#cross-repo-features).
@@ -503,14 +503,14 @@ A runner that reports no per-slot capacity serves single-slot work. `WLP_FACTORY
 ### Subtask agents
 
 `PlanSubtask.agent` (`SubtaskAgent` in `server/src/contract/items.ts`) is `{ harness, model?, effort? }`; left out,
-the part inherits the feature's resolved agent. The planner may propose it (`file_plan`'s `agent`; its prompt lists
+the subtask inherits the feature's resolved agent. The planner may propose it (`file_plan`'s `agent`; its prompt lists
 each agent's models on Hosted, where something pays for them, and each machine's `agentModels`), and the owner may
 change it with `edit_plan`. `agentOf` in `server/src/factory/feature-plan.ts` takes `windlass` and the agents whose
 record allows subtasks (`SUBTASK_HARNESSES`: Claude Code, OpenCode and Codex), with a model and effort named by id.
-A part with no model runs the feature's model and effort for Windlass, else the agent's own default.
+A subtask with no model runs the feature's model and effort for Windlass, else the agent's own default.
 
 Placement (`server/src/factory/placement.ts`) asks `availability` (`server/src/sandbox/availability.ts`) whether
-each allowed place can run the part's agent as a part, from the machine's last report and what pays there, and
+each allowed place can run the subtask's agent as a subtask, from the machine's last report and what pays there, and
 `decideRun` for its model, effort and payer (`PlanSubtask.resolved`). A place that refuses the agent itself is a
 permanent refusal, at approval and at dispatch; when every allowed place refuses it, the plan says so before review
 (`placementCannotRun`). `work-item.ts` reads the lists through the user actor's `internalPlacementInventory`.
@@ -524,9 +524,9 @@ given. A refusal of the child's session before it exists (`CHILD_REFUSALS`: `bad
 `placement_refused` with the reason; any other failure is retried. The child's budget counts by who paid its turns
 (`countsToBudget`, `unmeasuredTurn`), and only counted spend reaches the feature through `child_update`.
 
-Approval: `approve_plan` (and `answer` with `approve`) approves every part alike, whatever its agent;
+Approval: `approve_plan` (and `answer` with `approve`) approves every subtask alike, whatever its agent;
 `approvalText` names each subtask's agent. A re-plan's `file_plan` keeps each approved subtask's agent, by key, over
-the planner's. After approval, `set_subtask_agent` can change an unstarted part's agent, model and effort while the
+the planner's. After approval, `set_subtask_agent` can change an unstarted subtask's agent, model and effort while the
 feature dispatches subtasks (`null` runs Windlass on the feature's model). Placement is checked again.
 
 ```sh
@@ -542,7 +542,7 @@ marked for Windlass's taint rule (`_meta["windlass/untrusted"]`), which is off.
 
 | Source | Set by | Words |
 |---|---|---|
-| An issue on GitHub, GitLab, Linear or Jira that its person did not write, or that someone else edited | the item's binding (`untrustedOf` in `server/src/sources/bindings.ts`), carried by `firstPlan` and the refused-turn resume, inherited by parts | `issue #42 by @someone`, `GitLab issue #7`, `Linear issue ENG-123 by …`, `Jira issue OPS-9 by …` |
+| An issue on GitHub, GitLab, Linear or Jira that its person did not write, or that someone else edited | the item's binding (`untrustedOf` in `server/src/sources/bindings.ts`), carried by `firstPlan` and the refused-turn resume, inherited by subtasks | `issue #42 by @someone`, `GitLab issue #7`, `Linear issue ENG-123 by …`, `Jira issue OPS-9 by …` |
 | What an unsigned webhook was sent | the item's webhook binding | `the webhook “Grafana”` |
 | A commit someone else pushed to the item's branch | continuing from that push (`blueprint.ts`) | `commit abc1234 pushed by @someone` |
 | CI logs | the `ci_fix` plan | `CI logs of abc1234` |
@@ -617,7 +617,7 @@ cd server && npx tsx ../scripts/mcp-check.ts                                    
 ## The second review
 
 With `WLP_FACTORY_REVIEWER=on`, top-level items get a separate reviewer session using the
-builder's place, profile, agent and model. Feature parts are reviewed together on the feature PR.
+builder's place, profile, agent and model. Feature subtasks are reviewed together on the feature PR.
 The reviewer sets up on the pinned base and inspects the exact pushed head. Setup receives the
 repository's secrets. Review commands follow the reviewer's profile. It reads the task,
 evidence, builder's report and owner's decisions; both sessions count toward the item's budget.
@@ -755,8 +755,8 @@ with the item's summary after the action.
 | `edit_plan` | `version`, `plan` | Saves an edited plan (`FeaturePlanEdit`) |
 | `run_single` | | Runs a Plan-first item with one agent instead |
 | `update_feature` | | Updates the feature's branch from its base |
-| `cancel_subtask` | `key` | Cancels one part of a plan |
-| `set_subtask_agent` | `key`, `agent` | Chooses the agent of a part that has not started; `null` for Windlass |
+| `cancel_subtask` | `key` | Cancels one subtask of a plan |
+| `set_subtask_agent` | `key`, `agent` | Chooses the agent of a subtask that has not started; `null` for Windlass |
 | `merge` | `head` | Merges the reviewed commit. Needs `items:merge`. `head` is the item's `head` as you read it: a commit pushed since is refused |
 
 ```sh
@@ -859,7 +859,7 @@ your shell profile:
 | --- | --- | --- |
 | `file_work_item` | `items:create` | Files an item: `repository` (`id`, optional `branch`), `title`, `body`, optional `acceptance`, `mode`, `start`. It answers with the `idempotency_key` it filed under; sent again, that key answers with the same item |
 | `list_work_items` | `items:read` | The list, a page at a time: each item's state, what it waits on, its pull request and its page. Takes `repository`, `state`, `since`, `cursor`, `limit`; answers `items`, `next` and `changed` |
-| `get_work_item` | `items:read` | One item's page: state, plan and its parts, the open question with its choices, pull request, checks, review and cost in dollars |
+| `get_work_item` | `items:read` | One item's page: state, plan and its subtasks, the open question with its choices, pull request, checks, review and cost in dollars |
 | `start_work_item` | `items:act` | Starts a draft |
 | `approve_plan` | `items:act` | Approves the plan of the `version` that was read |
 | `request_plan_changes` | `items:act` | Sends the plan back with a `note` of what should change |
