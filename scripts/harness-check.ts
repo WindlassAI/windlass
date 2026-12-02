@@ -2350,6 +2350,39 @@ async function platformToolsCheck(state: string) {
 	assert.equal(openedMeta.at(-1), undefined);
 	ok("a reviewer turn's session settings turn hooks off; a builder turn's do not");
 
+	// A setup turn's filing tool runs without asking: nobody answers its permission requests, and the image allows
+	// only the builder's tools by name. A refused request is counted for the setup's diagnosis.
+	const setupHandle = async () => "";
+	for (const [tool, input] of [
+		["file_repo_setup", { onSetup: setupHandle }],
+		["file_repo_setup_review", { onSetupReview: setupHandle }],
+	] as const) {
+		assert.equal((await harness.runTurn(handle, { prompt: "plain", ...input })).failure, null, tool);
+		assert.deepEqual(
+			openedMeta.at(-1),
+			{
+				claudeCode: { options: { settings: { permissions: { ask: [], allow: [`mcp__windlass_platform__${tool}`] } } } },
+			},
+			tool,
+		);
+	}
+	const { permission } = await import("../server/src/sandbox/acp-harness.js");
+	const { CLAUDE } = await import("../server/src/sandbox/harnesses.js");
+	const unanswered = await permission(
+		{
+			toolCall: { title: "file" },
+			options: [
+				{ optionId: "no", kind: "reject_once" },
+				{ optionId: "yes", kind: "allow_once" },
+			],
+		},
+		{ prompt: "plain", onSetup: setupHandle },
+		new AbortController().signal,
+		CLAUDE,
+	);
+	assert.deepEqual(unanswered, { outcome: { outcome: "selected", optionId: "no" } }, "nobody answers a setup turn");
+	ok("a setup turn runs its filing tool without asking");
+
 	variant = { acp: true, late: false };
 	await mcpPushCheck(harness, handle, opened, said);
 

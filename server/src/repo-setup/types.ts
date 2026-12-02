@@ -44,6 +44,8 @@ export interface SetupDiagnosis {
 	lastMessage: string | null;
 	outcome: string;
 	stopReason: string | null;
+	/** Permission requests the agent made that were refused because nobody answers a setup turn. */
+	unanswered?: number;
 }
 export type Verdict = "team" | "personal" | "private" | "secret" | "stale" | "question" | "duplicate";
 export interface NoteUse {
