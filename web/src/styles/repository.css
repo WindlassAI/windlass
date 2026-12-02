@@ -818,8 +818,6 @@ a.agent-group-name:hover .agent-group-owner {
 .rob-skill-kept svg { color: var(--ok); }
 .rob-skill-dropped svg { color: var(--ink-faint); }
 .rob-skill-dropped code { text-decoration: line-through; color: var(--ink-faint); }
-.rob-mcp { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--radius-l); background: var(--warn-wash); }
-.rob-mcp p { margin: 0; font-size: var(--text-12); line-height: 1.45; color: var(--ink); }
 .rob-questions {
 	flex: 1 1 280px; display: grid; gap: 10px; align-content: start;
 	padding: 14px; border-radius: var(--radius-l); background: var(--bg-overlay);

@@ -60,8 +60,6 @@ export class SetupPhase {
 	private checked = 0;
 	private limited = false;
 	private overMcp = false;
-	private reviewVia: "mcp" | "host" | null = null;
-	private draftOverMcp = false;
 
 	constructor(
 		private readonly model: string,
@@ -197,8 +195,6 @@ export class SetupPhase {
 			toolOffered: this.offered,
 			attempts: this.calls.size,
 			...(this.limited && { callLimit: this.limitText() }),
-			...(this.draftOverMcp && { draftOverMcp: true }),
-			...(this.reviewVia === "mcp" && { reviewOverMcp: true }),
 			...(this.leftOut.length > 0 && { leftOut: this.leftOut }),
 			rejections: [...this.calls.values()].filter((s): s is string => s !== null),
 			lastMessage: this.lastMessage,
@@ -218,7 +214,6 @@ export class SetupPhase {
 		const tool = reviewing ? "file_repo_setup_review" : "file_repo_setup";
 		let filing: T | undefined;
 		let checking = false;
-		let via = "host" as "mcp" | "host";
 		const handle = async (call: TurnPublishRequest, withdrawn: AbortSignal) => {
 			// An MCP call may come without an id: each is still its own attempt.
 			const id = call.callId ? call.messageId + "/" + call.callId : "call-" + ++this.seq;
@@ -241,7 +236,6 @@ export class SetupPhase {
 				const checked = await check(call.arguments, signal);
 				signal.throwIfAborted();
 				filing = checked;
-				via = call.via ?? "host";
 				return reviewing ? "Review filed. End the turn." : "Guides filed. End the turn.";
 			} catch (error) {
 				// The agent is told the precise reason; the diagnosis keeps the one without filed text (`FilingRefusal`).
@@ -315,8 +309,6 @@ export class SetupPhase {
 					" Run setup again.",
 			);
 		}
-		if (reviewing) this.reviewVia = via;
-		else if (via === "mcp") this.draftOverMcp = true;
-		return { filed: filing, result, via };
+		return { filed: filing, result };
 	}
 }

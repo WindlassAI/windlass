@@ -36,10 +36,6 @@ export interface SetupDiagnosis {
 	attempts: number;
 	/** Set when a phase reached its call limit (`SETUP_FILINGS`), saying so and who may have made the calls. */
 	callLimit?: string;
-	/** A draft or revision was filed over MCP, where any process in the sandbox may have filed it, not only the drafting agent. */
-	draftOverMcp?: true;
-	/** The review was filed over MCP, where any process in the sandbox may have filed it: it is not an independent check. */
-	reviewOverMcp?: true;
 	rejections: string[];
 	lastMessage: string | null;
 	outcome: string;

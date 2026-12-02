@@ -1,13 +1,7 @@
 import "./check-secret.js";
 import { FilingRefusal, privateLine, UNRUNNABLE_CHECK, validateDraft } from "../server/src/repo-setup/filing.js";
 import { checkGuide, guideTree } from "../server/src/repo-setup/guide-check.js";
-import {
-	DRAFT_OVER_MCP,
-	scanSetupRepository,
-	setupBodies,
-	smokeFailure,
-	type SetupScan,
-} from "../server/src/repo-setup/publish.js";
+import { scanSetupRepository, setupBodies, smokeFailure, type SetupScan } from "../server/src/repo-setup/publish.js";
 import { commitObjectRefusal, setupCommitRefusal } from "../server/src/repo-setup/commit-check.js";
 import { setupCommitShape } from "../server/src/repo-setup/own-head.js";
 import { blobOid } from "../server/src/github/git.js";
@@ -1393,29 +1387,6 @@ test("with notes selected, diagnostics never echo a filed line and redact partia
 	const plain = new SetupPhase("model", s => s);
 	plain.setNotes([]);
 	assert.equal(plain.filed("Run the tests first"), "Run the tests first");
-});
-
-test("a draft filed over MCP is labelled in the pull request", () => {
-	const draft = {
-		score: [],
-		files: new Map([["AGENTS.md", "# Guide\n"]]),
-		decisions: [],
-		skills: new Map(),
-		draftOverMcp: true as const,
-	};
-	const turn = {
-		request: { areas: [], later: 0, noteIds: [], previous: null },
-		notes: [],
-		repository: { url: "https://github.com/acme/app", owner: "acme" },
-		redact: (s: string) => s,
-	} as unknown as Parameters<typeof setupBodies>[1];
-	assert.ok(setupBodies(draft as unknown as Parameters<typeof setupBodies>[0], turn).body.includes(DRAFT_OVER_MCP));
-	assert.ok(
-		!setupBodies(
-			{ ...draft, draftOverMcp: undefined } as unknown as Parameters<typeof setupBodies>[0],
-			turn,
-		).body.includes(DRAFT_OVER_MCP),
-	);
 });
 
 test("a setup turn reads its pinned tree once and each file at most once, whatever the filings", async () => {
