@@ -138,7 +138,8 @@ export function outcomeOf(one: Case, upTo?: "builder"): Outcome {
 
 	if (role === "session") {
 		const item = canonicalLayer({ ...(chosen.agent && { harness: chosen.agent }), model });
-		const decided = decideRun(account, { item }, "session", {
+		// A session reads the saved layers under its own choices, as makeSession does.
+		const decided = decideRun(account, { ...saved, item }, "session", {
 			...(chosen.agent && { agent: chosen.agent }),
 			...(named && { place: named }),
 		});

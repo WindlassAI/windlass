@@ -229,6 +229,35 @@ test("no substitution: a saved or chosen model the agent can't run is refused, s
 	refused(decide({ account: { model: "openai/gpt-gone" } }), "bad_model", /GPT-Gone.*Pick another model/);
 });
 
+test("an agent chosen nearer than the model runs its own default over an inherited model it can't run (5b)", () => {
+	// The account saves an OpenAI model with its effort; a session or item names Claude Code: Claude Code's default runs,
+	// and the effort saved beside the OpenAI model goes with it.
+	const saved = { model: "openai/gpt-6-sol", effort: "high" };
+	for (const context of [
+		{ account: saved, item: { harness: "claude" as const } },
+		{ account: saved, repository: { harness: "claude" as const } },
+	]) {
+		const run = ran(decide(context));
+		assert.deepEqual([run.agent, run.model, run.effort], ["claude", null, null]);
+		assert.equal(run.sources.model, "deployment");
+	}
+	// Named through the ask (a session's agent), the same.
+	assert.equal(ran(decide({ account: saved }, "session", { agent: "claude" })).agent, "claude");
+	// An effort chosen beside the agent stays, and is judged against the default it now runs.
+	refused(
+		decide({ account: saved, item: { harness: "claude", effort: "max" } }),
+		"bad_effort",
+		/default model doesn't take max effort/,
+	);
+	// The model chosen on the agent's own layer, or nearer, is still refused: no substitution (rule 5).
+	refused(decide({ item: { harness: "claude", model: "openai/gpt-6-sol" } }), "bad_model", /Claude Code/);
+	refused(
+		decide({ account: { harness: "claude" }, repository: { model: "openai/gpt-6-sol" } }),
+		"bad_model",
+		/Claude Code/,
+	);
+});
+
 test("the effort goes with its model, and an effort the model does not take is refused, saved or chosen", () => {
 	assert.equal(ran(decide({ account: { model: "openai/gpt-6-sol", effort: "high" } })).effort, "high");
 	refused(
