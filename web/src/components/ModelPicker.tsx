@@ -219,11 +219,14 @@ export function offeredGroups({
 	chosen,
 	onChoose,
 	inherit,
+	unpaid,
 }: {
 	offered: readonly OfferedModel[] | null;
 	chosen: string;
 	onChoose(model: string): void;
 	inherit?: { label: string; description?: string };
+	/** The models nothing pays for (`unpaidAt`): a saved one is shown checked there, with why, and not again here. */
+	unpaid?: readonly { model: string }[];
 }): MenuGroup[] {
 	const row = (one: OfferedModel): MenuItem => {
 		const name = modelWords(one.model);
@@ -250,7 +253,12 @@ export function offeredGroups({
 			onSelect: () => onChoose(""),
 		});
 	// A saved model decideRun does not run as a choice now: shown checked, so it is plain why nothing else is.
-	if (chosen !== "" && offered && !offered.some(one => one.model === chosen))
+	if (
+		chosen !== "" &&
+		offered &&
+		!offered.some(one => one.model === chosen) &&
+		!unpaid?.some(one => one.model === chosen)
+	)
 		lead.push({
 			id: chosen,
 			value: chosen,
@@ -333,4 +341,29 @@ export function OfferedModelSelect({
 			)}
 		/>
 	);
+}
+
+/**
+ * The models an agent lists where the run could go that nothing pays for as the choice stands (`unpaidAt`): shown
+ * disabled, each saying why, so none is missing without a word. Null where there are none.
+ */
+export function unpaidGroup(unpaid: readonly { model: string; refused: string }[], chosen = ""): MenuGroup | null {
+	if (!unpaid.length) return null;
+	return {
+		id: "unpaid",
+		label: "Nothing pays for these",
+		items: unpaid.map(({ model, refused }) => ({
+			id: `unpaid:${model}`,
+			value: `unpaid:${model}`,
+			label: modelWords(model),
+			description: refused,
+			wrap: true,
+			textValue: `${modelWords(model)} ${model}`,
+			icon: <ProviderGlyph source={providerOf(model) ?? "other"} />,
+			tone: "warn" as const,
+			// Only a saved one is a checked row: the rest are not choices at all.
+			...(model === chosen && { checked: true }),
+			disabled: true,
+		})),
+	};
 }

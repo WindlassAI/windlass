@@ -402,26 +402,43 @@ describe("the start composer's agent picker", () => {
 		chip("on");
 		act(() => (pop()?.querySelector(`[data-value="${machineId}"]`) as HTMLElement).click());
 	};
+	/** The agents that run here as the choice stands: not refused, and taking one changes nothing else. */
 	const agents = () => {
 		chip("agent");
-		return [...pop()!.querySelectorAll('.agent-switch button:not([aria-disabled="true"])')].map(button =>
-			button.getAttribute("aria-label"),
+		return [
+			...pop()!.querySelectorAll(
+				'.agent-switch button:not([data-agent="auto"]):not([aria-disabled="true"]):not([aria-description])',
+			),
+		].map(button => button.getAttribute("aria-label"));
+	};
+	/** The agents open to take with one more change, each with what taking it changes. */
+	const notes = () => {
+		chip("agent");
+		return Object.fromEntries(
+			[...pop()!.querySelectorAll('.agent-switch button[aria-description]:not([aria-disabled="true"])')].map(button => [
+				button.getAttribute("aria-label"),
+				button.getAttribute("aria-description"),
+			]),
 		);
 	};
+	/** Takes an agent's logo; taking one shuts the menu, so it is opened again on the models. */
 	const switchAgent = (id: keyof typeof HARNESS_NAMES) => {
+		chip("agent");
 		act(() => pop()!.querySelector<HTMLButtonElement>(`.agent-switch [aria-label="${HARNESS_NAMES[id]}"]`)!.click());
+		chip("agent");
 	};
 	/** Switches to an agent and takes its default model: the models are listed first, the agent is the override. */
 	const agent = (id: keyof typeof HARNESS_NAMES) => {
 		switchAgent(id);
 		act(() => pop()!.querySelector<HTMLElement>('[data-value="inherit"]')!.click());
 	};
-	/** The models the open picker lists, by name, each with whether it is chosen (the default first). */
+	/** The models the open picker lists for the place, by name, each with whether it is chosen (the default first). */
 	const modelRows = () =>
-		[...(pop()?.querySelectorAll<HTMLElement>('[data-value="inherit"], [data-value*="/"]') ?? [])].map(row => [
-			row.querySelector(".ui-item-label")?.textContent,
-			row.getAttribute("aria-checked") === "true",
-		]);
+		[
+			...(pop()?.querySelectorAll<HTMLElement>(
+				'[data-value="inherit"], [data-value*="/"]:not([data-value^="elsewhere:"])',
+			) ?? []),
+		].map(row => [row.querySelector(".ui-item-label")?.textContent, row.getAttribute("aria-checked") === "true"]);
 	/** The approval choices in the open options menu's Mode group. */
 	const modeRows = () => {
 		const groups = pop()?.querySelectorAll('[role="group"][aria-labelledby]') ?? [];
@@ -472,12 +489,12 @@ describe("the start composer's agent picker", () => {
 		place("m_workshop");
 		await settle();
 		expect(agents()).toEqual(["Windlass", "Claude Code", "OpenCode", "Codex"]);
-		// The agent row says what pays, as decideRun decided it: OpenCode's own sign-in on workshop.
+		// Each model row says what pays, as decideRun decided it: OpenCode's own sign-in on workshop.
 		switchAgent("opencode");
-		expect(text()).toContain("Paid with its own sign-in there · on workshop");
+		expect(text()).toContain("OpenCode · its own sign-in there");
 		switchAgent("claude");
 		// Claude Code pays with the account's key there: no login command is offered.
-		expect(text()).toContain("Paid with your Anthropic key · on workshop");
+		expect(text()).toContain("Claude Code · your Anthropic key");
 		if (pop()?.querySelector(".agent-commands")) showCommands();
 		expect(pop()?.querySelector(".machine-harness pre")).toBeNull();
 		chip("agent", true);
@@ -485,8 +502,10 @@ describe("the start composer's agent picker", () => {
 		place("m_nas");
 		await settle();
 		expect(agents()).toEqual(["Windlass", "Claude Code"]);
+		// The agents nas lacks are open to take, moving the run to Hosted.
+		expect(notes()).toEqual({ OpenCode: "moves to Hosted", Codex: "moves to Hosted" });
 		switchAgent("claude");
-		expect(text()).toContain("Paid with its own sign-in there · on nas");
+		expect(text()).toContain("Claude Code · its own sign-in there");
 	}, 30_000);
 
 	it("offers both reported catalogs on a fresh machine and launches OpenCode in its selected mode", async () => {
@@ -534,10 +553,8 @@ describe("the start composer's agent picker", () => {
 		await open();
 		// On Hosted the ChatGPT sign-in pays for Windlass and Codex alike.
 		expect(agents()).toEqual(["Windlass", "Codex"]);
-		// Hosted Claude Code needs a Claude plan or an Anthropic key.
-		expect(pop()?.querySelector('.agent-switch [aria-label="Claude Code"]')?.getAttribute("aria-disabled")).toBe(
-			"true",
-		);
+		// Hosted Claude Code needs a Claude plan or an Anthropic key: taking it moves the run to a machine that has it.
+		expect(notes()).toEqual({ "Claude Code": "moves to nas", OpenCode: "moves to workshop" });
 		chip("agent", true);
 		// The choice is on nas, and it goes with the machine.
 		place("m_nas");
@@ -546,12 +563,9 @@ describe("the start composer's agent picker", () => {
 		place("m_build");
 		expect(value("on")).toContain("build-box");
 		expect(agents()).toEqual(["Windlass"]);
-		// The other agents are listed there too, disabled, each with where it can run or why it cannot here.
-		expect(
-			[...pop()!.querySelectorAll('.agent-switch button[aria-disabled="true"]')].map(button =>
-				button.getAttribute("aria-label"),
-			),
-		).toEqual(["Claude Code", "OpenCode", "Codex"]);
+		// The other agents are listed there too, none a dead end: each says the place taking it moves the run to.
+		expect(notes()).toEqual({ "Claude Code": "moves to nas", OpenCode: "moves to workshop", Codex: "moves to Hosted" });
+		expect(pop()!.querySelectorAll('.agent-switch button[aria-disabled="true"]')).toHaveLength(0);
 		chip("agent", true);
 		place("platform");
 		expect(agents()).toEqual(["Windlass", "Codex"]);
@@ -564,7 +578,7 @@ describe("the start composer's agent picker", () => {
 		agents();
 		agent("claude");
 		agents();
-		expect(text()).toContain("Paid with its own sign-in there · on nas");
+		expect(text()).toContain("Claude Code · its own sign-in there");
 		expect(value("on")).toContain("nas");
 		// nas's runner reported Claude Code's models: its default is named as the adapter names it, and chosen.
 		expect(value("agent")).toBe("Claude Code · Default (recommended)");

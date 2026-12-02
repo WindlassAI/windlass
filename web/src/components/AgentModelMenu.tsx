@@ -4,12 +4,13 @@
  * one Auto picks and which are refused all come in as props.
  *
  * Keyboard: the focus stays on the menu's list. ←→ from any row move over the logos and ↵ (or Space) takes the one
- * reached; ↑↓ go back to the rows. The reached logo is the list's active descendant (`MenuSpec.owns`).
+ * reached; ↑↓ go back to the rows. The reached logo is the list's active descendant (`MenuSpec.owns`). In the filter
+ * field ←→ move the text cursor while it holds text; once it is empty they reach the logos again.
  */
 import type { HarnessId } from "@contract";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { HARNESS_NAMES } from "../lib/acp";
-import { Menu, type MenuGroup, type MenuItem, type MenuSpec, type TriggerProps } from "./ui/Menu";
+import { Menu, type MenuGroup, type MenuItem, type MenuProps, type MenuSpec } from "./ui/Menu";
 import { AgentLogo } from "./ui/Pill";
 import { Tooltip } from "./ui/Tooltip";
 
@@ -20,6 +21,8 @@ export interface AgentChoice {
 	id: HarnessId;
 	state: AgentState;
 	reason?: string;
+	/** What taking it changes besides the agent ("switches to its default model", "moves to nas"): it is still open to take. */
+	note?: string;
 }
 
 export interface AgentModelMenuOptions {
@@ -54,11 +57,20 @@ interface Stop {
 	pick: boolean;
 	/** Why it can't be taken; null when it can. */
 	blocked: string | null;
+	/** What taking it changes besides the agent. */
+	note: string | null;
 }
 
 function stopsOf({ agents, auto, locked }: Pick<AgentModelMenuOptions, "agents" | "auto" | "locked">): Stop[] {
 	const running = locked ? `${HARNESS_NAMES[locked]} is running this session.` : null;
-	const autoStop: Stop = { id: null, name: "Auto", pressed: !locked && auto, pick: false, blocked: running };
+	const autoStop: Stop = {
+		id: null,
+		name: "Auto",
+		pressed: !locked && auto,
+		pick: false,
+		blocked: running,
+		note: null,
+	};
 	return [
 		autoStop,
 		...agents.map(agent => {
@@ -69,6 +81,7 @@ function stopsOf({ agents, auto, locked }: Pick<AgentModelMenuOptions, "agents" 
 				pressed: locked ? locked === agent.id : agent.state === "chosen",
 				pick: !locked && auto && agent.state === "auto-pick",
 				blocked: locked ? (locked === agent.id ? null : running) : refused,
+				note: locked || refused ? null : (agent.note ?? null),
 			};
 		}),
 	];
@@ -82,6 +95,12 @@ export function agentLine({ agents, auto, locked }: Pick<AgentModelMenuOptions, 
 	const pick = agents.find(agent => agent.state === "auto-pick");
 	return pick ? `Automatic · picks ${HARNESS_NAMES[pick.id]}` : "Automatic";
 }
+
+/** Whether a key went to the filter field while it holds text: there ←→ move the text cursor, not over the logos. */
+const typing = (event: KeyboardEvent<HTMLElement>) => {
+	const target = event.target as HTMLInputElement | null;
+	return target?.tagName === "INPUT" && target.value !== "";
+};
 
 /** The menu's spec: the agent row as its header, and ←→ / ↵ over the row taken from every model row. */
 export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
@@ -100,7 +119,7 @@ export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 			take(focus);
 			return true;
 		}
-		if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+		if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && !typing(event)) {
 			const count = stops.length;
 			const from =
 				focus ??
@@ -132,14 +151,17 @@ export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 						stop.pressed && "agent-switch-chosen",
 						stop.pick && "agent-switch-pick",
 						focus === index && "agent-switch-focus",
+						stop.note && "agent-switch-moves",
 					]
 						.filter(Boolean)
 						.join(" ");
 					const tip = stop.blocked
 						? `${stop.name}: ${stop.blocked}`
-						: stop.pick
-							? `${stop.name} · Auto's pick`
-							: stop.name;
+						: stop.note
+							? `${stop.name} · ${stop.note}`
+							: stop.pick
+								? `${stop.name} · Auto's pick`
+								: stop.name;
 					return (
 						<Tooltip key={stop.id ?? "auto"} content={tip}>
 							<button
@@ -151,6 +173,7 @@ export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 								data-state={stop.pick ? "auto-pick" : undefined}
 								aria-pressed={stop.pressed}
 								aria-label={stop.name}
+								aria-description={stop.note ?? undefined}
 								aria-disabled={stop.blocked !== null || undefined}
 								onPointerDown={event => event.preventDefault()}
 								onClick={() => take(index)}
@@ -188,18 +211,27 @@ export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 	};
 }
 
-/** The menu and its trigger; it keeps only which logo ←→ reached. */
+/** The menu and its trigger; it keeps only which logo ←→ reached. `open` is controlled where the caller passes it. */
 export function AgentModelMenu({
 	trigger,
+	open,
+	onOpenChange,
+	surface,
 	...options
-}: Omit<AgentModelMenuOptions, "focus" | "onFocus" | "rowId"> & { trigger(props: TriggerProps): ReactNode }) {
+}: Omit<AgentModelMenuOptions, "focus" | "onFocus" | "rowId"> &
+	Pick<MenuProps, "trigger" | "open" | "onOpenChange" | "surface">) {
 	const rowId = useId();
 	const [focus, setFocus] = useState<number | null>(null);
 	return (
 		<Menu
 			spec={agentModelMenu({ ...options, focus, onFocus: setFocus, rowId })}
 			trigger={trigger}
-			onOpenChange={() => setFocus(null)}
+			open={open}
+			surface={surface}
+			onOpenChange={next => {
+				setFocus(null);
+				onOpenChange?.(next);
+			}}
 		/>
 	);
 }

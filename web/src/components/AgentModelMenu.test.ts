@@ -64,6 +64,19 @@ describe("agentModelMenu", () => {
 		expect(host.querySelector(".picker-agent-line")?.textContent).toBe("Automatic · picks Windlass");
 	});
 
+	it("marks an agent that also changes the model or place, keeps it open to take, and says what", () => {
+		const onAgent = vi.fn();
+		const moving: AgentChoice[] = [
+			{ id: "windlass", state: "auto-pick" },
+			{ id: "claude", state: "available", note: "switches to its default model" },
+		];
+		const { button } = header({ agents: moving, onAgent });
+		expect(button("claude").className).toContain("agent-switch-moves");
+		expect(button("claude").getAttribute("aria-description")).toBe("switches to its default model");
+		expect(button("claude").getAttribute("aria-disabled")).toBeNull();
+		expect(button("windlass").className).not.toContain("agent-switch-moves");
+	});
+
 	it("presses a chosen agent and not Auto", () => {
 		const { button } = header({ auto: false, agents: [{ id: "claude", state: "chosen" }] });
 		expect(button("auto").getAttribute("aria-pressed")).toBe("false");
@@ -114,6 +127,20 @@ describe("agentModelMenu", () => {
 		const refused = spec({ focus: 3 });
 		refused.spec.groups[0]!.items[0]!.onKey!(key("Enter"));
 		expect(refused.options.onAgent).not.toHaveBeenCalled();
+	});
+
+	it("leaves ←→ to the text cursor in a filter field that holds text, and takes them once it is empty", () => {
+		const { options, spec: menu } = spec();
+		const row = menu.groups[0]!.items[0]!;
+		const input = document.createElement("input");
+		input.value = "son";
+		const inField = (name: string) => ({ key: name, target: input }) as unknown as KeyboardEvent<HTMLElement>;
+		expect(row.onKey!(inField("ArrowLeft"))).toBe(false);
+		expect(row.onKey!(inField("ArrowRight"))).toBe(false);
+		expect(options.onFocus).not.toHaveBeenCalledWith(expect.any(Number));
+		input.value = "";
+		expect(row.onKey!(inField("ArrowRight"))).toBe(true);
+		expect(options.onFocus).toHaveBeenLastCalledWith(1);
 	});
 
 	it("gives ↑↓ back to the rows", () => {
