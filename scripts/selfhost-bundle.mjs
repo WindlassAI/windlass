@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const kit = join(root, "deploy/selfhost");
-export const repository = "https://github.com/WindlassAI/windlass-platform";
+export const repository = "https://github.com/WindlassAI/windlass";
 export const images = {
 	server: "ghcr.io/windlassai/windlass-platform-server",
 	engine: "ghcr.io/windlassai/windlass-platform-engine",

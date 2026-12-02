@@ -2,7 +2,7 @@
 Lines a work item's agent is given, which the verdict lists for you to check. No machine checks them.
 
 ### Access token
-The short-lived ChatGPT token that authorizes a Windlass turn’s model requests. With the model relay it stays outside the sandbox. Each token lasts about an hour from issue. The platform replaces it during a long turn. The sign-in stays on the platform.
+The short-lived ChatGPT token that authorizes a Windlass turn’s model requests. It never enters the sandbox, and the platform renews it during a long turn.
 
 ### Agent
 A coding agent working on one task, with its own conversation and sandbox. Each has its own page, at `/agents/<id>`. Also called a session.

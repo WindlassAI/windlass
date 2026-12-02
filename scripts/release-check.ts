@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const repository = "https://github.com/WindlassAI/windlass-platform";
+const repository = "https://github.com/WindlassAI/windlass";
 const prefix = "ghcr.io/windlassai/";
 const refs = {
 	runner: prefix + "windlass-runner",

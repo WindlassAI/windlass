@@ -59,9 +59,7 @@ There are four agents, each shown by its own logo. The row of logos at the top o
 
 The agent menu explains what to connect for a disabled agent. The platform runs the repository’s matching saved checks after either agent changes files. The **agent** menu groups the models under each agent's name, with its sign-in state. An agent offered only on another machine of yours says "choose that machine first". For OpenCode on a machine, **Sign-in command** shows the command that signs it in there.
 
-Claude Code runs a repository’s own hooks and its bundled skills, except in reviews and in a session that holds an MCP server of yours set to ask first.
-
-On machines with the updated runner, Claude Code reads the repository’s `CLAUDE.md` and `.claude/` settings, skills, commands and hooks, and has its bundled skills, such as `/simplify` and `/code-review`. A repository’s hooks run in the sandbox as the agent’s commands do, in work items too. A review runs none: a hook on the builder’s branch would be the builder’s code deciding what its reviewer runs or files. A hook can also answer Claude Code’s permission questions, so a session that has one of your MCP servers set to ask first runs none either. Three things stay off. Dynamic workflows run in the background, and a turn’s process ends with the turn. Skills and plugins from your Claude.ai account are not synced, because your Claude sign-in never enters the sandbox. The built-in tools for code-review findings and loop wakeups are disabled: a session has nowhere to show the first, and nothing would fire the second. Claude uses shorter tool descriptions and keeps the platform tools and their usual approvals. A machine with an older runner runs no hooks and has no bundled skills.
+Claude Code reads the repository’s `CLAUDE.md` and `.claude/` settings, skills, commands and hooks, and has its bundled skills, such as `/simplify` and `/code-review`. A repository’s hooks run in the sandbox like the agent’s commands, in work items too, but not in reviews or in a session that has one of your MCP servers set to ask first. Skills and plugins from your Claude.ai account are not synced. Dynamic workflows and the built-in tools for code-review findings and loop wakeups are off. A machine with an older runner runs no hooks and has no bundled skills.
 
 See [Agents on your machine](/docs/machines#agents-on-your-machine) to set them up.
 
@@ -102,7 +100,7 @@ Once the machine reports Claude Code's own list of modes, **Options** shows that
 
 OpenCode sessions start in **full**, which runs and edits without asking; **build** asks.
 
-**Full** is the default, as the other agents’ default modes are. Choose **build** to have OpenCode ask you before it runs a command, edits a file or works outside the workspace, or **plan**, which allows no edits. The asking is OpenCode’s own setting, and its commands could change it: the sandbox holds what OpenCode does, not the question. A machine with an older runner lists **build** and **plan** only, and OpenCode starts in **build** there.
+**Full** is the default, as the other agents’ default modes are. Choose **build** to have OpenCode ask you before it runs a command, edits a file or works outside the workspace, or **plan**, which allows no edits. A machine with an older runner lists **build** and **plan** only, and OpenCode starts in **build** there.
 
 ### Codex modes
 
@@ -110,16 +108,14 @@ Codex has one mode, **Container access**: its commands run directly in the sandb
 
 **Plan mode** is a separate choice in the session's composer, beside the effort and the model. With **Plan mode · on**, the next prompt asks Codex for a plan and it changes nothing. Set it back to **off** to have it do the work. It applies to a prompt that starts a turn, not to a message that steers a running one, and it can't be changed while a turn runs. It is not the work items' **Plan first**.
 
-> **Careful** **Full** and **Bypass permissions** let the agent run commands without asking. Use them in a sandbox you trust with the repository and its secrets.
-
 ## Choose the sandbox
 
 The sandbox sets where the agent's files live and its commands run. Choose the place in the **where** menu. Each place has one sandbox, where every agent's commands run directly. The menu says:
 
 - whether commands can reach the network;
-- whether commands can read the session's access token. Your ChatGPT sign-in itself is never in the sandbox. Hosted Claude Code, Codex and OpenCode receive a per-turn relay placeholder. In an OpenCode session on your own machine, commands can use the machine's login through the session's model relay, but cannot read it. A plan's token stays in its turn's relay on the machine.
+- whether commands can read the session's access token. Your ChatGPT sign-in, your plans' tokens and your machine's logins never enter the sandbox.
 
-The **lock** in the line, and the foot of **Options**, say the chosen sandbox's facts in full. For Claude Code and OpenCode, they show the mode in place of the first fact. On hosted it shows **Settings key via relay**. On a machine, for OpenCode it says **OpenCode relay** where commands have no other network, and **credentials on machine**: "Commands can use the OpenCode model relay. Provider credentials stay on the machine." For Claude Code it says **Claude relay only** where commands have no other network, and **Claude login via relay**.
+The **lock** in the line, and the foot of **Options**, say the chosen sandbox's facts in full. For Claude Code and OpenCode, they show the mode in place of the first fact.
 
 The sandboxes on offer depend on the platform and on the machine. Read [Sandboxes and security](/docs/security) for what each one protects. A sandbox that cannot be used is listed under **Listed, but not usable on this deployment**, with the reason.
 

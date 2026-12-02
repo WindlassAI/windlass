@@ -29,7 +29,7 @@ Some deployments offer a demo. The sign-in page then shows **Try the demo**. The
 
 ### Sign out
 
-Open the account menu and choose **Sign out**. This signs you out in this browser. Only this browser forgets its sign-in: the platform's token itself stays valid for up to 30 days. An account taken off the invitation list is refused at every call, whatever token it holds.
+Open the account menu and choose **Sign out**. This signs out this browser only. To end every sign-in, use [Sign out everywhere](/docs/security#signing-out-on-all-devices). An account taken off the invitation list is refused at every call, whatever token it holds.
 
 ## Connect GitHub
 
@@ -51,7 +51,7 @@ Settings then says **Connected as** your login and lists the accounts the connec
 
 ### What the GitHub App may do
 
-Windlass uses your GitHub user token to identify you and list your installations during connect, then revokes it. It keeps neither the user token nor the refresh token.
+Windlass uses your GitHub user token only during connect, to identify you and list your installations, then revokes it.
 
 With webhooks enabled, installing the App while connected adds the installation to your picker. An installation on your own GitHub account also appears there. **Reload** reads the repositories of installations already in your connection. If GitHub reports an uninstall, suspension, or repository removal, Windlass drops that installation from every affected connection. Reconnect to pick up any repositories you can still access.
 
@@ -75,7 +75,7 @@ Contents write is the widest of these. It covers every repository the installati
 - At GitHub, set the installation's **Repository access** to **Only select repositories**, and pick the repositories you want agents on.
 - Add a ruleset for each repository's default branch: block force pushes and deletions, and require a pull request before merging. Leave the App off the ruleset's bypass list. The platform pushes only `windlass/…` branches, so it keeps working, and it cannot write the default branch.
 
-Each token the platform makes for a clone or a push covers one repository and lasts an hour at most. It is given only to that one git command, and it is revoked when the command ends. The agent's sandbox is never given your GitHub access.
+The agent's sandbox is never given your GitHub access. Each clone or push uses a token for that one repository and that one git command, which lasts an hour at most.
 
 The App does not ask for the Workflows permission. So GitHub refuses a push that changes a file under `.github/workflows`. Take such a change out, or make it yourself.
 
