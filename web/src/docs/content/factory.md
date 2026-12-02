@@ -189,7 +189,7 @@ curl -X POST https://usewindlass.com/api/items \
   -d '{"repository":{"id":123456789},"title":"Fix the light","body":"...","start":true}'
 ```
 
-**The agent left out.** An item that names no `"harness"` runs the agent saved for its repository or your account. Where none is saved, it takes the first agent, Windlass first, that runs the item's model with something of yours paying for it (a Claude plan pays for Claude Code). It looks on Hosted first, then on your machines, online ones first, and waits for a machine that is offline. A place named or saved is the only one it looks at. With no model named or saved, each agent runs its own default. A Plan-first subtask that names its own agent runs where that agent can. A model is read as Windlass names it, for example `anthropic/claude-sonnet-4-5`, unless `"harness"` says whose name it is: `"harness": "claude"` with `"model": "sonnet"`. A model nothing at the place runs, or an effort the model does not take, is refused rather than swapped for another. To run Windlass whatever your connections pay for, send `"harness": "windlass"`.
+**The agent left out.** An item that names no `"agent"` runs the agent saved for its repository or your account. Where none is saved, it takes the first agent, Windlass first, that runs the item's model with something of yours paying for it (a Claude plan pays for Claude Code). It looks on Hosted first, then on your machines, online ones first, and waits for a machine that is offline. A place named or saved is the only one it looks at. With no model named or saved, each agent runs its own default. A Plan-first subtask that names its own agent runs where that agent can. A model is read as Windlass names it, for example `anthropic/claude-sonnet-4-5`, unless `"agent"` says whose name it is: `"agent": "claude"` with `"model": "sonnet"`. A model nothing at the place runs, or an effort the model does not take, is refused rather than swapped for another. To run Windlass whatever your connections pay for, send `"agent": "windlass"`.
 
 **API default change.** Clients that previously omitted `mode` to launch one implementer must now send `"mode": "single"`. Omitting `mode` selects Plan first and waits for owner approval when orchestration is enabled.
 
@@ -353,7 +353,7 @@ What changes with Claude Code, OpenCode or Codex:
 - **Publishing.** The platform commits what the agent left, pushes and opens the pull request, as it does for Windlass. The agent's own `git push` fails, because the sandbox holds no GitHub credential. The pull request's description is the item's.
 - **Cost.** Turns an API key pays for count against the item's dollar budget; turns on your plan don't (see [When the budget is used](#when-the-budget-is-used)). Where an agent reports no tokens, the page says **Not reported**, never 0. A turn that reports no tokens where tokens hold the budget stops the item: it asks you, and you can give up or hand over a pull request CI has read.
 
-From the API, send `"harness": "claude"`, `"opencode"` or `"codex"`, optionally with `"place"` naming the machine, and optionally `"model"`, for example `"sonnet"`, and `"effort"`, for example `"high"`. The machine's model list is on the **Machines** page. Issue filings use the saved work-item placement and agent.
+From the API, send `"agent": "claude"`, `"opencode"` or `"codex"`, optionally with `"place"` naming the machine, and optionally `"model"`, for example `"sonnet"`, and `"effort"`, for example `"high"`. The machine's model list is on the **Machines** page. Issue filings use the saved work-item placement and agent.
 
 ### Codex items
 
@@ -363,7 +363,7 @@ A Codex item runs the way a Claude Code or OpenCode item does above, with these 
 - **Tokens.** **Connections → Pay with** decides what pays for each turn. Turns your OpenAI key pays count toward the item's budget. Turns on your ChatGPT plan, or on a Codex login kept on that machine, don't.
 - **Asking and reporting.** Codex gets the same platform tools as the other agents, such as `report`, `ask_person`, `push` and `fetch_base` (see [When the agent asks you](#when-the-agent-asks-you)), and calls them without asking.
 
-From the API, send `"harness": "codex"`.
+From the API, send `"agent": "codex"`.
 
 ## The pipeline
 

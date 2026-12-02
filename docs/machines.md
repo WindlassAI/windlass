@@ -242,7 +242,7 @@ whose runner is below the deployment’s minimum. The form names the required re
 ### Claude Code sessions
 
 When the machine reports Claude Code, `createSession` accepts
-`harness: "claude"` with `docker-hardened`. Its turns pay as hosted ones do, through Connections → Pay with: the
+`agent: "claude"` with `docker-hardened`. Its turns pay as hosted ones do, through Connections → Pay with: the
 connected Claude plan through a relay on the machine ([Plans on this machine](#plans-on-this-machine)), or a
 Settings key. A login kept on the machine (`connect claude --this-machine`, or `windlass-runner login claude`) wins for that machine
 ([Claude Code's own login on this machine](#claude-codes-own-login-on-this-machine)). The platform clones the

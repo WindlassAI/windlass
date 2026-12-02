@@ -163,7 +163,7 @@ compatible online machine with room. Plan first plans with the item's agent: the
 the builder's agent where it runs, on the planning model (`reviewModel`, `reviewEffort`); the plan's critic runs
 Windlass where something pays for it there, else the builder's agent where it has a verdict channel. The saved
 agent and model pass to subtasks. A caller can also choose the place explicitly: with `WLP_MACHINES=1`, send
-`"place": {"kind": "machine", "machineId": "…"}` with the item. A machine runs every item in its one profile,
+`"place": {"machine": "…"}` with the item. A machine runs every item in its one profile,
 `docker-hardened`. When a turn is due and the machine is offline or does not answer, the item waits without
 spending its budget and resumes when the runner answers. Removing the machine stops outstanding work and asks
 the person to give up or hand over the commit the run already pushed.
@@ -265,7 +265,7 @@ take their subtask's agent choice, or the feature's (see [Subtask agents](#subta
 runs at the effort saved beside its model, else its agent's default, and a planner, reviewer or critic at the
 planning model's (`reviewEffort`).
 
-`CreateItemInput.harness` picks the builder: `windlass` (the default), or Claude Code, OpenCode or Codex by id
+`CreateItemInput.agent` picks the builder: `windlass` (the default), or Claude Code, OpenCode or Codex by id
 (`machineHarnesses` in `server/src/sandbox/harnesses.ts`): hosted where a connected plan or a Settings key pays for
 it, or on a machine that does not report it signed out (`makeSession` refuses `signIn: "none"`). Each item
 turn checks the machine's report again before its sandbox opens (`itemSignInRefusal` in
@@ -502,10 +502,10 @@ A runner that reports no per-slot capacity serves single-slot work. `WLP_FACTORY
 
 ### Subtask agents
 
-`PlanSubtask.agent` (`SubtaskAgent` in `server/src/contract/items.ts`) is `{ harness, model?, effort? }`; left out,
+`PlanSubtask.agent` (`SubtaskAgent` in `server/src/contract/items.ts`) is `{ agent, model?, effort? }`; left out,
 the subtask inherits the feature's resolved agent. The planner may propose it (`file_plan`'s `agent`; its prompt lists
 each agent's models on Hosted, where something pays for them, and each machine's `agentModels`), and the owner may
-change it with `edit_plan`. `agentOf` in `server/src/factory/feature-plan.ts` takes `windlass` and the agents whose
+change it with `edit_plan`; an older plan's `needs.harness` is read as the agent. `agentOf` in `server/src/factory/feature-plan.ts` takes `windlass` and the agents whose
 record allows subtasks (`SUBTASK_HARNESSES`: Claude Code, OpenCode and Codex), with a model and effort named by id.
 A subtask with no model runs the feature's model and effort for Windlass, else the agent's own default.
 
