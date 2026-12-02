@@ -12,16 +12,18 @@ import { CliError, platformOrigin } from "./platform.ts";
 import { readStdin } from "./terminal.ts";
 import { scrub } from "./token.ts";
 
-const USAGE = `Usage: npx @windlassai/cli connect claude|codex|--machine [--platform <url>] [--no-browser] [--token-stdin]
+const USAGE = `Usage: npx @windlassai/cli connect claude|codex|--machine [--platform <url>] [--no-browser] [--token-stdin] [--yes]
 
-  connect claude    Connect your Claude Pro or Max plan: approve in the browser, then
-                    claude setup-token runs here and its token goes to your account.
+  connect claude    Connect your Claude Pro or Max plan: approve in the browser and confirm
+                    here the account that approved, then claude setup-token runs here and
+                    its token goes to that account.
   connect claude --this-machine
                     Keep a Claude login on this machine only, for its Claude Code: claude
                     setup-token runs here and its token goes to the Windlass runner on this
                     computer. It never leaves this machine. Pair the machine first.
-  connect codex     Connect your ChatGPT plan: approve in the browser, then sign in with
-                    ChatGPT through Windlass here; the platform keeps and refreshes that sign-in.
+  connect codex     Connect your ChatGPT plan: approve in the browser and confirm here the
+                    account that approved, then sign in with ChatGPT through Windlass here;
+                    the platform keeps and refreshes that sign-in.
   connect codex --this-machine
                     Keep a ChatGPT login on this machine only, for its Codex: the Windlass
                     runner on this computer runs Codex's device sign-in in this terminal and
@@ -34,6 +36,8 @@ const USAGE = `Usage: npx @windlassai/cli connect claude|codex|--machine [--plat
   --platform <url>  The Windlass platform (default: WINDLASS_PLATFORM, else the hosted one).
   --no-browser      Print the approval page instead of opening it.
   --token-stdin     connect claude: read a setup token from standard input instead of running claude setup-token.
+  --yes             connect claude|codex: hand the plan to the account that approved without asking
+                    (needed where there is no terminal to ask on, as with --token-stdin).
   --local-claude    connect --machine: keep a Claude login on this machine without asking.`;
 
 async function main(argv: string[]): Promise<number> {
@@ -44,6 +48,7 @@ async function main(argv: string[]): Promise<number> {
 			platform: { type: "string" },
 			"no-browser": { type: "boolean" },
 			"token-stdin": { type: "boolean" },
+			yes: { type: "boolean" },
 			"this-machine": { type: "boolean" },
 			"local-claude": { type: "boolean" },
 			machine: { type: "boolean" },
@@ -61,6 +66,12 @@ async function main(argv: string[]): Promise<number> {
 	}
 	if (values["local-claude"] && !values.machine) {
 		console.error("--local-claude is for connect --machine. On a paired machine: connect claude --this-machine.");
+		return 2;
+	}
+	if (values.yes && (values.machine || values["this-machine"])) {
+		console.error(
+			"--yes is for connect claude or connect codex: it skips the question about the account that approved.",
+		);
 		return 2;
 	}
 	if (values["this-machine"]) {
@@ -97,7 +108,7 @@ async function main(argv: string[]): Promise<number> {
 		return 2;
 	}
 	const token = values["token-stdin"] ? await readStdin() : undefined;
-	await connectPlan(source, { platform, token, browser: !values["no-browser"] });
+	await connectPlan(source, { platform, token, browser: !values["no-browser"], yes: !!values.yes });
 	return 0;
 }
 

@@ -217,9 +217,10 @@ and, for an account link, the signed-in UID. The user actor checks the resulting
 on connection and again on each action.
 
 A signed-in user connects a ChatGPT plan with `npx @windlassai/cli connect codex` (`cli/`): after the user
-approves its code on the connect page, Windlass signs in on the user's own computer (OpenAI's sign-in takes
-only a loopback callback there), and the command posts the files it saved to `/platform/connect`
-(`server/src/connect-route.ts`), sealed in transit to the user's actor, which stores them encrypted.
+approves its code on the connect page and accepts, in the terminal, the account the platform says approved,
+Windlass signs in on the user's own computer (OpenAI's sign-in takes only a loopback callback there), and the
+command posts the files it saved to `/platform/connect` (`server/src/connect-route.ts`), sealed in transit to
+the user's actor, which stores them encrypted.
 See [Sign-ins](#sign-ins). `npx @windlassai/cli connect claude` connects a Claude plan the same way, with the token `claude setup-token` prints; plans and
 Settings keys are kept in `server/src/credentials/`.
 

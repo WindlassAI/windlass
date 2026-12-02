@@ -5,20 +5,18 @@
  * and the platform is a local stand-in that records every request.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
 	MACHINE_CONNECT_COMMAND,
 	RUNNER_CONTAINER,
 	THIS_MACHINE_CODEX_COMMAND,
 } from "../../server/src/contract/machine-setup.ts";
-import { cli } from "./stand-ins.ts";
+import { cli, onTerminal as terminal } from "./stand-ins.ts";
 
 const TOKEN = "sk-ant-oat01-" + "Hm4_q-9".repeat(13) + "XXBB";
 const IMAGE = "ghcr.io/windlassai/windlass-runner@sha256:" + "cd".repeat(32);
@@ -215,25 +213,9 @@ test("connect --machine with no terminal asks nothing and leaves Claude Code on 
 	);
 });
 
-/** The CLI on a terminal: under `script`, typing each of `answers` at each "Choose 1 or 2" in turn. */
-function onTerminal(args: string[], env: Record<string, string>, answers: string[] = []) {
-	const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
-	const command = [process.execPath, main, ...args].map(word => `'${word}'`).join(" ");
-	const child = spawn("script", ["-q", "-e", "-c", command, "/dev/null"], {
-		env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, DISPLAY: "", WAYLAND_DISPLAY: "", ...env },
-		stdio: ["pipe", "pipe", "pipe"],
-	});
-	let stdout = "";
-	let asked = 0;
-	child.stdout.on("data", chunk => {
-		stdout += chunk;
-		const questions = stdout.split("Choose 1 or 2").length - 1;
-		for (; asked < questions; asked++) child.stdin.write(answers[asked] ?? "\r");
-	});
-	return new Promise<{ code: number | null; stdout: string }>(resolve =>
-		child.on("close", code => resolve({ code, stdout })),
-	);
-}
+/** The CLI on a terminal, typing each of `answers` at each "Choose 1 or 2" in turn. */
+const onTerminal = (args: string[], env: Record<string, string>, answers: string[] = []) =>
+	terminal(bin, args, env, "Choose 1 or 2", answers);
 
 test("connect --machine at a terminal asks, and Enter keeps the plan from Windlass", async () => {
 	reset();

@@ -1,7 +1,8 @@
 /**
  * The connect command's HTTP routes (`CONNECT_PATHS`), `gh auth login`-style and without signing in:
  * `start` opens a request and answers the code the terminal shows; the user approves that code on the web
- * page (credentials/index.ts `approvePlanConnect`); the terminal polls `poll`, and only once approved runs
+ * page (credentials/index.ts `approvePlanConnect`); the terminal polls `poll`, which names the account that
+ * approved so its user can refuse to hand a plan to someone else's, and only once approved runs
  * `claude setup-token` (a Claude plan) or Windlass's own sign-in (a ChatGPT plan) and posts the token or the
  * sign-in's files to `connect`, which takes the approved request once and hands them, sealed, to the approving
  * user's actor. A body that is not a token or a finished sign-in at all, or one for the other plan, is refused
@@ -15,7 +16,7 @@ import { assertOrigin, serviceParams } from "./auth.js";
 import { config, ownEngineEndpoint } from "./config.js";
 import {
 	CONNECT_PATHS,
-	type ConnectRequestState,
+	type ConnectPoll,
 	type ConnectStart,
 	isPlanProvider,
 	type PlanProvider,
@@ -74,8 +75,8 @@ export async function connectResponse(request: Request, engine: Engine = ownEngi
 		const digest = connectCodeDigest.ofRequest(input?.request);
 		if (!digest) return json(400, { code: "bad_input" });
 		if (pathname === CONNECT_PATHS.poll) {
-			const state: ConnectRequestState = await requests(engine).internalPoll(digest);
-			return json(200, { state });
+			const answer: ConnectPoll = await requests(engine).internalPoll(digest);
+			return json(200, answer);
 		}
 		return await connect(engine, digest, input);
 	} catch (error) {

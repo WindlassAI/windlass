@@ -15,16 +15,22 @@ npx @windlassai/cli connect codex --this-machine
 
 1. The command shows a code like `KQ2M-8XF4` and opens the platform's connect page in your browser.
 2. Sign in there if needed, check that the page shows the same code, and choose **Approve**.
-3. The command then runs `claude setup-token` (through `npx @anthropic-ai/claude-code` when Claude Code is not
+3. The command names the account that approved, for example `Approved by a@b.com.`, and asks
+   `Hand your Claude plan to this account? [y/N]`. Whoever approves the code receives the plan, so answer `y`
+   only if that account is yours. Anything else hands nothing over.
+4. The command then runs `claude setup-token` (through `npx @anthropic-ai/claude-code` when Claude Code is not
    installed). Sign in to Claude when it asks. The command reads the token off that screen and hands it to
-   your account, which checks it with Anthropic and keeps it encrypted.
+   that account, which checks it with Anthropic and keeps it encrypted.
 
 The CLI never prints, logs or saves the token. If it cannot read the token from the screen, it asks you to paste
-it (hidden). To pass a token you already have: `npx @windlassai/cli connect claude --token-stdin < token.txt`.
+it (hidden). To pass a token you already have: `npx @windlassai/cli connect claude --token-stdin --yes < token.txt`.
+Without a terminal there is nobody to ask, so the command needs `--yes`: it still prints who approved, and hands
+the plan over without asking.
 
 ## connect codex
 
-1. As above: the command shows a code, and you approve it on the connect page.
+1. As above: the command shows a code, you approve it on the connect page, and the command asks before it hands
+   your ChatGPT plan to the account that approved.
 2. The command then runs Windlass's own ChatGPT sign-in on your computer (`npx -p windlass-agent@0.7.1 windlass login`,
    or your installed `windlass` when it is 0.7.x and at least that version). It opens your browser; approve
    there. Without a browser, it prints the link and you paste the address the browser ends on back into the
@@ -93,6 +99,7 @@ same login sign each other out. That is why there is no `--token-stdin` for Code
   `--this-machine`, which talks only to the local runner.
 - `--no-browser`: print the connect page's address instead of opening it (for `--machine` too).
 - `--token-stdin` (`connect claude` only): read the setup token from standard input instead of running `claude setup-token`.
+- `--yes` (`connect claude` and `connect codex`): hand the plan to the account that approved without asking. Needed where there is no terminal to ask on, as with `--token-stdin`.
 - `--this-machine` (`connect claude` and `connect codex`): keep the login on this computer's runner instead of connecting the plan to your account.
 - `--local-claude` (`connect --machine` only): keep a Claude login on this machine without asking.
 

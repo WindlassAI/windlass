@@ -14,6 +14,7 @@ process.env.WLP_CLIENT_IP_HEADER = "x-check-address";
 const { modelKeyCaller, planConnectCaller } = await import("../server/src/actors/internal.js");
 const { credentialActions: credentials, CREDENTIAL_TABLES } = await import("../server/src/credentials/index.js");
 type ChatgptPlan = import("../server/src/credentials/index.js").ChatgptPlan;
+type LinkedLogin = import("../server/src/contract.js").LinkedLogin;
 const { connectCodeDigest, connectTransitSubject, newConnectRequest } = await import(
 	"../server/src/credentials/connect-code.js"
 );
@@ -344,9 +345,17 @@ function connectWorld() {
 			},
 		);
 	const codes = connectCodes.config.actions!;
+	/** The names an account signs in with (the identity directory's `internalLinked`): its uid at GitHub unless a case says. */
+	const logins = new Map<string, LinkedLogin[]>();
 	const client = {
 		connectCodes: {
 			getOrCreate: (key: string[], { params }: { params: unknown }) => bind(codes, { db, key, conn: { params } }),
+		},
+		accountIdentities: {
+			getOrCreate: () => ({
+				internalLinked: async (uid: string) =>
+					logins.get(uid) ?? [{ provider: "github", display: uid, name: null, avatar: null }],
+			}),
 		},
 		user: {
 			get: ([uid]: string[], { params }: { params: unknown }) =>
@@ -358,13 +367,19 @@ function connectWorld() {
 	return {
 		sql,
 		holders,
+		logins,
 		db: (uid: string) => userOf(uid).context.db,
 		ready: async () => {
 			if (!("db" in connectCodes.config)) throw new Error("Missing connect-codes database");
 			await connectCodes.config.db.onMigrate(migrating as never);
 		},
-		/** A user's own call to the web actions. */
-		as: (uid: string) => ({ ...userOf(uid).context, client: () => client }) as never,
+		/** A user's own call to the web actions; `email` signs them in with a token that carries one. */
+		as: (uid: string, email: string | null = null) =>
+			({
+				...userOf(uid).context,
+				conn: { params: { token: issueUserToken({ uid, email, demo: false }, 0) } },
+				client: () => client,
+			}) as never,
 		plans: (uid: string) => credentials.modelPlans(userOf(uid).context),
 		/** A fresh client address per scenario, so the per-address budget is only met where a case means it. */
 		address: () => `198.51.100.${++address}`,
@@ -427,8 +442,13 @@ test("a terminal connects a plan only after its user approves the code, once", a
 	await assert.rejects(approve("plan-check-a", "not a code"), err => code(err) === "bad_input");
 	await assert.rejects(approve("plan-check-a", "AAAA-AAAA"), err => code(err) === "connect_code_not_found");
 	await assert.rejects(approve("plan-check-b", first.userCode), err => code(err) === "plans_off");
+	assert.deepEqual((await world.post(poll, { request: first.request })).body, { state: "pending" });
 	await approve("plan-check-a", first.userCode.toLowerCase().replace("-", " "));
-	assert.equal(await state(first.request), "approved");
+	// The terminal hears who approved, as the platform knows them: here the name the account signs in with.
+	assert.deepEqual((await world.post(poll, { request: first.request })).body, {
+		state: "approved",
+		approvedBy: "plan-check-a on GitHub",
+	});
 	// Decided once: neither the same user again nor another user can take it over.
 	await assert.rejects(approve("plan-check-c", first.userCode), err => code(err) === "connect_code_not_found");
 	await assert.rejects(approve("plan-check-a", first.userCode), err => code(err) === "connect_code_not_found");
@@ -449,7 +469,7 @@ test("a terminal connects a plan only after its user approves the code, once", a
 	// Denied: the terminal hears so and can never connect with it.
 	const denied = await open();
 	await credentials.denyPlanConnect(world.as("plan-check-a"), denied.userCode);
-	assert.equal(await state(denied.request), "denied");
+	assert.deepEqual((await world.post(poll, { request: denied.request })).body, { state: "denied" });
 	assert.equal((await world.post(connect, { request: denied.request, token: good })).status, 404);
 
 	// Refused by Anthropic: the request is spent, and the terminal starts again.
@@ -464,9 +484,47 @@ test("a terminal connects a plan only after its user approves the code, once", a
 	await approve("plan-check-a", retried.userCode);
 	const unavailable = await world.post(connect, { request: retried.request, token: unchecked });
 	assert.deepEqual([unavailable.status, unavailable.body.code], [503, "plan_check_unavailable"]);
-	assert.equal(await state(retried.request), "approved");
+	assert.deepEqual((await world.post(poll, { request: retried.request })).body, {
+		state: "approved",
+		approvedBy: "plan-check-a on GitHub",
+	});
 	assert.equal((await world.post(connect, { request: retried.request, token: good })).status, 200);
 	assert.equal(await state(retried.request), "expired");
+
+	// The approver is the email in the user's signed token where it carries one; else every name the account signs in
+	// with. An account with neither approves nothing: the terminal would have nobody to name.
+	const named = await open();
+	await credentials.approvePlanConnect(world.as("plan-check-a", "ada@example.com"), named.userCode, "anthropic");
+	assert.equal((await world.post(poll, { request: named.request })).body.approvedBy, "ada@example.com");
+	const linked = await open();
+	world.logins.set("plan-check-a", [
+		{ provider: "github", display: "ada", name: "Ada", avatar: null },
+		{ provider: "google", display: "ada@example.com", name: null, avatar: null },
+		{ provider: "google", display: null, name: "Ada", avatar: null },
+	]);
+	await approve("plan-check-a", linked.userCode);
+	assert.equal(
+		(await world.post(poll, { request: linked.request })).body.approvedBy,
+		"ada on GitHub, ada@example.com on Google",
+	);
+	const unnamed = await open();
+	world.logins.set("plan-check-a", []);
+	await assert.rejects(approve("plan-check-a", unnamed.userCode), err => code(err) === "approver_unnamed");
+	assert.equal(await state(unnamed.request), "pending");
+	world.logins.delete("plan-check-a");
+
+	// A deployed actor's table, made before requests named their approver, gains the column on wake.
+	const deployed = connectWorld();
+	t.after(() => deployed.close());
+	deployed.sql.exec(
+		`CREATE TABLE requests (request TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, provider TEXT NOT NULL,
+			state TEXT NOT NULL DEFAULT 'pending', uid TEXT, expires INTEGER NOT NULL)`,
+	);
+	await deployed.ready();
+	await deployed.ready();
+	const kept = (await deployed.post(start, { provider: "anthropic" })).body as { userCode: string; request: string };
+	await credentials.approvePlanConnect(deployed.as("plan-check-a"), kept.userCode, "anthropic");
+	assert.equal((await deployed.post(poll, { request: kept.request })).body.approvedBy, "plan-check-a on GitHub");
 
 	// Out of time: neither approved nor connected.
 	const late = await open();

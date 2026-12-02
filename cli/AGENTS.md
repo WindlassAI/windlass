@@ -21,7 +21,7 @@ Run one command from the repository root.
 - `./src/main.ts` parses the command line.
 - `./src/machine.ts` runs `connect --machine`: checks Docker, pulls the runner image named in `/platform/info`, runs the runner's `setup --connect` (`setupRunArgs`) and opens the approve page for the pairing code it reports.
 - `./src/local-login.ts` runs `connect claude|codex --this-machine` from a table per agent (`HERE`). Claude: `claude setup-token` here, then the token on the standard input of `windlass-runner login claude --token-stdin` in the local runner's container. Codex: `docker exec -it` the runner's `login codex` attached to this terminal, its exit code the CLI's. Also the questions at the end of `connect --machine` (`chooseLoginsHere`).
-- `./src/connect.ts` runs `connect <plan>`: start, browser approval, poll, then the plan's token or sign-in, hand-over (`PLAN_SOURCES`).
+- `./src/connect.ts` runs `connect <plan>`: start, browser approval, poll, the question about the account that approved (`--yes` skips it), then the plan's token or sign-in, hand-over (`PLAN_SOURCES`).
 - `./src/windlass-login.ts` runs `windlass login` for `connect codex` with a private `XDG_DATA_HOME` and reads back the sign-in's files (`SIGN_IN_UPLOAD_FILES`).
 - `./src/setup-token.ts` runs `claude setup-token` under `script` and keeps its output in memory.
 - `./src/token.ts` reads the token off terminal output and scrubs secrets out of messages.
@@ -31,7 +31,8 @@ Run one command from the repository root.
 ## Invariants
 
 - The machine setup's container and Docker messages come from `server/src/contract/machine-setup.ts`, which `server/src/install-script.ts` renders too; keep it import-free. The CLI never holds a machine's key: the runner makes it inside the container.
-- `PLATFORM_INFO_PATH` comes from `server/src/contract/limits.ts`. The wire (`CONNECT_PATHS`, `ConnectStart`, `validPlanToken`, `validSignInUpload`, the sign-in's file names and size limit, `SIGN_IN_WINDLASS_VERSION`) comes from `server/src/contract/connect.ts`; keep that module import-free.
+- `PLATFORM_INFO_PATH` comes from `server/src/contract/limits.ts`. The wire (`CONNECT_PATHS`, `ConnectStart`, `ConnectPoll`, `validPlanToken`, `validSignInUpload`, the sign-in's file names and size limit, `SIGN_IN_WINDLASS_VERSION`) comes from `server/src/contract/connect.ts`; keep that module import-free.
+- Whoever approves a code receives the plan. Nothing is obtained or sent before the approved poll names its approver (`approvedBy`, shown through `printable`) and the person says yes or passed `--yes`; with no terminal and no `--yes` the command refuses before it starts.
 - Never print, log or write the token or the sign-in's files. Every error goes through `scrub` in `./src/token.ts`.
 - `--this-machine` sends nothing to the platform: the token goes only to the local runner, on standard input. The CLI never holds a Codex login: a copy and the runner's would renew the same login and sign each other out.
 - Tests never reach real Docker or the network: stand-in `docker` and `claude` on PATH, stand-in platforms on 127.0.0.1.

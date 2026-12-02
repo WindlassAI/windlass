@@ -18,10 +18,10 @@ type Outcome = "approved" | "denied";
 const NEXT: Record<PlanProvider, React.ReactNode> = {
 	anthropic: (
 		<>
-			it runs <code>claude setup-token</code> and finishes there.
+			it names this account and asks before it runs <code>claude setup-token</code> and finishes there.
 		</>
 	),
-	openai: <>it signs in to ChatGPT in your browser and finishes there.</>,
+	openai: <>it names this account and asks before it signs in to ChatGPT in your browser and finishes there.</>,
 };
 
 /** What happens after approval, as a fact beside the code. */
