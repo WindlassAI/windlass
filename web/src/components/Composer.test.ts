@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlatformError } from "../api/client";
 import { createMockClient } from "../api/mock";
 import { handOver, takeHandover } from "../state/handover";
+import type { RunAccount } from "../../../server/src/factory/decide-run";
+import type { PayingAccount } from "../../../server/src/paying";
 import { Composer, type ComposerProps } from "./Composer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -259,31 +261,140 @@ describe("a limited plan's question", () => {
 	});
 });
 
-describe("another harness's model picker", () => {
-	it("names its models as the harness does, and tags its default as the start composer does, under their provider", () => {
-		const models = {
+describe("the model menu", () => {
+	const claudeModels = {
+		source: "harness" as const,
+		fetchedAt: null,
+		defaultModel: "opus",
+		models: [
+			{ id: "haiku", name: "Haiku", efforts: [] },
+			{ id: "opus", name: "Opus", efforts: ["low", "high"] },
+			{ id: "sonnet", name: null, efforts: [] },
+		],
+	};
+	/** decideRun's account with Claude Code's list on Hosted; nothing pays judged. */
+	const account: RunAccount = { paying: null, machines: [], models: () => ({ claude: claudeModels }) };
+	const run = { account, agent: "claude" as const, place: "hosted" as const };
+	const pill = () => host.querySelector('[data-picker="model"]') as HTMLButtonElement;
+	const rows = () => [...document.querySelectorAll('.ui-pop [role="menuitemradio"]')] as HTMLElement[];
+
+	it("lists the models decideRun runs on the session's agent by their one id, under their vendor, with the agent locked", () => {
+		show({ harness: "Claude Code", model: "opus", models: claudeModels, run });
+		// The session's model by its canonical name, from the agent's spelling.
+		expect(pill().dataset.value).toBe("anthropic/opus");
+		act(() => pill().click());
+		expect(rows().map(row => row.dataset.value)).toEqual(["anthropic/haiku", "anthropic/opus", "anthropic/sonnet"]);
+		expect(rows().find(row => row.getAttribute("aria-checked") === "true")?.dataset.value).toBe("anthropic/opus");
+		expect(document.querySelector(".ui-pop")?.textContent).toContain("Anthropic");
+		// The agent row: the session's agent pressed, every other one held back.
+		const logo = (id: string) => document.querySelector<HTMLButtonElement>(`.ui-pop [data-agent="${id}"]`)!;
+		expect(logo("claude").getAttribute("aria-pressed")).toBe("true");
+		expect(logo("windlass").getAttribute("aria-disabled")).toBe("true");
+		expect(logo("auto").getAttribute("aria-disabled")).toBe("true");
+		expect(document.querySelector(".picker-agent-line")?.textContent).toBe("Claude Code");
+	});
+
+	it("sends the chosen model's canonical id, and none while the session's stays chosen", async () => {
+		show({ harness: "Claude Code", model: "opus", models: claudeModels, run });
+		write("First");
+		await send();
+		expect(sent[0]?.model).toBeUndefined();
+		act(() => pill().click());
+		act(() =>
+			rows()
+				.find(row => row.dataset.value === "anthropic/sonnet")!
+				.click(),
+		);
+		write("Second");
+		await send();
+		expect(sent[1]?.model).toBe("anthropic/sonnet");
+	});
+
+	it("lists the agent's own default, checked while the session runs on it, and switches back to it by its own id", async () => {
+		const withDefault = {
+			...claudeModels,
+			defaultModel: "default",
+			models: [{ id: "default", name: "Default (recommended)", efforts: [] }, ...claudeModels.models],
+		};
+		const own = { ...run, account: { ...account, models: () => ({ claude: withDefault }) } };
+		show({ harness: "Claude Code", model: "default", models: withDefault, run: own });
+		expect(pill().textContent).toBe("Default (recommended)");
+		act(() => pill().click());
+		const checked = () => rows().find(row => row.getAttribute("aria-checked") === "true");
+		expect(checked()?.textContent).toContain("Default (recommended)");
+		act(() =>
+			rows()
+				.find(row => row.dataset.value === "anthropic/opus")!
+				.click(),
+		);
+		write("On Opus");
+		await send();
+		expect(sent[0]?.model).toBe("anthropic/opus");
+		// The session on Opus now: its default stays listed, and taking it switches back by the agent's own id.
+		show({ harness: "Claude Code", model: "opus", models: withDefault, run: own });
+		act(() => pill().click());
+		expect(checked()?.dataset.value).toBe("anthropic/opus");
+		act(() =>
+			rows()
+				.find(row => row.dataset.value === "inherit")!
+				.click(),
+		);
+		write("Back on the default");
+		await send();
+		expect(sent.at(-1)?.model).toBe("default");
+	});
+
+	it("says it is reading the models until the account is read", () => {
+		show({ harness: "Claude Code", model: "opus", models: claudeModels, run: { ...run, account: null } });
+		act(() => pill().click());
+		expect(document.querySelector(".ui-pop")?.textContent).toContain("Reading the models…");
+	});
+
+	it("lists a model nothing pays for, disabled, with why", () => {
+		// Windlass held to the ChatGPT plan: Sonnet would need the Anthropic key, so nothing pays for it.
+		const windlass = {
 			source: "harness" as const,
 			fetchedAt: null,
-			defaultModel: "opus",
+			defaultModel: "gpt-6-sol",
 			models: [
-				{ id: "haiku", name: "Haiku", efforts: [] },
-				{ id: "opus", name: "Opus", efforts: [] },
-				{ id: "sonnet", name: null, efforts: [] },
+				{ id: "gpt-6-sol", name: "GPT-6 Sol", efforts: [] },
+				{ id: "anthropic/claude-sonnet-4-5", name: "Sonnet 4.5", efforts: [] },
 			],
 		};
-		show({ harness: "Claude Code", model: "opus", models });
-		const pill = host.querySelector('[data-picker="model"]') as HTMLButtonElement;
-		act(() => pill.click());
-		const rows = [...document.querySelectorAll('.ui-pop [role="menuitemradio"]')] as HTMLElement[];
-		expect(rows.map(row => [row.dataset.value, row.querySelector(".ui-item-label")?.textContent])).toEqual([
-			["haiku", "Haiku"],
-			["opus", "Opus"],
-			["sonnet", "Sonnet"],
-		]);
-		expect(rows.find(row => row.dataset.value === "opus")?.textContent).toContain("default");
-		expect(document.querySelector(".ui-pop")?.textContent).toContain("Anthropic");
-		expect(rows.find(row => row.getAttribute("aria-checked") === "true")?.dataset.value).toBe("opus");
-		expect(pill.dataset.value).toBe("opus");
+		const paying: PayingAccount = {
+			keys: [],
+			plans: [
+				{
+					provider: "openai",
+					account: null,
+					addedAt: 0,
+					checkedAt: 1,
+					ok: true,
+					health: "ok",
+					limitedUntil: null,
+					resetKnown: false,
+					windows: [],
+					healthAt: null,
+					models: ["gpt-6-sol"],
+				},
+			],
+			plansAllowed: true,
+			payWith: [{ harness: "windlass", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+			machinesOffered: true,
+		};
+		const held: RunAccount = { paying, machines: [], models: () => ({ windlass }) };
+		show({
+			harness: null,
+			model: "gpt-6-sol",
+			models: windlass,
+			run: { account: held, agent: "windlass", place: "hosted" },
+		});
+		act(() => pill().click());
+		expect(rows().map(row => row.dataset.value)).toEqual(["openai/gpt-6-sol"]);
+		const unpaid = document.querySelector<HTMLElement>('.ui-pop [data-value="unpaid:anthropic/claude-sonnet-4-5"]');
+		expect(unpaid?.getAttribute("aria-disabled")).toBe("true");
+		expect(unpaid?.textContent).toContain("Plan only");
+		expect(document.querySelector(".ui-pop")?.textContent).toContain("Nothing pays for these");
 	});
 });
 

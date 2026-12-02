@@ -79,9 +79,6 @@
 	"web/src/components/AgentLogos.tsx": {
 		"case \"opencode\":": 1
 	},
-	"web/src/components/ModelPicker.tsx": {
-		"harness === \"windlass\"": 1
-	},
 	"web/src/components/SidePanel.tsx": {
 		"summary.harness !== \"windlass\"": 1,
 		"summary.harness === \"codex\"": 1,

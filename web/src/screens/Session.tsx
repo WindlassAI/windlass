@@ -54,7 +54,17 @@ import { useApp, useAuth } from "../state/app";
 import { takeHandover } from "../state/handover";
 import { useConnectionInputs } from "../state/connections";
 import { windlassModelsAt } from "../lib/availability";
-import { allowanceState, useAllowance, useHostedCredentials, useModels, useNow, type useSession } from "../state/hooks";
+import {
+	allowanceState,
+	useAllowance,
+	useCatalogReads,
+	useHostedCredentials,
+	useModels,
+	useNow,
+	type useSession,
+} from "../state/hooks";
+import { useRunAccount } from "../state/run";
+import { runPlace } from "../../../server/src/factory/decide-run";
 import {
 	requestPublish,
 	setPanelHidden,
@@ -384,7 +394,16 @@ export function Session({
 		state.summary?.place.kind === "hosted" && state.summary.harness !== "windlass" ? state.summary.harness : undefined;
 	const keys = useHostedCredentials(!!hostedAgent);
 	// A plan is offered for a hosted agent only where the user may pay with plans.
-	const connectionInputs = useConnectionInputs().inputs;
+	const connectionRead = useConnectionInputs();
+	const connectionInputs = connectionRead.inputs;
+	// The account as decideRun reads it, for the composer's model menu: a machine session's own machine and its catalogs.
+	const sessionPlace = state.summary?.place;
+	const machines = useMachines(sessionPlace?.kind === "machine");
+	const runMachines =
+		sessionPlace?.kind !== "machine"
+			? []
+			: (machines.list?.filter(one => one.machineId === sessionPlace.machineId) ?? (machines.error ? [] : null));
+	const runAccount = useRunAccount(runMachines, connectionRead, useCatalogReads(runMachines).catalogs);
 	const plansAllowed = connectionInputs?.plans.allowed ?? false;
 	const auth = useAuth();
 	const api = useMemo(() => client.session(auth, sessionId), [client, auth, sessionId]);
@@ -680,6 +699,7 @@ export function Session({
 								: windlassModelsAt(models.list, connectionInputs, summary.place.kind === "machine")
 						}
 						model={summary.model}
+						run={{ account: runAccount, agent: summary.harness ?? "windlass", place: runPlace(summary.place) }}
 						effort={summary.effort ?? null}
 						modelProblem={
 							hostedAgent

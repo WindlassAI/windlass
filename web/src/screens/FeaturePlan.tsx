@@ -12,6 +12,7 @@ import {
 	type ItemView,
 	type MachineSummary,
 	type DefaultPlace,
+	type HarnessId,
 	type PlanSubtask,
 	type SubtaskAgent,
 	type Waiting,
@@ -26,19 +27,21 @@ import { showsSubtasks } from "../components/Subtasks";
 import { Menu, type MenuItem, type MenuSpec } from "../components/ui/Menu";
 import { AgentGlyph, Pill } from "../components/ui/Pill";
 import { machineLabel } from "../lib/machines";
+import { SOURCE_WORDS, placeName, payerWords, runModelName, sourceOf } from "../lib/run";
 import {
-	SOURCE_WORDS,
-	agentsFor,
-	automaticWords,
-	offeredModels,
-	placeName,
-	payerWords,
+	agentChoices,
+	chosenRun,
+	offeredAt,
 	runEfforts,
-	runModelName,
-	shownRun,
-	sourceOf,
-} from "../lib/run";
-import type { ResolvedRun, RunAccount, RunAsk, RunContext } from "../../../server/src/factory/decide-run";
+	runOptions,
+	unpaidAt,
+	type AgentChoiceRun,
+	type ResolvedRun,
+	type RunAccount,
+	type RunAsk,
+	type RunContext,
+} from "../../../server/src/factory/decide-run";
+import { AgentModelMenu, type AgentChoice } from "../components/AgentModelMenu";
 import { HARNESS_NAMES } from "../lib/acp";
 import { RefusalNote } from "../components/RefusalNote";
 import {
@@ -62,7 +65,8 @@ import {
 import { compact, plural } from "../lib/format";
 import { subscriptionSpend } from "../lib/item-agent";
 import { useCostRates } from "../state/hooks";
-import { offeredGroups } from "../components/ModelPicker";
+import { offeredGroups, unpaidGroup } from "../components/ModelPicker";
+import { agentNote } from "../lib/choices";
 import { effortGroup } from "../components/TrayControls";
 import { agentChanged, agentParts, cleanAgent, preferredMachine } from "../lib/subtask-agents";
 import { subtaskFloor, sumBudgets } from "../lib/feature";
@@ -616,6 +620,7 @@ function PlanBody({
 			place: machine ? { machine: machine.machineId } : "hosted",
 			account: review.account,
 			context: review.context,
+			machines,
 			onAgent: agent =>
 				later ? void acting.act({ kind: "set_subtask_agent", key: task.key, agent }) : review.setAgent(task.key, agent),
 		};
@@ -1287,6 +1292,7 @@ interface AgentRow {
 	place: DefaultPlace;
 	account: RunAccount | null;
 	context: RunContext;
+	machines: readonly MachineSummary[] | null;
 	onAgent(agent: SubtaskAgent | null): void;
 }
 
@@ -1296,69 +1302,80 @@ const partAsk = (row: AgentRow, agent?: SubtaskAgent): RunAsk => ({
 	place: row.place,
 });
 
+/** The runs decideRun gives the part over its draft with `agent` as its own choice (`runOptions`). */
+const partOptions = (account: RunAccount, row: AgentRow, agent?: SubtaskAgent) =>
+	runOptions(account, row.context, "part", partAsk(row, agent));
+
 /** The part's run as shown: the server's, else decideRun's over the draft. */
 const partShown = (row: AgentRow): ResolvedRun | undefined =>
-	row.resolved ?? (row.account ? shownRun(row.account, row.context, "part", partAsk(row, row.draft)) : undefined);
+	row.resolved ?? (row.account ? chosenRun(partOptions(row.account, row, row.draft)) : undefined);
 
-function agentMenu(row: AgentRow, title: string): MenuSpec {
-	const current = row.draft?.harness ?? null;
-	const model = row.draft?.model ? canonicalModelId(row.draft.model, row.draft.harness) : null;
-	// Automatic keeps the part's model and effort: only the agent is left to decideRun.
+/** The part's agent and model in one menu: the agent row (Auto keeps the model), then the models decideRun runs. */
+function partMenu(row: AgentRow, account: RunAccount | null) {
+	const harness = row.draft?.harness;
+	const model = canonicalModelId(row.draft?.model, harness);
+	// Auto keeps the part's model and effort: only the agent is left to decideRun.
 	const unpinned = cleanAgent({ ...row.draft, harness: undefined });
-	const automatic = row.account ? shownRun(row.account, row.context, "part", partAsk(row, unpinned)) : row.inherited;
-	const agents = row.account ? agentsFor(row.account, row.context, "part", partAsk(row), model) : [];
+	const automatic = account ? chosenRun(partOptions(account, row, unpinned)) : row.inherited;
+	const choices = account ? agentChoices(partOptions(account, row), model ?? undefined) : [];
+	const agents: AgentChoice[] = choices.map(choice => partAgent(row, choice, harness, automatic));
+	// An agent the model refuses but its own default runs: taking it clears the model and effort in the same save.
+	const onDefault = new Set(choices.filter(choice => choice.refused && choice.onDefault).map(choice => choice.agent));
+	const chosenOptions = account ? partOptions(account, row, harness && { harness }) : null;
+	const offered = chosenOptions ? offeredAt(chosenOptions) : null;
+	const unpaidModels = chosenOptions ? unpaidAt(chosenOptions) : [];
+	const unpaid = unpaidGroup(unpaidModels, model ?? "");
+	const onAgent = (agent: HarnessId | null) => {
+		if (!agent) return row.onAgent(unpinned ?? null);
+		if (onDefault.has(agent)) return row.onAgent(cleanAgent({ harness: agent }) ?? null);
+		row.onAgent(cleanAgent({ ...row.draft, harness: agent }) ?? null);
+	};
 	return {
-		label: `Agent for ${title}`,
-		width: 300,
+		agents,
+		auto: !harness,
+		onAgent,
 		groups: [
-			{
-				id: "default",
-				items: [
-					{
-						id: "default",
-						label: automaticWords(automatic),
-						description:
-							automatic?.refused ??
-							(automatic && `${runModelName(automatic)}, ${SOURCE_WORDS[sourceOf(automatic, ["agent", "model"])]}.`),
-						wrap: true,
-						checked: current === null,
-						onSelect: () => row.onAgent(unpinned ?? null),
-					},
-				],
-			},
-			{
-				id: "agents",
-				items: agents.map(agent => ({
-					id: agent,
-					label: HARNESS_NAMES[agent],
-					checked: current === agent,
-					onSelect: () => row.onAgent(cleanAgent({ ...row.draft, harness: agent }) ?? null),
-				})),
-			},
+			...offeredGroups({
+				offered,
+				chosen: model ?? "",
+				inherit: { label: "The feature's model" },
+				unpaid: unpaidModels,
+				// The model alone: the agent stays as it was, chosen or decideRun's. A new model drops the old one's effort.
+				onChoose: chosen => row.onAgent(cleanAgent({ harness, model: chosen }) ?? null),
+			}),
+			...(unpaid ? [unpaid] : []),
 		],
+		empty: offered === null ? "Reading the models…" : "No model runs here with what you connected.",
 	};
 }
 
-function modelMenu(row: AgentRow): MenuSpec {
-	const harness = row.draft?.harness;
-	const offered = row.account
-		? offeredModels(row.account, row.context, "part", partAsk(row, harness && { harness }))
-		: null;
-	return {
-		label: "Model",
-		width: 340,
-		maxHeight: 460,
-		filter: (offered?.length ?? 0) > 7 ? { placeholder: "Filter models…" } : undefined,
-		groups: offeredGroups({
-			offered,
-			chosen: canonicalModelId(row.draft?.model, harness) ?? "",
-			inherit: { label: "The feature's model" },
-			// The model alone: the agent stays as it was, chosen or decideRun's. A new model drops the old one's effort.
-			onChoose: model => row.onAgent(cleanAgent({ harness, model }) ?? null),
-		}),
-		empty: offered === null ? "Reading the models…" : "No model runs here with what you connected.",
-		hints: false,
-	};
+/**
+ * One agent of the part's row. One the model refuses but its own default runs stays open, saying so. The part's place
+ * is the plan's, so one that runs only at another place stays refused, saying where it runs.
+ */
+function partAgent(
+	row: AgentRow,
+	choice: AgentChoiceRun,
+	harness: HarnessId | undefined,
+	automatic: ResolvedRun | undefined,
+): AgentChoice {
+	const { agent, refused, onDefault, elsewhere } = choice;
+	if (agent === harness) return { id: agent, state: "chosen", ...(refused && { reason: refused }) };
+	if (refused && onDefault)
+		return { id: agent, state: "available", note: agentNote(choice, row.machines) ?? undefined };
+	if (refused) {
+		const reason = elsewhere ? elsewhereWords(elsewhere, row) : refused;
+		return { id: agent, state: "refused", reason };
+	}
+	const picked = !harness && automatic && !automatic.refused && automatic.agent === agent;
+	return { id: agent, state: picked ? "auto-pick" : "available" };
+}
+
+/** "Runs on nas; this part runs on Hosted": where an agent the part's place refuses runs instead. */
+function elsewhereWords(elsewhere: NonNullable<AgentChoiceRun["elsewhere"]>, row: AgentRow): string {
+	const there = placeName(elsewhere.place, row.machines);
+	const model = elsewhere.onDefault ? " on its default model" : "";
+	return `Runs on ${there}${model}; this part runs on ${placeName(row.place, row.machines)}`;
 }
 
 function effortMenu(row: AgentRow, efforts: string[], model: string): MenuSpec {
@@ -1433,8 +1450,11 @@ function SubtaskAgentFact({
 			<dd>
 				{editing ? (
 					<span className="plan-place-picks">
-						<Menu
-							spec={agentMenu(row, title)}
+						<AgentModelMenu
+							{...partMenu(row, row.account)}
+							label={`Model and agent for ${title}`}
+							open={picking}
+							onOpenChange={setPicking}
 							trigger={props => (
 								<Pill
 									{...props}
@@ -1444,24 +1464,9 @@ function SubtaskAgentFact({
 									dotLabel={row.changed ? "changed, not saved" : undefined}
 									className="plan-place-pick"
 									icon={<AgentGlyph harness={harness} size={11} />}
-									aria-label={`Agent: ${parts.name}`}
+									aria-label={`Model: ${parts.model} on ${parts.name}`}
 								>
-									{parts.name}
-								</Pill>
-							)}
-						/>
-						<Menu
-							spec={modelMenu(row)}
-							open={picking}
-							onOpenChange={setPicking}
-							trigger={props => (
-								<Pill
-									{...props}
-									disabled={disabled}
-									className="plan-place-pick plan-place-allow"
-									aria-label={`Model: ${parts.model}`}
-								>
-									{parts.model}
+									{parts.name} · {parts.model}
 								</Pill>
 							)}
 						/>

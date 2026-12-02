@@ -16,12 +16,9 @@ import {
 	type RunPayer,
 } from "@contract";
 import {
-	AGENT_ORDER,
 	asShown,
 	decideRun,
 	deploymentSize,
-	isRefused,
-	offeredModels,
 	type OfferedModel,
 	type ResolvedRun,
 	type RunAccount,
@@ -30,7 +27,7 @@ import {
 	type RunRole,
 	type RunSettings,
 } from "../../../server/src/factory/decide-run";
-import { modelsAt, runnable, type ModelSources } from "../../../server/src/factory/agent-models.js";
+import { modelsAt, type ModelSources } from "../../../server/src/factory/agent-models.js";
 import { hasRoom } from "../../../server/src/factory/default-place";
 import { capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
 import type { ListedProfile } from "../../../server/src/sandbox/availability.js";
@@ -111,34 +108,8 @@ export const shownRun = (account: RunAccount, context: RunContext, role: RunRole
 export const refusedForModel = (run: Pick<ResolvedRun, "refused" | "refusedCode">) =>
 	!!run.refused && run.refusedCode === "bad_model";
 
-const PLANNING: readonly RunRole[] = ["planner", "reviewer", "critic"];
-
-/** The layer key a role's model is chosen in: the planning model for planner, reviewer and critic. */
-export const modelKey = (role: RunRole) => (PLANNING.includes(role) ? "reviewModel" : "model");
-
 /** The models a picker lists (`offeredModels`), with the run each makes. */
-export { offeredModels, type OfferedModel };
-
-/** The agents decideRun runs `model` on (null: the layers' model) as the item's choice, in its order. */
-export function agentsFor(
-	account: RunAccount,
-	context: RunContext,
-	role: RunRole,
-	ask: RunAsk = {},
-	model?: string | null,
-): HarnessId[] {
-	return AGENT_ORDER.filter(agent => {
-		const item = { ...context.item, harness: agent, ...(model && { [modelKey(role)]: model }) };
-		return !isRefused(decideRun(account, { ...context, item }, role, ask));
-	});
-}
-
-/** The efforts the run's model takes, as its agent lists them where it runs. */
-export function runEfforts(account: RunAccount, run: Pick<ResolvedRun, "agent" | "model" | "place">): string[] {
-	const list = runnable(account.models(run.place)[run.agent]);
-	const id = run.model ?? list?.defaultModel;
-	return list?.models.find(model => model.id === id)?.efforts ?? [];
-}
+export type { OfferedModel };
 
 /** The strongest source among some of the run's parts: an item's choice over a repository's over yours. */
 export function sourceOf(
@@ -149,19 +120,6 @@ export function sourceOf(
 		.map(key => run.sources[key])
 		.reduce((a, b) => (ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a), "deployment");
 }
-
-/**
- * The agent with none chosen on this layer, as an agent picker's first row says it: "Automatic (Claude Code)". A run
- * decideRun refuses names no agent: just "Automatic".
- */
-export const automaticWords = (run: Pick<ResolvedRun, "agent" | "refused"> | null | undefined) =>
-	run && !run.refused ? `Automatic (${HARNESS_NAMES[run.agent]})` : "Automatic";
-
-/** An agent picker's choices: the agent decideRun picks with none chosen here, then those it accepts. */
-export const agentOptions = (automatic: Pick<ResolvedRun, "agent" | "refused">, agents: readonly HarnessId[]) => [
-	{ value: "" as const, label: automaticWords(automatic) },
-	...agents.map(agent => ({ value: agent, label: HARNESS_NAMES[agent] })),
-];
 
 export const SOURCE_WORDS: Record<RunSource, string> = {
 	deployment: "the default",
