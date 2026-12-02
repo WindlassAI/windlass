@@ -83,7 +83,7 @@ When the agent is **idle**, type in **Tell the agent what to do** and press <kbd
 
 A finished session is not closed. Send another prompt to go on from where it stopped. There is no separate resume step.
 
-The mode, the model and the effort sit in the field's toolbar. For Windlass, the model picker groups the models by who serves them, each group with whose credential it uses: your ChatGPT plan, a provider's Settings key, or a machine's sign-in. A Windlass session keeps its provider: start a new session to change providers. For Claude Code, OpenCode and Codex, the picker lists the models the agent offered for this session; where it offered only one, a quiet word names it instead. The effort picker beside the model sets the reasoning effort, for models that take one.
+The mode, the model and the effort sit in the field's toolbar. The model menu lists the models the session's agent runs at its place, grouped by vendor, each saying what pays for it: a plan, a Settings key, or the agent's own login on the machine. The agent's own default, such as Claude Code's **Default (recommended)**, stays at the top, so a switch can go back to it. The agent logos atop the menu show the session's agent; another agent needs a new session. A Windlass session keeps its provider: start a new session to change providers. Where an agent offered only one model, a quiet word names it instead. The effort picker beside the model sets the reasoning effort, for models that take one.
 
 You can change the model, effort and mode before each prompt. While a turn runs, only the mode can be changed, and it **applies from the next prompt**.
 

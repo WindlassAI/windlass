@@ -30,18 +30,29 @@
  */
 import {
 	MAX_PROMPT_CHARS,
+	type DefaultPlace,
+	type HarnessId,
 	type ModelList,
 	PLAN_ASK,
 	type PromptInput,
 	type SessionMode,
 	type SessionStatus,
 } from "@contract";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { errorMessage, hasReason } from "../api/client";
 import { isLimitRefusal } from "../api/errors";
 import { count } from "../lib/format";
-import { effortsOf, modelIds } from "../lib/models";
-import { modelDisplay, modelMenu as sharedModelMenu } from "./ModelPicker";
+import { effortsOf, modelIds, modelWords } from "../lib/models";
+import {
+	AGENT_ORDER,
+	offeredAt,
+	runEfforts,
+	runOptions,
+	type RunAccount,
+} from "../../../server/src/factory/decide-run";
+import { canonicalModelId } from "../../../server/src/sandbox/harnesses.js";
+import { AgentModelMenu } from "./AgentModelMenu";
+import { offeredGroups } from "./ModelPicker";
 import { effortGroup } from "./TrayControls";
 import { linkProps } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
@@ -57,8 +68,13 @@ export interface ComposerProps {
 	online: boolean;
 	/** The models the user may choose and the efforts of each; null until they are known. */
 	models: ModelList | null;
-	/** The model the session is on. */
+	/** The model the session is on, as its agent spells it. */
 	model: string;
+	/**
+	 * What the model menu lists: the account as decideRun reads it (null while it is read), and the session's agent and
+	 * place. Each model is offered as decideRun runs it there (`offeredAt`), as the server decides a switch.
+	 */
+	run?: { account: RunAccount | null; agent: HarnessId; place: DefaultPlace } | null;
 	/** The effort the session's turns run at; null for the model's default. */
 	effort?: string | null;
 	modelProblem?: (model: string) => string | null;
@@ -192,6 +208,7 @@ export function Composer({
 	online,
 	models,
 	model,
+	run = null,
 	effort: sessionEffort = null,
 	modelProblem,
 	onSend,
@@ -212,6 +229,7 @@ export function Composer({
 	const [limited, setLimited] = useState(initial?.limit === true);
 	/** A refusal that clears itself: the turn could not take the message just now. */
 	const [notice, setNotice] = useState<string | null>(null);
+	/** The model chosen here, canonical (`provider/model`); null while the session's applies. */
 	const [chosenModel, setChosenModel] = useState<string | null>(null);
 	/** The effort chosen here, "" for the default; null until one is, while the session's applies. */
 	const [chosenEffort, setChosenEffort] = useState<string | null>(null);
@@ -241,9 +259,25 @@ export function Composer({
 	const steering = status === "running" || status === "waiting" || holding;
 	const writable = (idle || steering) && !closed;
 	const busy = !writable || sending;
-	const currentModel = chosenModel ?? model;
-	const offered = modelIds(models);
-	const efforts = effortsOf(models, currentModel);
+	const agent: HarnessId = run?.agent ?? (harness === null ? "windlass" : agentId(harness));
+	// The session's model by its one id: the summary holds the agent's spelling. Null is the agent's default.
+	const sessionModel = canonicalModelId(model, agent);
+	const currentModel = chosenModel ?? sessionModel;
+	const account = run?.account ?? null;
+	const placeKey = JSON.stringify(run?.place ?? null);
+	// The models decideRun runs on the session's agent at its place, each with what pays: as the server decides a switch.
+	const offered = useMemo(() => {
+		if (!account || !run) return null;
+		return offeredAt(
+			runOptions(account, { item: { harness: agent } }, "session", { agent, place: run.place }),
+			run.place,
+		);
+	}, [account, agent, placeKey]);
+	const chosenRun = chosenModel ? offered?.find(one => one.model === chosenModel)?.run : undefined;
+	// The model as the agent spells it: the session's, or the chosen one as decideRun spelled it.
+	const spelledModel = chosenRun?.model ?? model;
+	const listed = modelIds(models);
+	const efforts = chosenRun && account ? runEfforts(account, chosenRun) : effortsOf(models, model);
 	// An effort the chosen model does not take is not sent: the picker is back at the default.
 	const wantedEffort = chosenEffort ?? sessionEffort ?? "";
 	const currentEffort = efforts.includes(wantedEffort) ? wantedEffort : "";
@@ -251,12 +285,10 @@ export function Composer({
 	const effortInput =
 		efforts.length === 0 || currentEffort === (sessionEffort ?? "") ? undefined : currentEffort || null;
 	// An agent's own list draws its pickers only where it offers a choice.
-	const modelPicker = harness === null || offered.length > 1;
-	// A model by the name every picker gives it: an agent's own name where it gave one, the id in words otherwise.
-	const harnessId = harness === null ? "windlass" : agentId(harness);
-	const harnessModelLabel = (id: string) => modelDisplay(harnessId, models, id);
+	const modelPicker = harness === null || listed.length > 1;
+	const modelName = currentModel ? modelWords(currentModel) : `${harness ?? "The agent"}'s default model`;
 	const tooLong = text.length > MAX_PROMPT_CHARS;
-	const keyProblem = idle ? modelProblem?.(currentModel) : null;
+	const keyProblem = idle ? modelProblem?.(spelledModel) : null;
 	const canSend = !keyProblem && writable && online && !sending && text.trim() !== "" && !tooLong;
 	const reason =
 		closed ||
@@ -346,7 +378,7 @@ export function Composer({
 			: {
 					text: content,
 					idempotencyKey,
-					model: chosenModel !== null && chosenModel !== model ? chosenModel : undefined,
+					model: chosenModel !== null && chosenModel !== sessionModel ? chosenModel : undefined,
 					effort: effortInput,
 				};
 		try {
@@ -408,32 +440,28 @@ export function Composer({
 		void send();
 	};
 
-	// The model, as every picker lists it: by provider, with whose credential it uses; the effort is its own picker beside it.
-	const modelMenu: MenuSpec = sharedModelMenu({
-		harness: harnessId,
-		list: models,
-		chosen: currentModel,
-		onChoose: setChosenModel,
-		credentials: harness === null,
-		footer:
-			harness !== null && models ? (
-				<p className="ui-menu-note">{`The models ${harness} offered for this agent.`}</p>
-			) : undefined,
-	});
+	// The model, as the launch tray lists it: by vendor, each with what pays; the agent row shows the session's, locked.
+	// The effort is its own picker beside it.
 	const modelTitle = idle ? undefined : "For the next turn; a message to the running turn uses its model and effort";
 	const modelPill = (
-		<Menu
-			spec={modelMenu}
+		<AgentModelMenu
+			label="Model"
+			agents={AGENT_ORDER.map(id => ({ id, state: id === agent ? "chosen" : "available" }))}
+			auto={false}
+			locked={agent}
+			onAgent={() => undefined}
+			groups={offeredGroups({ offered, chosen: currentModel ?? "", onChoose: setChosenModel })}
+			empty={offered === null ? "Reading the models…" : "No model runs here with what you connected."}
 			side="top"
 			trigger={props => (
 				<Pill
 					{...props}
 					data-picker="model"
-					data-value={currentModel}
+					data-value={currentModel ?? ""}
 					disabled={!idle}
-					aria-label={`Model: ${harnessModelLabel(currentModel)}${modelTitle ? `. ${modelTitle}` : ""}`}
+					aria-label={`Model: ${modelName}${modelTitle ? `. ${modelTitle}` : ""}`}
 				>
-					{harnessModelLabel(currentModel)}
+					{modelName}
 				</Pill>
 			)}
 		/>
@@ -443,7 +471,7 @@ export function Composer({
 	const effortMenu: MenuSpec = {
 		label: "Effort",
 		width: 220,
-		groups: [effortGroup(efforts, currentEffort, harnessModelLabel(currentModel), setChosenEffort)],
+		groups: [effortGroup(efforts, currentEffort, modelName, setChosenEffort)],
 		hints: false,
 	};
 	const effortPill =
@@ -659,9 +687,7 @@ export function Composer({
 						<>
 							{effortPill}
 							<span className="mini-note" title={`The model is the one ${harness} starts on; it offered no other.`}>
-								{offered.length === 1 && (currentModel !== "default" || models?.models[0]?.name)
-									? harnessModelLabel(currentModel)
-									: `${harness}'s default model`}
+								{modelName}
 							</span>
 						</>
 					)}

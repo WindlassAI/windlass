@@ -217,9 +217,10 @@ export function AgentModelMenu({
 	open,
 	onOpenChange,
 	surface,
+	side,
 	...options
 }: Omit<AgentModelMenuOptions, "focus" | "onFocus" | "rowId"> &
-	Pick<MenuProps, "trigger" | "open" | "onOpenChange" | "surface">) {
+	Pick<MenuProps, "trigger" | "open" | "onOpenChange" | "surface" | "side">) {
 	const rowId = useId();
 	const [focus, setFocus] = useState<number | null>(null);
 	return (
@@ -228,6 +229,7 @@ export function AgentModelMenu({
 			trigger={trigger}
 			open={open}
 			surface={surface}
+			side={side}
 			onOpenChange={next => {
 				setFocus(null);
 				onOpenChange?.(next);

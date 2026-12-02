@@ -1147,27 +1147,22 @@ describe("agents in a feature's plan", () => {
 		[...row(key).querySelectorAll(".plan-task-facts > div")]
 			.find(candidate => candidate.querySelector("dt")?.textContent === term)
 			?.querySelector("dd")?.textContent ?? null;
-	const agentPill = (key: string) => row(key).querySelector('button[aria-label^="Agent:"]') as HTMLButtonElement;
+	/** A logo of the agent row atop the open model menu; "auto" is Auto. */
+	const logo = (id: string) => document.querySelector<HTMLButtonElement>(`.ui-pop [data-agent="${id}"]`)!;
 	const modelPill = (key: string) => row(key).querySelector('button[aria-label^="Model:"]') as HTMLButtonElement;
 	const pill = (label: string, within: ParentNode = host) =>
 		[...within.querySelectorAll("button")].find(
 			candidate => candidate.getAttribute("aria-label") === label,
 		) as HTMLButtonElement;
-	const menuRow = (name: string) =>
-		[...document.querySelectorAll('[role="menuitemradio"]')].find(candidate =>
-			candidate.textContent?.startsWith(name),
-		) as HTMLElement | undefined;
 	it("names each subtask's agent, model and effort, and approves a Claude Code part with nothing to tick", async () => {
 		make({ items: "features" });
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await show(`/items/${feature.id}`);
 		// On the plan: the planner's proposal, the model by the name its machine reported.
-		expect(pill("Agent: Claude Code", row("templates"))).toBeTruthy();
-		expect(pill("Model: Opus", row("templates"))).toBeTruthy();
+		expect(pill("Model: Opus on Claude Code", row("templates"))).toBeTruthy();
 		expect(pill("Effort: high", row("templates"))).toBeTruthy();
-		expect(pill("Agent: Windlass", row("sender"))).toBeTruthy();
 		// No agent of its own: the part shows the model it resolves to, and where that comes from.
-		expect(pill("Model: GPT-6 Luna", row("sender"))).toBeTruthy();
+		expect(pill("Model: GPT-6 Luna on Windlass", row("sender"))).toBeTruthy();
 		expect(fact("sender", "agent")).toContain("— set for this repository");
 		// On the approval card: each subtask's agent, said the same way for every agent, and no box to tick.
 		const card = host.querySelector(".plan-question") as HTMLElement;
@@ -1203,11 +1198,11 @@ describe("agents in a feature's plan", () => {
 		await api().setMachineSecrets({ machineId: "m_nas", send: false });
 		await show(`/items/${feature.id}`);
 		expect(host.querySelectorAll(".plan-route-places")[1]?.textContent).toContain("Hosted gets secrets");
-		act(() => agentPill("sender").click());
-		// Only the agents decideRun runs the part on at Hosted, after the automatic one.
-		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
-		expect(rows[0]?.textContent).toMatch(/^Automatic \(/);
-		expect(rows.some(one => one.getAttribute("aria-disabled") === "true")).toBe(false);
+		act(() => modelPill("sender").click());
+		// The agents as decideRun judges the part at Hosted: Auto pressed, with Windlass its pick.
+		expect(logo("auto").getAttribute("aria-pressed")).toBe("true");
+		expect(logo("windlass").getAttribute("aria-disabled")).toBeNull();
+		expect(document.querySelector(".picker-agent-line")?.textContent).toBe("Automatic · picks Windlass");
 	});
 
 	it("reads the current default for inherited agents, Codex among them", async () => {
@@ -1242,18 +1237,17 @@ describe("agents in a feature's plan", () => {
 		const model = (await api().item(feature.id)).plan?.subtasks[1]?.agent;
 		expect(model?.model).toBeTruthy();
 		expect(model?.harness).toBeUndefined();
-		// The agent is an override after the model: Automatic first, then only the agents decideRun accepts.
-		act(() => agentPill("sender").click());
-		const agents = [...document.querySelectorAll('[role="menuitemradio"]')];
-		expect(agents[0]?.querySelector(".ui-item-label")?.textContent).toMatch(/^Automatic \(/);
-		expect(agents.some(one => one.getAttribute("aria-disabled") === "true")).toBe(false);
-		act(() => menuRow("Claude Code")!.click());
+		// The agent is an override after the model, in the same menu's logo row: Auto pressed, Claude Code taken.
+		act(() => modelPill("sender").click());
+		expect(logo("auto").getAttribute("aria-pressed")).toBe("true");
+		expect(logo("claude").getAttribute("aria-disabled")).toBeNull();
+		act(() => logo("claude").click());
 		await act(async () => button("Save as version 3")?.click());
 		await settle();
 		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ harness: "claude", model: model?.model });
-		// Automatic clears the agent and keeps the model.
-		act(() => agentPill("sender").click());
-		act(() => menuRow("Automatic")!.click());
+		// Auto clears the agent and keeps the model. Taking a logo leaves the menu open.
+		if (modelPill("sender").getAttribute("aria-expanded") !== "true") act(() => modelPill("sender").click());
+		act(() => logo("auto").click());
 		await act(async () => button("Save as version 4")?.click());
 		await settle();
 		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ model: model?.model });

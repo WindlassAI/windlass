@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlatformError } from "../api/client";
 import { createMockClient } from "../api/mock";
 import { handOver, takeHandover } from "../state/handover";
+import type { RunAccount } from "../../../server/src/factory/decide-run";
 import { Composer, type ComposerProps } from "./Composer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -259,31 +260,59 @@ describe("a limited plan's question", () => {
 	});
 });
 
-describe("another harness's model picker", () => {
-	it("names its models as the harness does, and tags its default as the start composer does, under their provider", () => {
-		const models = {
-			source: "harness" as const,
-			fetchedAt: null,
-			defaultModel: "opus",
-			models: [
-				{ id: "haiku", name: "Haiku", efforts: [] },
-				{ id: "opus", name: "Opus", efforts: [] },
-				{ id: "sonnet", name: null, efforts: [] },
-			],
-		};
-		show({ harness: "Claude Code", model: "opus", models });
-		const pill = host.querySelector('[data-picker="model"]') as HTMLButtonElement;
-		act(() => pill.click());
-		const rows = [...document.querySelectorAll('.ui-pop [role="menuitemradio"]')] as HTMLElement[];
-		expect(rows.map(row => [row.dataset.value, row.querySelector(".ui-item-label")?.textContent])).toEqual([
-			["haiku", "Haiku"],
-			["opus", "Opus"],
-			["sonnet", "Sonnet"],
-		]);
-		expect(rows.find(row => row.dataset.value === "opus")?.textContent).toContain("default");
+describe("the model menu", () => {
+	const claudeModels = {
+		source: "harness" as const,
+		fetchedAt: null,
+		defaultModel: "opus",
+		models: [
+			{ id: "haiku", name: "Haiku", efforts: [] },
+			{ id: "opus", name: "Opus", efforts: ["low", "high"] },
+			{ id: "sonnet", name: null, efforts: [] },
+		],
+	};
+	/** decideRun's account with Claude Code's list on Hosted; nothing pays judged. */
+	const account: RunAccount = { paying: null, machines: [], models: () => ({ claude: claudeModels }) };
+	const run = { account, agent: "claude" as const, place: "hosted" as const };
+	const pill = () => host.querySelector('[data-picker="model"]') as HTMLButtonElement;
+	const rows = () => [...document.querySelectorAll('.ui-pop [role="menuitemradio"]')] as HTMLElement[];
+
+	it("lists the models decideRun runs on the session's agent by their one id, under their vendor, with the agent locked", () => {
+		show({ harness: "Claude Code", model: "opus", models: claudeModels, run });
+		// The session's model by its canonical name, from the agent's spelling.
+		expect(pill().dataset.value).toBe("anthropic/opus");
+		act(() => pill().click());
+		expect(rows().map(row => row.dataset.value)).toEqual(["anthropic/haiku", "anthropic/opus", "anthropic/sonnet"]);
+		expect(rows().find(row => row.getAttribute("aria-checked") === "true")?.dataset.value).toBe("anthropic/opus");
 		expect(document.querySelector(".ui-pop")?.textContent).toContain("Anthropic");
-		expect(rows.find(row => row.getAttribute("aria-checked") === "true")?.dataset.value).toBe("opus");
-		expect(pill.dataset.value).toBe("opus");
+		// The agent row: the session's agent pressed, every other one held back.
+		const logo = (id: string) => document.querySelector<HTMLButtonElement>(`.ui-pop [data-agent="${id}"]`)!;
+		expect(logo("claude").getAttribute("aria-pressed")).toBe("true");
+		expect(logo("windlass").getAttribute("aria-disabled")).toBe("true");
+		expect(logo("auto").getAttribute("aria-disabled")).toBe("true");
+		expect(document.querySelector(".picker-agent-line")?.textContent).toBe("Claude Code");
+	});
+
+	it("sends the chosen model's canonical id, and none while the session's stays chosen", async () => {
+		show({ harness: "Claude Code", model: "opus", models: claudeModels, run });
+		write("First");
+		await send();
+		expect(sent[0]?.model).toBeUndefined();
+		act(() => pill().click());
+		act(() =>
+			rows()
+				.find(row => row.dataset.value === "anthropic/sonnet")!
+				.click(),
+		);
+		write("Second");
+		await send();
+		expect(sent[1]?.model).toBe("anthropic/sonnet");
+	});
+
+	it("says it is reading the models until the account is read", () => {
+		show({ harness: "Claude Code", model: "opus", models: claudeModels, run: { ...run, account: null } });
+		act(() => pill().click());
+		expect(document.querySelector(".ui-pop")?.textContent).toContain("Reading the models…");
 	});
 });
 
