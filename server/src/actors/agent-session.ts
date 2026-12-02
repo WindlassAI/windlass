@@ -1266,7 +1266,7 @@ async function startPrompt(
 		// or the refusal. The payer is the session's from the turn it starts; until then its turns hold to the one before.
 		let payer = meta.payer;
 		const decides = !!input.model && !meta.demo && !meta.environmentBuild;
-		const switchedTo = decides ? canonicalModelId(input.model, meta.harness) : null;
+		const switchedTo = input.model ? canonicalModelId(input.model, meta.harness) : null;
 		const current = canonicalModelId(meta.model, meta.harness);
 		// A canonical id (`provider/model`) naming the session's own model is that model, as the agent spells it.
 		if (switchedTo && meta.model && switchedTo === current) input = { ...input, model: meta.model };
@@ -1304,7 +1304,12 @@ async function startPrompt(
 						? standInModels("demo")
 						: await userActor(c, meta.uid).internalModels();
 			try {
-				if (switches) model = chosenModel(models, input.model);
+				// Undecided (the demo), a canonical id is the list's own spelling of it.
+				const spelled =
+					switches && !decides
+						? models.models.find(one => canonicalModelId(one.id, meta.harness) === switchedTo)?.id
+						: undefined;
+				if (switches) model = chosenModel(models, spelled ?? input.model);
 				if (effort !== null) {
 					// The adapter reports a new model's efforts only after selection.
 					const checkOnSelection =
