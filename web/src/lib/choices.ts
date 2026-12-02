@@ -20,7 +20,9 @@ export function agentNote(choice: AgentChoiceRun, machines: readonly MachineSumm
 export function placeNote(choice: PlaceChoiceRun): string | null {
 	const { fix } = choice;
 	if (!choice.refused || !fix) return null;
-	if (!("agent" in fix)) return "runs the agent's default model there";
-	const agent = `runs ${HARNESS_NAMES[fix.runs]} there instead`;
-	return "model" in fix ? `${agent}, on its default model` : agent;
+	const name = HARNESS_NAMES[fix.runs];
+	const onDefault = fix.model === null;
+	if (fix.agent === undefined) return `runs ${name}'s default model there`;
+	const change = fix.agent === null ? `runs ${name} there instead` : `sets the agent to ${name}`;
+	return onDefault ? `${change}, on its default model` : change;
 }

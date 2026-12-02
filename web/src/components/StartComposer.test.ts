@@ -1177,13 +1177,12 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	expect(host.querySelector(".start-run")?.textContent).toContain("Claude Code plans and reviews the work too.");
 	expect(line).toContain("nas · Claude Code");
 	expect(line).toContain("set for this repository");
-	// Claude Code plans the item it builds: on Hosted nothing pays for it, and no one change in the tray fixes that.
+	// Claude Code plans the item it builds: on Hosted nothing pays for it, so Hosted says the one change that runs it
+	// there (the repository's agent is no one Automatic can put aside: it names one), and stays open to take.
 	open("where");
 	const hosted = () => pop().querySelector('[data-value="platform"]') as HTMLElement;
-	expect(hosted().getAttribute("aria-disabled")).toBe("true");
-	expect(hosted().textContent).toContain(
-		"Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections.",
-	);
+	expect(hosted().getAttribute("aria-disabled")).toBeNull();
+	expect(hosted().textContent).toContain("sets the agent to Windlass");
 	shut("where");
 	await user.saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
 	await act(async () => void window.dispatchEvent(new Event(PROVIDERS_CHANGED)));

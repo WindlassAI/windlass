@@ -995,11 +995,11 @@ export function StartComposer({
 		setPlace(machineId);
 		const fix = choice?.refused ? choice.fix : null;
 		if (!fix) return;
-		if ("model" in fix) {
+		if (fix.model === null) {
 			setModel("");
 			setEffort("");
 		}
-		if ("agent" in fix) setHarness(null);
+		if (fix.agent !== undefined) setHarness(fix.agent);
 	};
 	const placeRow = (choice: PlaceChoiceRun | null) => {
 		if (!choice?.refused) return null;
@@ -1176,7 +1176,8 @@ export function StartComposer({
 				}
 			: null;
 	// Models nothing pays for as things stand, listed disabled with why; decided only while the menu is open.
-	const unpaid = options && open === "agent" ? unpaidGroup(unpaidAt(options)) : null;
+	const unpaidModels = options && open === "agent" ? unpaidAt(options) : [];
+	const unpaid = unpaidGroup(unpaidModels, modelChoice);
 	// With no model named, the agent's own default runs: named as its list names it.
 	const agentModel = run ? runModelName({ model: run.model ?? list?.defaultModel ?? null }, list) : "default model";
 	const catalogErrors = MACHINE_HARNESS_IDS.some(id => catalogs[id].error);
@@ -1218,6 +1219,7 @@ export function StartComposer({
 			offered,
 			chosen: modelChoice,
 			onChoose: setModel,
+			unpaid: unpaidModels,
 			inherit: {
 				label: "Default model",
 				description: byDefault
