@@ -327,12 +327,18 @@ async function intakeChecks(
 			const running = written(target).filter(n => n.body.includes("already working on this issue"));
 			assert.equal(running.length, 1);
 			if (sections.includes("untrusted") && via === "label") {
-				// The teammate's issue runs under the person's choice, labelled as someone else's on the prompt.
+				// The teammate's issue runs under the person's choice: the agent's prompt quotes it as theirs.
 				const session = client.agentSession.get([uid, row.sessionId], { params: { token: ownerAuth.token } });
-				await pollUntil(30_000)("the session's prompt with the issue's text labelled", async () => {
+				const prompt = await pollUntil(30_000)("the session's prompt", async () => {
 					const { timeline } = await wholeSnapshot(session);
-					return timeline.some(e => e.kind === "user" && JSON.stringify(e).includes("untrusted"));
+					return timeline.find(e => e.kind === "user");
 				});
+				assert.ok(prompt.kind === "user");
+				assert.ok(
+					prompt.text.includes(`The issue's text, written by ${target.author.username} on GitLab.`) &&
+						prompt.text.includes("> " + target.description),
+					prompt.text,
+				);
 			}
 			if (sections.includes("intake") && via === "label") {
 				const until = pollUntil(60_000);

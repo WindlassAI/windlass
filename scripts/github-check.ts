@@ -1246,10 +1246,11 @@ await section("the agent asks: what a request may hold, and what becomes of an o
 		open: null,
 	});
 	expect(
-		"the question about a publish can be answered for the session, and says what that lets a program in the sandbox do",
+		"the question about a publish can be answered for the session, and says what that lets the agent do",
 		asked.choices.map(choice => choice.id).join() === "once,session,deny" &&
 			asked.details.some(detail => detail.includes(asks.PUBLISH_FOR_SESSION_MEANS)) &&
-			/cannot|not merge/.test(asks.PUBLISH_FOR_SESSION_MEANS),
+			asks.PUBLISH_FOR_SESSION_MEANS ===
+				"With it on, the agent opens or updates this session's pull request without asking. It can't merge it or push to another branch.",
 	);
 
 	expect(
