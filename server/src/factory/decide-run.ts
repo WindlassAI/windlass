@@ -618,11 +618,86 @@ export function offeredModels(
 	role: RunRole,
 	ask: RunAsk = {},
 ): OfferedModel[] {
+	return offeredAt(runOptions(account, context, role, ask));
+}
+
+/** One choice in the item's layer: absent keeps the context's own; null chooses none (automatic, the default model). */
+export interface RunChoice {
+	agent?: HarnessId | null;
+	/** Canonical (`provider/model`). */
+	model?: string | null;
+	/** Decided as if the ask fixed this place; absent: where the ask and layers put it. */
+	place?: DefaultPlace;
+}
+
+/**
+ * Every run a launch tray or settings picker shows, from one context (`runOptions`): `decide` gives decideRun's answer
+ * for one choice, deciding each place × agent × model at most once, and only when a selector asks for it.
+ */
+export interface RunOptions {
+	readonly account: RunAccount;
+	readonly context: RunContext;
+	readonly role: RunRole;
+	readonly ask: RunAsk;
+	/** The place the ask or the layers fix; undefined where the run may go anywhere ("any-machine" fixes none). */
+	readonly fixed: DefaultPlace | undefined;
+	/** Every place of the account: Hosted, then the machines. */
+	readonly places: readonly DefaultPlace[];
+	/** Where the run could go: the fixed place, else the machines for "any-machine", else every place. */
+	readonly reach: readonly DefaultPlace[];
+	decide(choice?: RunChoice): Decision;
+	/** How many times decideRun ran: at most (1 + places) × (1 + AGENT_ORDER) × (2 + models listed at them). */
+	readonly decided: number;
+}
+
+const placeKey = (place: DefaultPlace) => (typeof place === "object" ? `machine:${place.machine}` : place);
+
+/**
+ * The runs every picker reads, decided lazily over one context: each place (as asked, or one of `places`) × agent
+ * (as given, none, or one of AGENT_ORDER) × model (as given, none, or one the agents list) is decided at most once.
+ */
+export function runOptions(account: RunAccount, context: RunContext, role: RunRole, ask: RunAsk = {}): RunOptions {
 	const saved = ask.place ?? [context.item, context.repository, context.account].find(l => l?.place)?.place;
-	const places: DefaultPlace[] =
-		saved && saved !== "any-machine"
-			? [saved]
-			: [...(saved ? [] : ["hosted" as const]), ...account.machines.map(m => ({ machine: m.machineId }))];
+	const key = PLANNING.has(role) ? "reviewModel" : "model";
+	const givenAgent = context.item?.harness ?? null;
+	const givenModel = context.item?.[key] ?? null;
+	const decisions = new Map<string, Decision>();
+	const decide = (choice: RunChoice = {}): Decision => {
+		const agent = choice.agent === undefined ? givenAgent : choice.agent;
+		const model = choice.model === undefined ? givenModel : choice.model;
+		const id = JSON.stringify([choice.place ? placeKey(choice.place) : null, agent, model]);
+		let decision = decisions.get(id);
+		if (!decision) {
+			const item = {
+				...context.item,
+				...(choice.agent !== undefined && { harness: choice.agent }),
+				...(choice.model !== undefined && { [key]: choice.model }),
+			};
+			decision = decideRun(account, { ...context, item }, role, choice.place ? { ...ask, place: choice.place } : ask);
+			decisions.set(id, decision);
+		}
+		return decision;
+	};
+	const fixed = saved && saved !== "any-machine" ? saved : undefined;
+	const machines = account.machines.map(m => ({ machine: m.machineId }));
+	return {
+		account,
+		context,
+		role,
+		ask,
+		fixed,
+		places: ["hosted", ...machines],
+		reach: fixed ? [fixed] : saved ? machines : ["hosted", ...machines],
+		decide,
+		get decided() {
+			return decisions.size;
+		},
+	};
+}
+
+/** Each canonical model the agents list at some places, once, in the lists' order: the fixed agent's only where one is fixed. */
+function listedModels(options: RunOptions, places: readonly DefaultPlace[]): string[] {
+	const { account, context, role, ask } = options;
 	const agent = ask.agent ?? (role === "setup" ? undefined : context.item?.harness);
 	const ids: string[] = [];
 	for (const place of places)
@@ -633,9 +708,162 @@ export function offeredModels(
 				if (model && !ids.includes(model)) ids.push(model);
 			}
 		}
-	const key = PLANNING.has(role) ? "reviewModel" : "model";
-	return ids.flatMap(model => {
-		const run = decideRun(account, { ...context, item: { ...context.item, [key]: model } }, role, ask);
+	return ids;
+}
+
+/** The run as decided for the context as given, as a view shows it. */
+export const chosenRun = (options: RunOptions) => asShown(options.decide());
+/** The run with no model chosen in the item's layer: what "Default model" runs. */
+export const defaultModelRun = (options: RunOptions) => asShown(options.decide({ model: null }));
+/** The run with no agent chosen in the item's layer: the agent "Automatic" picks, or its refusal. */
+export const automaticRun = (options: RunOptions) => asShown(options.decide({ agent: null }));
+
+/**
+ * The models a picker lists, each with its run (`offeredModels`). With no place given, at the places the run could go,
+ * decided where the ask and layers put it; with a place, the models listed there, decided there.
+ */
+export function offeredAt(options: RunOptions, place?: DefaultPlace): OfferedModel[] {
+	return listedModels(options, place ? [place] : options.reach).flatMap(model => {
+		const run = options.decide({ model, ...(place && { place }) });
 		return isRefused(run) ? [] : [{ model, run }];
 	});
+}
+
+/** An agent as a picker offers it: decideRun's refusal of it on the model, and whether it runs on its own default. */
+export interface AgentChoiceRun {
+	agent: HarnessId;
+	refused: string | null;
+	/**
+	 * Refused on the model (it can't run it, nothing pays for that model, or its effort): with no model chosen it runs,
+	 * on its own default. Choosing the agent then switches to that default, so no agent is a dead end because of the model.
+	 */
+	onDefault: boolean;
+	/**
+	 * Refused at the fixed place even on its own default: the first other place of the account where it runs, on the
+	 * model (`onDefault` false) or on its own default. Choosing the agent then moves the run there.
+	 */
+	elsewhere: { place: DefaultPlace; onDefault: boolean } | null;
+}
+
+/**
+ * Every agent in AGENT_ORDER chosen in the item's layer on `model` (canonical; absent: the context's own), with
+ * decideRun's refusal of it, or null where it runs, and whether it runs on its own default where the model refuses it.
+ */
+export function agentChoices(options: RunOptions, model?: string): AgentChoiceRun[] {
+	return AGENT_ORDER.map(agent => {
+		const decision = options.decide({ agent, ...(model && { model }) });
+		let onDefault = false;
+		// Any refusal with a model in play may be the model's: the agent with none chosen says whether it is.
+		if (isRefused(decision) && decision.model) {
+			const own = options.decide({ agent, model: null });
+			onDefault = !isRefused(own) || own.code === "bad_effort";
+		}
+		const elsewhere = isRefused(decision) && !onDefault ? agentElsewhere(options, agent, model) : null;
+		return { agent, refused: asShown(decision).refused ?? null, onDefault, elsewhere };
+	});
+}
+
+/** Where else of the account's places `agent` runs, on `model` (absent: the context's own) or on its own default. */
+function agentElsewhere(options: RunOptions, agent: HarnessId, model?: string): AgentChoiceRun["elsewhere"] {
+	const { fixed } = options;
+	if (!fixed) return null;
+	for (const place of options.places) {
+		if (placeKey(place) === placeKey(fixed)) continue;
+		const there = options.decide({ agent, place, ...(model && { model }) });
+		if (!isRefused(there)) return { place, onDefault: false };
+		if (there.model && !isRefused(options.decide({ agent, place, model: null }))) return { place, onDefault: true };
+	}
+	return null;
+}
+
+/** A place as a picker offers it: decideRun's refusal of the run there, and the one change that lets it run there. */
+export interface PlaceChoiceRun {
+	place: DefaultPlace;
+	refused: string | null;
+	/**
+	 * Where the choice as it stands can't run there, the one change that lets it, and the agent that then runs (`runs`):
+	 * `model: null` runs that agent's own default; `agent: null` chooses none (Automatic); an agent names one, for a
+	 * layer that inherits an agent Automatic can't put aside. Null where it runs as it is, or no one change makes it run.
+	 */
+	fix: { runs: HarnessId; agent?: HarnessId | null; model?: null } | null;
+}
+
+/** Hosted and each machine of the account, each with decideRun's refusal of the run there and the change that fixes it. */
+export function placeChoices(options: RunOptions): PlaceChoiceRun[] {
+	return options.places.map(place => {
+		const decision = options.decide({ place });
+		if (!isRefused(decision)) return { place, refused: null, fix: null };
+		return { place, refused: asShown(decision).refused ?? null, fix: placeFix(options, place, !!decision.model) };
+	});
+}
+
+/** The one change that lets the run go to `place`, tried from the least to the most it changes. */
+function placeFix(options: RunOptions, place: DefaultPlace, model: boolean): PlaceChoiceRun["fix"] {
+	const runs = (choice: RunChoice) => {
+		const decision = options.decide({ place, ...choice });
+		return isRefused(decision) ? null : decision.agent;
+	};
+	const tries: { agent?: HarnessId | null; model?: null }[] = [
+		...(model ? [{ model: null }] : []),
+		{ agent: null },
+		{ agent: null, model: null },
+		...AGENT_ORDER.flatMap(agent => [{ agent }, { agent, model: null }]),
+	];
+	for (const change of tries) {
+		const agent = runs(change);
+		if (agent) return { runs: agent, ...change };
+	}
+	return null;
+}
+
+/**
+ * The models an agent lists where the run could go that nothing pays for as the choice stands (a Pay with choice, a
+ * key not linked): a picker shows them disabled with why, so none is missing without a word. Not those offered at
+ * another place (`offeredElsewhere`).
+ */
+export function unpaidAt(options: RunOptions): { model: string; refused: string }[] {
+	const offered = new Set(offeredAt(options).map(one => one.model));
+	const elsewhere = new Set(offeredElsewhere(options).map(one => one.model));
+	return listedModels(options, options.reach).flatMap(model => {
+		if (offered.has(model) || elsewhere.has(model)) return [];
+		const decision = options.decide({ model });
+		return isRefused(decision) && decision.code === "nothing_pays" ? [{ model, refused: decision.refused }] : [];
+	});
+}
+
+/** The efforts the run's model takes, as its agent lists them where it runs. */
+export function runEfforts(account: RunAccount, run: Pick<ResolvedRun, "agent" | "model" | "place">): string[] {
+	const list = runnable(account.models(run.place)[run.agent]);
+	const id = run.model ?? list?.defaultModel;
+	return list?.models.find(model => model.id === id)?.efforts ?? [];
+}
+
+/** The efforts the chosen run's model takes. */
+export const chosenEfforts = (options: RunOptions) => runEfforts(options.account, chosenRun(options));
+
+/** A model not offered at the fixed place, with each other place of the account where it is, and its run there. */
+export interface ElsewhereModel {
+	model: string;
+	places: { place: DefaultPlace; run: ResolvedRun }[];
+}
+
+/** The models offered at the account's other places but not at the fixed one; none where no place is fixed. */
+export function offeredElsewhere(options: RunOptions): ElsewhereModel[] {
+	const { fixed } = options;
+	if (!fixed) return [];
+	const here = new Set(offeredAt(options).map(one => one.model));
+	const found: ElsewhereModel[] = [];
+	for (const place of options.places) {
+		if (placeKey(place) === placeKey(fixed)) continue;
+		for (const { model, run } of offeredAt(options, place)) {
+			if (here.has(model)) continue;
+			let entry = found.find(one => one.model === model);
+			if (!entry) {
+				entry = { model, places: [] };
+				found.push(entry);
+			}
+			entry.places.push({ place, run });
+		}
+	}
+	return found;
 }
