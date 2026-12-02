@@ -168,6 +168,9 @@ visitor, a crawler or an answer engine reads it with no JavaScript at all.
 - **Where they are published.** `VITE_WLP_SITE_URL` (build time) is the origin the pages are canonical at,
   with the default defined in `web/src/site/config.ts`. `VITE_WLP_ACCESS_URL` is where "Request access" leads (a form or
   a `mailto:` link); unset, the pages offer "Sign in" alone and say that access is by invitation.
+  `VITE_WLP_WAITLIST_URL` makes the landing's hero card a waitlist form that posts to that form service, with
+  the sign-in buttons at `/signin` (`web/src/site/waitlist.ts`, and `site.js` on the static page); the server
+  allows it with `WLP_WAITLIST_URL`.
 - **Images.** `web/site-assets/og.html` is the source of `og.png` and `web/site-assets/icons.js` of the
   PNG icons and `favicon.ico`; neither is built, and each says how to make its files again.
 

@@ -45,8 +45,10 @@ COPY web web
 COPY server/src server/src
 COPY sandbox/relay/wires.cjs sandbox/relay/
 COPY fixtures fixtures
+# The landing's waitlist form service (docs/configuration.md); empty, the landing has no waitlist.
+ARG WLP_WAITLIST_URL=""
 # `vite build` alone: the web app's own `build` type-checks first, tests included, and those reach into the server's sources.
-RUN pnpm --filter @windlass-platform/web exec vite build
+RUN VITE_WLP_WAITLIST_URL=$WLP_WAITLIST_URL pnpm --filter @windlass-platform/web exec vite build
 
 FROM node:22-bookworm-slim AS server-base
 ARG TARGETARCH
@@ -70,6 +72,9 @@ COPY deploy/selfhost/bootstrap.mjs server/bootstrap.mjs
 # The web app, served by this server on its own port: the platform has one address.
 COPY --from=web /app/web/dist /app/web/dist
 ENV WLP_WEB_DIR=/app/web/dist
+# The same form service, which the served pages' content security policy must allow (server/src/web.ts).
+ARG WLP_WAITLIST_URL=""
+ENV WLP_WAITLIST_URL=$WLP_WAITLIST_URL
 
 USER node
 

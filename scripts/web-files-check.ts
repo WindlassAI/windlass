@@ -78,14 +78,18 @@ try {
 		const secure = scheme === "https";
 		const origin = scheme + "://engine.example:7443";
 		const socket = (secure ? "wss" : "ws") + "://engine.example:7443";
-		const served = webFiles(site, { publicUrl: scheme + "://app.example", endpoint: origin + "/prefix" });
+		const served = webFiles(site, {
+			publicUrl: scheme + "://app.example",
+			endpoint: origin + "/prefix",
+			waitlistUrl: "https://forms.example/f/abc",
+		});
 		const response = await served(new Request("http://internal/agents/fixture"));
 		const csp = response?.headers.get("content-security-policy") ?? "";
 		const hsts = response?.headers.get("strict-transport-security");
 		for (const [name, ok] of [
 			[
-				"scoped HTTP and WebSocket connections",
-				csp.split("; ").includes("connect-src 'self' " + origin + " " + socket),
+				"scoped HTTP and WebSocket connections, and the waitlist's form service",
+				csp.split("; ").includes("connect-src 'self' " + origin + " " + socket + " https://forms.example"),
 			],
 			[
 				"frame, object, base and script restrictions",

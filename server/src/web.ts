@@ -42,7 +42,7 @@ interface Found {
  */
 export function webFiles(
 	directory: string,
-	{ endpoint, publicUrl }: { endpoint?: string | null; publicUrl?: string } = {},
+	{ endpoint, publicUrl, waitlistUrl }: { endpoint?: string | null; publicUrl?: string; waitlistUrl?: string } = {},
 ): (request: Request) => Promise<Response | null> {
 	const root = resolve(directory);
 	const connect = ["'self'"];
@@ -52,6 +52,8 @@ export function webFiles(
 		engine.protocol = engine.protocol === "https:" ? "wss:" : "ws:";
 		connect.push(engine.origin);
 	}
+	// The form service the landing's waitlist form sends to from the page (web/src/site/waitlist.ts).
+	if (waitlistUrl) connect.push(new URL(waitlistUrl).origin);
 	const csp = [
 		"default-src 'self'",
 		"script-src 'self'",
