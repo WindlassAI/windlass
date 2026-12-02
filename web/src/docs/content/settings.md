@@ -107,7 +107,7 @@ Account secrets go to MCP servers and to the agent's commands, for every agent o
 
 ### GitLab
 
-GitLab appears under **Settings → Integrations** only when the deployment operator has [configured OAuth](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#gitlab) for one GitLab instance.
+GitLab appears under **Settings → Integrations** only when the deployment operator has [configured OAuth](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#gitlab) for one GitLab instance.
 
 1. Choose **Connect GitLab…** and approve access on GitLab. This connects your GitLab account for project work; it does not change how you sign in to Windlass.
 2. Back in Settings, search for a project, choose its namespace and name, then select **Save project**. You need Maintainer access or higher so Windlass can register the project webhook. Settings shows the selected project and its default branch.
@@ -134,7 +134,7 @@ Choose **Connect Slack…**, approve the workspace, and invite Windlass to a pub
 
 **Post plan and question details** is set per channel. Every member of the channel can read what Windlass posts there. With it on, Windlass posts the plan's goal, parts, checks and budget, and a question's text. With it off, Windlass posts links and choice buttons, with a line in its own words for what is needed ("the agent could not run") and nothing taken from the plan or the question. A new mapping turns it on for a public repository and off for a private one.
 
-Slack appears only when the deployment operator has [configured the Slack app](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#slack).
+Slack appears only when the deployment operator has [configured the Slack app](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#slack).
 
 ### Linked accounts
 

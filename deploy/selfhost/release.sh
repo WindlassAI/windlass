@@ -40,7 +40,7 @@ engine_wait=${SELFHOST_RELEASE_ENGINE_WAIT:-1500}
 server_wait=${SELFHOST_RELEASE_SERVER_WAIT:-300}
 dry=${SELFHOST_RELEASE_DRY_RUN:-0}
 image=${SELFHOST_RELEASE_IMAGE:-}
-identity=${SELFHOST_RELEASE_IMAGE_IDENTITY:-https://github.com/WindlassAI/windlass-platform/.github/workflows/server-image.yml@refs/heads/main}
+identity=${SELFHOST_RELEASE_IMAGE_IDENTITY:-https://github.com/WindlassAI/windlass/.github/workflows/server-image.yml@refs/heads/main}
 tools=${SELFHOST_RELEASE_TOOLS_DIR:-$env_dir/tools}
 mkdir -p "$history" "$logs"
 

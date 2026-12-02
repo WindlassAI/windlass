@@ -97,7 +97,7 @@ jobs:
           sbom: true
           labels: &labels |
             dev.windlass-platform=1
-            org.opencontainers.image.source=https://github.com/WindlassAI/windlass-platform
+            org.opencontainers.image.source=https://github.com/WindlassAI/windlass
             org.opencontainers.image.revision=${{ needs.plan.outputs.revision }}
             org.opencontainers.image.version=${{ needs.plan.outputs.version }}
             org.opencontainers.image.licenses=Apache-2.0
@@ -407,7 +407,7 @@ jobs:
           tag="v${WINDLASS_VERSION#v}"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if ! grep -Fxq "RELEASE=$tag" sandbox/fetch-windlass.sh; then
-            gh release download "$tag" -R WindlassAI/windlass -D "$RUNNER_TEMP" -p windlass-linux-x64 -p SHA256SUMS
+            gh release download "$tag" -R WindlassAI/agent -D "$RUNNER_TEMP" -p windlass-linux-x64 -p SHA256SUMS
             (cd "$RUNNER_TEMP" && awk '$2 == "windlass-linux-x64"' SHA256SUMS | sha256sum --check --strict)
             export WINDLASS_BINARY="$RUNNER_TEMP/windlass-linux-x64"
           fi
@@ -428,7 +428,7 @@ jobs:
             ${{ env.IMAGE }}:${{ env.SHORT_SHA }}
             ${{ env.IMAGE }}:latest
           labels: |
-            org.opencontainers.image.source=https://github.com/WindlassAI/windlass-platform
+            org.opencontainers.image.source=https://github.com/WindlassAI/windlass
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
       - name: Check the boot image

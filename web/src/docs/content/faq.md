@@ -72,11 +72,11 @@ No. A saved value is never shown again. Keep your own copy.
 
 ## Can I run my own platform?
 
-Yes. The platform runs on one Linux host with Docker Compose. The [self-host guide](https://github.com/WindlassAI/windlass-platform/blob/main/deploy/selfhost/README.md) is written for whoever runs it: how to bring the stack up, route it, back it up and update it. In the self-host kit, pair a machine or configure hosted sandboxes for your agents.
+Yes. The platform runs on one Linux host with Docker Compose. The [self-host guide](https://github.com/WindlassAI/windlass/blob/main/deploy/selfhost/README.md) is written for whoever runs it: how to bring the stack up, route it, back it up and update it. In the self-host kit, pair a machine or configure hosted sandboxes for your agents.
 
 ## What license is the code under?
 
-The Apache License 2.0, for all of it: the runner, the sandbox images, the server, the web app, the Factory and the deployment kit. You may use, change, self-host and redistribute it, including commercially. It also grants a license to any patents contributors hold on their contributions. See the repository's [LICENSE](https://github.com/WindlassAI/windlass-platform/blob/main/LICENSE).
+The Apache License 2.0, for all of it: the runner, the sandbox images, the server, the web app, the Factory and the deployment kit. You may use, change, self-host and redistribute it, including commercially. It also grants a license to any patents contributors hold on their contributions. See the repository's [LICENSE](https://github.com/WindlassAI/windlass/blob/main/LICENSE).
 
 ## Where do I report a problem?
 
