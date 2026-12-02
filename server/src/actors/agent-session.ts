@@ -1265,12 +1265,12 @@ async function startPrompt(
 		// A switch to another model is decided again, as a launch is (decideRun, in the user's actor): what pays for it,
 		// or the refusal. The payer is the session's from the turn it starts; until then its turns hold to the one before.
 		let payer = meta.payer;
-		if (
-			input.model &&
-			!meta.demo &&
-			!meta.environmentBuild &&
-			canonicalModelId(input.model, meta.harness) !== canonicalModelId(meta.model, meta.harness)
-		) {
+		const decides = !!input.model && !meta.demo && !meta.environmentBuild;
+		const switchedTo = decides ? canonicalModelId(input.model, meta.harness) : null;
+		const current = canonicalModelId(meta.model, meta.harness);
+		// A canonical id (`provider/model`) naming the session's own model is that model, as the agent spells it.
+		if (switchedTo && meta.model && switchedTo === current) input = { ...input, model: meta.model };
+		else if (decides && input.model && switchedTo !== current) {
 			// decideRun's refusal, said in the user actor, is the person's to read here too (`bad_model`, `bad_input`).
 			const run = await userActor(c, meta.uid)
 				.internalSwitchedRun({ sessionId: meta.sessionId, model: input.model })

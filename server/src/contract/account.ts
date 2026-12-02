@@ -8,8 +8,8 @@ import type { UsageWindow } from "./timeline.js";
 /** Account defaults apply after explicit launch and repository choices. Ignore unavailable profiles and models. */
 export type AccountDefaults = Omit<RepositoryDefaults, keyof RepositoryAutonomy | "screenshots">;
 
-export type AccountDefaultsPatch = Partial<Omit<AccountDefaults, "updatedAt" | "previousStartPlace">>;
-export type RepositoryDefaultsPatch = Partial<Omit<RepositoryDefaults, "updatedAt" | "previousStartPlace">> & {
+export type AccountDefaultsPatch = Partial<Omit<AccountDefaults, "updatedAt">>;
+export type RepositoryDefaultsPatch = Partial<Omit<RepositoryDefaults, "updatedAt">> & {
 	offer?: import("../factory/readiness-track.js").Offer;
 };
 

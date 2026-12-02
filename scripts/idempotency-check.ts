@@ -56,7 +56,6 @@ const {
 } = await localListeners();
 const ENDPOINT = `http://127.0.0.1:${ENGINE_PORT}`;
 const API = `http://127.0.0.1:${HTTP_PORT}`;
-const PROFILE = "docker-hardened" as const;
 /** The ceiling on a person's hosted agents working at once that this check's cases assume: its server is started with it (WLP_FACTORY_HOSTED_RUNNING). */
 const RUNNING_CEILING = 3;
 /** A prompt whose turn runs one command for a while: long enough to send a second message into. */
@@ -218,7 +217,7 @@ async function main(): Promise<void> {
 	const params = { token: auth.token };
 	const user = client.user.getOrCreate([uid], { params });
 	const create = (input: Record<string, unknown> = {}): Promise<SessionSummary> =>
-		user.createSession({ profile: PROFILE, ...input } as never);
+		user.createSession({ ...input } as never);
 	const sessionOf = (id: string, as: AuthResult = auth) => {
 		const handle = client.agentSession.get([as.profile.uid, id], { params: { token: as.token } });
 		return {
@@ -389,7 +388,7 @@ async function main(): Promise<void> {
 		const theirs = client.user.getOrCreate([other.profile.uid], { params: { token: other.token } });
 		const sessions: Array<ReturnType<typeof sessionOf>> = [];
 		for (let index = 0; index <= RUNNING_CEILING; index += 1)
-			sessions.push(sessionOf((await theirs.createSession({ profile: PROFILE })).id, other));
+			sessions.push(sessionOf((await theirs.createSession({})).id, other));
 		for (const session of sessions.slice(0, RUNNING_CEILING)) await session.prompt({ text: LONG });
 		const last = sessions[RUNNING_CEILING]!;
 		const retried = randomUUID();

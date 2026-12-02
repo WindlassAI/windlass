@@ -799,7 +799,7 @@ describe("each picker of the start composer", () => {
 		expect(pop().querySelector('[data-value^="anthropic/"]')).not.toBeNull();
 	});
 
-	it("sends the model chosen with the agent, and the effort with its first prompt", async () => {
+	it("sends the model chosen with the agent, and the effort with the new agent", async () => {
 		await show();
 		open("agent");
 		pickModelEffort("openai/gpt-6.1-sol", "low");
@@ -812,7 +812,8 @@ describe("each picker of the start composer", () => {
 		write("Fix the flaky test");
 		await enter();
 		expect(created[0]?.model).toBe("gpt-6.1-sol");
-		expect(prompted[0]?.effort).toBe("low");
+		expect(created[0]?.effort).toBe("low");
+		expect(prompted[0]?.effort).toBeUndefined();
 	});
 
 	/** The machines, each of whose Claude Code reports these options. */
@@ -861,7 +862,8 @@ describe("each picker of the start composer", () => {
 		write("Add the test command to the README");
 		await enter();
 		expect(created[0]).toMatchObject({ harness: "claude", model: "sonnet" });
-		expect(prompted[0]?.effort).toBe("high");
+		expect(created[0]?.effort).toBe("high");
+		expect(prompted[0]?.effort).toBeUndefined();
 	});
 
 	it("starts Claude Code on the default its runner reported, not the first model listed", async () => {
@@ -894,7 +896,8 @@ describe("each picker of the start composer", () => {
 		await enter();
 		// Opus chosen is sent by name, as decideRun spells it.
 		expect(created[0]).toMatchObject({ harness: "claude", model: "opus" });
-		expect(prompted[0]?.effort).toBe("high");
+		expect(created[0]?.effort).toBe("high");
+		expect(prompted[0]?.effort).toBeUndefined();
 	});
 
 	it("sends the mode chosen", async () => {
@@ -954,33 +957,14 @@ describe("what the start composer starts on", () => {
 			repositoryId: 7101,
 			before: async mock => {
 				const user = mock.user(ada);
-				await user.saveAccountDefaults({ startPlace: { kind: "hosted" } });
-				await user.saveRepositoryDefaults(7101, {
-					startPlace: { kind: "machine", machineId: "m_nas" },
-				});
+				await user.saveAccountDefaults({ place: "hosted" });
+				await user.saveRepositoryDefaults(7101, { place: { machine: "m_nas" } });
 			},
 		});
 		expect(value("on")).toBe("nas");
 		write("Run the tests");
 		await enter();
 		expect(created[0]).toMatchObject({ place: { kind: "machine", machineId: "m_nas" } });
-	});
-
-	it("explains a removed repository machine and uses the account default", async () => {
-		await show({
-			repositoryId: 7101,
-			machines: () => [],
-			before: async mock => {
-				const user = mock.user(ada);
-				await user.saveAccountDefaults({ startPlace: { kind: "hosted" } });
-				await user.saveRepositoryDefaults(7101, {
-					startPlace: { kind: "machine", machineId: "m_nas" },
-				});
-			},
-		});
-		expect(value("on")).toBe("Hosted");
-		open("on");
-		expect(pop().textContent).toContain("machine from your repository default is no longer paired");
 	});
 
 	it("starts from deployment defaults after a launch on another machine", async () => {

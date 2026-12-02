@@ -96,8 +96,8 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-async function freshSession(profile: "docker-windlass-sandbox" | "docker-hardened" = "docker-windlass-sandbox") {
-	const summary = await after(500, client.user(auth).createSession({ profile }));
+async function freshSession() {
+	const summary = await after(500, client.user(auth).createSession({}));
 	const api = client.session(auth, summary.id);
 	const { record, feed } = recorder();
 	const close = api.open(feed);
@@ -126,9 +126,9 @@ describe("what the mock serves", () => {
 	it.each([
 		["claude", "docker-hardened", "auto", ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]],
 		["windlass", "docker-hardened", "full", ["ask", "full"]],
-	] as const)("serves and changes %s modes on %s", async (harness, profile, mode, ids) => {
+	] as const)("serves and changes %s modes on %s", async (harness, _profile, mode, ids) => {
 		const place = harness === "claude" ? { kind: "machine" as const, machineId: "m_nas" } : undefined;
-		const summary = await after(500, client.user(auth).createSession({ harness, profile, place }));
+		const summary = await after(500, client.user(auth).createSession({ harness, place }));
 		expect(summary.mode).toBe(mode);
 		expect(summary.availableModes.map(m => m.id)).toEqual(ids);
 		expect(summary.availableModes.every(m => m.name && m.description)).toBe(true);
@@ -204,11 +204,6 @@ describe("what the mock serves", () => {
 		await after(500, client.user(auth).deleteSession(created.id));
 		expect(lists.at(-1)?.some(session => session.id === created.id)).toBe(false);
 		close();
-	});
-
-	it("reads no sandbox a client still names: the place's one is used", async () => {
-		const made = await after(500, client.user(auth).createSession({ profile: "e2b" as never }));
-		expect(made.profile).toBe("docker-hardened");
 	});
 });
 

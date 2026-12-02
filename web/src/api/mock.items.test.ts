@@ -277,10 +277,10 @@ describe("the mock's work items", () => {
 		await expect(
 			user.createItem({ ...task, harness: "claude", model: "opus", place: { kind: "hosted" } }),
 		).rejects.toMatchObject({ reason: "harness_signed_out" });
-		// The repository's saved Windlass model is no model Claude Code runs: refused, saying what to change.
-		await expect(user.createItem({ ...task, harness: "claude" })).rejects.toMatchObject({
-			reason: "harness_signed_out",
-		});
+		// The repository's saved Windlass model is no model Claude Code runs: Claude Code, chosen nearer, runs its own
+		// default (decideRun rule 5b), where it is signed in.
+		const ownDefault = await user.createItem({ ...task, harness: "claude" });
+		expect([ownDefault.agent?.harness, ownDefault.place]).toEqual(["claude", { kind: "machine", machineId: "m_nas" }]);
 		// With no place chosen, the agent and model chosen run where they can: the machine it is signed in on.
 		expect((await user.createItem({ ...task, harness: "claude", model: "opus" })).place).toEqual({
 			kind: "machine",
@@ -312,9 +312,10 @@ describe("the mock's work items", () => {
 		await expect(fresh.user(auth).createItem({ ...there, harness: "claude", model: "opus" })).rejects.toMatchObject({
 			reason: "harness_signed_out",
 		});
-		// acme/harbor's saved Windlass model is none OpenCode lists there: refused, no model swapped in (rule 5).
-		await expect(fresh.user(auth).createItem({ ...there, harness: "opencode" })).rejects.toThrow(/Pick another model/);
-		// On a repository with no model saved, OpenCode runs its own default there.
+		// acme/harbor's saved Windlass model is none OpenCode lists there: OpenCode, chosen nearer, runs its own default
+		// (rule 5b); a model chosen beside it would still be refused (rule 5).
+		expect((await fresh.user(auth).createItem({ ...there, harness: "opencode" })).agent?.harness).toBe("opencode");
+		// On a repository with no model saved, OpenCode runs its own default there too.
 		const bare = { ...there, repository: { id: 7103 } };
 		expect((await fresh.user(auth).createItem({ ...bare, harness: "opencode" })).agent?.harness).toBe("opencode");
 		fresh.dispose();
@@ -580,12 +581,7 @@ describe("the mock's work items", () => {
 			body: "Once per run.",
 			start: true,
 		};
-		// A sandbox a client still names is not read: the machine has one.
-		const made = await user.createItem({
-			...input,
-			place: { kind: "machine", machineId: "m_nas" },
-			profile: "e2b" as never,
-		});
+		const made = await user.createItem({ ...input, place: { kind: "machine", machineId: "m_nas" } });
 		expect(made).toMatchObject({ place: { kind: "machine", machineId: "m_nas" }, state: "queued" });
 		const session = (await user.listSessions()).find(one => one.id === made.sessionId);
 		expect(session).toMatchObject({

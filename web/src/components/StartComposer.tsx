@@ -1,5 +1,4 @@
 import { canonicalModelId, machineHarness } from "../../../server/src/sandbox/harnesses.js";
-import { resolveStartPlace } from "../../../server/src/start-place";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
 import { runnable } from "../../../server/src/factory/agent-models.js";
 import { AGENT_ORDER, type RunAsk, type RunRole, type RunSettings } from "../../../server/src/factory/decide-run";
@@ -35,7 +34,6 @@ import {
 	type MachineSummary,
 	type ModelList,
 	type RepositoryDefaults,
-	type SandboxPlace,
 	type SessionMode,
 	type SessionSummary,
 	type UsageNumbers,
@@ -414,40 +412,30 @@ export function StartComposer({
 	// One read of the machines' catalogs: decideRun's account and the chosen agent's models and modes below.
 	const catalogReads = useCatalogReads(runMachines);
 	const runAccount = useRunAccount(runMachines, connectionRead, catalogReads.catalogs);
-	const launchPlace: SandboxPlace | undefined =
-		placeChoice === undefined
-			? undefined
-			: placeChoice === null
-				? { kind: "hosted" }
-				: { kind: "machine", machineId: placeChoice };
 	const partProblem = harnessChoice && subtaskHarnessProblem(harnessChoice);
 	const itemRole = info?.items?.orchestrate && !partProblem && itemMode === "orchestrate" ? "part" : "builder";
 	const role: RunRole = item ? itemRole : "session";
 	const layers = { account: account.settings?.defaults, repository: saved.defaults, sizes: info?.hostedSizes };
 	const decide = (choice: RunSettings, ask: RunAsk, as: RunRole = role) =>
 		runAccount ? shownRun(runAccount, runContext({ ...layers, item: choice }), as, ask) : null;
-	// A session starts where it is launched, else where its repository or you last started one, else where decideRun
-	// runs it.
-	const sessionStart = launchPlace ?? saved.defaults?.startPlace ?? account.settings?.defaults.startPlace;
-	const freeRun = !item && !sessionStart ? decide({ harness: harnessChoice }, {}) : null;
-	const startPlace = !item
-		? resolveStartPlace({
-				launch: launchPlace,
-				repository: saved.defaults?.startPlace,
-				account: account.settings?.defaults.startPlace,
-				connected: typeof freeRun?.place === "object" ? freeRun.place : undefined,
-				machines: machinesReading ? null : mine,
-			})
-		: null;
-	const ask: RunAsk = startPlace
-		? { place: startPlace.machine ? { machine: startPlace.machine.machineId } : "hosted" }
-		: {};
 	const chosenLayer: RunSettings = {
-		...(item && placeChoice !== undefined && { place: placeChoice === null ? "hosted" : { machine: placeChoice } }),
+		...(placeChoice !== undefined && { place: placeChoice === null ? "hosted" : { machine: placeChoice } }),
 		harness: harnessChoice,
 		...(item && sizeChoice && { hostedSize: sizeChoice }),
 		model: modelChoice || null,
 	};
+	// A session runs where decideRun puts it, as the server decides it (`makeSession`): saved "any of my machines" with
+	// none online runs on Hosted where the saved fallback offers it. Its agents and models are those of that place.
+	const free = !item ? decide(chosenLayer, {}) : null;
+	const sessionPlace =
+		!free || free.refused
+			? undefined
+			: free.place !== "any-machine"
+				? free.place
+				: free.fallback === "hosted"
+					? "hosted"
+					: undefined;
+	const ask: RunAsk = sessionPlace ? { place: sessionPlace } : {};
 	const baseRun = decide(chosenLayer, ask);
 	// An effort belongs to the model it was picked with: one the model here does not take is not sent.
 	const efforts = runAccount && baseRun ? runEfforts(runAccount, baseRun) : [];
@@ -467,12 +455,12 @@ export function StartComposer({
 	// An item's machine is the one it is decided for: one that cannot take it now is still where it goes, and it waits
 	// there, as the server's check of the place says (`destination.wait`).
 	const itemMachineId = destination?.place.kind === "machine" ? destination.place.machineId : null;
-	const chosenMachine = startPlace
-		? startPlace.machine
-		: (mine.find(machine => machine.machineId === itemMachineId) ?? null);
-	const placeProblem = startPlace
-		? startPlace.notes.join(" ") || null
-		: (destination?.wait ?? (chosenMachine && why(chosenMachine)) ?? null);
+	const sessionMachineId = !item && run && typeof run.place === "object" ? run.place.machine : null;
+	const chosenMachine = mine.find(machine => machine.machineId === (itemMachineId ?? sessionMachineId)) ?? null;
+	const placeProblem =
+		!item && run?.place === "any-machine"
+			? "None of your machines is online. Choose a place for this agent."
+			: (destination?.wait ?? (chosenMachine && why(chosenMachine)) ?? null);
 	// The place's one profile: the machine's, or Hosted's.
 	const placeProfile = (chosenMachine ? chosenMachine.profile : info?.profile) ?? null;
 	const hostedKeys = info?.profile.available === true && info.profile.platformKeys === true;
@@ -556,7 +544,7 @@ export function StartComposer({
 				saved.reading ||
 				accountReading ||
 				(!!machineAgent && catalogs[machineAgent].reading) ||
-				!!startPlace?.pending);
+				(!!sessionMachineId && machinesReading));
 	// The tray's choices come from several reads (settings, machines, catalogs, the repository); until they have
 	// all come in once, it holds still rather than flicking from one default to the next. Once only: a later
 	// change (another repository) reads in place. A read that never ends lets go after a few seconds.
@@ -610,14 +598,15 @@ export function StartComposer({
 		try {
 			const repository = chosen ? { id: chosen.repository.id, branch: chosen.branch } : undefined;
 			const input = {
-				// Hosted is named too: with no place named, the server starts where the account's connections pay.
-				place: chosenMachine
-					? { kind: "machine" as const, machineId: chosenMachine.machineId }
-					: { kind: "hosted" as const },
-				// The agent shown, by name: with none named the server runs the account's default, which may be another.
+				// The run shown, named: decideRun's answer over your defaults, as the server's own decision gives it. With no
+				// machine online for a saved "any machine", no place is named and the server says why.
+				...(chosenMachine
+					? { place: { kind: "machine" as const, machineId: chosenMachine.machineId } }
+					: run?.place === "hosted" && { place: { kind: "hosted" as const } }),
 				...(harness && { harness }),
 				mode: mode?.id,
 				model: run?.model ?? undefined,
+				...(effort && { effort }),
 				repoUrl: repo.kind === "address" && repo.url !== "" ? repo.url : undefined,
 				repository,
 				setupCommand: repository ? setup.toSave : undefined,
@@ -638,7 +627,7 @@ export function StartComposer({
 			setBusy("prompting");
 			const { idempotencyKey } = submissionOf(task, null);
 			try {
-				await client.session(auth, sessionId).prompt({ text: task, idempotencyKey, effort: effort || undefined });
+				await client.session(auth, sessionId).prompt({ text: task, idempotencyKey });
 			} catch (failure) {
 				// The agent exists; its screen shows why the prompt was not accepted, with the text kept.
 				handOver(sessionId, { text: task, error: explain(failure), limit: isLimitRefusal(failure), idempotencyKey });

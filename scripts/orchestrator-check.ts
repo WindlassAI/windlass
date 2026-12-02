@@ -3105,16 +3105,10 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	await openCode.create();
 	assert.deepEqual(openCode.sessions, [{ harness: "opencode", model: undefined, effort: undefined }]);
 	assert.equal(openCode.child()?.agent?.model, "default");
-	// The feature's saved model goes to every agent (rule 1). Nothing pays for it on OpenCode's machine login, nor for
-	// its default the same way, so the part is refused, and the reason names that model (rules 5 and 8).
-	// SPEC: rule 8. The refusal must say what to change at the place the part runs, not another place's reason.
-	const saved = await childCreation(t, false, { ...feature, agent: { harness: "opencode" } });
-	const why = await saved.create().then(
-		() => saved.facts.find(f => f.kind === "placement_wait")?.sentence,
-		(error: Error) => error.message,
-	);
-	assert.deepEqual(saved.sessions, []);
-	assert.match(String(why), /GPT-5\.5 isn't offered/);
+	// The feature's saved model is one the part's own agent can't run: OpenCode, chosen nearer, runs its own default (5b).
+	const inherited = await childCreation(t, false, { ...feature, agent: { harness: "opencode" } });
+	await inherited.create();
+	assert.deepEqual(inherited.sessions, [{ harness: "opencode", model: undefined, effort: undefined }]);
 	// The fixture’s saved Windlass model and effort apply to a part with no override.
 	const windlass = await childCreation(t, false, feature);
 	await windlass.create();

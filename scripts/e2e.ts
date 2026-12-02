@@ -1245,10 +1245,6 @@ async function main(server: Server | null): Promise<void> {
 
 	await check("createSession refuses bad input", async () => {
 		await refused(() => userConn.createSession({ place: null as never }), "bad_input");
-		// A sandbox a client still names is not read: the session runs in its place's one profile.
-		const named = await userConn.createSession({ profile: "nope" as never });
-		assert(named.profile === availableProfile, `a named sandbox was read: ${named.profile}`);
-		await userConn.deleteSession(named.id);
 		await refused(() => userConn.createSession({ model: "gpt-nope" }), "bad_model");
 		for (const repoUrl of [
 			"https://user:secret@github.com/a/b.git",
@@ -4558,10 +4554,7 @@ async function submissionChecks(
 					() => user.createSession({ title: "Another one", idempotencyKey: launched }),
 					"idempotency_key_reused",
 				);
-				await refused(
-					() => user.createSession({ profile: profile as never, idempotencyKey: "" }),
-					"bad_idempotency_key",
-				);
+				await refused(() => user.createSession({ idempotencyKey: "" }), "bad_idempotency_key");
 				assert(
 					plain((await wholeSnapshot(handle)).timeline) === plain(settled),
 					"a refused prompt changed the timeline",
@@ -4695,7 +4688,7 @@ async function idleChecks(
 	});
 
 	const userHandle = client.user.getOrCreate([uid], { params: { token } });
-	const idle = await userHandle.createSession({ profile: profile as never, title: "Idle" });
+	const idle = await userHandle.createSession({ title: "Idle" });
 	const handle = client.agentSession.get([uid, idle.id], { params: { token } });
 	const watch = new Watch(client, uid, idle.id, token);
 	type PlatformItem = Extract<TimelineItem, { kind: "platform" }>;
@@ -4817,9 +4810,9 @@ async function idleChecks(
 		if (FAKE) {
 			await step(IDLE_CHECKS[3], async () => {
 				const others = [
-					await userHandle.createSession({ profile: profile as never, title: "busy 1" }),
-					await userHandle.createSession({ profile: profile as never, title: "busy 2" }),
-					await userHandle.createSession({ profile: profile as never, title: "one too many" }),
+					await userHandle.createSession({ title: "busy 1" }),
+					await userHandle.createSession({ title: "busy 2" }),
+					await userHandle.createSession({ title: "one too many" }),
 				];
 				const handles = others.map(entry => client.agentSession.get([uid, entry.id], { params: { token } }));
 				try {
@@ -5131,7 +5124,7 @@ async function resumeChecks(
 	/** The sessions made here, deleted at the end: their sandboxes go with them. */
 	const made: string[] = [];
 	const make = async (title: string, selectedProfile = profile) => {
-		const id = (await userHandle.createSession({ profile: selectedProfile as never, title })).id;
+		const id = (await userHandle.createSession({ title })).id;
 		made.push(id);
 		return id;
 	};
@@ -5525,7 +5518,7 @@ async function backupChecks(
 	const WITHOUT =
 		"The agent's memory of the conversation went with the old sandbox, so it starts this turn without it.";
 	const userHandle = client.user.getOrCreate([uid], { params: { token } });
-	const session = await userHandle.createSession({ profile: profile as never, title: "Memory" });
+	const session = await userHandle.createSession({ title: "Memory" });
 	const handle = client.agentSession.get([uid, session.id], { params: { token } });
 	const objectFile = join(bucket, "sessions", uid, `${session.id}.tgz`);
 	const object = () => (existsSync(objectFile) ? readFileSync(objectFile) : null);
@@ -5856,13 +5849,10 @@ async function githubChecks(
 		const message = await refused(() => userOf(alice).github(), "github_off");
 		await refused(() => userOf(alice).githubConnect({ origin: ORIGIN }), "github_off");
 		await refused(() => userOf(alice).githubRepositories(""), "github_off");
-		await refused(
-			() => userOf(alice).createSession({ profile: profile as never, repository: { id: 1 } }),
-			"github_off",
-		);
+		await refused(() => userOf(alice).createSession({ repository: { id: 1 } }), "github_off");
 		const route = await fetch(`${API}/github/callback?code=x&state=y`, { redirect: "manual" });
 		assert(route.status === 404, `the callback route answered ${route.status}`);
-		const plainSession = await userOf(alice).createSession({ profile: profile as never, title: "No GitHub" });
+		const plainSession = await userOf(alice).createSession({ title: "No GitHub" });
 		assert(
 			plainSession.repository === undefined && plainSession.pullRequest === undefined,
 			`a session's summary has ${plain(plainSession)}`,
@@ -6070,14 +6060,8 @@ async function githubChecks(
 				`bo sees ${plain(member.repositories)}`,
 			);
 			await refused(() => userOf(carol).githubBranches(vault.id), "github_denied");
-			await refused(
-				() => userOf(carol).createSession({ profile: profile as never, repository: { id: vault.id } }),
-				"github_denied",
-			);
-			await refused(
-				() => userOf(carol).createSession({ profile: profile as never, repository: { id: harbor.id } }),
-				"github_gone",
-			);
+			await refused(() => userOf(carol).createSession({ repository: { id: vault.id } }), "github_denied");
+			await refused(() => userOf(carol).createSession({ repository: { id: harbor.id } }), "github_gone");
 			await refused(
 				() =>
 					userOf(alice).createSession({
@@ -6401,7 +6385,7 @@ async function githubChecks(
 			const parent = await wholeSnapshot(sessionOf(alice, sessionId));
 			await refused(() => user.continueSession({ id: "s_none" }), "session_not_found");
 			await refused(() => userOf(bob).continueSession({ id: sessionId }), "session_not_found");
-			const pasted = await user.createSession({ profile: profile as never, title: "No repository" });
+			const pasted = await user.createSession({ title: "No repository" });
 			await refused(() => user.continueSession({ id: pasted.id }), "no_repository");
 			await refused(() => user.continueSession({ id: pasted.id, stack: true }), "no_repository");
 			// A turn that runs: nothing is continued from under it.
@@ -6602,7 +6586,7 @@ async function githubChecks(
 			);
 			await handle.stop();
 			await watch.untilEnded(turn);
-			const pasted = await userOf(alice).createSession({ profile: profile as never, title: "Pasted" });
+			const pasted = await userOf(alice).createSession({ title: "Pasted" });
 			await refused(
 				() => sessionOf(alice, pasted.id).publish({ message: { title: "Nowhere", body: "" } }),
 				"publish_blocked",
@@ -6844,10 +6828,7 @@ async function githubChecks(
 				"the connection is still there",
 			);
 			await refused(() => userOf(alice).githubRepositories(""), "github_not_connected");
-			await refused(
-				() => userOf(alice).createSession({ profile: profile as never, repository: { id: harbor.id } }),
-				"github_not_connected",
-			);
+			await refused(() => userOf(alice).createSession({ repository: { id: harbor.id } }), "github_not_connected");
 			const said = await refused(
 				() => sessionOf(alice, sessionId).publish({ message: { title: "After", body: "" } }),
 				"github_gone",
@@ -7010,7 +6991,7 @@ async function serverApprovalChecks(
 		auth: AuthResult,
 		input: { repoUrl?: string; repository?: { id: GithubId } } = {},
 	): Promise<Opened> => {
-		const created = await userOf(auth).createSession({ profile: profile as never, title: "Servers", ...input });
+		const created = await userOf(auth).createSession({ title: "Servers", ...input });
 		const session = watchOf(auth, created.id);
 		await wholeSnapshot(session.watch.conn);
 		return session;

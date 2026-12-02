@@ -567,13 +567,7 @@ export interface ItemPlaceDefaults {
 	harness?: HarnessId | null;
 }
 
-export type StartPlace = { kind: "hosted" } | { kind: "machine"; machineId: string };
-
 export interface RepositoryDefaults extends RepositoryAutonomy, ItemPlaceDefaults {
-	/** The default place projected into the interactive launch controls. */
-	startPlace?: StartPlace | null;
-	/** A conflicting personal default from before personal and work-item places were unified. */
-	previousStartPlace?: StartPlace;
 	/** Allow item agents to file screenshots for this repository. Defaults to false. */
 	screenshots: boolean;
 	/** The planning model (`provider/model`): planner, reviewer and critic. */

@@ -38,7 +38,7 @@ export function expectedModel(one: Case, stage: Outcome["stage"]): string | null
 	const ownPart = one.role === "part" || one.role === "repair";
 	const role = stage === "builder" ? "builder" : one.role;
 	const first = (...ids: (string | null | undefined)[]) => ids.find(id => !!id) ?? null;
-	if (role === "session") return chosen;
+	if (role === "session") return first(chosen, repo?.model, account?.model);
 	if (role === "setup") return first(repo?.model, account?.model);
 	// A part's own choice is the part's; its item's builder reads no choice of the part's.
 	const item = ownPart ? null : chosen;
@@ -48,6 +48,32 @@ export function expectedModel(one: Case, stage: Outcome["stage"]): string | null
 		return first(agent && canonicalModelId(one.chosen.model(agent), agent), repo?.model, account?.model);
 	}
 	return first(item, repo?.model, account?.model);
+}
+
+/**
+ * Rule 5b: whether the person chose the agent on a nearer layer than the model came from (a session's named agent, a
+ * part's own, or one saved), so a model it can't run gives way to its default. Not the critic, nor setup.
+ */
+export function agentChosenNearer(one: Case, stage: Outcome["stage"]): boolean {
+	const role = stage === "builder" ? "builder" : one.role;
+	if (role === "critic" || role === "setup") return false;
+	const [repo, account] = [newLayer(one.layers.repository), newLayer(one.layers.account)];
+	const ownPart = one.role === "part" || one.role === "repair";
+	const shown = shownAgent(one);
+	// A part's own agent and model are the part's (ranked as the item's), read only at the part's own step.
+	const partStep = ownPart && stage !== "builder";
+	const itemAgent = ownPart ? partStep && one.chosen.agent : one.chosen.agent;
+	const itemModel = ownPart
+		? partStep && one.chosen.agent && canonicalModelId(one.chosen.model(one.chosen.agent), one.chosen.agent)
+		: canonicalModelId(one.chosen.model(shown), shown);
+	const rankOf = (item: unknown, r: unknown, a: unknown) => (item ? 3 : r ? 2 : a ? 1 : 0);
+	const agentRank = rankOf(itemAgent, repo?.harness, account?.harness);
+	const modelRank = PLANNING.has(role)
+		? repo?.reviewModel || account?.reviewModel
+			? rankOf(null, repo?.reviewModel, account?.reviewModel)
+			: rankOf(itemModel, repo?.model, account?.model)
+		: rankOf(itemModel, repo?.model, account?.model);
+	return agentRank > 0 && modelRank < agentRank;
 }
 
 /** The agent's saved Pay with, where one is saved. */
@@ -88,8 +114,15 @@ export function violations(one: Case, a: Outcome): Violation[] {
 	const place: DefaultPlace = a.place === "hosted" ? "hosted" : { machine: MACHINE_ID };
 
 	// (c) Exactly the saved or chosen model, as spelled for the agent; else the default.
+	// Rule 5b: a model from a farther layer than the agent the person chose may give way to that agent's default.
+	const yieldsTo = (model: string | null) => {
+		if (!agentChosenNearer(one, a.stage)) return false;
+		if (model === null) return true;
+		const list = runnable(accountOf(one).models(place)[agent]);
+		return canonicalModelId(model, agent) === canonicalModelId(list?.defaultModel, agent);
+	};
 	if (expected) {
-		if (!a.model || !agentModelIds(agent, expected).includes(a.model))
+		if ((!a.model || !agentModelIds(agent, expected).includes(a.model)) && !yieldsTo(a.model))
 			say("c", `runs ${a.model ?? "its default"}, where ${expected} was saved or chosen`);
 	} else if (a.model !== null) {
 		const list = runnable(accountOf(one).models(place)[agent]);

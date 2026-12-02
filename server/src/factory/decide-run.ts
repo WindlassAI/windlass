@@ -15,7 +15,9 @@
  * 4. What pays is `whatPays` alone, in Pay with's order: a plan the person connected that offers the model pays for it
  *    unless Pay with says otherwise; a key pays only where Pay with lets it, or the model is one no plan of theirs runs.
  * 5. No substitution: a saved or chosen model the agent can't run there is refused, saying to pick another; nothing
- *    saved runs the agent's default. A list not known offers nothing it doesn't name, except a machine's catalog still
+ *    saved runs the agent's default. 5b: an agent chosen on a nearer layer than the model (a session naming Claude Code
+ *    over an account's GPT model) runs its own default instead, dropping the effort saved with that model; so does one
+ *    that nothing it may use pays for that model, where its default is paid. A list not known offers nothing it doesn't name, except a machine's catalog still
  *    being read.
  * 6. The effort goes with the model it was saved beside; an effort the model does not take is refused, saved or chosen.
  */
@@ -329,6 +331,15 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		effort: effortSource,
 		size: sizeLayer?.[0] ?? "deployment",
 	};
+	// Rule 5b: an agent the person chose (saved on a layer, or named for a session; not one a step is pinned to) on a
+	// nearer layer than the model; the model then gives way where that agent can't run it, and the effort stays only
+	// where it was chosen at least as near as the agent, apart from the model.
+	const RANK: readonly Source[] = ["deployment", "account", "repository", "item"];
+	const chosenAgent: Source | undefined =
+		role === "session" && ask.agent ? "item" : role === "critic" ? undefined : agentLayer?.[0];
+	const modelYields = !!chosenAgent && RANK.indexOf(sources.model) < RANK.indexOf(chosenAgent);
+	const effortStays =
+		!!chosenAgent && RANK.indexOf(sources.effort) >= RANK.indexOf(chosenAgent) && sources.effort !== sources.model;
 	// A saved model that no longer runs is one the person picked before: "any more"; one chosen now is just not offered.
 	const anyMore = sources.model === "item" ? "" : " any more";
 	const base = {
@@ -493,14 +504,29 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			model: saved ?? null,
 			sources,
 		});
-		const found = target ? spell(agent, place, target) : byDefault(agent, place);
+		let found = target ? spell(agent, place, target) : byDefault(agent, place);
+		// Rule 5b: an agent chosen nearer than the model gives way to an inherited model it can't run (or that nothing it
+		// may use pays for): its own default runs, with the effort saved beside that model dropped (decided by the owner,
+		// 2026-12-02). An unpaid model gives way only where the default is paid; otherwise the model's refusal stands.
+		let yields = false;
+		if (target && "why" in found && modelYields && (found.code === "bad_model" || found.code === "nothing_pays")) {
+			const own = byDefault(agent, place);
+			if (found.code === "bad_model" || !("why" in own)) {
+				found = own;
+				yields = true;
+			}
+		}
 		if ("why" in found) {
 			if (found.held) held.add(agent);
 			return refusal(found.why, found.code);
 		}
-		if (effort && takes(runnable(account.models(place)[agent]), found.model, effort, agent !== DEFAULT_AGENT) === false)
+		const runEffort = yields && !effortStays ? null : effort;
+		if (
+			runEffort &&
+			takes(runnable(account.models(place)[agent]), found.model, runEffort, agent !== DEFAULT_AGENT) === false
+		)
 			return refusal(
-				`${found.model ? modelWords(found.model) : `${harnessName(agent)}'s default model`} doesn't take ${effort} effort. Pick another effort.`,
+				`${found.model ? modelWords(found.model) : `${harnessName(agent)}'s default model`} doesn't take ${runEffort} effort. Pick another effort.`,
 				"bad_effort",
 			);
 		return {
@@ -508,9 +534,11 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			place,
 			agent,
 			model: found.model,
-			effort,
+			effort: runEffort,
 			payer: found.payer,
-			sources,
+			sources: yields
+				? { ...sources, model: "deployment", ...(!effortStays && { effort: "deployment" as const }) }
+				: sources,
 		};
 	};
 

@@ -2,8 +2,6 @@
 import {
 	type AccountDefaults,
 	type ItemPlaceDefaults,
-	type MachineSummary,
-	type StartPlace,
 	type HostedSize,
 	MAX_REPOSITORY_DEFAULTS,
 	type RepositoryAutonomy,
@@ -14,10 +12,8 @@ import {
 } from "./contract.js";
 import { runnable } from "./factory/agent-models.js";
 import { type OfferedModel, type RunAccount, type RunContext, offeredModels } from "./factory/decide-run.js";
-import { startPlaceProblem } from "./start-place.js";
 
 const ACCOUNT = "account";
-/** What a saved start place on a machine keeps as its profile: the one a machine has. It marks the place as one chosen for personal launches too (`personalPlace`). */
 /** The `autoMergeSingles` column stays in rows saved while a review could merge by itself: it is not read. */
 const AUTONOMY_FIELDS = ["autoApprovePlans", "waitForCiOnEachPart"] as const;
 
@@ -60,7 +56,6 @@ export interface DefaultsChange extends RepositoryAutonomy {
 	reviewEffort?: string | null;
 	effort?: string | null;
 	item_place?: ItemPlaceDefaults | null;
-	previousStartPlace?: null;
 	screenshots?: boolean;
 	model?: string | null;
 	hostedSize?: HostedSize | null;
@@ -125,23 +120,11 @@ export function savedModels(account: RunAccount, context: RunContext, layer: "ac
  * one those models take. Throws DefaultsProblem otherwise. A `profile` a client still sends is not read: a place has
  * one profile, so there is none to save.
  */
-export function cleanDefaults(
-	raw: unknown,
-	offer: SaveOffer,
-	sizes: readonly HostedSize[] = [],
-	machines: readonly MachineSummary[] = [],
-): DefaultsChange {
+export function cleanDefaults(raw: unknown, offer: SaveOffer, sizes: readonly HostedSize[] = []): DefaultsChange {
 	const input = (typeof raw === "object" && raw !== null ? raw : {}) as Partial<
 		Record<keyof RepositoryDefaults, unknown>
-	> & { startPlace?: StartPlace | null };
+	>;
 	const change: DefaultsChange = {};
-	if (input.place !== undefined || input.startPlace !== undefined) change.previousStartPlace = null;
-	if (input.startPlace !== undefined) {
-		const place = input.startPlace;
-		const problem = place === null ? null : startPlaceProblem(place, machines);
-		if (problem) throw new DefaultsProblem("bad_input", problem);
-		change.item_place = { place: place?.kind === "machine" ? { machine: place.machineId } : place ? "hosted" : null };
-	}
 	for (const field of AUTONOMY_FIELDS) {
 		const value = input[field];
 		if (value === undefined) continue;
@@ -223,7 +206,7 @@ export async function migrateDefaults(db: DefaultsDb): Promise<void> {
 	const columns = (await db.execute<{ name: string }>("PRAGMA table_info(repository_defaults)")).map(c => c.name);
 	const accountColumns = await db.execute<{ name: string }>("PRAGMA table_info(account_defaults)");
 	const hadSettings = columns.includes("settings");
-	const oldColumns = ["profile", "model", "hosted_size", "item_place", "start_place"].filter(c => columns.includes(c));
+	const oldColumns = ["profile", "model", "hosted_size", "item_place"].filter(c => columns.includes(c));
 	for (const field of ["screenshots", ...AUTONOMY_FIELDS]) {
 		if (!columns.includes(field))
 			await db.execute(`ALTER TABLE repository_defaults ADD COLUMN ${field} INTEGER NOT NULL DEFAULT 0`);
@@ -254,7 +237,7 @@ export async function migrateDefaults(db: DefaultsDb): Promise<void> {
 		} else if (current) {
 			await db.execute(
 				"UPDATE repository_defaults SET settings=? WHERE project=?",
-				migratedSettings({ ...old, ...current }, true, current.updated_at === old.updated_at),
+				migratedSettings({ ...old, ...current }, true),
 				ACCOUNT,
 			);
 		}
@@ -262,35 +245,13 @@ export async function migrateDefaults(db: DefaultsDb): Promise<void> {
 	await db.execute("DROP TABLE account_defaults");
 }
 
-function migratedSettings(row: Record<string, unknown>, hadSettings: boolean, adoptStart = true): string {
+function migratedSettings(row: Record<string, unknown>, hadSettings: boolean): string {
+	if (hadSettings) return String(row.settings);
 	const item = readStored<ItemPlaceDefaults>(String(row.item_place ?? "{}"));
-	const settings: Partial<RepositoryDefaults> = hadSettings
-		? readStored(String(row.settings))
-		: Object.fromEntries(
-				Object.entries({
-					...item,
-					model: row.model,
-					hostedSize: row.hosted_size,
-				}).filter(([, value]) => value != null),
-			);
-	const start = readStored<StartPlace | null>(String(row.start_place ?? "null"));
-	if (start) {
-		const place = start.kind === "hosted" ? "hosted" : { machine: start.machineId };
-		const samePlace = (a: ItemPlaceDefaults["place"], b: ItemPlaceDefaults["place"]) =>
-			a && b && typeof a === "object" && typeof b === "object" ? a.machine === b.machine : (a ?? null) === (b ?? null);
-		if (samePlace(settings.place, place)) return JSON.stringify(settings);
-		const unchanged = !hadSettings || samePlace(settings.place, item.place);
-		if (adoptStart && unchanged && !settings.place) settings.place = place;
-		else settings.previousStartPlace = start;
-	}
+	const settings = Object.fromEntries(
+		Object.entries({ ...item, model: row.model, hostedSize: row.hosted_size }).filter(([, value]) => value != null),
+	);
 	return JSON.stringify(settings);
-}
-
-/** The saved place as the launch controls take it: there is one default place, for items and for agents a person starts. */
-function personalPlace(settings: ItemPlaceDefaults): StartPlace | undefined {
-	const place = settings.place;
-	if (place === "hosted") return { kind: "hosted" };
-	if (place && typeof place === "object") return { kind: "machine", machineId: place.machine };
 }
 
 export async function readDefaults(db: DefaultsDb, project: string): Promise<RepositoryDefaults> {
@@ -314,7 +275,6 @@ export async function readDefaults(db: DefaultsDb, project: string): Promise<Rep
 		model: null,
 		hostedSize: null,
 		...settings,
-		startPlace: personalPlace(settings),
 		updatedAt: row?.updated_at ?? null,
 		...Object.fromEntries(AUTONOMY_FIELDS.filter(field => row?.[field] === 1).map(field => [field, true])),
 	};
@@ -334,7 +294,6 @@ export async function saveDefaults(
 		reviewModel,
 		reviewEffort,
 		hostedSize,
-		previousStartPlace: change.previousStartPlace,
 		...change.item_place,
 	});
 	// A save also takes out the keys a row kept from when a profile was a choice, so that a row left with nothing goes.

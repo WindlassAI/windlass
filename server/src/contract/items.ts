@@ -1,6 +1,6 @@
 /** Work items: lists, runs, budgets, questions, verdicts, plans and actions. */
 
-import type { HarnessId, IdempotencyKey, SandboxPlace, SandboxProfileId } from "../contract.js";
+import type { HarnessId, IdempotencyKey, SandboxPlace } from "../contract.js";
 import type { GithubId, HostId, RepoAddress, SessionRepository } from "./github.js";
 import type { HostedSize } from "./hosted-sizes.js";
 import type { CheckStatus, Verified, VerifiedFlag } from "./repository.js";
@@ -875,11 +875,6 @@ export interface CreateItemInput {
 	body: string;
 	/** At most MAX_ACCEPTANCE_CRITERIA, each at most MAX_NOTE_CHARS. */
 	acceptance?: string[];
-	/**
-	 * Accepted from clients that still send it, and not read: an item runs in its place's one profile.
-	 * Remove once no supported client (the web app before this release, API callers) sends it.
-	 */
-	profile?: SandboxProfileId | string;
 	/** Omitted choices inherit the repository, account and deployment settings in order. */
 	model?: string;
 	reviewModel?: string;
