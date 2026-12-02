@@ -311,7 +311,6 @@ await check(
 				plain.mode === "auto" &&
 				plain.size === 2 &&
 				plain.hostedSize === ("medium" as never) &&
-				plain.profile === ("e2b-strict" as never) &&
 				plain.place?.kind === "hosted",
 			`it asks for ${JSON.stringify(plain)}`,
 		);

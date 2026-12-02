@@ -17,7 +17,6 @@ export function continuedInput(source: ForkSource, stacked: boolean): CreateSess
 		// The earlier session's agent, by name: one that records none is decided again (decideRun).
 		...(source.harness && { harness: source.harness }),
 		place: source.place,
-		profile: source.profile,
 		model: source.model,
 		mode: source.mode,
 		...((source.size === 2 || source.size === 4) && { size: source.size }),

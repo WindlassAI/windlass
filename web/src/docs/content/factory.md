@@ -363,7 +363,7 @@ A Codex item runs the way a Claude Code or OpenCode item does above, with these 
 - **Tokens.** **Connections → Pay with** decides what pays for each turn. Turns your OpenAI key pays count toward the item's budget. Turns on your ChatGPT plan, or on a Codex login kept on that machine, don't.
 - **Asking and reporting.** Codex gets the same platform tools as the other agents, such as `report`, `ask_person`, `push` and `fetch_base` (see [When the agent asks you](#when-the-agent-asks-you)), and calls them without asking.
 
-From the API, send `"harness": "codex"`. A `"profile"` is still accepted and is not read: each place has one sandbox.
+From the API, send `"harness": "codex"`.
 
 ## The pipeline
 

@@ -13,9 +13,7 @@
  */
 
 import { DatabaseSync } from "node:sqlite";
-import { MAX_REPOSITORY_DEFAULTS, type MachineSummary, type RepositoryDefaults } from "../server/src/contract.js";
-import { readAccountDefaults, saveAccountDefaults } from "../server/src/repository-defaults.js";
-import { resolveStartPlace } from "../server/src/start-place.js";
+import { MAX_REPOSITORY_DEFAULTS, type RepositoryDefaults } from "../server/src/contract.js";
 import {
 	DEFAULTS_TABLE,
 	type DefaultsChange,
@@ -216,98 +214,6 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 			rows().length === 1 &&
 			rows()[0]?.project === QUAY,
 		plain(rows()),
-	);
-}
-
-// ---- where interactive agents start ---------------------------------------------------------------
-
-{
-	const { db } = database();
-	const nas: MachineSummary = {
-		machineId: "nas",
-		name: "nas",
-		os: "linux",
-		arch: "arm64",
-		status: "offline",
-		runnerVersion: "1",
-		since: 0,
-		agents: 0,
-		sandboxes: [],
-		freeDiskBytes: null,
-		profile: { id: "docker-hardened", summary: "", layers: [], commandNetwork: true, available: true },
-		sendSecrets: false,
-		warnings: [],
-	};
-	const laptop = { ...nas, machineId: "laptop", name: "laptop" };
-	const machines = [nas, laptop];
-	const machine = { kind: "machine", machineId: nas.machineId } as const;
-	const hosted = { kind: "hosted" } as const;
-	const clean = (startPlace: unknown) => cleanDefaults({ startPlace }, MODELS, [], machines);
-	for (const bad of [{ ...machine, machineId: "foreign" }, "any-machine"]) {
-		let rejected = false;
-		try {
-			clean(bad);
-		} catch (e) {
-			rejected = e instanceof DefaultsProblem && e.code === "bad_input";
-		}
-		expect("rejects an invalid start place " + plain(bad), rejected);
-	}
-	expect(
-		"a start place on a machine needs no profile, and one saved while it was a choice is read as the machine's",
-		plain(clean({ kind: "machine", machineId: "nas" })) ===
-			plain(clean({ ...machine, profile: "docker-windlass-sandbox" })),
-	);
-	await saveAccountDefaults(db, clean(machine), 1);
-	await saveAccountDefaults(db, { hostedSize: "standard" }, 2);
-	await saveDefaults(db, HARBOR, "", clean({ ...machine, machineId: "laptop" }), 3);
-	const account = (await readAccountDefaults(db)).startPlace;
-	const repo = await readDefaults(db, HARBOR);
-	expect(
-		"each scope retains its machine independently of hosted size and work items",
-		plain(account) === plain(machine) &&
-			plain(repo.startPlace) === plain({ ...machine, machineId: "laptop" }) &&
-			typeof repo.place === "object" &&
-			repo.place?.machine === "laptop",
-	);
-	const saved = { machines, account, repository: repo.startPlace };
-	expect("a launch choice precedes saved places", resolveStartPlace({ ...saved, launch: hosted }).source === "launch");
-	const chosen = resolveStartPlace(saved);
-	expect("a repository machine wins", chosen.machine === laptop);
-	const unpaired = resolveStartPlace({ ...saved, machines: [nas] });
-	expect(
-		"an unpaired repository machine falls through to the account with an explanation",
-		unpaired.machine === nas && unpaired.notes[0]?.includes("no longer paired") === true,
-	);
-	const disallowed = resolveStartPlace({
-		...saved,
-		machines: [nas, { ...laptop, profile: null }],
-	});
-	expect(
-		"a machine that cannot make a sandbox falls through too",
-		disallowed.machine === nas && disallowed.notes.length === 1,
-	);
-	expect(
-		"with no usable machine the deployment wins",
-		resolveStartPlace({ ...saved, machines: [] }).source === "deployment default",
-	);
-	expect(
-		"a pending inventory cannot launch the fallback early",
-		resolveStartPlace({ ...saved, machines: null }).pending === true,
-	);
-	await saveDefaults(db, HARBOR, "", clean(hosted), 4);
-	expect(
-		"explicit Hosted overrides an account machine",
-		resolveStartPlace({ ...saved, repository: (await readDefaults(db, HARBOR)).startPlace }).source ===
-			"repository default",
-	);
-	await saveDefaults(db, HARBOR, "", clean(null), 5);
-	await saveAccountDefaults(db, clean(null), 6);
-	expect(
-		"clearing the start place leaves work-item placement and the hosted size intact",
-		!(await readDefaults(db, HARBOR)).startPlace &&
-			(await readDefaults(db, HARBOR)).place === null &&
-			!(await readAccountDefaults(db)).startPlace &&
-			(await readAccountDefaults(db)).hostedSize === "standard",
 	);
 }
 

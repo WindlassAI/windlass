@@ -580,12 +580,7 @@ describe("the mock's work items", () => {
 			body: "Once per run.",
 			start: true,
 		};
-		// A sandbox a client still names is not read: the machine has one.
-		const made = await user.createItem({
-			...input,
-			place: { kind: "machine", machineId: "m_nas" },
-			profile: "e2b" as never,
-		});
+		const made = await user.createItem({ ...input, place: { kind: "machine", machineId: "m_nas" } });
 		expect(made).toMatchObject({ place: { kind: "machine", machineId: "m_nas" }, state: "queued" });
 		const session = (await user.listSessions()).find(one => one.id === made.sessionId);
 		expect(session).toMatchObject({

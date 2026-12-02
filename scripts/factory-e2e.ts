@@ -1074,7 +1074,6 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 	try {
 		await check("orchestrator refusal: a planner's provider 400 reaches the owner on its first attempt", async () => {
 			const { user, client, auth } = await world(refusalServer, standin);
-			const profile = "docker-hardened";
 			await user.saveRepositorySecret({
 				repositoryId: harbor.id,
 				name: "TEST_VALUE",
@@ -1082,7 +1081,6 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 			});
 			const item = await user.createItem({
 				repository: { id: harbor.id },
-				profile,
 				title: "Plan the search",
 				body: "Search the repository. (invalid-effort)",
 				mode: "orchestrate",
@@ -4691,7 +4689,6 @@ async function memoryChecks(): Promise<void> {
 						title,
 						body: "Ordinary work.",
 						repository: { id: 1 },
-						profile: "fake" as never,
 						idempotencyKey: "same-key",
 						...(reviewModel && { reviewModel }),
 					},
@@ -5465,7 +5462,6 @@ async function machineChecks(): Promise<void> {
 					const item = await owner.createItem({
 						...codexTask,
 						title: `Codex on ${profile}`,
-						profile: profile as never,
 						harness: "codex",
 					});
 					filed.push(item.id);
@@ -6540,10 +6536,7 @@ try {
 	);
 
 	await check("person: a prompt in a session of the person's own is not held back by factory work", async () => {
-		const own = await user.createSession({
-			profile: (await user.listSessions())[0]?.profile ?? ("fake" as never),
-			title: "Mine",
-		});
+		const own = await user.createSession({ title: "Mine" });
 		const handle = client.agentSession.get([auth.profile.uid, own.id], { params: { token: auth.token } });
 		const answer = await handle.prompt({ text: "Write a short program" });
 		return `turn ${answer.turn} started`;
@@ -6781,7 +6774,7 @@ try {
 			if (store === "repository") await user.saveRepositorySecret({ repositoryId: harbor.id, ...fixture });
 			else await user.saveAccountSecret(fixture);
 			try {
-				const created = await user.createSession({ profile, repository: { id: harbor.id } });
+				const created = await user.createSession({ repository: { id: harbor.id } });
 				const session = client.agentSession.get([auth.profile.uid, created.id], { params: { token: auth.token } });
 				await session.prompt({ text: "Use the service. (secret)" });
 				const snapshot = await waitFor(

@@ -8,7 +8,7 @@ import { effectSession, workItem } from "../server/src/actors/work-item.js";
 import { advance, createItem } from "../server/src/factory/blueprint.js";
 import { itemRun, keptWindlassLists } from "../server/src/factory/placement.js";
 import { providerStatuses } from "../server/src/credentials/keys.js";
-import { cleanDefaults, readAccountDefaults, readDefaults, saveDefaults } from "../server/src/repository-defaults.js";
+import { readAccountDefaults, readDefaults } from "../server/src/repository-defaults.js";
 import { issueServiceToken } from "../server/src/tokens.js";
 import { readNetwork, saveSetting } from "../server/src/repository-network.js";
 
@@ -42,9 +42,6 @@ function database(t: TestContext) {
 }
 
 const machine = { kind: "machine", machineId: "mac" } as const;
-// Saved while a machine's profile was a choice: what the tables below hold, and what it reads back as now.
-const start = { ...machine, profile: "docker-windlass-sandbox" };
-const startNow = { ...machine, profile: "docker-hardened" };
 const accountSchema =
 	"CREATE TABLE account_defaults(id INTEGER PRIMARY KEY CHECK(id=1), profile TEXT, model TEXT, updated_at INTEGER NOT NULL)";
 const repoSchema =
@@ -100,46 +97,6 @@ test("C1 rolls the upgrade back if a write fails and succeeds on retry", async t
 	await userSchema.onMigrate(db as never);
 	assert.equal((await readAccountDefaults(db)).model, "saved");
 });
-
-for (const previouslyMigrated of [false, true])
-	test(`H9 preserves personal destinations and conflicting choices (settings column ${previouslyMigrated})`, async t => {
-		const { sql, db } = database(t);
-		for (const [schema, table] of [
-			[accountSchema, "account_defaults"],
-			[repoSchema, "repository_defaults"],
-		]) {
-			sql.exec(schema);
-			sql.exec(`ALTER TABLE ${table} ADD COLUMN start_place TEXT`);
-			sql.exec(`ALTER TABLE ${table} ADD COLUMN item_place TEXT`);
-		}
-		sql.prepare("INSERT INTO account_defaults(id,updated_at,start_place) VALUES(1,12,?)").run(JSON.stringify(start));
-		sql
-			.prepare(
-				"INSERT INTO repository_defaults(project,label,updated_at,start_place,item_place) VALUES(?, '', 9, ?, ?)",
-			)
-			.run("github:1", JSON.stringify(start), '{"place":"hosted"}');
-		if (previouslyMigrated) {
-			sql.exec("ALTER TABLE repository_defaults ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'");
-			sql.exec("INSERT INTO repository_defaults(project,label,updated_at) VALUES('account','',12)");
-			sql.exec("UPDATE repository_defaults SET settings=item_place WHERE project='github:1'");
-		}
-		for (let pass = 0; pass < 2; pass++) {
-			await userSchema.onMigrate(db as never);
-			const account = await readAccountDefaults(db),
-				repo = await readDefaults(db, "github:1");
-			assert.deepEqual(
-				[account.place, account.startPlace, "machineProfile" in account],
-				[{ machine: "mac" }, { kind: "machine", machineId: "mac" }, false],
-			);
-			assert.deepEqual([repo.place, repo.previousStartPlace], ["hosted", startNow]);
-		}
-		await saveDefaults(db, "github:1", "", { model: "changed" }, 40);
-		assert.deepEqual((await readDefaults(db, "github:1")).previousStartPlace, startNow);
-		const keep = cleanDefaults({ startPlace: { kind: "hosted" } }, { models: () => [], efforts: () => [] });
-		await saveDefaults(db, "github:1", "", keep, 41);
-		await userSchema.onMigrate(db as never);
-		assert.equal((await readDefaults(db, "github:1")).previousStartPlace, undefined);
-	});
 
 test("M10 identifies pre-capability checked keys while keeping their existing model catalogs", async t => {
 	const { sql, db } = database(t);

@@ -148,7 +148,6 @@ import {
 	MAX_ITEM_BODY_CHARS,
 	MAX_NOTE_CHARS,
 	MAX_TITLE_CHARS,
-	type SandboxProfileId,
 	type SessionSummary,
 	SUMMARY_DAYS,
 	type SummaryDays,
@@ -848,7 +847,6 @@ export function cleanItemInput(raw: unknown) {
 		acceptance: acceptance.map((line: string) => line.trim()),
 		repository: { id: repository.id, ...(typeof repository.branch === "string" ? { branch: repository.branch } : {}) },
 		repositories,
-		profile: text(input.profile) as SandboxProfileId | null,
 		model: text(input.model),
 		reviewModel: text(input.reviewModel),
 		effort: text(input.effort),
@@ -2240,7 +2238,6 @@ export const itemActions = {
 			{
 				title: builder.title,
 				place: builder.place,
-				profile: builder.profile,
 				harness: run.agent,
 				repository: { id, branch },
 			},

@@ -81,10 +81,9 @@ describe("the mock's machines", () => {
 		expect(snapshots[0]).toEqual({ machine: null, profile: "docker-hardened" });
 		// The day's time is used up, and a turn on the user's own machine starts all the same.
 		expect(await session.prompt({ text: "What is 1 + 1, to be sure?" })).toEqual({ turn: 1, steered: false });
-		// A sandbox a client still names is not read: the machine has one.
-		expect(
-			(await user.createSession({ place: { kind: "machine", machineId: "m_nas" }, profile: "e2b" as never })).profile,
-		).toBe("docker-hardened");
+		expect((await user.createSession({ place: { kind: "machine", machineId: "m_nas" } })).profile).toBe(
+			"docker-hardened",
+		);
 		close();
 		mock.dispose();
 	});

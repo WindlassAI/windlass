@@ -1443,15 +1443,9 @@ async function main(): Promise<void> {
 			);
 			// ---- WLP_PLAN_USERS is unset on this server: the ChatGPT plan pays for nobody's hosted turns. What pays is judged
 			// before the model: whichever model is named, nothing pays for it here, and that is what the person can act on.
-			const profiles = (await (await fetch(`http://127.0.0.1:${httpPort}/platform/info`)).json()) as {
-				profiles?: Array<{ id: string; available: boolean }>;
-			};
-			const profile = profiles.profiles?.find(entry => entry.available)?.id ?? "docker-hardened";
 			const planOff = /^Your ChatGPT plan isn't enabled for hosted runs on this account\./;
-			const launched = (await caught(user.createSession({ profile: profile as never }))) as
-				| (Error & { code?: string })
-				| null;
-			const unknownHere = (await caught(user.createSession({ profile: profile as never, model: "gpt-6-sol" }))) as
+			const launched = (await caught(user.createSession({}))) as (Error & { code?: string }) | null;
+			const unknownHere = (await caught(user.createSession({ model: "gpt-6-sol" }))) as
 				| (Error & { code?: string })
 				| null;
 			expect(
@@ -1485,7 +1479,7 @@ async function main(): Promise<void> {
 				(unknownModel as { code?: string } | null)?.code === "bad_model" && standin.count("models") === 1,
 				String((unknownModel as Error | null)?.message),
 			);
-			const session = await user.createSession({ profile: profile as never });
+			const session = await user.createSession({});
 
 			// ---- and once more, with WLP_PLAN_USERS unset: the session made while the plan paid finds it no longer does
 			await killServer("SIGKILL");

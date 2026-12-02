@@ -235,8 +235,6 @@ it("chooses the default place on Machines and what happens when it is offline, w
 		await s.settle();
 		const defaults = (await s.user.account()).defaults;
 		expect(defaults).toMatchObject({ place: { machine: "m_nas" }, placeFallback: "hosted" });
-		// Agents you start yourself start there too: there is one default place.
-		expect(defaults.startPlace).toMatchObject({ kind: "machine", machineId: "m_nas" });
 		expect(s.host.textContent).toContain("the item asks whether to wait or run on Hosted");
 		await s.select("Runs on", "hosted");
 		expect(s.field("Isolation")).toBeUndefined();

@@ -945,10 +945,6 @@ async function claudeChecks(
 						refusal(user.createSession({ ...launch, place: windlassPlace })),
 					]);
 					assert(refused.join() === "profile_unavailable,bad_input", refused.join(", "));
-					// A profile a client still names is not read: the launch is taken in the machine's one profile.
-					const named = await user.createSession({ ...launch, profile: "docker-windlass-sandbox" as never });
-					assert(named.profile === "docker-hardened" && named.harness === "claude", JSON.stringify(named));
-					await user.deleteSession(named.id);
 					assert(
 						session.harness === "claude" &&
 							session.model === "default" &&

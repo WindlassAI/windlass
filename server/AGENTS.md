@@ -116,7 +116,6 @@ Repositories and secrets:
 
 Places and work items:
 
-- `server/src/start-place.ts` resolves where a session starts among paired machines and hosted profiles.
 - `server/src/snapshot-places.ts` finds saved post-setup snapshots a new session can start from.
 - `server/src/item-pages.ts` pages through a user's ended work items.
 

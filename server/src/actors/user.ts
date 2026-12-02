@@ -16,6 +16,7 @@ import { setupBranchRefusal } from "../repo-setup/own-head.js";
 import {
 	type ResolvedRun,
 	type RunAccount,
+	type RunAsk,
 	type RunContext,
 	canonicalLayer,
 	decideRun,
@@ -1432,19 +1433,38 @@ async function makeSession(
 	// What the account connected, read once for what pays below.
 	let read: Promise<Connections> | undefined;
 	const connections = () => (read ??= accountConnections(c, c.key[0]!));
-	// An item's or setup's session runs the run decided for it; a person's session is decided here (decideRun), on the
-	// agent, place and model they named: the choice is honoured or refused, never replaced. An environment build runs no agent.
+	if (input.effort !== undefined && (typeof input.effort !== "string" || !input.effort || input.effort.length > 64))
+		throw new UserError("Choose an effort offered by the model.", { code: "bad_input" });
+	// An item's or setup's session runs the run decided for it; a person's session is decided here (decideRun) over
+	// the account's and the repository's saved defaults, with what they named (agent, place, model, effort) as the
+	// session's own choice: honoured or refused, never replaced. An environment build runs no agent.
 	let decided = item?.run ?? setupRun;
 	if (decided) {
 		if (named && JSON.stringify(runPlace(named)) !== JSON.stringify(decided.place) && decided.place !== "any-machine")
 			throw new Error("a run decided for another place was given to this session");
 	} else if (!build) {
-		const choice = canonicalLayer({ harness: asked, model: input.model ?? null });
+		const project = input.repository ? setupProjectKey(input.repository.id) : null;
+		const context: RunContext = {
+			account: await readAccountDefaults(c.db),
+			...(project && { repository: await readDefaults(c.db, project) }),
+			item: canonicalLayer({
+				...(named && { place: runPlace(named) }),
+				harness: asked,
+				model: input.model ?? null,
+				effort: input.effort,
+			}),
+		};
 		const account = await runAccount(c, profile.demo);
-		const decision = decideRun(account, { item: choice }, "session", {
-			...(asked && { agent: asked }),
-			...(named && { place: runPlace(named) }),
-		});
+		const ask: RunAsk = { ...(asked && { agent: asked }), ...(named && { place: runPlace(named) }) };
+		let decision = decideRun(account, context, "session", ask);
+		// A saved "any of my machines" with none online: Hosted where the saved fallback offers it, else refused.
+		if (!isRefused(decision) && decision.place === "any-machine") {
+			if (decision.fallback !== "hosted")
+				throw new UserError("None of your machines is online. Choose a place for this agent.", {
+					code: "place_unavailable",
+				});
+			decision = decideRun(account, context, "session", { ...ask, place: "hosted" });
+		}
 		// A model a machine agent's reported list lacks is bad input, as the list check below refuses it; bad_model is
 		// for the account's own models (docs/architecture.md).
 		if (
@@ -1457,6 +1477,8 @@ async function makeSession(
 		decided = decidedOrThrow(decision);
 	}
 	if (decided) input = { ...input, model: decided.model ?? undefined };
+	// A person's session keeps its effort for every turn a prompt names none in; a continued one, the earlier one's.
+	const effort = continued ? continued.effort : !item && !setupRun && !build ? (decided?.effort ?? null) : null;
 	const place =
 		named ??
 		(decided && typeof decided.place === "object"
@@ -1683,8 +1705,8 @@ async function makeSession(
 			...(item ? { item: { id: item.itemId, ...itemRole, ...(itemSignIn && { signIn: itemSignIn }) } } : {}),
 			...(build && { environmentBuild: true as const }),
 			...(readiness && { readiness: true as const }),
+			...(effort && { effort }),
 			...(continued && {
-				effort: continued.effort,
 				continuedFrom: { id: continued.continuation.from.id, title: continued.continuation.from.title },
 			}),
 		};
@@ -1709,13 +1731,13 @@ async function makeSession(
 					}
 				: {}),
 			...(!item && size > 1 && { size }),
+			...(effort && { effort }),
 			...(build && { environmentBuild: build }),
 			...(readiness && { readiness }),
 			...(hostedSize && { hostedSize }),
 			// The clone and the pull request's base follow `repo.branch`: the default branch, or the stacked-on session's.
 			...(continued &&
 				repo && {
-					effort: continued.effort,
 					continuation: {
 						...continued.continuation,
 						from: { ...continued.continuation.from, base: repo.branch },
@@ -1809,7 +1831,6 @@ async function cleanRunDefaults(
 		input,
 		savedModels(runs, { account, repository }, project ? "repository" : "account"),
 		sizesOf(c, layer).map(size => size.id),
-		itemMachines(c.vars.machines),
 	);
 }
 
@@ -2088,7 +2109,6 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 					profile,
 					{
 						place,
-						profile: request.profile,
 						// A build runs no agent turn: the agent only picks the image setup and the checks run on.
 						harness: request.harness,
 						hostedSize: request.hostedSize,
@@ -3413,7 +3433,6 @@ export const user = actor({
 				{
 					title: builder.title,
 					place: builder.place,
-					profile: builder.profile,
 					harness: run.agent,
 					repository: { id, branch },
 				},

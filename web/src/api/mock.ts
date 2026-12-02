@@ -16,6 +16,8 @@ import { cleanDefaults, DefaultsProblem, type SaveOffer, savedModels } from "../
 import { changedPlace, changesPlace, hasRoom, placeProblem } from "../../../server/src/factory/default-place";
 import {
 	type RunAccount,
+	type RunAsk,
+	type RunContext,
 	canonicalLayer,
 	decideRun,
 	isRefused,
@@ -2502,7 +2504,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				};
 				cancel(session.pauseTimer);
 				session.pauseTimer = null;
-				const effort = input.effort ?? null;
+				const effort = input.effort === undefined ? (session.summary.effort ?? null) : input.effort;
 				store(session, { turn, kind: "user", text: input.text, model, effort });
 				const title = !session.titled && session.summary.turns === 0 ? promptTitle(input.text) : session.summary.title;
 				setSummary(world, session, { status: "starting", model, effort, title, updatedAt: now() });
@@ -3597,7 +3599,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					};
 					cancel(session.pauseTimer);
 					session.pauseTimer = null;
-					const effort = fallback ? null : (input.effort ?? null);
+					const effort = fallback ? null : input.effort === undefined ? (session.summary.effort ?? null) : input.effort;
 					store(session, { turn, kind: "user", text: input.text, model, effort });
 					if (fallback)
 						store(session, {
@@ -5456,7 +5458,6 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				change,
 				offer,
 				MOCK_SIZES.map(size => size.id),
-				machines,
 			);
 			for (const key of ["model", "effort", "reviewModel", "reviewEffort"] as const) {
 				if (patch[key] !== undefined) next[key] = patch[key];
@@ -5474,7 +5475,6 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			Object.assign(next, policy);
 		}
 		if (
-			change.startPlace === undefined &&
 			!changesPlace(change) &&
 			change.model === undefined &&
 			change.effort === undefined &&
@@ -5483,15 +5483,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			change.hostedSize === undefined
 		)
 			return before;
-		// As the server reads it back (repository-defaults.ts): interactive launches start at the saved place.
-		const place = next.place;
-		next.startPlace =
-			place === "hosted"
-				? { kind: "hosted" }
-				: place && typeof place === "object"
-					? { kind: "machine", machineId: place.machine }
-					: undefined;
-		const { updatedAt: _, startPlace: __, ...fields } = next;
+		const { updatedAt: _, ...fields } = next;
 		return Object.values(fields).every(value => value == null) ? null : { ...next, updatedAt: now() };
 	}
 
@@ -6379,8 +6371,36 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				const key = keyOf(idempotencyKey);
 				const made = world().sessions.get(takenUnder(world().created, key, JSON.stringify(input), "agent") ?? "");
 				if (made) return made.summary;
+				// The run decided here (user.ts `makeSession`): over the saved defaults for a person's agent, with the
+				// agent, place, model and effort named as its own choice, honoured or refused, never replaced.
+				const named = input.place && runPlace(input.place);
+				const ask: RunAsk = { ...(input.harness && { agent: input.harness }), ...(named && { place: named }) };
+				const context: RunContext = {
+					...(!itemStarts.has(asked) && {
+						account: accountDefaultsOf(world()),
+						...(input.repository && { repository: defaultsOf(world(), input.repository.id) }),
+					}),
+					item: canonicalLayer({
+						...(named && { place: named }),
+						harness: input.harness,
+						model: input.model ?? null,
+						effort: input.effort,
+					}),
+				};
+				let decided = decideRun(runAccountFor(auth), context, "session", ask);
+				if (!isRefused(decided) && decided.place === "any-machine") {
+					if (decided.fallback !== "hosted")
+						throw new PlatformError("user", "None of your machines is online. Choose a place for this agent.", {
+							reason: "place_unavailable",
+						});
+					decided = decideRun(runAccountFor(auth), context, "session", { ...ask, place: "hosted" });
+				}
+				if (isRefused(decided))
+					throw new PlatformError("user", decided.refused, {
+						reason: decided.code === "nothing_pays" ? "harness_signed_out" : decided.code,
+					});
 				// On one of the user's machines, the sandboxes are the ones its runner last reported.
-				const machine = input.place?.kind === "machine" ? machineOf(auth, input.place.machineId) : null;
+				const machine = typeof decided.place === "object" ? machineOf(auth, decided.place.machine) : null;
 				if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 					throw new PlatformError("user", "Choose a sandbox size of 1, 2 or 4 slots.", { reason: "bad_input" });
 				if ((input.size ?? 1) > 1 && !machine?.slots)
@@ -6395,21 +6415,6 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						"user",
 						`A sandbox can't be made here now. ${profile.unavailableReason ?? ""}`.trim(),
 					);
-				// The run decided here (user.ts `makeSession`): the agent, place and model named are honoured or refused,
-				// never replaced; what pays is its payer.
-				const decided = decideRun(
-					runAccountFor(auth),
-					{ item: canonicalLayer({ harness: input.harness, model: input.model ?? null }) },
-					"session",
-					{
-						...(input.harness && { agent: input.harness }),
-						place: runPlace(machine ? { kind: "machine", machineId: machine.machineId } : { kind: "hosted" }),
-					},
-				);
-				if (isRefused(decided))
-					throw new PlatformError("user", decided.refused, {
-						reason: decided.code === "nothing_pays" ? "harness_signed_out" : decided.code,
-					});
 				const harness: HarnessId = decided.agent;
 				const options =
 					!machine && harness !== "windlass"
@@ -6475,6 +6480,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				});
 				if (harness !== "windlass" && options) session.summary = { ...session.summary, harnessModels: models };
 				if (decided.payer) session.summary = { ...session.summary, payer: decided.payer };
+				if (decided.effort && !itemStarts.has(asked)) session.summary = { ...session.summary, effort: decided.effort };
 				if (!machine) {
 					if (input.hostedSize !== undefined && !isHostedSize(input.hostedSize))
 						throw new PlatformError("user", "Choose a hosted size: Small, Medium, Large.", { reason: "bad_input" });

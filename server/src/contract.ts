@@ -488,15 +488,15 @@ export interface CreateSessionInput {
 	harness?: HarnessId;
 	/** Defaults to "New agent"; replaced by the first prompt’s opening phrase when left unset. */
 	title?: string;
-	/** Left out: run on the hosted layer. */
-	place?: SandboxPlace;
 	/**
-	 * Accepted from clients that still send it, and not read: the session runs in its place's one profile.
-	 * Remove once no supported client (the web app before this release, API callers) sends it.
+	 * Left out: the place decideRun gives role "session" from the repository's and the account's saved defaults
+	 * (Hosted, or a machine). Named, as are `harness`, `model` and `effort`, it is the session's own choice: honoured or refused.
 	 */
-	profile?: SandboxProfileId | string;
-	/** An account model or a model offered by the machine's harness. Omit to use its default. */
+	place?: SandboxPlace;
+	/** A model as the agent spells it or canonical (`provider/model`). Left out: the saved default, else the agent's. */
 	model?: string;
+	/** The effort the session's turns run at unless a prompt names another. Left out: the one saved beside the model. */
+	effort?: string;
 	/** An https git address to clone into the workspace. */
 	repoUrl?: string;
 	/** A connected repository is exclusive with repoUrl. Omit branch to use the repository default. */
