@@ -47,7 +47,7 @@ Compare the full reference printed above with the runner digest in the Machines 
    gh workflow run release-images.yml --repo "$repo" --ref main -f version="$version" -f push=false
    ```
 
-3. Open that dispatch in Actions. Check that the base sandbox, screenshots sandbox, and the Claude, OpenCode and Codex jobs of both variants succeeded on **both** amd64 and arm64. The harness jobs use the dry run's native base or screenshots OCI archive. On the first release after a sibling image is added, the runner job records a skip because there is no previously published manifest with all eight sibling pins. Once the dry run succeeds, copy its run ID into the commands below. Tagging that run's exact commit keeps a later merge to main out of the release.
+3. Open that dispatch in Actions. Check that the base sandbox, screenshots sandbox, and the Claude, OpenCode and Codex jobs of both variants succeeded on **both** amd64 and arm64. The harness jobs use the dry run's native base or screenshots OCI archive. On the first release after a sibling image is added, the runner job records a skip because there is no previously published manifest with all eight sibling pins. Once the dry run succeeds, copy its run ID into the commands below. Tagging that run's exact commit keeps a later merge to main out of the release. The tag workflow refuses a tag whose commit is not on `main`.
 
    ```sh
    run_id=123456789  # replace with the successful dry run ID
@@ -99,10 +99,10 @@ does not use it; it releases commits of `main` ([CI deploys](../deploy/selfhost/
    gh workflow run platform-release.yml --repo WindlassAI/windlass --ref main -f version=<version> -f push=false
    ```
 
-2. Tag that commit `platform-v<version>` and push the tag. [Platform release](../.github/workflows/platform-release.yml)
-   pushes `windlass-platform-server:<version>` and `windlass-platform-engine:<version>`, signs both indexes, builds
-   the bundle with `scripts/selfhost-bundle.mjs`, signs the bundle and `release.json`, checks every signature and
-   drafts the GitHub release.
+2. Tag that commit `platform-v<version>` and push the tag; the workflow refuses a tag whose commit is not on `main`.
+   [Platform release](../.github/workflows/platform-release.yml) pushes `windlass-platform-server:<version>` and
+   `windlass-platform-engine:<version>`, signs both indexes, builds the bundle with `scripts/selfhost-bundle.mjs`,
+   signs the bundle and `release.json`, checks every signature and drafts the GitHub release.
 3. A new GHCR package starts private. Make `windlass-platform-engine` and `windlass-platform-server` public in the
    organisation's package settings, then check an anonymous pull of both digests in `release.json`.
 4. Install the bundle on a clean host as [self-hosting.md](self-hosting.md) says, or upgrade a test stack to it.
@@ -121,7 +121,8 @@ has no runtime dependencies: `cli/build.mjs` bundles it into `dist/windlassai.mj
 
 1. Update the version in `cli/package.json` and merge the reviewed change into `main`.
 2. Tag that commit `cli-v<version>` and push the tag. [Publish CLI](../.github/workflows/publish-cli.yml) checks the
-   tag names the package's version, typechecks, tests and builds the CLI, and publishes it with npm provenance.
+   tag is on `main` and names the package's version, typechecks, tests and builds the CLI, and publishes it with npm
+   provenance.
 3. Publishing uses npm trusted publishing for that workflow (npmjs.com → the package → Settings → Trusted
    publishing: this repository, workflow `publish-cli.yml`). Before it is set up, which needs the package to exist,
    the workflow publishes with the `NPM_TOKEN` repository secret, a granular npm token that may publish
