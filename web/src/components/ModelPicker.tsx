@@ -334,3 +334,26 @@ export function OfferedModelSelect({
 		/>
 	);
 }
+
+/**
+ * The models an agent lists where the run could go that nothing pays for as the choice stands (`unpaidAt`): shown
+ * disabled, each saying why, so none is missing without a word. Null where there are none.
+ */
+export function unpaidGroup(unpaid: readonly { model: string; refused: string }[]): MenuGroup | null {
+	if (!unpaid.length) return null;
+	return {
+		id: "unpaid",
+		label: "Nothing pays for these",
+		items: unpaid.map(({ model, refused }) => ({
+			id: `unpaid:${model}`,
+			value: `unpaid:${model}`,
+			label: modelWords(model),
+			description: refused,
+			wrap: true,
+			textValue: `${modelWords(model)} ${model}`,
+			icon: <ProviderGlyph source={providerOf(model) ?? "other"} />,
+			tone: "warn" as const,
+			disabled: true,
+		})),
+	};
+}
