@@ -116,6 +116,20 @@ describe("agentModelMenu", () => {
 		expect(refused.options.onAgent).not.toHaveBeenCalled();
 	});
 
+	it("leaves ←→ to the text cursor in a filter field that holds text, and takes them once it is empty", () => {
+		const { options, spec: menu } = spec();
+		const row = menu.groups[0]!.items[0]!;
+		const input = document.createElement("input");
+		input.value = "son";
+		const inField = (name: string) => ({ key: name, target: input }) as unknown as KeyboardEvent<HTMLElement>;
+		expect(row.onKey!(inField("ArrowLeft"))).toBe(false);
+		expect(row.onKey!(inField("ArrowRight"))).toBe(false);
+		expect(options.onFocus).not.toHaveBeenCalledWith(expect.any(Number));
+		input.value = "";
+		expect(row.onKey!(inField("ArrowRight"))).toBe(true);
+		expect(options.onFocus).toHaveBeenLastCalledWith(1);
+	});
+
 	it("gives ↑↓ back to the rows", () => {
 		const { options, spec: menu } = spec({ focus: 1 });
 		expect(menu.groups[0]!.items[0]!.onKey!(key("ArrowDown"))).toBe(false);

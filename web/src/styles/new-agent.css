@@ -73,21 +73,6 @@
 	gap: 10px;
 	min-width: 0;
 }
-/* The agents under the agent row, shown while it is open. */
-.ui-menu-footer .picker-agents {
-	padding: 4px 8px 6px;
-}
-.picker-agents[hidden] {
-	display: none;
-}
-/* "Change" or "Close" at the agent row's end: the way to open it, and the way to put it away. */
-.picker-agent-action {
-	flex: none;
-	font-size: 12px;
-	color: var(--ink-dim);
-	text-decoration: underline;
-	text-underline-offset: 2px;
-}
 /* Agents nothing pays for yet: one quiet line to Connections, never a list of things to connect. */
 .picker-connect {
 	flex-basis: 100%;

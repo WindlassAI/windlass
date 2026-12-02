@@ -4,12 +4,13 @@
  * one Auto picks and which are refused all come in as props.
  *
  * Keyboard: the focus stays on the menu's list. ←→ from any row move over the logos and ↵ (or Space) takes the one
- * reached; ↑↓ go back to the rows. The reached logo is the list's active descendant (`MenuSpec.owns`).
+ * reached; ↑↓ go back to the rows. The reached logo is the list's active descendant (`MenuSpec.owns`). In the filter
+ * field ←→ move the text cursor while it holds text; once it is empty they reach the logos again.
  */
 import type { HarnessId } from "@contract";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { HARNESS_NAMES } from "../lib/acp";
-import { Menu, type MenuGroup, type MenuItem, type MenuSpec, type TriggerProps } from "./ui/Menu";
+import { Menu, type MenuGroup, type MenuItem, type MenuProps, type MenuSpec } from "./ui/Menu";
 import { AgentLogo } from "./ui/Pill";
 import { Tooltip } from "./ui/Tooltip";
 
@@ -83,6 +84,12 @@ export function agentLine({ agents, auto, locked }: Pick<AgentModelMenuOptions, 
 	return pick ? `Automatic · picks ${HARNESS_NAMES[pick.id]}` : "Automatic";
 }
 
+/** Whether a key went to the filter field while it holds text: there ←→ move the text cursor, not over the logos. */
+const typing = (event: KeyboardEvent<HTMLElement>) => {
+	const target = event.target as HTMLInputElement | null;
+	return target?.tagName === "INPUT" && target.value !== "";
+};
+
 /** The menu's spec: the agent row as its header, and ←→ / ↵ over the row taken from every model row. */
 export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 	const { groups, focus, onFocus, onAgent, rowId, notes } = options;
@@ -100,7 +107,7 @@ export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 			take(focus);
 			return true;
 		}
-		if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+		if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && !typing(event)) {
 			const count = stops.length;
 			const from =
 				focus ??
@@ -188,18 +195,27 @@ export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 	};
 }
 
-/** The menu and its trigger; it keeps only which logo ←→ reached. */
+/** The menu and its trigger; it keeps only which logo ←→ reached. `open` is controlled where the caller passes it. */
 export function AgentModelMenu({
 	trigger,
+	open,
+	onOpenChange,
+	surface,
 	...options
-}: Omit<AgentModelMenuOptions, "focus" | "onFocus" | "rowId"> & { trigger(props: TriggerProps): ReactNode }) {
+}: Omit<AgentModelMenuOptions, "focus" | "onFocus" | "rowId"> &
+	Pick<MenuProps, "trigger" | "open" | "onOpenChange" | "surface">) {
 	const rowId = useId();
 	const [focus, setFocus] = useState<number | null>(null);
 	return (
 		<Menu
 			spec={agentModelMenu({ ...options, focus, onFocus: setFocus, rowId })}
 			trigger={trigger}
-			onOpenChange={() => setFocus(null)}
+			open={open}
+			surface={surface}
+			onOpenChange={next => {
+				setFocus(null);
+				onOpenChange?.(next);
+			}}
 		/>
 	);
 }
