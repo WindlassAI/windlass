@@ -1027,8 +1027,10 @@
 	overflow: hidden;
 	white-space: nowrap;
 }
+/* It grows through max-width, so the caret stops at the end of the text, not at the end of the field. */
 .lp-steer-typed {
-	width: 0;
+	justify-self: start;
+	max-width: 0;
 	visibility: hidden;
 	color: var(--ink);
 	border-right: 1.5px solid var(--accent-fill);
@@ -1779,6 +1781,32 @@
 	font-size: var(--text-15);
 	line-height: 1.65;
 }
+/* An answer slides open and shut where the browser can animate a details' content to its own height,
+   and fades in everywhere else; without either it simply opens. */
+@media (prefers-reduced-motion: no-preference) {
+	.lp-faq {
+		interpolate-size: allow-keywords;
+	}
+	.lp-faq-item::details-content {
+		height: 0;
+		overflow: clip;
+		transition:
+			height 300ms var(--ease),
+			content-visibility 300ms allow-discrete;
+	}
+	.lp-faq-item[open]::details-content {
+		height: auto;
+	}
+	.lp-faq-item[open] .lp-faq-a {
+		animation: lp-faq-in 300ms var(--ease);
+	}
+}
+@keyframes lp-faq-in {
+	from {
+		opacity: 0;
+		transform: translateY(-6px);
+	}
+}
 
 /* ---- closing, foot ------------------------------------------------------------------------------ */
 
@@ -1838,6 +1866,120 @@
 	margin: 6px 0 0;
 }
 
+/* The waitlist form: its data-state (sending, done, failed) is set by whoever sends it (waitlist.ts, site.js). */
+.lp-waitlist {
+	position: relative;
+}
+.lp-waitlist-call {
+	max-width: 460px;
+}
+.lp-waitlist-note {
+	margin: 12px 0 0;
+	color: var(--ink-faint);
+	font-size: var(--text-13);
+}
+.lp-waitlist-note span {
+	white-space: nowrap;
+}
+.lp-waitlist-note a {
+	color: var(--ink-dim);
+	text-decoration: underline;
+	text-decoration-color: var(--line-strong);
+	text-underline-offset: 3px;
+}
+.lp-waitlist-note a:hover {
+	color: var(--ink);
+}
+/* One field with the button inside it. */
+.lp-waitlist-fields {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 48px;
+	padding: 4px;
+	border-radius: 12px;
+	background: var(--bg-raised);
+	box-shadow: inset 0 0 0 1px var(--line-strong);
+	transition: box-shadow var(--dur-hover) var(--ease);
+}
+.lp-waitlist-fields:hover {
+	box-shadow: inset 0 0 0 1px var(--line-field);
+}
+.lp-waitlist-fields:focus-within {
+	box-shadow:
+		inset 0 0 0 1px var(--accent-edge),
+		0 0 0 3px var(--accent-wash);
+}
+.lp-waitlist-input {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	padding: 0 10px 0 12px;
+	border: 0;
+	background: transparent;
+	color: var(--ink);
+	font: inherit;
+	font-size: 14.5px;
+}
+.lp-waitlist-input::placeholder {
+	color: var(--ink-faint);
+}
+.lp-waitlist-input:focus-visible {
+	outline: none;
+}
+.lp-waitlist-send {
+	flex: none;
+	height: 100%;
+	padding: 0 16px;
+	border: 0;
+	border-radius: 9px;
+	box-shadow: none;
+	cursor: pointer;
+	font-family: inherit;
+	font-size: 14px;
+}
+.lp-waitlist[data-state="sending"] .lp-waitlist-send {
+	cursor: default;
+	opacity: 0.6;
+	pointer-events: none;
+}
+.lp-waitlist-trap {
+	position: absolute;
+	left: -10000px;
+	width: 1px;
+	height: 1px;
+	opacity: 0;
+}
+.lp-waitlist-done,
+.lp-waitlist-failed {
+	display: none;
+	margin: 0;
+	font-size: var(--text-13);
+	line-height: 1.5;
+}
+.lp-waitlist-done {
+	align-items: center;
+	gap: 8px;
+	min-height: 42px;
+	color: var(--ink);
+}
+.lp-waitlist-done svg {
+	color: var(--accent-text);
+}
+.lp-waitlist-failed {
+	margin-top: 10px;
+	color: var(--bad);
+}
+.lp-waitlist[data-state="done"] .lp-waitlist-fields {
+	display: none;
+}
+.lp-waitlist[data-state="done"] .lp-waitlist-done {
+	display: flex;
+}
+.lp-waitlist[data-state="failed"] .lp-waitlist-failed {
+	display: block;
+}
+
 .lp-foot {
 	border-top: 1px solid var(--line);
 }
@@ -1872,9 +2014,6 @@
 /* ---- narrower screens --------------------------------------------------------------------------- */
 
 @media (max-width: 1100px) {
-	.lp-nav a:nth-child(2) {
-		display: none;
-	}
 	.lp-hero-top {
 		grid-template-columns: minmax(0, 1fr) 280px;
 	}
@@ -1896,9 +2035,6 @@
 }
 
 @media (max-width: 900px) {
-	.lp-nav {
-		display: none;
-	}
 	.lp-hero-top,
 	.lp-split,
 	.lp-faq-wrap {
@@ -2730,16 +2866,16 @@
 @keyframes lp-s-type {
 	0%,
 	4% {
-		width: 0;
+		max-width: 0;
 		visibility: visible;
 	}
 	22% {
-		width: 100%;
+		max-width: 100%;
 		visibility: visible;
 	}
 	24%,
 	100% {
-		width: 100%;
+		max-width: 100%;
 		visibility: hidden;
 	}
 }
@@ -3097,33 +3233,11 @@
 .lp-signin:focus-within .lp-signin-card {
 	box-shadow: inset 0 0 0 1px var(--line-field);
 }
-.lp-signin-head {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 12px;
-	margin-bottom: 14px;
-}
 .lp-signin-title {
-	margin: 0;
+	margin: 0 0 14px;
 	font-size: var(--text-15);
 	font-weight: var(--weight-strong);
 	letter-spacing: var(--tracking-tight);
-}
-.lp-signin-badge {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	color: var(--ink-faint);
-	font-family: var(--font-mono);
-	font-size: var(--text-11);
-}
-.lp-signin-badge::before {
-	content: "";
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: var(--accent-text);
 }
 .lp-signin-actions {
 	display: grid;
@@ -3174,6 +3288,7 @@
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
+	justify-content: center;
 	gap: 4px 6px;
 	margin: 14px 0 0;
 	padding-top: 12px;

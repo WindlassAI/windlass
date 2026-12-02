@@ -30,7 +30,7 @@ import {
 } from "../components/Icons";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { Wordmark } from "../components/Wordmark";
-import { ACCESS_URL, SHOW_PRICING } from "./config";
+import { ACCESS_URL, SHOW_PRICING, WAITLIST_URL } from "./config";
 import {
 	AGENTS,
 	type AgentId,
@@ -44,6 +44,7 @@ import {
 	type SafetyCard,
 } from "./content";
 import { IsoWindlass } from "./IsoWindlass";
+import { joinWaitlist } from "./waitlist";
 
 /**
  * `signIn` is the live sign-in panel when the app renders the page (at "/" and "/signin" for someone
@@ -109,13 +110,7 @@ function SiteBar({ onToggleTheme }: { onToggleTheme?: () => void }) {
 				<a className="lp-brand" href="/" aria-label="Windlass, home">
 					<Wordmark />
 				</a>
-				<nav className="lp-nav" aria-label="On this page">
-					<a href="#factory">Factory</a>
-					<a href="#proof">Proof</a>
-					<a href="#security">Security</a>
-					<a href="#agents">Agents</a>
-					{SHOW_PRICING ? <a href="#pricing">Pricing</a> : null}
-					<a href="#questions">FAQ</a>
+				<nav className="lp-nav" aria-label="Site">
 					<a href="/docs">Docs</a>
 				</nav>
 				<div className="lp-bar-end">
@@ -139,10 +134,12 @@ function SiteBar({ onToggleTheme }: { onToggleTheme?: () => void }) {
 						<SunIcon className="lp-theme-sun" />
 						<MoonIcon className="lp-theme-moon" />
 					</button>
-					<a className="lp-btn lp-btn-line lp-bar-signin" href="#sign-in">
-						Sign in
-					</a>
-					{ACCESS_URL ? (
+					{WAITLIST_URL ? null : (
+						<a className="lp-btn lp-btn-line lp-bar-signin" href="#sign-in">
+							Sign in
+						</a>
+					)}
+					{ACCESS_URL && !WAITLIST_URL ? (
 						<a className="lp-btn lp-btn-accent" href={ACCESS_URL}>
 							Request access
 						</a>
@@ -176,7 +173,7 @@ function Hero({ signIn }: { signIn?: ReactNode }) {
 							CI passes and a second agent reviews it.
 						</p>
 						<div id="sign-in" className="lp-signin" tabIndex={-1}>
-							{signIn ?? <StaticSignIn />}
+							{signIn ?? (WAITLIST_URL ? <WaitlistCall action={WAITLIST_URL} /> : <StaticSignIn />)}
 						</div>
 						<ul className="lp-hero-facts">
 							<li>Use your Claude or ChatGPT plan, or your own keys</li>
@@ -258,13 +255,18 @@ function WorksWith() {
 }
 
 /** The sign-in panel's frame, shared by the static page and the app's live panel (screens/SignIn.tsx). */
-export function SignInShell({ children, foot }: { children: ReactNode; foot?: ReactNode }) {
+export function SignInShell({
+	children,
+	foot,
+	title = "Sign in",
+}: {
+	children: ReactNode;
+	foot?: ReactNode;
+	title?: string;
+}) {
 	return (
 		<div className="lp-signin-card">
-			<div className="lp-signin-head">
-				<h2 className="lp-signin-title">Sign in</h2>
-				<span className="lp-signin-badge">by invitation for now</span>
-			</div>
+			<h2 className="lp-signin-title">{title}</h2>
 			<div className="lp-signin-actions">{children}</div>
 			{foot ? <p className="lp-signin-foot">{foot}</p> : null}
 		</div>
@@ -865,7 +867,7 @@ function Closing() {
 					</h2>
 					<div className="lp-calls">
 						<a className="lp-btn lp-btn-accent lp-btn-lg" href={ACCESS_URL ?? "#sign-in"}>
-							{ACCESS_URL ? "Request access" : "Sign in"}
+							{WAITLIST_URL ? "Join the waitlist" : ACCESS_URL ? "Request access" : "Sign in"}
 						</a>
 						<a className="lp-btn lp-btn-line lp-btn-lg" href="/docs">
 							Read the docs
@@ -875,6 +877,61 @@ function Closing() {
 				</div>
 			</div>
 		</section>
+	);
+}
+
+/**
+ * The hero's sign-in place while there is a waitlist: the form on its own, and a way to the sign-in
+ * buttons for someone already invited ("/signin", the address an approved person is sent).
+ */
+function WaitlistCall({ action }: { action: string }) {
+	return (
+		<div className="lp-waitlist-call">
+			<WaitlistForm action={action} />
+			<p className="lp-waitlist-note">
+				We're letting people in a few at a time.{" "}
+				<span>
+					Already invited? <a href="/signin">Sign in</a>
+				</span>
+			</p>
+		</div>
+	);
+}
+
+/**
+ * A plain form that posts to the form service, so it works with no script. The app's render sends it with
+ * `joinWaitlist`, the static page with public/site.js; either keeps the visitor here and sets `data-state`.
+ * `_gotcha` is the honeypot field Formspree and formzero drop submissions by.
+ */
+function WaitlistForm({ action }: { action: string }) {
+	return (
+		<form className="lp-waitlist" action={action} method="post" data-waitlist onSubmit={joinWaitlist}>
+			<div className="lp-waitlist-fields">
+				<label className="visually-hidden" htmlFor="waitlist-email">
+					Email
+				</label>
+				<input
+					id="waitlist-email"
+					className="lp-waitlist-input"
+					type="email"
+					name="email"
+					required
+					maxLength={254}
+					autoComplete="email"
+					placeholder="Email address"
+				/>
+				<input className="lp-waitlist-trap" type="text" name="_gotcha" tabIndex={-1} autoComplete="off" aria-hidden />
+				<button className="lp-btn lp-btn-accent lp-waitlist-send" type="submit">
+					Join waitlist
+				</button>
+			</div>
+			<p className="lp-waitlist-done" role="status">
+				<CheckIcon size={15} /> You're on the list. We'll write to you when there's room.
+			</p>
+			<p className="lp-waitlist-failed" role="alert">
+				That didn't go through. Try again in a moment.
+			</p>
+		</form>
 	);
 }
 

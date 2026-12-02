@@ -1,7 +1,8 @@
 // The public pages' one script, a file because the content security policy allows no inline script.
 // A page that is also the app's (the landing, at "/") names the app's entry in <meta name="wlp-app">:
 // for someone signed in, this hides the page before first paint and loads the app, which replaces it
-// (web/src/main.tsx). For everyone else the page stays as it was built, and this wires its theme button.
+// (web/src/main.tsx). For everyone else the page stays as it was built, and this wires its theme button
+// and its waitlist form.
 (function () {
 	var root = document.documentElement;
 	var mock = /(?:^|[?&])mock=1(?:&|$)/.test(location.search);
@@ -45,6 +46,22 @@
 		document.head.appendChild(script);
 		return;
 	}
+
+	// The landing's waitlist form, sent without leaving the page as the app's render does (src/site/waitlist.ts).
+	document.addEventListener("submit", function (event) {
+		var form = event.target instanceof HTMLFormElement && event.target.hasAttribute("data-waitlist") ? event.target : null;
+		if (!form || !window.fetch) return;
+		event.preventDefault();
+		if (form.dataset.state === "sending") return;
+		form.dataset.state = "sending";
+		fetch(form.action, { method: "POST", body: new FormData(form), headers: { Accept: "application/json" } })
+			.then(function (response) {
+				form.dataset.state = response.ok ? "done" : "failed";
+			})
+			.catch(function () {
+				form.dataset.state = "failed";
+			});
+	});
 
 	function stored() {
 		try {

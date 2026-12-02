@@ -259,6 +259,7 @@ const web = config.webDir
 	? webFiles(config.webDir, {
 			endpoint: config.browsers.endpoint ?? (config.engine.remote ? null : DEFAULT_ENDPOINT),
 			publicUrl: process.env.WLP_PUBLIC_URL,
+			waitlistUrl: process.env.WLP_WAITLIST_URL || undefined,
 		})
 	: null;
 if (config.webDir) console.log(`[wlp] web app: served from ${config.webDir}`);

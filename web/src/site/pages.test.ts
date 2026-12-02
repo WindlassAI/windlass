@@ -110,7 +110,7 @@ describe("the landing page", () => {
 		expect(landing.markdown()).not.toMatch(/## Pricing|\$\d/);
 	});
 
-	it("shows the plans, linked from the bar and written for llms-full.txt, when VITE_WLP_SHOW_PRICING is 1", async () => {
+	it("shows the plans, written for llms-full.txt, when VITE_WLP_SHOW_PRICING is 1", async () => {
 		vi.stubEnv("VITE_WLP_SHOW_PRICING", "1");
 		vi.resetModules();
 		try {
@@ -119,7 +119,6 @@ describe("the landing page", () => {
 			if (!priced) throw new Error("no landing page");
 			const html = renderToStaticMarkup(priced.render());
 			expect(html).toContain('id="pricing"');
-			expect(html).toContain('href="#pricing"');
 			expect(html).toContain("$15");
 			expect(priced.markdown()).toContain("## Pricing");
 		} finally {

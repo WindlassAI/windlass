@@ -4,6 +4,7 @@ import { GitHubLogo, GoogleLogo } from "../components/AgentLogos";
 import { WarnIcon } from "../components/Icons";
 import { Loading, Skeleton } from "../components/ui";
 import { linkProps, navigate, takeReturnAfterSignIn } from "../lib/router";
+import { WAITLIST_URL } from "../site/config";
 import { Landing, SignInShell } from "../site/Landing";
 import type { Theme } from "../lib/theme";
 import { useApp, useAuth } from "../state/app";
@@ -11,9 +12,13 @@ import { useApp, useAuth } from "../state/app";
 /**
  * Sign-in is the landing page with the live panel in its hero: "/" and "/signin" are one page for
  * someone signed out. "/signin?with=github" (the static page's buttons) starts that sign-in at once.
+ * With a waitlist, "/" keeps the landing's waitlist card and only "/signin" has the panel, unless the
+ * person was just signed out and needs to sign in again.
  */
 export function SignIn({ onToggleTheme }: { theme?: Theme; onToggleTheme(): void }) {
-	return <Landing onToggleTheme={onToggleTheme} signIn={<SignInPanel />} />;
+	const { signedOutReason } = useApp();
+	const waitlist = WAITLIST_URL !== null && location.pathname !== "/signin" && !signedOutReason;
+	return <Landing onToggleTheme={onToggleTheme} signIn={waitlist ? undefined : <SignInPanel />} />;
 }
 
 function SignInPanel() {
@@ -73,7 +78,15 @@ function SignInPanel() {
 	const info = platform.info;
 	const accounts = !!info && (info.github || info.googleLogin);
 	return (
-		<SignInShell>
+		<SignInShell
+			foot={
+				WAITLIST_URL ? (
+					<>
+						Not invited yet? <a href="/#sign-in">Join the waitlist</a>
+					</>
+				) : undefined
+			}
+		>
 			{signedOutReason ? (
 				<p className="callout callout-warn" role="status">
 					<WarnIcon />
