@@ -3,7 +3,7 @@ import type { RepositoryDefaults } from "@contract";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
-import { createMockClient } from "../api/mock";
+import { createMockClient, type MockClient } from "../api/mock";
 import { saveAuth } from "../lib/authStore";
 import { AppProvider, useApp, useAuth } from "../state/app";
 import { useAccount } from "../state/hooks";
@@ -74,15 +74,19 @@ it("shows a repository's inherited fields dimmed, overrides each in place, and g
 		expect(control("Model and agent").textContent).toContain("Claude Code");
 		expect(control("Model and agent").className).toContain("is-inherited");
 		expect(from("Model and agent")).toBe("from your default");
-		await chooseOption(control("Place"), "hosted");
+		// The inherited Claude Code runs nowhere on Hosted, nor does Automatic here (it inherits Claude Code too): disabled, with why.
+		const hosted = (await optionsOf(control("Place"))).find(row => row.dataset.value === "hosted")!;
+		expect(hosted.getAttribute("aria-disabled")).toBe("true");
+		expect(hosted.textContent).toContain("Claude Code");
+		// The machine it already inherits can be pinned: choosing it saves it for the repository.
+		await chooseOption(control("Place"), "m_nas");
 		await settle();
-		expect((await user.repository(7103)).defaults.place).toBe("hosted");
+		expect((await user.repository(7103)).defaults.place).toEqual({ machine: "m_nas" });
 		expect(control("Place").className).not.toContain("is-inherited");
 		expect(from("Place")).toBeNull();
 		await press(reset("Place"));
 		expect((await user.repository(7103)).defaults.place).toBeNull();
 		expect(from("Place")).toBe("from your default");
-		// The machine it already inherits can be pinned: choosing it saves it for the repository.
 		await chooseOption(control("Place"), "m_nas");
 		await settle();
 		expect((await user.repository(7103)).defaults.place).toEqual({ machine: "m_nas" });
@@ -191,6 +195,187 @@ it("refuses on a repository's page a saved model no agent lists, with a way to p
 		expect(pick?.textContent).toBe("Pick another model");
 		await act(async () => pick!.click());
 		expect(document.querySelector('[role="menuitemradio"][data-value="openai/gpt-6.1-sol"]')).not.toBeNull();
+	} finally {
+		act(() => root.unmount());
+		host.remove();
+		client.dispose();
+		localStorage.clear();
+	}
+});
+
+/**
+ * Settings → Runs on a ChatGPT-signed-in mock (Hosted runs Windlass on the plan; the nas runs Claude Code on its own
+ * sign-in), counting the saves: each choice below is one request.
+ */
+async function runsPage(name: string, before: (user: ReturnType<MockClient["user"]>) => Promise<unknown>) {
+	const client = withChatgpt(createMockClient({ pace: 0 }));
+	const auth = {
+		token: `mock:user:u_${name}:ada@example.com`,
+		profile: { uid: `u_${name}`, email: "ada@example.com", demo: false },
+	};
+	await before(client.user(auth));
+	const saved: unknown[] = [];
+	const user = client.user.bind(client);
+	client.user = who => {
+		const one = user(who);
+		const save = one.saveAccountDefaults.bind(one);
+		one.saveAccountDefaults = patch => {
+			saved.push(patch);
+			return save(patch);
+		};
+		return one;
+	};
+	saveAuth("mock", auth);
+	function Page() {
+		return createElement(DefaultRuns, { account: useAccount() });
+	}
+	const host = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(host);
+	const settle = async () => {
+		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
+	};
+	await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
+	await settle();
+	const { control } = fieldsOf(host);
+	return {
+		host,
+		saved,
+		settle,
+		control,
+		defaults: async () => (await client.user(auth).account()).defaults,
+		/** Opens the model menu: its rows by value, and one logo of its agent row. */
+		menu: async () => {
+			const trigger = control("Model and agent");
+			if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
+			return {
+				row: (value: string) => document.querySelector<HTMLElement>(`.ui-pop [data-value="${CSS.escape(value)}"]`),
+				logo: (agent: string) => document.querySelector<HTMLButtonElement>(`.agent-switch [data-agent="${agent}"]`)!,
+			};
+		},
+		close: () => {
+			act(() => root.unmount());
+			host.remove();
+			client.dispose();
+			localStorage.clear();
+		},
+	};
+}
+
+it("takes Claude Code in one click over a saved GPT model and Windlass, then Hosted with the agent it runs there", async () => {
+	const page = await runsPage("sol", user =>
+		user.saveAccountDefaults({ harness: "windlass", model: "openai/gpt-6.1-sol" }),
+	);
+	try {
+		const { logo } = await page.menu();
+		// Claude Code can't run GPT-6.1 Sol: open to take all the same, saying it switches to its default model.
+		expect(logo("claude").getAttribute("aria-disabled")).toBeNull();
+		expect(logo("claude").getAttribute("aria-description")).toBe("switches to its default model");
+		await act(async () => logo("claude").click());
+		await page.settle();
+		expect(page.saved).toEqual([{ harness: "claude", model: null, effort: null }]);
+		expect(await page.defaults()).toMatchObject({ harness: "claude", model: null });
+		expect(page.host.querySelector(".run-said")?.textContent).toBe("Saved.");
+		expect(page.control("Model and agent").textContent).toContain("Claude Code");
+		expect(page.host.querySelector(".run-section .tone-warn")).toBeNull();
+		await act(async () => page.control("Model and agent").click());
+		// Nothing pays for Claude Code on Hosted: Hosted says it runs Windlass there, and taking it clears the agent too.
+		const hosted = (await optionsOf(page.control("Place"))).find(row => row.dataset.value === "hosted")!;
+		expect(hosted.getAttribute("aria-disabled")).toBeNull();
+		expect(hosted.textContent).toContain("runs Windlass there instead");
+		await act(async () => hosted.click());
+		await page.settle();
+		expect(page.saved).toHaveLength(2);
+		expect(page.saved[1]).toEqual({ place: "hosted", placeFallback: null, harness: null });
+		expect(await page.defaults()).toMatchObject({ place: "hosted", harness: null });
+		expect(page.host.querySelector(".run-section .tone-warn")).toBeNull();
+	} finally {
+		page.close();
+	}
+});
+
+it("lists a model only the machines run, saving the place with it, and goes back to Hosted on the default model", async () => {
+	const page = await runsPage("away", user => user.saveAccountDefaults({ place: "hosted" }));
+	try {
+		const { row, logo } = await page.menu();
+		expect(logo("claude").getAttribute("aria-description")).toBe("moves to nas");
+		const opus = row("elsewhere:anthropic/opus")!;
+		expect(document.querySelector(".ui-pop")?.textContent).toContain("Only on your machines");
+		expect(opus.textContent).toContain("Sets the place to nas");
+		await act(async () => opus.click());
+		await page.settle();
+		expect(page.saved).toEqual([{ model: "anthropic/opus", effort: null, place: { machine: "m_nas" } }]);
+		expect(await page.defaults()).toMatchObject({ model: "anthropic/opus", place: { machine: "m_nas" } });
+		expect(page.control("Model and agent").textContent).toContain("Claude Code");
+		expect(page.host.querySelector(".run-section .tone-warn")).toBeNull();
+		// Opus runs nowhere on Hosted: Hosted says the default model runs there, and saves that with the place in one request.
+		const hosted = (await optionsOf(page.control("Place"))).find(one => one.dataset.value === "hosted")!;
+		expect(hosted.getAttribute("aria-disabled")).toBeNull();
+		expect(hosted.textContent).toContain("runs the agent's default model there");
+		await act(async () => hosted.click());
+		await page.settle();
+		expect(page.saved).toHaveLength(2);
+		expect(page.saved[1]).toEqual({ place: "hosted", placeFallback: null, model: null, effort: null });
+		expect(await page.defaults()).toMatchObject({ place: "hosted", model: null });
+		expect(page.host.querySelector(".run-section .tone-warn")).toBeNull();
+	} finally {
+		page.close();
+	}
+});
+
+it("lists the models nothing pays for, disabled with why", async () => {
+	const page = await runsPage("unpaid", async user => {
+		await user.savePayWith({ harness: "windlass", payWith: "key", whenLimited: null });
+		await user.savePayWith({ harness: "codex", payWith: "key", whenLimited: null });
+		await user.saveAccountDefaults({ harness: "windlass", place: "hosted" });
+	});
+	try {
+		const { row } = await page.menu();
+		const sol = row("unpaid:openai/gpt-6.1-sol")!;
+		expect(sol.getAttribute("aria-disabled")).toBe("true");
+		expect(sol.textContent).toContain("Windlass is set to pay with your key only");
+		expect(document.querySelector(".ui-pop")?.textContent).toContain("Nothing pays for these");
+	} finally {
+		page.close();
+	}
+});
+
+it("takes an agent the repository's own model refuses in one save, back on the default model", async () => {
+	const client = withChatgpt(createMockClient({ pace: 0 }));
+	const auth = {
+		token: "mock:user:u_repo_sol:ada@example.com",
+		profile: { uid: "u_repo_sol", email: "ada@example.com", demo: false },
+	};
+	const user = client.user(auth);
+	const start = await user.saveRepositoryDefaults(7103, { harness: "windlass", model: "openai/gpt-6.1-sol" });
+	saveAuth("mock", auth);
+	const saves: unknown[] = [];
+	function Page() {
+		const { client } = useApp();
+		const signedIn = useAuth();
+		const [defaults, setDefaults] = useState<RepositoryDefaults>(start);
+		return createElement(RepositoryOverrides, {
+			account: useAccount(),
+			defaults,
+			save: change => {
+				saves.push(change);
+				return client.user(signedIn).saveRepositoryDefaults(7103, change);
+			},
+			onSaved: setDefaults,
+		});
+	}
+	const host = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(host);
+	try {
+		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
+		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
+		await act(async () => fieldsOf(host).control("Model and agent").click());
+		const claude = document.querySelector<HTMLButtonElement>('.agent-switch [data-agent="claude"]')!;
+		expect(claude.getAttribute("aria-description")).toBe("switches to its default model");
+		await act(async () => claude.click());
+		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
+		expect(saves).toEqual([{ harness: "claude", model: null, effort: null }]);
+		expect((await user.repository(7103)).defaults).toMatchObject({ harness: "claude", model: null });
+		expect(host.querySelector(".run-said")?.textContent).toBe("Saved.");
 	} finally {
 		act(() => root.unmount());
 		host.remove();

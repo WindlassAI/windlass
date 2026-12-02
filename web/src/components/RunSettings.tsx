@@ -3,21 +3,25 @@
  * the same fields, and the line that says what an item will run with. Every value shown is decideRun's answer
  * (`runOptions` and its selectors); a save patches only what changed.
  */
-import type { AccountDefaultsPatch, MachineSummary, RepositoryDefaults } from "@contract";
+import type { AccountDefaultsPatch, DefaultPlace, MachineSummary, RepositoryDefaults } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { canonicalModelId, capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
 import {
 	agentChoices,
 	chosenRun,
 	offeredAt,
+	offeredElsewhere,
+	placeChoices,
 	runEfforts,
 	runOptions,
+	unpaidAt,
 	type ResolvedRun,
 	type RunAccount,
 	type RunContext,
 	type RunSettings,
 } from "../../../server/src/factory/decide-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
+import { agentNote, placeNote } from "../lib/choices";
 import { limitRows } from "../lib/connection-limits";
 import { pageInputsOf } from "../lib/connections-page";
 import { machineLabel } from "../lib/machines";
@@ -43,9 +47,9 @@ import type { AccountState } from "../state/hooks";
 import { agentModelMenu, type AgentChoice } from "./AgentModelMenu";
 import { LimitCards } from "./ConnectionLimits";
 import { CloudIcon, MachineIcon } from "./Icons";
-import { EffortSelect, OfferedModelSelect, offeredGroups } from "./ModelPicker";
+import { EffortSelect, OfferedModelSelect, offeredGroups, unpaidGroup } from "./ModelPicker";
 import { RefusalNote } from "./RefusalNote";
-import { Menu } from "./ui/Menu";
+import { Menu, type MenuGroup } from "./ui/Menu";
 import { AgentGlyph } from "./ui/Pill";
 import { Segmented } from "./ui/Segmented";
 import { Select } from "./ui/Select";
@@ -122,6 +126,31 @@ function agentless(context: RunContext): RunContext {
 }
 
 /**
+ * The layer's agent, model and effort moved into the item's layer, where a selector's choice goes. A choice there then
+ * sits beside them as it would be saved beside them: the saved model does not give way to an agent tried (rule 5b),
+ * and a null choice (`{ model: null }`, `{ agent: null }`) clears this layer's own, falling to the layers below, as
+ * saving null on this layer does. The effort moves only with a model, as it is read beside the model.
+ */
+function lifted(context: RunContext, layer: Layer): RunContext {
+	const saved = context[layer] ?? {};
+	const withModel = saved.model != null;
+	return {
+		...withLayer(context, layer, { harness: null, model: null, ...(withModel && { effort: null }) }),
+		item: {
+			harness: saved.harness ?? null,
+			model: saved.model ?? null,
+			...(withModel && { effort: saved.effort ?? null }),
+		},
+	};
+}
+
+/** The patch that saves a place: Hosted has no "when it's offline". */
+const placePatch = (place: DefaultPlace): AccountDefaultsPatch =>
+	place === "hosted" ? { place: "hosted", placeFallback: null } : { place };
+
+const placeId = (place: DefaultPlace) => (typeof place === "object" ? place.machine : place);
+
+/**
  * A field and its label. On a repository's page, an inherited value says it comes from your default, and one set here
  * offers the way back to it.
  */
@@ -173,9 +202,52 @@ function Field({
 }
 
 /**
+ * The models only another place runs (`offeredElsewhere`), as the launch tray lists them: each says the place it moves
+ * to, and picking one saves the model with that place. Null where there are none.
+ */
+function elsewhereGroup(
+	elsewhere: ReturnType<typeof offeredElsewhere>,
+	fixed: DefaultPlace | undefined,
+	machines: readonly MachineSummary[],
+	onPick: (model: string, place: DefaultPlace) => void,
+): MenuGroup | null {
+	if (!elsewhere.length) return null;
+	const label = elsewhere.every(one => one.places[0]?.place === "hosted")
+		? "Only on Hosted"
+		: fixed === "hosted"
+			? "Only on your machines"
+			: "Only at another place";
+	return {
+		id: "elsewhere",
+		label,
+		items: elsewhere.flatMap(({ model, places }) => {
+			const first = places[0];
+			if (!first) return [];
+			const where = placeName(first.place, machines);
+			const payer = payerWords(first.run.payer);
+			return [
+				{
+					id: `elsewhere:${model}`,
+					value: `elsewhere:${model}`,
+					label: modelWords(model),
+					description: [`Sets the place to ${where}`, HARNESS_NAMES[first.run.agent], payer]
+						.filter(Boolean)
+						.join(" · "),
+					textValue: `${modelWords(model)} ${model} ${where}`,
+					icon: first.place === "hosted" ? <CloudIcon size={15} /> : <MachineIcon size={15} />,
+					onSelect: () => onPick(model, first.place),
+				},
+			];
+		}),
+	};
+}
+
+/**
  * The building model and agent in one control (`agentModelMenu`), then the effort. The menu lists the models decideRun
- * runs with the agent as it stands here, and also those another agent runs: picking one of these saves that agent with
- * it, so nothing is refused, and its row says so.
+ * runs with the agent as it stands here, those another agent runs, and those only another place runs: picking one of
+ * these saves that agent or place with it, so nothing is refused, and its row says so. Then the models nothing pays
+ * for, disabled with why. An agent the model refuses but that runs on its own default, or at another place, is open to
+ * take too, saving that change with it.
  */
 function BuildFields({ run, account, context, layer, disabled, onChange }: LayerProps & { run: ResolvedRun }) {
 	const id = useId();
@@ -185,6 +257,10 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 	const modelFree = runOptions(account, withLayer(context, layer, { model: null }), "builder");
 	const agentFree = runOptions(account, withLayer(context, layer, { harness: null }), "builder");
 	const anyAgent = runOptions(account, agentless(withLayer(context, layer, { model: null, harness: null })), "builder");
+	// The logos: each agent tried beside the model as saved here, as saving the agent alone would leave them (`lifted`).
+	// Not `agentFree`, whose agent tried in the item's layer makes this layer's model give way, so a logo that saving
+	// leaves refused would look open.
+	const besideModel = runOptions(account, lifted(context, layer), "builder");
 	const below = chosenRun(modelFree);
 	const automatic = chosenRun(agentFree);
 	const offered = offeredAt(modelFree);
@@ -197,10 +273,15 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 		const other = switching.find(one => one.model === model);
 		onChange({ ...(other && { harness: other.run.agent }), model: model || null, effort: null });
 	};
+	// Models the agent as it stands here runs only at another place: picking one saves that place with it. Another
+	// agent running it here comes first (`switching`).
+	const elsewhere = offeredElsewhere(modelFree).filter(one => !switching.some(here => here.model === one.model));
+	// Models nothing pays for as things stand, with why; not one another agent runs here.
+	const unpaid = unpaidAt(modelFree).filter(one => !switching.some(here => here.model === one.model));
 	const inheritLabel = below.model
 		? `${runModelName(below)} (${repository ? "your default" : "default"})`
 		: `${HARNESS_NAMES[below.agent]}'s default`;
-	const groups = offeredGroups({
+	const groups: MenuGroup[] = offeredGroups({
 		offered: [...offered, ...switching],
 		chosen,
 		onChoose: choose,
@@ -217,25 +298,40 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 			};
 		}),
 	}));
-	const choices = agentChoices(agentFree);
-	const agents: AgentChoice[] = HARNESS_DISPLAY_ORDER.flatMap(agent => {
-		const refused = choices.find(one => one.agent === agent)?.refused;
-		if (refused === undefined) return [];
-		const state: AgentChoice["state"] =
-			saved.harness === agent
-				? "chosen"
-				: refused
-					? "refused"
-					: !saved.harness && !automatic.refused && automatic.agent === agent
-						? "auto-pick"
-						: "available";
-		return [{ id: agent, state, ...(refused && { reason: refused }) }];
+	const away = elsewhereGroup(elsewhere, modelFree.fixed, account.machines, (model, place) =>
+		onChange({ model, effort: null, ...placePatch(place) }),
+	);
+	if (away) groups.push(away);
+	const unpaidRows = unpaidGroup(unpaid);
+	if (unpaidRows) groups.push(unpaidRows);
+	const choices = agentChoices(besideModel);
+	const agents = HARNESS_DISPLAY_ORDER.flatMap((agent): AgentChoice[] => {
+		const choice = choices.find(one => one.agent === agent);
+		if (!choice) return [];
+		const note = agentNote(choice, account.machines);
+		if (saved.harness === agent) return [{ id: agent, state: "chosen" }];
+		if (note) return [{ id: agent, state: "available", note }];
+		if (choice.refused) return [{ id: agent, state: "refused", reason: choice.refused }];
+		const pick = !saved.harness && !automatic.refused && automatic.agent === agent;
+		return [{ id: agent, state: pick ? "auto-pick" : "available" }];
 	});
+	// An agent taken with a change (`agentNote`) saves that change with it, in one patch.
+	const takeAgent = (harness: AgentChoice["id"] | null) => {
+		const choice = harness && choices.find(one => one.agent === harness);
+		if (!harness || !choice?.refused) return onChange({ harness });
+		const { onDefault, elsewhere: there } = choice;
+		const ownDefault = onDefault || there?.onDefault;
+		onChange({
+			harness,
+			...(!onDefault && there && placePatch(there.place)),
+			...(ownDefault && { model: null, effort: null }),
+		});
+	};
 	const spec = agentModelMenu({
 		label: "Model and agent",
 		agents,
 		auto: !saved.harness,
-		onAgent: harness => onChange({ harness }),
+		onAgent: takeAgent,
 		groups,
 		empty: "No model runs here with what you connected.",
 		focus,
@@ -363,15 +459,21 @@ function PlanningFields({ run, account, context, layer, disabled, onChange }: La
 	);
 }
 
-/** The place, what happens when its machine is offline, and the size on Hosted where Hosted is used. */
+/**
+ * The place, what happens when its machine is offline, and the size on Hosted where Hosted is used. Each place says
+ * whether the agent and model as saved run there (`placeChoices`): one that runs with one change (the agent's own
+ * default model, or Automatic's agent) says so and saves that change with it; one nothing makes run is disabled with why.
+ */
 function PlaceFields({
 	run,
 	hosted,
 	inputs,
+	account,
+	context,
 	layer,
 	disabled,
 	onChange,
-}: Omit<LayerProps, "account" | "context"> & { run: ResolvedRun; hosted: ResolvedRun; inputs: RunInputs }) {
+}: LayerProps & { run: ResolvedRun; hosted: ResolvedRun; inputs: RunInputs }) {
 	const id = useId();
 	const machines = inputs.list ?? [];
 	const place = run.place;
@@ -382,8 +484,25 @@ function PlaceFields({
 	// An inherited place is not this layer's choice yet: the control shows it dimmed with nothing chosen, so that
 	// choosing that same place saves it here (a control ignores its current value chosen again).
 	const value = inherited ? "" : shown;
-	const choose = (next: string) =>
-		onChange(next === "hosted" ? { place: "hosted", placeFallback: null } : { place: { machine: next } });
+	// Each place decided with the agent and model as saved here; a fix's nulls clear this layer's own (`lifted`), as
+	// saving them does.
+	const choices = placeChoices(runOptions(account, lifted(context, layer), "builder"));
+	const choiceOf = (value: string) => choices.find(one => placeId(one.place) === value);
+	const choose = (next: string) => {
+		const fix = choiceOf(next)?.fix;
+		onChange({
+			...placePatch(next === "hosted" ? "hosted" : { machine: next }),
+			...(fix && "agent" in fix && { harness: null }),
+			...(fix && "model" in fix && { model: null, effort: null }),
+		});
+	};
+	const option = (value: string, label: string) => {
+		const choice = choiceOf(value);
+		const note = choice && placeNote(choice);
+		if (note) return { value, label, description: note };
+		if (choice?.refused) return { value, label, description: choice.refused, disabled: true };
+		return { value, label };
+	};
 	const usesHosted = place === "hosted" || run.fallback === "hosted";
 	return (
 		<div className="run-fields">
@@ -404,8 +523,8 @@ function PlaceFields({
 					disabled={disabled || inputs.list === null}
 					onChange={choose}
 					options={[
-						{ value: "hosted", label: "Hosted" },
-						...machines.map(m => ({ value: m.machineId, label: machineLabel(m) })),
+						option("hosted", "Hosted"),
+						...machines.map(m => option(m.machineId, machineLabel(m))),
 						...(value === "any-machine" ? [{ value, label: "Any of your machines", disabled: true }] : []),
 						...(!inherited && typeof place === "object" && !machine
 							? [{ value, label: placeName(place, inputs.list), disabled: true }]
@@ -460,7 +579,7 @@ function PlaceFields({
 }
 
 /** What the place means when the work starts. */
-function placeNote(run: ResolvedRun, layer: Layer): string {
+function placeMeaning(run: ResolvedRun, layer: Layer): string {
 	if (run.place === "hosted")
 		return layer === "account"
 			? "Work items and new agents run on Hosted unless a repository or the item says otherwise."
@@ -582,8 +701,8 @@ function RunForm({
 			</section>
 			<section className="run-section" aria-label="Runs on">
 				<h3 className="usage-title">Runs on</h3>
-				<PlaceFields run={run} hosted={hosted} inputs={inputs} layer={layer} disabled={disabled} onChange={onChange} />
-				<p className="field-note run-note">{placeNote(run, layer)}</p>
+				<PlaceFields run={run} hosted={hosted} inputs={inputs} {...fields} />
+				<p className="field-note run-note">{placeMeaning(run, layer)}</p>
 			</section>
 			<section className="run-section" aria-label="Pay with">
 				<h3 className="usage-title">Pay with</h3>
