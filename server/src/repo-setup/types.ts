@@ -44,6 +44,8 @@ export interface SetupDiagnosis {
 	lastMessage: string | null;
 	outcome: string;
 	stopReason: string | null;
+	/** The agent's permission requests that were refused without anyone being asked (`RunTurnResult.acp.refused`). */
+	refusedAsks?: number;
 }
 export type Verdict = "team" | "personal" | "private" | "secret" | "stale" | "question" | "duplicate";
 export interface NoteUse {

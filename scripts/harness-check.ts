@@ -1843,6 +1843,36 @@ async function clientCheck(state: string) {
 			answered: 1,
 		});
 		ok("an OpenCode session in Build still asks the person before its command");
+		// A repository's setup turn, as the session builds it (agent-session/turn.ts): nobody answers it, so it runs in the
+		// item mode and the bash request OpenCode's config asks about is allowed once in its sandbox, not refused.
+		const setupTurn = async () => {
+			const seen: AcpUpdate[] = [];
+			answers.length = 0;
+			const result = await opencode.runTurn(handle, {
+				prompt: "modework",
+				mode: OPENCODE.itemMode,
+				unattended: true,
+				onSetup: async () => "",
+				onAcpUpdate: u => seen.push(u),
+			});
+			assert.equal(result.failure, null, JSON.stringify(result.failure));
+			return {
+				answers: [...answers],
+				ran: seen.some(u => u.sessionUpdate === "tool_call_update" && u.status === "completed"),
+				refused: result.acp?.refused,
+			};
+		};
+		assert.deepEqual(await setupTurn(), {
+			answers: [{ outcome: "selected", optionId: "allow-once" }],
+			ran: true,
+			refused: undefined,
+		});
+		// Without `unattended` (as before), the same request is refused, and the refusal is counted for the diagnosis.
+		answers.length = 0;
+		const before = await opencode.runTurn(handle, { prompt: "modework", mode: "build", onSetup: async () => "" });
+		assert.deepEqual(answers, [{ outcome: "selected", optionId: "reject" }]);
+		assert.equal(before.acp?.refused, 1);
+		ok("an OpenCode setup turn's bash request is allowed once in its sandbox; unanswered, it was refused and counted");
 		variant = "opencode-old";
 		assert.deepEqual(await run("full"), {
 			asked: ["npm test"],

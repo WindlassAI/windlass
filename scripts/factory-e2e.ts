@@ -565,7 +565,11 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 		const guideRefusal =
 			"AGENTS.md: fix or remove these lines, then file the whole guide again: line 3: The cited evidence does not support the command; line 4: Contains private or excluded content;";
 		for (const [name, error, rejections] of [
-			["setup-no-filing", "The drafting agent stopped without proposing any guides. Run setup again.", []],
+			[
+				"setup-no-filing",
+				"The drafting agent ended its turn without calling file_repo_setup, so no guides were proposed. Run setup again.",
+				[],
+			],
 			[
 				"setup-refused",
 				"The proposed guides were refused. " + guideRefusal,

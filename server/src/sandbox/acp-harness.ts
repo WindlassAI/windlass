@@ -776,7 +776,14 @@ export class AcpHarness implements Harness {
 						return { outcome: { outcome: "cancelled" } };
 					asking++;
 					try {
-						return await permission(params, input, AbortSignal.any([questions.signal, withdrawn]), profile);
+						const answer = await permission(params, input, AbortSignal.any([questions.signal, withdrawn]), profile);
+						// Refused with nobody asked (no one answers the turn, or it offered no way to allow it once): the caller may say so.
+						const chosen = objects(params.options).find(
+							o => answer.outcome.outcome === "selected" && o.optionId === answer.outcome.optionId,
+						);
+						if ((input.unattended || !input.onQuestion) && !text(chosen?.kind).startsWith("allow"))
+							acp.refused = (acp.refused ?? 0) + 1;
+						return answer;
 					} finally {
 						asking--;
 						lastHeard = Date.now();
@@ -945,7 +952,7 @@ export class AcpHarness implements Harness {
 			}
 			if (input.unattended && !modes.modes.some(m => m.id === requested))
 				throw new Error(
-					`${profile.name} does not offer the mode “${requested}” here, and a work item runs only in a mode that never asks.`,
+					`${profile.name} does not offer the mode “${requested}” here, and a turn nobody answers runs only in a mode that never asks.`,
 				);
 			const chosen = modes.modes.some(m => m.id === requested) ? requested : modes.current;
 			if (!chosen) throw new Error(`${profile.name} did not report its current mode.`);
@@ -964,7 +971,9 @@ export class AcpHarness implements Harness {
 				if (!modes.current || !modes.modes.some(m => m.id === modes.current))
 					throw new Error(`${profile.name} did not acknowledge its mode.`);
 				if (input.unattended && modes.current !== requested)
-					throw new Error(`${profile.name} did not switch to the mode “${requested}”, which a work item needs.`);
+					throw new Error(
+						`${profile.name} did not switch to the mode “${requested}”, which a turn nobody answers needs.`,
+					);
 				input.onAcpModes?.(modes.current, modes.modes, modes.current === requested ? undefined : requested);
 			} else if (strict) {
 				// No reply reports the mode here: the agent must have opened in it or reported switching to it.
