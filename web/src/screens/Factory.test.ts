@@ -964,10 +964,8 @@ describe("a repository's setup on the Factory filtered to it", () => {
 		expect(setupCard().textContent).not.toMatch(/Step \d of \d|MCP/);
 		expect(setupCard().querySelector(".rob-foot a")?.textContent).toMatch(/^Review pull request #42/);
 		expect(chip()?.textContent).toBe("Guide to review");
-		// The wiring pass ran on an ACP agent: the review says it was read-only by instruction only.
-		expect(setupCard().querySelector(".rob-readonly")?.textContent).toBe(
-			"Code reading was read-only by instruction only: the agent could run commands.",
-		);
+		// The wiring pass ran: the card says nothing about how the code was read.
+		expect(setupCard().querySelector(".rob-readonly")).toBeNull();
 	});
 
 	it("offers small-plan approval once clean items and a working setup earn it", async () => {
@@ -1016,12 +1014,9 @@ describe("a repository's setup on the Factory filtered to it", () => {
 		act(() => (flaky.querySelector("button") as HTMLButtonElement).click());
 		await settle();
 		expect(flaky.querySelector("a")?.textContent).toBe("Open work item");
-		// The history the old section led with is still there, folded, with how the code was read.
+		// The history the old section led with is still there, folded.
 		const fold = setupCard().querySelector(".rob-more")!;
 		expect(fold.textContent).toContain("CI history (30 days): 94% green on main");
-		expect(fold.querySelector(".rob-readonly")?.textContent).toBe(
-			"Code reading was read-only by its tools: the agent could only list and read files.",
-		);
 	});
 
 	it("turns weekly setup runs off from the ready card's fold", async () => {

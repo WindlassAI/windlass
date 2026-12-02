@@ -14,6 +14,9 @@
 #   SELFHOST_RELEASE_SERVER_WAIT, SELFHOST_RELEASE_IMAGE_IDENTITY, SELFHOST_RELEASE_TOOLS_DIR
 #                                                      optional: passed to release.sh (its header explains them)
 #
+# After a release that succeeded and a site check that answered 2xx or 3xx (or no DEPLOY_SITE_URL), it removes the
+# stack's old server images but this release's and the previous one's (prune-images.sh); a dry run lists them.
+#
 # The checkout changes under this script while it runs, so the whole file is read before anything runs.
 {
 set -euo pipefail
@@ -62,15 +65,31 @@ git merge-base --is-ancestor "$ref" origin/main 2>/dev/null || die "$ref is not 
 before=$(git rev-parse HEAD)
 say "$(git log -1 --format='%h %s' "$before") -> $(git log -1 --format='%h %s' "$ref")"
 git checkout -q --detach "$ref"
+rel=$(git rev-parse --short=7 HEAD)
+release_of() { grep -E '^SELFHOST_RELEASE=' "$DEPLOY_STACK_ENV" | tail -1 | cut -d= -f2- || true; }
+was=$(release_of)
 
+# release.sh leaves old server images alone here: they are removed below, once the site answers too.
 status=0
-SELFHOST_RELEASE_IMAGE=$image SELFHOST_RELEASE_DRY_RUN=$dry deploy/selfhost/release.sh "$DEPLOY_STACK_ENV" || status=$?
+SELFHOST_RELEASE_IMAGE=$image SELFHOST_RELEASE_DRY_RUN=$dry SELFHOST_RELEASE_PRUNE=0 deploy/selfhost/release.sh "$DEPLOY_STACK_ENV" || status=$?
+if (( dry && !status )); then deploy/selfhost/prune-images.sh "$DEPLOY_STACK_ENV" --dry-run "$rel" "$was" || true; fi
 if (( dry || status )); then
   git checkout -q --detach "$before"
   say "checkout back on $(git rev-parse --short HEAD)"
 fi
+site_ok=1
 if [[ -n $DEPLOY_SITE_URL ]]; then
-  say "site $DEPLOY_SITE_URL: $(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$DEPLOY_SITE_URL" || true)"
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$DEPLOY_SITE_URL" || true)
+  say "site $DEPLOY_SITE_URL: $code"
+  [[ $code =~ ^[23][0-9][0-9]$ ]] || site_ok=0
+fi
+# After a release that succeeded, keep this release's server image and the previous one's (for a rollback).
+if (( !dry && !status )) && [[ $was != "$rel" && $(release_of) == "$rel" ]]; then
+  if (( site_ok )); then
+    deploy/selfhost/prune-images.sh "$DEPLOY_STACK_ENV" "$rel" "$was" || say "WARNING: removing old server images failed"
+  else
+    say "the site did not answer: old server images kept"
+  fi
 fi
 exit "$status"
 }

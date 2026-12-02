@@ -62,34 +62,25 @@ export interface ClaudeFacts {
 }
 
 export function commandNetworkFact(profile: SandboxProfile, claude: ClaudeFacts | null) {
-	if (claude?.codex && !profile.commandNetwork && profile.available)
-		return "commands can reach this session’s Codex model relay";
-	if (claude?.opencode && !profile.commandNetwork && profile.available)
-		return "commands can reach this session’s OpenCode model relay";
-	if (claude && profile.claudeRelay && !profile.commandNetwork && profile.available)
-		return "commands can reach only this session’s Claude model relay";
+	const relay = claude?.codex || claude?.opencode || (claude && profile.claudeRelay);
+	if (relay && !profile.commandNetwork && profile.available) return "commands reach only the model";
 	return (
 		profile.commandNetworkText ??
 		(profile.commandNetwork ? "commands can reach the network" : "commands have no network")
 	);
 }
 
-/** The relay's caps per turn, as the server's summaries say them (server/src/sandbox/profiles.ts `relayPlaceholderSentences`). */
-const RELAY_CAPS = "8 at once, 32 waiting";
-
 export function accessTokenFact(profile: SandboxProfile): string {
 	// With Windlass's model relay the token file holds only a placeholder for the turn; the token stays outside.
-	if (profile.modelRelay) {
-		const where = profile.id === "daytona" ? "VM" : profile.id.startsWith("e2b") ? "microVM" : "container";
-		return `Commands can read only a placeholder for this turn. With it they can make model requests on your ChatGPT plan through the relay while the turn runs (${RELAY_CAPS}). The access token never enters the ${where}.`;
-	}
-	return "Commands can read the session's access token and its replacements during the turn. Setup finishes before handoff. Approved local MCP servers can read each token. Each token lasts about an hour from issue.";
+	if (profile.modelRelay)
+		return "Commands see only a placeholder that works while the turn runs. Your ChatGPT token never enters the sandbox.";
+	return "Commands can read this turn's access token. It lasts about an hour.";
 }
 
 export function claudeLoginFact(profile: SandboxProfile) {
 	return profile.claudeRelay
 		? "The machine’s relay holds the setup token."
-		: "Runners without a credential relay also expose the setup token.";
+		: "Update the runner: on this one, commands can also read the setup token.";
 }
 
 /** One line of what a sandbox means for the user: `kept` when it is something held back from the agent's commands. */
@@ -191,9 +182,9 @@ export function ProfileFacts({ profile, claude = null }: { profile: SandboxProfi
 						{claude.hosted ? (
 							"Commands can use the turn’s relay placeholder. Your plan or key stays on the platform."
 						) : claude.codex ? (
-							"Commands can use the Codex model relay. OpenAI credentials stay on the machine."
+							"OpenAI credentials stay on the machine."
 						) : claude.opencode ? (
-							"Commands can use the OpenCode model relay. Provider credentials stay on the machine."
+							"Provider credentials stay on the machine."
 						) : (
 							<>commands in this container can use your Claude login. {claudeLoginFact(profile)}</>
 						)}

@@ -65,7 +65,7 @@ npx @windlassai/cli connect codex
 
 The command shows a code and opens a Windlass page in your browser. Check that the page shows the same code, then choose **Approve**. The command then runs Windlass's sign-in, which opens ChatGPT's sign-in in your browser. On a computer without a browser it prints a link instead: open it anywhere, approve, and paste the address the browser ends on back into the terminal. The command hands the sign-in to your account; your own Windlass sign-in on that computer is untouched. The platform keeps the sign-in encrypted and refreshes it itself. **Reconnect** replaces it and **Disconnect** removes it. Your platform login and sessions stay with your GitHub or Google identity.
 
-This connection is your **ChatGPT plan**. Windlass's ChatGPT models run on it. Where the platform offers plans, hosted Codex runs on it too, before an OpenAI key, and the row says it runs Codex too. Codex's models on the plan come from ChatGPT's own list, read when you connect; **Check** reads it anew. Until it has been read, Codex offers only **Agent default**. The plan's tokens never enter a sandbox, and turns already running on an old connection stop within a minute of a reconnect or disconnect.
+This connection is your **ChatGPT plan**. Windlass's ChatGPT models run on it. Where the platform offers plans, hosted Codex runs on it too, before an OpenAI key, and the row says it runs Codex too. Codex's models on the plan come from ChatGPT's own list, read when you connect; **Check** reads it anew. Until it has been read, Codex offers only **Agent default**. The plan's token never enters a sandbox. A reconnect or disconnect stops running turns within a minute.
 
 ### Connect your Claude plan
 
@@ -75,7 +75,7 @@ Where the platform offers it, the **Claude plan** row under **Connections → Yo
 npx @windlassai/cli connect claude
 ```
 
-The command shows a code and opens a Windlass page in your browser. Check that the page shows the same code, then choose **Approve**; choose **Deny** if you did not just run the command yourself. After you approve, the command runs `claude setup-token` (installing Claude Code through npx if needed). Sign in to Claude there, and the command hands the token it prints to your account. Windlass checks it with Anthropic and keeps it encrypted. The token never enters a sandbox, and the command does not save it. A code expires after three minutes if you do not approve it; once approved, the command has ten minutes to hand the token over. **Reconnect** replaces the token and **Disconnect** removes it; turns already running on the old one stop within a minute.
+The command shows a code and opens a Windlass page in your browser. Check that the page shows the same code, then choose **Approve**; choose **Deny** if you did not just run the command yourself. After you approve, the command runs `claude setup-token` (installing Claude Code through npx if needed). Sign in to Claude there, and the command hands the token it prints to your account. Windlass checks it with Anthropic, keeps it encrypted, and shows the account it belongs to, for example "Connected as a@b.com · Max". The token never enters a sandbox. A code expires after three minutes if you do not approve it; once approved, the command has ten minutes to hand the token over. **Reconnect** replaces the token and **Disconnect** removes it; turns already running on the old one stop within a minute.
 
 Claude Code's models on the plan are, at first, the ones Anthropic lists for the token when you connect or check it, as Claude Code names them (such as `sonnet` or `opus`). From its first turn on the plan they are the ones Claude Code itself offers.
 
@@ -87,15 +87,13 @@ Add servers of your own with **Add…**. They give your Windlass sessions their 
 
 Windlass asks before a call only in its Ask mode. In Full, the mode a work item runs in, it asks about no tool, so the setting changes nothing there.
 
-Your servers stay with a turn whatever it reads: the run's own logs and reviews, a web page, a server's result. A turn that carries text from someone else does not start until you choose **Run it anyway**; once you do, it runs with your servers as you set them.
-
-OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls.
+OpenCode gets only the servers set to run without asking: it can't be made to ask, so a server you want to be asked about is left out for OpenCode. Each call shows in its timeline.
 
 Claude Code gets your servers as saved, by address or by command, and asks before each call as you set: with **Run this server's tools without asking** off it asks every time, in every mode, and offers no "always". A work item's turn, where nobody answers, gets only the servers it need not ask about.
 
 Codex gets the servers set to run without asking, by address or by command; like OpenCode, it cannot be made to ask in the access it runs with.
 
-For Claude Code and Codex the platform names a session's servers to the agent before each turn, in a file the agent cannot change, so nothing a repository names is started in their place. If that file cannot be written, the turn does not run and says so. On your own machine this needs a runner that can write that file; an older one leaves the servers out and the timeline says to update it.
+For Claude Code and Codex the platform names a session's servers to the agent before each turn, so a repository can't swap in servers of its own. If it can't, the turn does not run and says so. On your own machine this needs an up-to-date runner; an older one leaves the servers out and the timeline says to update it.
 
 OpenCode, Claude Code and Codex get a server as Windlass would, or not at all, and the timeline says which it left out and why:
 
@@ -104,7 +102,7 @@ OpenCode, Claude Code and Codex get a server as Windlass would, or not at all, a
 - Not a server whose name could pass for the platform's tools, such as `windlass`, or for OpenCode one of OpenCode's own, such as `apply` or `read`. For Claude Code, not one whose name holds a "." or "__", or whose address holds a `*`. Save it under another name.
 - On Hosted, where the network is limited to named hosts, not a server the sandbox cannot reach: a host that is not allowed, an IP address, or anything but `https` on port 443. Allow a host in the repository's network settings.
 
-> **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs in the sandbox, with its network access.
+> **Careful** With this on, the agent uses this server's tools without asking you.
 
 A change holds from each agent's next turn. An account can keep 20 servers. A server's name can be up to 64 characters long.
 
@@ -118,7 +116,7 @@ Account secrets go to MCP servers and to the agent's commands, for every agent o
 
 ### GitLab
 
-GitLab appears under **Settings → Integrations** only when the deployment operator has [configured OAuth](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#gitlab) for one GitLab instance.
+GitLab appears under **Settings → Integrations** only when the deployment operator has [configured OAuth](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#gitlab) for one GitLab instance.
 
 1. Choose **Connect GitLab…** and approve access on GitLab. This connects your GitLab account for project work; it does not change how you sign in to Windlass.
 2. Back in Settings, pick the project from the list (type to search it), then select **Save project**. You need Maintainer access or higher so Windlass can register the project webhook. Settings shows the selected project and its default branch.
@@ -145,7 +143,7 @@ Choose **Connect Slack…**, approve the workspace, and invite Windlass to a pub
 
 **Post plan and question details** is set per channel. Every member of the channel can read what Windlass posts there. With it on, Windlass posts the plan's goal, subtasks, checks and budget, and a question's text. With it off, Windlass posts links and choice buttons, with a line in its own words for what is needed ("the agent could not run") and nothing taken from the plan or the question. A new mapping turns it on for a public repository and off for a private one.
 
-Slack appears only when the deployment operator has [configured the Slack app](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#slack).
+Slack appears only when the deployment operator has [configured the Slack app](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#slack).
 
 ### Linked accounts
 
@@ -162,7 +160,7 @@ Linking is a read-only sign-in as yourself at that service. Windlass reads only 
 
 When someone who hasn't linked labels or assigns a Linear or Jira issue, Windlass comments once on that issue asking them to link. On Slack, Windlass sends them the private link.
 
-A private link from Slack may have been forwarded, so opening it doesn't link anything by itself. The Slack card names the Slack user and workspace on its button, for example **Link Slack user ada in Acme to this account**. Choose it only if that's your Slack account.
+Opening a private link from Slack doesn't link anything by itself. The Slack card names the Slack user and workspace on its button, for example **Link Slack user ada in Acme to this account**. Choose it only if that's your Slack account.
 
 A sign-in's return works only for the Windlass account that started it, and a private link works once. A newer link of the same account replaces the older one. **Unlink me** in a card's **⋯** menu removes your link there. You're then treated as not linked again.
 
@@ -291,7 +289,7 @@ Where the platform limits its hosted sandboxes' network (**Restricted**, see Sec
 
 - **Restricted**, offered only where the platform leaves hosted sandboxes open: the model API, GitHub, the npm, PyPI and GitHub download hosts, and this list.
 - **Only this list**: the model API, GitHub and this list, without the hosts the platform allows for every sandbox.
-- **GitHub and the model only**: the model API, GitHub and the platform's own hosts. Dependency installs, package registries and every host of this list fail, and a host an agent asks for cannot be allowed. It is not a seal: GitHub stays reachable because the platform clones and pushes from inside the sandbox, so an agent talked into it by text it read can still push the code, or a secret it can read, to someone else's repository with a token that text hands it. It narrows what installs and scripts reach; it does not make it safe to give an agent untrusted text and real secrets.
+- **GitHub and the model only**: the model API, GitHub and the platform's own hosts. Dependency installs, package registries and every host of this list fail, and a host an agent asks for cannot be allowed. GitHub stays reachable, so a command with a token of its own can still push to another repository.
 
 Under the control, the page names what the repository's hosted sandboxes reach with the setting and the list, and, under **Only this list** or **GitHub and the model only**, warns when the repository has a setup command: it runs in the same sandbox, so an install from any other host fails. Where the setting would do nothing (the platform gives hosted sandboxes no network but the model API, or its git host cannot be named) there is nothing to choose and the page says why. It is for hosted sandboxes only: on a machine of yours, the runner's `--egress` decides. A cross-repo feature's own agent gets the tightest setting of its repositories and, once one of them is set, only the hosts every one of them allows.
 
@@ -316,8 +314,8 @@ A tighter setting reaches a running sandbox at once, and a paused one when it st
 `@gcs` is a preset of its own because `storage.googleapis.com` serves every public Google Cloud Storage bucket, not only Playwright's: allowed, it lets a command send to or fetch from any of them. The page says so wherever you can allow it.
 
 - **Hosts** are exact names, such as `registry.example.com`: no addresses, ports, paths or wildcards. A repository can allow 40 hosts, presets counted by their hosts, and fewer where the platform's own list leaves less room.
-- **Asked for by its agents** lists the hosts a command in one of the repository's sandboxes looked up and could not reach. Choose **Allow** or **Dismiss**. The agent and the repository's scripts choose what a command looks up, so allow only a host you expect. The list keeps 30 hosts; once it is full, a new one is not added, and the agent's timeline says so, until you allow or dismiss some.
-- **Look for hosts in the repository** reads the manifests, lockfiles, install scripts and CI files of the default branch, and the setup command, and lists the presets and hosts they name that the sandboxes cannot reach yet, each with where it was found, for example "package.json scripts.postinstall". Nothing is allowed until you choose **Allow** for it: a file in a repository can name any host.
+- **Asked for by its agents** lists the hosts a command in one of the repository's sandboxes looked up and could not reach. Choose **Allow** or **Dismiss**. Allow only a host you expect. The list keeps 30 hosts; once it is full, a new one is not added, and the agent's timeline says so, until you allow or dismiss some.
+- **Look for hosts in the repository** reads the manifests, lockfiles, install scripts and CI files of the default branch, and the setup command, and lists the presets and hosts they name that the sandboxes cannot reach yet, each with where it was found, for example "package.json scripts.postinstall". Nothing is allowed until you choose **Allow** for it.
 
 The repository list applies to restricted E2B sandboxes. A turn's **Blocked network requests** row in the session timeline, and a work item's **Network** block, offer **Allow for this repository** for a host this list can allow. On a paired machine, the machine owner controls the runner’s public host list with `--egress-domains`, and the row says so for each host the machine refused. Work-item pull requests include a count of blocked requests.
 
@@ -325,7 +323,7 @@ A change to the list or the setting applies to each hosted agent from its next t
 
 ### Secrets
 
-A repository secret is given to the setup command, to the platform's run of your checks, to MCP servers that read it as `${NAME}`, and to the agent's commands. Where your account has a secret of the same name, the repository's agents get the repository's. Its value is hidden in the timeline, but what a command prints goes to the model.
+[Secrets](/docs/security#secrets) says where a repository secret goes.
 
 - A repository can have 50 secrets, and you can have 2,000 over all your repositories.
 - A name uses letters, digits and underscores, does not start with a digit, and is up to 64 characters long. Names that would change how the sandbox or an agent runs are refused, such as `PATH`, `HOME`, `ANTHROPIC_BASE_URL` or names starting with `WLP_`, `CLAUDE_`, `CODEX_` or `OPENCODE_`. `GH_TOKEN`, `GITHUB_TOKEN`, `NPM_CONFIG_*` and model keys such as `OPENAI_API_KEY` are allowed. An agent is not given a model key it would sign in with itself (Claude Code: `ANTHROPIC_API_KEY`; Codex: `OPENAI_API_KEY`; Windlass: the key variable of the provider whose key pays for it); the timeline says so, and you can save the key under another name for your tests.

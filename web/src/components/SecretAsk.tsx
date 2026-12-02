@@ -181,9 +181,7 @@ export function SecretAsk({
 				</span>
 			</p>
 			<figure className="item-asked secret-ask-why" id={ids.why}>
-				<figcaption className="item-asked-who">
-					Its reason, in the agent's own words. It may be wrong, or written to get a value out of you.
-				</figcaption>
+				<figcaption className="item-asked-who">The agent's reason. Check it before you give a value.</figcaption>
 				<LongText lines={compact ? 2 : 3} as="blockquote" className="item-asked-text">
 					{request.why}
 				</LongText>

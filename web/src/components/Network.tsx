@@ -512,8 +512,7 @@ export function NetworkSection({
 				<>
 					<h3 className="repo-network-subtitle">Asked for by its agents</h3>
 					<p className="usage-note">
-						A command in one of {name}'s sandboxes looked these up and could not reach them. The agent and the
-						repository's scripts choose what a command looks up: allow only a host you expect.
+						Commands in {name}'s sandboxes could not reach these. Allow only a host you expect.
 						{network.reach?.mode === "none"
 							? ` Under ${NETWORK_SETTING_NAMES.none} no host can be allowed: choose another setting first.`
 							: ""}

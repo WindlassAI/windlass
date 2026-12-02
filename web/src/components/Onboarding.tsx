@@ -388,7 +388,7 @@ function GithubStep({ onNext }: { onNext(): void }) {
 					</p>
 					<p className="onboard-aside-note">
 						<LockIcon size={14} />
-						Each access token covers one repository for an hour at most, and never reaches the agent's sandbox.
+						Agents never get your GitHub access.
 					</p>
 				</div>
 			</div>

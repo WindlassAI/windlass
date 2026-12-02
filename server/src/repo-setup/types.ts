@@ -34,16 +34,14 @@ export interface SetupDiagnosis {
 	model: string;
 	toolOffered: boolean;
 	attempts: number;
-	/** Set when a phase reached its call limit (`SETUP_FILINGS`), saying so and who may have made the calls. */
+	/** Set when a phase reached its call limit (`SETUP_FILINGS`), saying so. */
 	callLimit?: string;
-	/** A draft or revision was filed over MCP, where any process in the sandbox may have filed it, not only the drafting agent. */
-	draftOverMcp?: true;
-	/** The review was filed over MCP, where any process in the sandbox may have filed it: it is not an independent check. */
-	reviewOverMcp?: true;
 	rejections: string[];
 	lastMessage: string | null;
 	outcome: string;
 	stopReason: string | null;
+	/** The agent's permission requests that were refused without anyone being asked (`RunTurnResult.acp.refused`). */
+	refusedAsks?: number;
 }
 export type Verdict = "team" | "personal" | "private" | "secret" | "stale" | "question" | "duplicate";
 export interface NoteUse {

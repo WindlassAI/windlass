@@ -20,7 +20,7 @@ set -eu
 RELEASE=v0.7.1
 SUM_x64=559fc5807686fcd7e0dc9e89540d0d3d76120c3f7569e63d050c29c7ca8d0504
 SUM_arm64=88984c11d4c1f01fe5223b8d5987dbad85f8f0497b53d6b6a5640f642efe9fa9
-BASE="https://github.com/WindlassAI/windlass/releases/download/$RELEASE"
+BASE="https://github.com/WindlassAI/agent/releases/download/$RELEASE"
 
 dir="${WINDLASS_RELEASE_DIR:-$HOME/.cache/windlass-platform/windlass-$RELEASE}"
 mkdir -p "$dir"

@@ -59,7 +59,7 @@ jobs:
           labels: |
             dev.windlass-platform=1
             dev.windlass-platform.server-target=production
-            org.opencontainers.image.source=https://github.com/WindlassAI/windlass-platform
+            org.opencontainers.image.source=https://github.com/WindlassAI/windlass
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3

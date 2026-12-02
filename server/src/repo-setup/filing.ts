@@ -30,13 +30,9 @@ export interface AcceptedDraft {
 	decisions: NoteDecision[];
 	/** Skills that passed the static checks ("pending") and, after `checkSetupFiling`, their smoke check ("ran"). */
 	skills: Map<string, "pending" | "ran">;
-	/** A draft or revision was filed over MCP, so any process in the sandbox may have filed it (review.ts). */
-	draftOverMcp?: true;
-	/** The review was filed over MCP, so any process in the sandbox may have filed it (review.ts). */
-	reviewOverMcp?: true;
 }
 export const UNRUNNABLE_CHECK =
-	"Its Check is not a read-only path check the platform can run (test -f, test -d, test -e or ls -- with a repository path), so it could not be verified.";
+	"Its Check step isn't a path check (`test -f`, `test -d`, `test -e` or `ls`), so it couldn't be verified.";
 
 /** Records why a proposed skill was dropped, on its preview as well. */
 export function dropSkill(

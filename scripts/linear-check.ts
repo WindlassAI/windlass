@@ -283,7 +283,7 @@ async function run() {
 		/** The item's log records the person's own label or assignment as their choice to run `source`, once, by them. */
 		const choseByAsking = async (id: string, source: string, how: string) => {
 			const { events } = await owner.item(id);
-			const chose = events.filter(e => e.said === runAnywayWords("windlass", [source], how));
+			const chose = events.filter(e => e.said === runAnywayWords([source], how));
 			assert.deepEqual(
 				chose.map(e => e.by),
 				[`person:${uid}`],

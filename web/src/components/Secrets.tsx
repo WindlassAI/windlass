@@ -79,19 +79,14 @@ const ACCOUNT_OWNER: SecretsOwner = {
 	remove: (api, name) => api.deleteAccountSecret(name),
 };
 
-/** When a change reaches whom. `workspace` is what the agent the panel is about has: none yet, or one that was set up already; null in the start composer. */
-function applies(workspace: "none" | "made" | null, owner: SecretsOwner["kind"] = "repository"): string {
-	if (owner === "account")
-		return "A change reaches MCP servers and the agent's commands from each agent's next turn, also in a sandbox that exists already. A turn that is running keeps what it started with.";
-	if (workspace === "none")
-		return "A change reaches the setup command when this agent's workspace is created, with its next prompt, and MCP servers and the agent's commands from its next turn.";
-	if (workspace === "made")
-		return "A change reaches MCP servers and the agent's commands from this agent's next turn. The setup command has run in this workspace and is not run again: it gets a change when a workspace is next created.";
-	return "A change reaches the setup command in workspaces created after it, and MCP servers and the agent's commands from an agent's next turn.";
-}
+/** When a change reaches an agent. */
+const APPLIES: Record<SecretsOwner["kind"], string> = {
+	account: "Changes apply from the next turn.",
+	repository: "Changes apply from the next turn. The setup command gets them in the next new workspace.",
+};
 
 const REMOVED =
-	"The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands, error messages. A value that a program changes before printing it may not be recognised.";
+	"The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands, error messages.";
 
 interface SecretsState {
 	list: SecretList | null;
@@ -206,14 +201,13 @@ interface SecretsDialogProps {
 	secrets: ListedSecret[];
 	/** Where it starts. From the list, a finished form goes back to the list; otherwise it closes the dialog. */
 	start: DialogView;
-	workspace: "none" | "made" | null;
 	/** The name an empty form starts with: the variable a server that could not start reads. Never a value. */
 	initialName?: string;
 	onSaved(list: SecretList): void;
 	onClose(): void;
 }
 
-function SecretsDialog({ owner, secrets, start, workspace, initialName, onSaved, onClose }: SecretsDialogProps) {
+function SecretsDialog({ owner, secrets, start, initialName, onSaved, onClose }: SecretsDialogProps) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const account = owner.kind === "account";
@@ -322,7 +316,7 @@ function SecretsDialog({ owner, secrets, start, workspace, initialName, onSaved,
 			>
 				<div className="secret-dialog">
 					<SecretList secrets={secrets} owner={owner} onChange={chosen => setView({ name: chosen })} />
-					<p className="secret-about">{applies(workspace, owner.kind)}</p>
+					<p className="secret-about">{APPLIES[owner.kind]}</p>
 					<p className="secret-about">
 						A saved value is never shown again: it can be replaced or deleted. {account ? "An account" : "A repository"}{" "}
 						can have {owner.limit} secrets.
@@ -482,27 +476,23 @@ function SecretsDialog({ owner, secrets, start, workspace, initialName, onSaved,
 
 /**
  * The secrets of one repository, listed and changed in place.
- * With `session`, one of the user's on that repository, the list is said for that session's own
- * sandbox and the sentences about when a change applies are about that agent; without, for a sandbox
- * made now. `title` draws the heading the list stands under, around the control that adds a secret.
+ * `title` draws the heading the list stands under, around the control that adds a secret.
  * `onChanged` hears of every save and delete.
  */
 export function SecretsBlock({
 	repositoryId,
 	name,
-	session,
 	title,
 	onChanged,
 }: {
 	repositoryId: GithubId;
 	/** The repository in words. */
 	name: string;
-	session?: SessionSummary;
 	title(add: ReactNode): ReactNode;
 	onChanged?(): void;
 }) {
 	const owner = useMemo(() => repositoryOwner(repositoryId, name), [repositoryId, name]);
-	return <OwnedSecrets owner={owner} session={session} title={title} onChanged={onChanged} />;
+	return <OwnedSecrets owner={owner} title={title} onChanged={onChanged} />;
 }
 
 export function SettingsSecrets({
@@ -532,19 +522,16 @@ export function SettingsSecrets({
 
 function OwnedSecrets({
 	owner,
-	session,
 	title,
 	onChanged,
 }: {
 	owner: SecretsOwner;
-	session?: SessionSummary;
 	title(add: ReactNode): ReactNode;
 	onChanged?(): void;
 }) {
 	const secrets = useSecrets(owner);
 	const { list, error } = secrets;
 	const [open, setOpen] = useState<DialogView | null>(null);
-	const workspace = session === undefined ? null : session.sandbox === "none" ? "none" : "made";
 	const account = owner.kind === "account";
 	const set = (next: SecretList) => {
 		secrets.set(next);
@@ -590,7 +577,7 @@ function OwnedSecrets({
 							A repository secret with the same name takes precedence. Changes apply from the next turn.
 						</p>
 					) : (
-						<p className="panel-empty secret-applies">{applies(workspace, owner.kind)}</p>
+						<p className="panel-empty secret-applies">{APPLIES.repository}</p>
 					)}
 				</>
 			)}
@@ -601,7 +588,6 @@ function OwnedSecrets({
 							owner={owner}
 							secrets={list.secrets}
 							start={open}
-							workspace={workspace}
 							onSaved={set}
 							onClose={() => setOpen(null)}
 						/>,
@@ -637,7 +623,6 @@ export function AddSecretDialog({
 			owner={owner}
 			secrets={list.secrets}
 			start="add"
-			workspace={null}
 			initialName={name}
 			onSaved={onClose}
 			onClose={onClose}
@@ -655,7 +640,6 @@ export function SecretsSection({ summary }: { summary: SessionSummary }) {
 			<SecretsBlock
 				repositoryId={repository.id}
 				name={`${repository.owner}/${repository.name}`}
-				session={summary}
 				title={add => (
 					<h2 className="panel-title" id="panel-secrets">
 						Secrets
@@ -723,7 +707,6 @@ export function SecretsField({
 							owner={owner}
 							secrets={list.secrets}
 							start="list"
-							workspace={null}
 							onSaved={set}
 							onClose={() => setOpen(false)}
 						/>,

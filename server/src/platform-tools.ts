@@ -71,14 +71,12 @@
  *               sandbox's processes are stopped before the review and the revision. The review is weaker over MCP
  *               than through Windlass: what the draft turn wrote outside the workspace (the agent's home and
  *               settings) is still there for the review turn, and a process started during the review may file
- *               it. So a draft or a review filed over MCP is said to be so where the owner reads it
- *               (`SetupDiagnosis.draftOverMcp`, `reviewOverMcp`, the pull request's description). At most
+ *               it. At most
  *               `SETUP_FILINGS` filings are checked a phase (repo-setup/phase.ts), whoever makes them. With notes
  *               selected, what is stored and shown of a filing never repeats its lines (`SetupPhase.filed`).
  *
- * The tool replies carry no credentials and are sent only while the turn runs. The timeline says of every push, fetch and
- * publish that came over MCP that any process in the sandbox may have made it (agent-publish.ts,
- * `MCP_CALL_WORDS`). This is the exposure Windlass has too: its commands run directly in the sandbox
+ * The tool replies carry no credentials and are sent only while the turn runs. Any process in the sandbox can make
+ * these calls. This is the exposure Windlass has too: its commands run directly in the sandbox
  * and can write on the engine's own connection (docs/known-limitations.md).
  * A reviewer may file once over MCP. No review merges a pull request by itself: the person merges.
  *
@@ -172,8 +170,8 @@ export const MCP_LIMITS: Readonly<Partial<Record<PlatformTool, number>>> = Objec
 	[REVIEW_TOOL]: 1,
 });
 
-/** What the agent is told of a call over its turn's limit (`MCP_LIMITS`), and the timeline's line. `host`: a Windlass host call. */
-export function overLimit(tool: PlatformTool, limit: number, host = false): { told: string; said: string } {
+/** What the agent is told of a call over its turn's limit (`MCP_LIMITS`), and the timeline's line. */
+export function overLimit(tool: PlatformTool, limit: number): { told: string; said: string } {
 	const times = `${limit} time${limit === 1 ? "" : "s"}`;
 	const [verb, done] =
 		tool === PUSH_TOOL
@@ -185,9 +183,7 @@ export function overLimit(tool: PlatformTool, limit: number, host = false): { to
 					: [`call ${tool}`, "Not done"];
 	return {
 		told: `${done}. One turn may ${verb} at most ${times}, and this turn has. The work stays in the workspace as it is; do not try another way to ${verb}.`,
-		said: host
-			? `The agent asked to ${verb} after this turn had done so ${times}, the most one turn may, so the platform refused it.`
-			: `A call over MCP asked to ${verb} after this turn had done so ${times}, the most one turn may, so the platform refused it. Any process in the sandbox may have made the call, not only the agent.`,
+		said: `The agent asked to ${verb} after this turn had done so ${times}, the most one turn may, so the platform refused it.`,
 	};
 }
 

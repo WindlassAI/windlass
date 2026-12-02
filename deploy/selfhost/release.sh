@@ -24,6 +24,10 @@
 #   SELFHOST_RELEASE_IMAGE_IDENTITY   the signing workflow's identity (default: this repository's server-image.yml on
 #                                     main)
 #   SELFHOST_RELEASE_TOOLS_DIR        where the pinned cosign is cached (default: <env dir>/tools)
+#   SELFHOST_RELEASE_PRUNE=0          leave old server images alone (pull-release.sh prunes after its site check);
+#                                     by default a release that succeeded removes this stack's server images other
+#                                     than this release's and the previous one's (prune-images.sh), and a dry run
+#                                     lists them
 #   SELFHOST_RELEASE_TEST_SKIP_VERIFY=1  tests only: skip the signature check of SELFHOST_RELEASE_IMAGE
 set -euo pipefail
 
@@ -40,7 +44,7 @@ engine_wait=${SELFHOST_RELEASE_ENGINE_WAIT:-1500}
 server_wait=${SELFHOST_RELEASE_SERVER_WAIT:-300}
 dry=${SELFHOST_RELEASE_DRY_RUN:-0}
 image=${SELFHOST_RELEASE_IMAGE:-}
-identity=${SELFHOST_RELEASE_IMAGE_IDENTITY:-https://github.com/WindlassAI/windlass-platform/.github/workflows/server-image.yml@refs/heads/main}
+identity=${SELFHOST_RELEASE_IMAGE_IDENTITY:-https://github.com/WindlassAI/windlass/.github/workflows/server-image.yml@refs/heads/main}
 tools=${SELFHOST_RELEASE_TOOLS_DIR:-$env_dir/tools}
 mkdir -p "$history" "$logs"
 
@@ -145,7 +149,11 @@ if (( max_age > 0 && age < max_age )); then backup=0; fi
 if engine_changed "$next"; then plan_engine=replace; else plan_engine=keep; fi
 say "$cur -> $rel (node version $((node + 1))), $free GB free, engine $etag: $plan_engine, newest backup ${age} h old: $( ((backup)) && echo 'back up first' || echo 'no new backup')"
 if [[ -n $image ]]; then use_image; fi
-if [[ $dry == 1 ]]; then say "dry run: the stack is unchanged"; exit 0; fi
+prune=${SELFHOST_RELEASE_PRUNE:-1}
+if [[ $dry == 1 ]]; then
+  if [[ $prune == 1 ]]; then "$kit/prune-images.sh" "$env_file" --dry-run "$rel" "$cur" || true; fi
+  say "dry run: the stack is unchanged"; exit 0
+fi
 
 if [[ -z $image ]]; then
   WLP_COMMIT=$(git rev-parse HEAD) dc "$next" build server > "$logs/build-$rel.log" 2>&1 || die "build failed, see $logs/build-$rel.log"
@@ -187,3 +195,7 @@ if ! swap "$env_file" > "$logs/up-$rel.log" 2>&1; then
   die "see $logs/up-$rel.log"
 fi
 say "on $rel"
+# The previous release ($cur, whose env file is in $history) keeps its image for a rollback.
+if [[ $prune == 1 ]]; then
+  "$kit/prune-images.sh" "$env_file" "$rel" "$cur" || say "WARNING: removing old server images failed"
+fi

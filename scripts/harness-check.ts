@@ -657,14 +657,7 @@ assert.equal(
 
 	const redactor = new SecretRedactor([{ name: "STORE_TOKEN", value: "s3cr3t-value-123" }]);
 	const { requestSecret, secretRequestNotice } = await import("../server/src/agent-publish.js");
-	for (const harness of ["claude", "codex", "opencode"] as const) {
-		const notice = secretRequestNotice(capabilitiesOf(harness).events === "acp", true);
-		assert.equal(
-			notice.split("\n")[0],
-			"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.",
-		);
-		assert.match(notice, /saved for your account: every agent of yours will have it/);
-	}
+	assert.match(secretRequestNotice(true), /saved for your account: every agent of yours will have it/);
 	const args = { name: "SERVICE_TOKEN", why: "Run the integration test." };
 	assert.deepEqual(requestSecret(args, false, redactor), {
 		request: args,
@@ -1843,6 +1836,36 @@ async function clientCheck(state: string) {
 			answered: 1,
 		});
 		ok("an OpenCode session in Build still asks the person before its command");
+		// A repository's setup turn, as the session builds it (agent-session/turn.ts): nobody answers it, so it runs in the
+		// item mode and the bash request OpenCode's config asks about is allowed once in its sandbox, not refused.
+		const setupTurn = async () => {
+			const seen: AcpUpdate[] = [];
+			answers.length = 0;
+			const result = await opencode.runTurn(handle, {
+				prompt: "modework",
+				mode: OPENCODE.itemMode,
+				unattended: true,
+				onSetup: async () => "",
+				onAcpUpdate: u => seen.push(u),
+			});
+			assert.equal(result.failure, null, JSON.stringify(result.failure));
+			return {
+				answers: [...answers],
+				ran: seen.some(u => u.sessionUpdate === "tool_call_update" && u.status === "completed"),
+				refused: result.acp?.refused,
+			};
+		};
+		assert.deepEqual(await setupTurn(), {
+			answers: [{ outcome: "selected", optionId: "allow-once" }],
+			ran: true,
+			refused: undefined,
+		});
+		// Without `unattended` (as before), the same request is refused, and the refusal is counted for the diagnosis.
+		answers.length = 0;
+		const before = await opencode.runTurn(handle, { prompt: "modework", mode: "build", onSetup: async () => "" });
+		assert.deepEqual(answers, [{ outcome: "selected", optionId: "reject" }]);
+		assert.equal(before.acp?.refused, 1);
+		ok("an OpenCode setup turn's bash request is allowed once in its sandbox; unanswered, it was refused and counted");
 		variant = "opencode-old";
 		assert.deepEqual(await run("full"), {
 			asked: ["npm test"],
@@ -2709,7 +2732,6 @@ async function mcpPushCheck(
 		[tools.overLimit("push", 5).said, tools.overLimit("fetch_base", 3).said],
 		"each refusal over the limit is said in the timeline",
 	);
-	assert.match(notes[0]!, /Any process in the sandbox may have made the call/);
 	ok(
 		"push, fetch_base and publish over MCP: marked as such, another branch refused however named, nothing in a call reaches the push's target, limits per turn",
 	);
@@ -2755,11 +2777,7 @@ async function mcpPushCheck(
 		["once", "session", "deny"],
 	);
 	assert.ok(question.details.some(d => d.includes(publishing.PUBLISH_FOR_SESSION_MEANS)));
-	assert.equal(publishing.callLine("mcp", "Pushed."), `Pushed. ${publishing.MCP_CALL_WORDS}`);
-	assert.equal(publishing.callLine(undefined, "Pushed."), "Pushed.");
-	ok(
-		"over MCP the tools say their limits, a publish can be allowed for the session as anywhere, and each line says any process may have made the call",
-	);
+	ok("over MCP the tools say their limits, and a publish can be allowed for the session as anywhere");
 
 	// Counted as the step limit counts tool calls (platform-steps.ts): once per call id, over every prompt of the turn (one
 	// server serves them all, live again for the platform's follow-up after its checks); an id seen before is not run again.

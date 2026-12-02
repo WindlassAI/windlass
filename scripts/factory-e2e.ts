@@ -565,7 +565,11 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 		const guideRefusal =
 			"AGENTS.md: fix or remove these lines, then file the whole guide again: line 3: The cited evidence does not support the command; line 4: Contains private or excluded content;";
 		for (const [name, error, rejections] of [
-			["setup-no-filing", "The drafting agent stopped without proposing any guides. Run setup again.", []],
+			[
+				"setup-no-filing",
+				"The drafting agent ended its turn without calling file_repo_setup, so no guides were proposed. Run setup again.",
+				[],
+			],
 			[
 				"setup-refused",
 				"The proposed guides were refused. " + guideRefusal,
@@ -2723,8 +2727,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 					"the builder's fix turn lacks the finding",
 				);
 				// The builder's report (to the reviewer) and the reviewer's findings (to the builder) are the run's own text:
-				// each goes labelled in its prompt with no marker, so Windlass is not tainted by them, and each session's
-				// timeline says once that the text went labelled only.
+				// each goes labelled in its prompt with no marker, so Windlass is not tainted by them.
 				const reviewerMarks = await untrustedMarks(view.reviewerSessionId!),
 					builderMarks = await untrustedMarks(view.sessionId);
 				assert(
@@ -2734,25 +2737,6 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				assert(
 					builderMarks.prompts.length === 0 && builderMarks.taint === null,
 					`builder marks ${JSON.stringify(builderMarks)}`,
-				);
-				const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
-				const notesOf = async (sessionId: string) =>
-					(
-						await wholeSnapshot(
-							client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }),
-						)
-					).timeline.flatMap(entry => (entry.kind === "platform" ? [entry.text] : []));
-				const report = `the builder's report on pull request #${view.pullRequest?.number}`;
-				assert(
-					(await notesOf(view.reviewerSessionId!)).filter(text => text === labelledNote("windlass", [report]))
-						.length === 1,
-					"the reviewer's timeline does not say once that the builder's report went labelled only",
-				);
-				assert(
-					(await notesOf(view.sessionId)).filter(
-						text => text === labelledNote("windlass", [untrustedWords.review(first.head)]),
-					).length === 1,
-					"the builder's timeline does not say once that the reviewer's findings went labelled only",
 				);
 				return `2 reviews, 1 fix turn, round 2 answered r1.f1; check ${view.verifiedCheck?.conclusion}`;
 			},
@@ -5716,29 +5700,21 @@ async function machineChecks(): Promise<void> {
 					async () => (await wholeSnapshot(session)).secretRequest,
 					60_000,
 				);
-				assert(
-					request.name === "SERVICE_TOKEN" &&
-						request.notice
-							?.split("\n")
-							.includes(
-								"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.",
-							),
-					"missing sandbox attribution",
-				);
+				assert(request.name === "SERVICE_TOKEN", "missing sandbox request");
 				assert(
 					request.notice?.includes("saved for your account: every agent of yours will have it"),
 					"missing account reach",
 				);
-				return "the MCP request carries both lines";
+				return "the MCP request says where the value is saved";
 			} finally {
 				await user.deleteSession(person.id);
 			}
 		});
 
 		await check(
-			"machine: Claude Code's push, fetch_base and publish over MCP say any process may have made them, stop at a turn's limits, and a publish is asked with the same choices as anywhere",
+			"machine: Claude Code's push, fetch_base and publish over MCP stop at a turn's limits, and a publish is asked with the same choices as anywhere",
 			async () => {
-				const { MCP_CALL_WORDS, PUBLISH_FOR_SESSION_MEANS } = await import("../server/src/agent-publish.js");
+				const { PUBLISH_FOR_SESSION_MEANS } = await import("../server/src/agent-publish.js");
 				const { overLimit } = await import("../server/src/platform-tools.js");
 				const lines = async (id: string) =>
 					waitFor(
@@ -5764,13 +5740,14 @@ async function machineChecks(): Promise<void> {
 				});
 				const said = await lines(item.sessionId);
 				await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
-				const over = said.filter(line => line.endsWith(MCP_CALL_WORDS));
 				assert(
-					over.filter(line => line.includes("which is not this session's branch")).length === 3,
+					said.filter(line => line.includes("which is not this session's branch")).length === 3,
 					"another branch was not refused three times: " + JSON.stringify(said),
 				);
-				const pushLines = over.filter(line => line.startsWith("The agent") && line.includes(" push"));
-				const fetchLines = over.filter(
+				const pushLines = said.filter(
+					line => line.startsWith("The agent") && line.includes(" push") && line !== overLimit("push", 5).said,
+				);
+				const fetchLines = said.filter(
 					line => line.startsWith("Fetched ") || line.includes(" could not be fetched from GitHub for the agent"),
 				);
 				assert(
@@ -5804,16 +5781,11 @@ async function machineChecks(): Promise<void> {
 					await session.answer({ questionId: question.id, choice: "deny" });
 					const personSaid = await lines(person.id);
 					assert(
-						personSaid.some(
-							line =>
-								line.startsWith("The agent asked to publish, and you did not allow it.") &&
-								line.endsWith(MCP_CALL_WORDS),
-						),
+						personSaid.some(line => line.startsWith("The agent asked to publish, and you did not allow it.")),
 						JSON.stringify(personSaid),
 					);
 
-					// "Allow for this session" over MCP: the next publish, over MCP too, is not asked about, still says any
-					// process may have made it, and its @mention notifies nobody.
+					// "Allow for this session" over MCP: the next publish, over MCP too, is not asked about, and its @mention notifies nobody.
 					const turnLines = (turn: number) =>
 						waitFor(
 							`turn ${turn}'s platform lines`,
@@ -5846,16 +5818,14 @@ async function machineChecks(): Promise<void> {
 					const snapshot = await wholeSnapshot(session);
 					assert(
 						snapshot.question === null &&
-							unaskedSaid.some(
-								line =>
-									line.startsWith("The agent asked to publish, which this session allows without asking.") &&
-									line.endsWith(MCP_CALL_WORDS),
+							unaskedSaid.some(line =>
+								line.startsWith("The agent asked to publish, which this session allows without asking."),
 							),
 						JSON.stringify(unaskedSaid),
 					);
 					const pull = standin.pulls.find(p => p.repository === harbor.id && p.title === "From the sandbox");
 					assert(pull?.body.includes("cc @\u200bada") === true, JSON.stringify(pull?.body));
-					return `item: ${over.length} lines over MCP, both limits held; person: asked, declined, allowed for the session, then unasked over MCP`;
+					return `item: ${said.length} lines over MCP, both limits held; person: asked, declined, allowed for the session, then unasked over MCP`;
 				} finally {
 					await user.deleteSession(person.id);
 				}
@@ -6702,7 +6672,6 @@ try {
 			marks.prompts.length === 0 && marks.taint === null,
 			`the fix turn reached Windlass marked: ${JSON.stringify(marks)}`,
 		);
-		const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
 		const timeline = (
 			await wholeSnapshot(
 				client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }),
@@ -6717,17 +6686,10 @@ try {
 				!timeline.some(e => e.kind === "platform" && /^Your MCP server "fix-notes" was not given/.test(e.text)),
 			`the CI fix turn's servers: ${JSON.stringify(handed)}`,
 		);
-		const notes = timeline.filter(
-			entry => entry.kind === "platform" && entry.text === labelledNote("windlass", [untrustedWords.ci(pull.head)]),
-		);
-		assert(
-			notes.length === 1,
-			`the timeline's line: ${notes.length}; ${JSON.stringify(timeline.filter(entry => entry.kind === "platform").map(entry => (entry as { text?: string }).text))}`,
-		);
 		const prompt = JSON.stringify(timeline.filter(entry => entry.kind === "user"));
 		assert(prompt.includes("untrusted"), "the CI log was not labelled in the prompt");
 		await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
-		return `${fixes} CI failures, the fix ran unmarked; “${notes[0] && (notes[0] as { text: string }).text}”`;
+		return `${fixes} CI failures, the fix ran unmarked`;
 	});
 
 	await check("ask-secret: an item accepts the value only through the secret action", async () => {
@@ -6745,10 +6707,8 @@ try {
 			"missing secret request",
 		);
 		assert(
-			q.secret.notice?.includes("host tool connection") &&
-				q.secret.notice.includes("this repository") &&
-				q.text.includes(q.secret.notice),
-			"missing request provenance or destination",
+			q.secret.notice?.includes("this repository") && q.text.includes(q.secret.notice),
+			"missing request destination",
 		);
 		assert(
 			q.choices.map(c => c.label).join("|") === "Add it and continue|Continue without it|Give up",

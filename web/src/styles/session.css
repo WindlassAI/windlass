@@ -506,7 +506,7 @@
 	border-style: dashed;
 }
 /* What the agent said, and the platform's quiet lines: small, plain knots. */
-.timeline > .turn > :is(.block-text, .block-platform, .block-note, .block-taint)::before {
+.timeline > .turn > :is(.block-text, .block-platform, .block-note)::before {
 	left: calc(var(--on-rope) - 3px);
 	top: 9px;
 	width: 6px;
@@ -515,7 +515,7 @@
 	background: var(--ink-faint);
 	box-shadow: 0 0 0 3px var(--bg);
 }
-.timeline > .turn > :is(.block-platform, .block-note, .block-taint)::before {
+.timeline > .turn > :is(.block-platform, .block-note)::before {
 	top: 8px;
 	background: var(--line-field);
 }
@@ -532,7 +532,7 @@
 	background: var(--bad);
 }
 .timeline > .turn > .block:has(> :is(.tool-refused, .tool-interrupted, .tool-checks-error, .tool-checks-timed_out, .tool-checks-skipped))::before,
-.timeline > .turn > .block-notice:not(.block-taint)::before {
+.timeline > .turn > .block-notice::before {
 	border-color: var(--warn);
 }
 .timeline > .turn > .block:has(> :is(.tool-queued, .tool-input))::before {
@@ -729,25 +729,6 @@
 }
 .user-steer-word > svg {
 	margin-right: 5px;
-}
-
-/* Windlass's sentence about untrusted content: once, quietly. */
-.block-taint {
-	margin: 6px 0 10px;
-}
-.taint {
-	display: flex;
-	gap: 8px;
-	align-items: flex-start;
-	max-width: 74ch;
-	font-size: var(--size-small);
-	line-height: 1.5;
-	color: var(--ink-dim);
-}
-.taint svg {
-	flex: none;
-	margin-top: 3px;
-	color: var(--info);
 }
 
 /* The assistant's prose. */

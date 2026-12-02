@@ -55,8 +55,7 @@ export function checkLine(check: VerifiedCheck): string {
 export function unresolvedLine(verified: Verified): string | null {
 	if (verified.state !== "unresolved" || !verified.unresolved) return null;
 	const checks = verified.run?.checks ?? [];
-	const unstarted =
-		"a check that was not started says nothing about the code: the agent was not sent back over it, and what there is to fix is the reason given with it";
+	const unstarted = "a check did not start, so the code was not judged; see its reason";
 	if (verified.unresolved.reason === "not_started")
 		return checks.every(check => check.startError !== undefined) ? `nothing was verified: ${unstarted}` : unstarted;
 	const why =
@@ -65,7 +64,7 @@ export function unresolvedLine(verified: Verified): string | null {
 			: verified.unresolved.reason === "report_mode"
 				? "the repository's file sets verification to report only, so the agent was not sent back"
 				: verified.unresolved.reason === "environment"
-					? "the sandbox could not run the command, which says nothing about the code, so the agent was not sent back"
+					? "the sandbox could not run the command, so the code was not judged"
 					: "the agent had been sent back as often as a turn allows";
 	return checks.some(check => check.startError !== undefined) ? `${why}; ${unstarted}` : why;
 }
@@ -99,9 +98,7 @@ export function unrunLine(verified: Verified): string | null {
 
 /** Where your checks were required ones and the repository's file had a say about checks: whom that held for; null otherwise. */
 export function overruledLine(verified: Verified): string | null {
-	return verified.overruled
-		? "the repository's .windlass/config.json says something about checks too: that holds for its own checks, and can neither replace your required checks nor switch them off"
-		: null;
+	return verified.overruled ? "your checks are required; .windlass/config.json can't replace or turn them off" : null;
 }
 
 /** Where the checks that are listed ran in an earlier turn than the one that ended: which. */

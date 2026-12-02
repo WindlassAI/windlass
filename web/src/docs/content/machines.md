@@ -4,7 +4,7 @@ An agent on one of your machines runs in a Docker container there, made by a sma
 
 The runner connects out to the platform. Nothing needs to reach your machine from outside.
 
-After a session ends, your runner can prepare a fresh sandbox for the same repository. This works with a session-private workspace and setup that needs no secrets. It clones the base and runs setup without credentials, or starts from the validated environment. It checks the base again when a new session arrives. The timeline says **Started from a ready sandbox** when it uses one. A spare belongs to your pairing, yields its slot to a turn, and expires after six hours. The runner replaces expired spares only while the repository’s recipe has been used in the past 24 hours. After two consecutive build failures it waits for another session with that recipe. After a restart a supported runner can ask the platform for a fresh recipe. A foreground session claims a matching spare first, even on a one-slot machine. An environment build waits if it would displace the spare. The runner keeps one by default when disk is above `--keep-free`. Set `--spares 0` to turn it off.
+After a session ends, your runner can prepare a fresh sandbox for the same repository. This works with a session-private workspace and setup that needs no secrets. It clones the base and runs setup without credentials, or starts from the validated environment. It checks the base again when a new session arrives. The timeline says **Started from a ready sandbox** when it uses one. A spare belongs to your pairing, yields its slot to a turn, and expires after six hours. The runner replaces expired spares only while the repository’s recipe has been used in the past 24 hours. After two consecutive build failures it waits for another session with that recipe. A foreground session claims a matching spare first, even on a one-slot machine. An environment build waits if it would displace the spare. The runner keeps one by default when disk is above `--keep-free`. Set `--spares 0` to turn it off.
 
 If you have no spare computer, you can [run agents on a cheap cloud VM](/docs/cheap-vm).
 
@@ -131,7 +131,7 @@ Under **No Node?** in the dialog, choose **Enter the code**, type the code and c
 
 The page shows the **machine key**, a short fingerprint of the machine's key like `K7Q2M-XR4TD`. The runner prints the same one under the code: `Machine key: K7Q2M-XR4TD`. Check that they match, then tick **The runner's terminal shows the same machine key**. If they differ, or someone gave you the code to enter, choose **Back**: the code is of their machine, and connecting it would send your agents' work there.
 
-The page also shows what the machine says about itself: its name, OS, architecture and runner version. Nobody has checked these. Connect it only if it is the machine you started the runner on. Then choose **Connect**.
+The page also shows what the machine says about itself: its name, OS, architecture and runner version. Connect it only if it is the machine you started the runner on. Then choose **Connect**.
 
 The runner then prints the platform's key fingerprint, and whose account it joined: `Paired with <your GitHub login>`. If that is not you, run `windlass-runner pair` again.
 
@@ -155,9 +155,9 @@ A machine runs the agents you start on it. It receives what they need, and nothi
 
 - your repository's files;
 - your saved secrets, while **Send saved secrets to this machine** is on;
-- a plan's token for each turn a plan pays for: a Claude plan's, or a ChatGPT access token, which lasts about an hour. It goes to a relay on the machine for that turn and never into the agent's container or onto the disk. See [Plans on your machine](#plans-on-your-machine).
+- a plan's token for each turn a plan pays for. It stays in a relay on the machine for that turn, never in the agent's container or on disk. See [Plans on your machine](#plans-on-your-machine).
 
-The platform does not control this machine. What a session there shows of checks and changes is what the machine reports. See [Sandboxes and security](/docs/security#on-your-machine) for what the platform can and cannot do there.
+See [Sandboxes and security](/docs/security#on-your-machine) for what the platform can and cannot do there.
 
 ### Saved secrets
 
@@ -238,15 +238,15 @@ Each entry is an exact DNS name, `*.` and a name for any of its subdomains (`*.e
 | `@debian` | `deb.debian.org`, `security.debian.org` |
 | `@ubuntu` | `archive.ubuntu.com`, `security.ubuntu.com`, `ports.ubuntu.com` |
 
-A wildcard reaches every site under its name, whoever runs it. On a shared hosting domain that means any customer's site, an attacker's among them: `*.s3.amazonaws.com` would let a command upload to anyone's bucket. So a wildcard on a public suffix is refused: a name under which different owners' sites live, as the [Public Suffix List](https://publicsuffix.org/) records them (a copy of its version of 21 November 2026 is built into the runner), or a name with one under it. `*.co.uk`, `*.github.io`, `*.amazonaws.com`, `*.workers.dev`, `*.vercel.app`, `*.appspot.com` and `*.blob.core.windows.net` are refused: "--egress-domains: *.github.io is refused. github.io is a public suffix (publicsuffix.org): different owners' sites live under it, so the wildcard would let commands reach anyone's site there. Name the exact hosts instead." `*.githubusercontent.com` is refused too: every GitHub user's files, gists and uploads are served under it, so it would reach anyone's content there, not only GitHub's own. `@github` names its exact hosts instead. A hosting domain that is not on the list is not refused, so check what a wildcard covers before you give it.
+A wildcard reaches every site under its name, whoever runs it. So a wildcard on a public suffix, a name under which different owners' sites live (the [Public Suffix List](https://publicsuffix.org/), built into the runner), is refused: for example `*.co.uk`, `*.github.io`, `*.amazonaws.com` or `*.vercel.app`. `*.githubusercontent.com` is refused too, since it serves every GitHub user's files; `@github` names GitHub's exact hosts instead. A hosting domain not on the list is not refused, so check what a wildcard covers before you give it.
 
 Two hosts are always in the list, because the platform's own steps use the same proxy: the platform's git host, for its clone, fetch and push, and `api.openai.com`, for Windlass's model requests. The git host is the one the platform names when the runner connects (its `WLP_GITHUB_URL`, `github.com` unless it uses GitHub Enterprise). Commands can reach these two hosts too, in every agent's session. The whole list, these two included, holds up to 64 hosts. IP addresses and ports are refused.
 
-The list limits which services commands can reach. It does not stop a command from sending data out through one of them. `github.com` and `api.openai.com` take uploads to any account a command has a token for: a command can push your repository's contents to a repository of its own on GitHub, or send them in a request to OpenAI with its own key. So can any listed host that stores what it is sent, such as a package registry a command can publish to.
+The list limits which services commands can reach, not what they send there: a command with a token of its own can upload your code to GitHub, OpenAI or any listed host that stores what it is sent.
 
 With a list, the proxy:
 
-- refuses an unlisted name before any DNS lookup. With exact names only, a command cannot send data out in the names it looks up. A `*.name` entry lets any name under it be looked up, `<data>.example.com` included, so whoever runs `example.com`'s DNS can read what a command puts in those names;
+- refuses an unlisted name before any DNS lookup. A `*.name` entry lets any name under it be looked up, so whoever runs that domain's DNS can read what a command puts in those names;
 - refuses a name under a wildcard that is not a valid DNS name (an empty label, a label over 63 characters or with characters a name cannot have) before any lookup;
 - refuses IP addresses;
 - connects HTTPS only to port 443 and plain `http:` only to port 80;
@@ -255,8 +255,6 @@ With a list, the proxy:
 - lets an `--egress-allow` name that is not in the list reach only your private network. If it answers with a public address, the connection is refused.
 
 A browser must turn Encrypted Client Hello off to reach listed hosts over HTTPS, since the proxy cannot see which site such a connection is for. Chrome and Firefox send it on every connection, even with no key for the site. In Firefox, set `network.dns.echconfig.enabled` to `false` and `security.tls.ech.grease_probability` to `0`. Chrome has no command-line switch for it any more, only the full browser's `EncryptedClientHelloEnabled` policy, and the sandbox's browser has neither (`wlp-headless-shell`, Chrome's headless shell, which `wlp-shot` uses): with a list, it can load pages from `127.0.0.1` but no listed HTTPS host. Without `--egress-domains` the proxy does not read the connection, and browsers work as they do elsewhere.
-
-The list narrows what commands can reach; it does not seal it. A listed host behind a shared CDN can be asked, inside its encrypted connection, for another site on the same CDN.
 
 The runner saves the list with the mode and prints it, expanded, when it starts and in `status`: "Network egress is restricted. Only these public hosts: api.openai.com (always: Windlass's model requests use it), github.com (always until the platform names its git host: the platform's git uses it), registry.npmjs.org, …". When the runner connects to a platform whose git host is another, it says so: "The platform's git host is git.example.com: the list of public hosts has it in place of github.com." `--egress-domains` alone means `restricted`. `--egress` or `--egress-allow` without `--egress-domains` takes the list away, and the runner says so: "The --egress-domains list was removed: commands can reach any public host again. Give --egress-domains with the other --egress flags to keep a list." The platform learns only how many hosts the list has, not which.
 
@@ -314,7 +312,7 @@ On a machine of yours you can run three more agents, each with your own account:
 - **OpenCode** uses the providers signed in on the machine, and your Settings keys for OpenAI, Anthropic, Google and OpenRouter where it has no login of its own.
 - **Codex** uses your connected ChatGPT plan or your OpenAI Settings key, as **Connections → Pay with** says, or [its own login kept on this machine](#codexs-own-login-on-this-machine).
 
-A plan pays from your machine: at each turn's start the platform hands the plan's token to a relay on the machine for that turn only. The relay keeps it in memory, never on disk, and sends the agent's requests to Anthropic or OpenAI from your machine. See [Plans on your machine](#plans-on-your-machine). Claude Code and Codex need no sign-in on the machine, though each can keep a login of its own there.
+A plan pays from your machine: for each turn its token stays in a relay on the machine, in memory only, and the agent's requests go to Anthropic or OpenAI from your machine. See [Plans on your machine](#plans-on-your-machine). Claude Code and Codex need no sign-in on the machine, though each can keep a login of its own there.
 
 The runner must be 0.3.13 or later. An older one cannot connect: the Machines page says "Update your runner to 0.3.13 or later" with the command to do it.
 
@@ -356,7 +354,7 @@ Codex on one machine can also use a ChatGPT login kept on that machine only, ins
 npx @windlassai/cli connect codex --this-machine
 ```
 
-It runs the machine's runner's `login codex` in that terminal (`docker exec -it windlass-runner windlass-runner login codex` does the same by hand). That is Codex's own device sign-in (`codex login --device-auth`) in a short-lived container: open the address it shows, enter its code and sign in to ChatGPT. Without a runner on the computer, the command says "Pair this machine first: npx @windlassai/cli connect --machine". The runner keeps the login in its Codex login volume, and a relay on the machine is the only thing that reads it and renews it. Codex sessions get a placeholder for that relay, never the login. The runner reports that it has a login, and the line turns to **This machine's own login · Stays on this machine** by itself. Setup offers the same sign-in when you tick Codex.
+It runs the machine's runner's `login codex` in that terminal (`docker exec -it windlass-runner windlass-runner login codex` does the same by hand). That is Codex's own device sign-in (`codex login --device-auth`) in a short-lived container: open the address it shows, enter its code and sign in to ChatGPT. Without a runner on the computer, the command says "Pair this machine first: npx @windlassai/cli connect --machine". The login stays in the runner's Codex login volume; Codex sessions never get it. The runner reports that it has a login, and the line turns to **This machine's own login · Stays on this machine** by itself. Setup offers the same sign-in when you tick Codex.
 
 While the login is kept, it pays for Codex on that machine, whatever **Pay with** says, and a work item filed there counts its tokens as a ChatGPT plan's. Your plan and keys on Windlass still pay for Codex on Hosted and on your other machines.
 
@@ -401,7 +399,7 @@ Type an ID from the list, or a word to search all the providers the runner can r
 | `openrouter`, `anthropic`, `openai`, `google`, `zai-coding-plan` and others | That provider's API key. |
 | `free` | Nothing. OpenCode's free public models. |
 
-For a key, the runner asks "Enter the … API key: ", without showing what you type. The ChatGPT sign-in runs in a temporary container that keeps its files in memory, and the runner removes that container when the sign-in ends. It needs a terminal: use `docker exec -it`.
+For a key, the runner asks "Enter the … API key: ", without showing what you type. It needs a terminal: use `docker exec -it`.
 
 To skip the list, name the provider:
 
@@ -443,7 +441,7 @@ docker exec windlass-runner windlass-runner logout opencode
 
 ## Plans on your machine
 
-Connect a plan once with `npx @windlassai/cli connect claude` or `npx @windlassai/cli connect codex`, and every machine of yours can use it. For each turn the plan pays for, the runner starts a relay container on the machine, `wlp-plan-relay-<sandbox>`. The platform hands it the plan's token at the turn's start, and a fresh one before a ChatGPT token expires. The token stays in the relay's memory: it is never written to the machine's disk, a volume or the agent's container. The agent gets the relay's address, `http://127.0.0.1:17893`, and a placeholder that works only for that turn. When the turn ends, the relay and its token are gone.
+Connect a plan once with `npx @windlassai/cli connect claude` or `npx @windlassai/cli connect codex`, and every machine of yours can use it. For each turn the plan pays for, the runner starts a relay container, `wlp-plan-relay-<sandbox>`, that holds the plan's token in memory only. The agent gets a placeholder that works only for that turn. When the turn ends, the relay and its token are gone.
 
 - **Windlass** uses your ChatGPT plan or your keys, as **Connections → Pay with** says.
 - **Claude Code and Codex** follow **Connections → Pay with**, as hosted agents do: the plan, your key, or the plan and then your key, and what to do when the plan reaches its limit.
@@ -474,13 +472,11 @@ When the relay refuses a request, or the provider answers with an error, the age
 | "Too many connections to the model relay from this session (32)." | The session already has 32 connections open to the relay. |
 | "The relay is restarting. Try again." | The relay was being replaced, after an update, a new pairing or a new login. |
 
-The relay passes on the provider's rate-limit headers, and nothing else from its reply headers: `retry-after`, `anthropic-ratelimit-*`, `x-ratelimit-*` and Codex's `x-codex-*` usage and credit headers. It passes them on a successful reply and on a usage-limit (429) or overload (503, 529) refusal. The agent reads them as it would without a relay, so the platform sees the same "limited until" times. The relay never passes on cookies, request IDs, redirects or account names, and drops any header value over 64 characters, with a character other than letters, digits, spaces and `. , : _ + -`, or containing the login.
-
 ## Limits on model requests
 
 Each agent’s relay limits concurrent requests across its sessions. A session can have at most 8 model requests in flight and 32 connections open to the relay. All sessions on the machine together can have at most 24 requests in flight through one agent's relay. Claude Code, Codex and OpenCode each have their own relay and their own 24.
 
-A request over a limit waits at the relay for up to 90 seconds, in the order it came, and goes on to the provider as soon as one of the requests ahead of it finishes. A waiting request costs nothing at the provider, and one that its agent gives up on leaves the line. A session at its own limit does not hold up other sessions waiting for the machine's. If no slot frees in 90 seconds, or 32 of the session's requests (128 on the machine) are already waiting, the agent gets a 503 with `retry-after: 2`, a busy error it retries a limited number of times: Claude Code up to 10 times over about 3 minutes, Codex for about a minute. Then the turn ends with that error. A connection past the session's 32 is answered with the same kind of 503 and closed, and a connection that sends no request within 10 seconds is closed. The refusal is not a 429: Claude Code does not retry a 429 on a subscription login and would take it as your usage limit being reached. Normal work, including a few subagents at once, stays well under the limits. A runaway command that fires hundreds of requests in parallel gets most of them refused instead of spending your subscription.
+A request over a limit waits at the relay for up to 90 seconds, in order. If no slot frees in time, or too many are already waiting, the agent gets a busy error, which it retries a few times before the turn ends with it. Normal work, including a few subagents at once, stays well under the limits; a runaway command firing hundreds of requests gets most of them refused instead of spending your subscription.
 
 So commands in a session cannot read your login. They can still use that session's relay and consume your subscription or your providers' quota, within these limits, in every network mode, `none` included.
 

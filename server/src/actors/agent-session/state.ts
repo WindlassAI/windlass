@@ -154,8 +154,6 @@ export interface SessionMeta {
 	backupStopped?: { size: number; limit: number } | null;
 	/** Windlass's memory was restored into a new sandbox, and it has not yet been told that the workspace is a fresh one. */
 	freshWorkspace?: boolean;
-	/** The timeline said once that text from someone else went to this session's agent as labelled text only (factory/untrusted.ts). */
-	untrustedUnmarkedNoted?: boolean;
 	// Project server definitions from the most recent Windlass report.
 	servers?: KnownServer[];
 	/** When `servers`, or what is remembered of their approvals through this session, last changed. */

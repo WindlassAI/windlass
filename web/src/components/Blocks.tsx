@@ -1065,18 +1065,7 @@ function Callout({
 	);
 }
 
-/** Windlass's one sentence that untrusted content is now in the conversation: said once, quietly. */
-function TaintLine({ block }: { block: NoticeBlock }) {
-	return (
-		<p className="taint" role="note">
-			<InfoIcon size={13} />
-			<span>{block.text}</span>
-		</p>
-	);
-}
-
 function Notice({ block }: { block: NoticeBlock }) {
-	if (block.noticeKind === "taint") return <TaintLine block={block} />;
 	const [open, setOpen] = useState(false);
 	const id = useId();
 	const [first = "", ...rest] = block.text.split("\n");
@@ -1216,7 +1205,7 @@ function SecretRequested({ secret }: { secret: NonNullable<PlatformBlock["secret
 			{open ? null : (
 				<div className="system-secret-body" id={id} hidden={!shown}>
 					<figure className="item-asked secret-ask-why">
-						<figcaption className="item-asked-who">Its reason, in the agent's own words.</figcaption>
+						<figcaption className="item-asked-who">The agent's reason.</figcaption>
 						<LongText lines={3} as="blockquote" className="item-asked-text">
 							{secret.why}
 						</LongText>
@@ -1456,7 +1445,7 @@ function TurnSummary({ turn }: { turn: TurnView }) {
 
 /** A block's wrapper classes, by its kind. */
 function blockClass(block: Block): string {
-	return `block block-${block.kind}${block.kind === "user" && block.steer ? " block-steer" : ""}${block.kind === "notice" && block.noticeKind === "taint" ? " block-taint" : ""}`;
+	return `block block-${block.kind}${block.kind === "user" && block.steer ? " block-steer" : ""}`;
 }
 
 /** `nested`: a block of a subagent's, inside the row of the call that started it. `first`: the timeline's first block. */

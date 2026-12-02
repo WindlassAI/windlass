@@ -105,7 +105,7 @@ jobs:
           labels: |
             dev.windlass-platform=1
             dev.windlass-platform.server-target=production
-            org.opencontainers.image.source=https://github.com/WindlassAI/windlass-platform
+            org.opencontainers.image.source=https://github.com/WindlassAI/windlass
             org.opencontainers.image.revision=${{ needs.plan.outputs.revision }}
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.licenses=Apache-2.0
@@ -121,7 +121,7 @@ jobs:
           sbom: true
           labels: |
             dev.windlass-platform=1
-            org.opencontainers.image.source=https://github.com/WindlassAI/windlass-platform
+            org.opencontainers.image.source=https://github.com/WindlassAI/windlass
             org.opencontainers.image.revision=${{ needs.plan.outputs.revision }}
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.licenses=Apache-2.0
@@ -205,7 +205,7 @@ jobs:
             cosign verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$ref" > /dev/null
           done < "$RUNNER_TEMP/refs"
           cat > "$RUNNER_TEMP/notes" <<EOF
-          Install or upgrade: [docs/self-hosting.md](https://github.com/WindlassAI/windlass-platform/blob/platform-v$VERSION/docs/self-hosting.md).
+          Install or upgrade: [docs/self-hosting.md](https://github.com/WindlassAI/windlass/blob/platform-v$VERSION/docs/self-hosting.md).
 
           Verify the bundle before use (cosign v3):
           \`\`\`sh

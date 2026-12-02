@@ -520,6 +520,8 @@ export interface RunTurnResult {
 		stepLimit?: number;
 		/** How the platform's checks ended the turn (platform-checks.ts): "unresolved" when checks did not pass. */
 		checks?: string | null;
+		/** Permission requests refused without anyone being asked: nobody answers the turn, or no option allowed it once. */
+		refused?: number;
 	};
 	/** Whether the ACP session could be continued when a previous id was supplied. */
 	resumed?: boolean;

@@ -6779,7 +6779,7 @@ async function githubChecks(
 				const many = await third.watch.conn.prompt({ text: "Publish again and again (publish) (publish-many)" });
 				await third.watch.untilEnded(many.turn);
 				assert(
-					lines(third.watch, many.turn).includes(overLimit("publish", 5, true).said),
+					lines(third.watch, many.turn).includes(overLimit("publish", 5).said),
 					`the sixth publish was not refused: ${plain(lines(third.watch, many.turn))}`,
 				);
 				// The panel can turn it off again.

@@ -119,8 +119,6 @@ Codex has one mode, **Container access**: its commands run directly in the sandb
 
 **Plan mode** is a separate choice in the session's composer, beside the effort and the model. With **Plan mode · on**, the next prompt asks Codex for a plan and it changes nothing. Set it back to **off** to have it do the work. It applies to a prompt that starts a turn, not to a message that steers a running one, and it can't be changed while a turn runs. It is not the work items' **Plan first**.
 
-> **Careful** **Full** and **Bypass permissions** let the agent run commands without asking. Use them in a sandbox you trust with the repository and its secrets.
-
 ## Choose the sandbox
 
 The sandbox is where the agent's files live and its commands run. Each place has one: a hosted sandbox, or the sandbox a machine's runner makes. You choose it by choosing the place in the **where** menu. Every agent's commands run directly in it, with no sandbox of their own inside.

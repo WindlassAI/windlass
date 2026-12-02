@@ -5,7 +5,7 @@ start two containers: the server (web app and platform routes) and the Rivet eng
 Nothing is built on the host and no Git checkout is needed.
 
 Agents do not run on this host. Hosted sessions use a sandbox provider you configure, and people's own machines run
-the [runner](https://github.com/WindlassAI/windlass-platform/blob/main/docs/machines.md).
+the [runner](https://github.com/WindlassAI/windlass/blob/main/docs/machines.md).
 
 ## What you need
 
@@ -19,12 +19,12 @@ The engine sizes its storage from the free disk it finds at start, so keep the 4
 
 ## Install
 
-Choose a release on the [release page](https://github.com/WindlassAI/windlass-platform/releases) (tags
+Choose a release on the [release page](https://github.com/WindlassAI/windlass/releases) (tags
 `platform-v<version>`), then download and unpack its bundle:
 
 ```sh
 version=0.1.0  # replace with the chosen release
-base=https://github.com/WindlassAI/windlass-platform/releases/download/platform-v$version
+base=https://github.com/WindlassAI/windlass/releases/download/platform-v$version
 curl -fsSLO "$base/windlass-selfhost-$version.tar.gz"
 curl -fsSLO "$base/windlass-selfhost-$version.tar.gz.sigstore.json"
 ```
@@ -33,7 +33,7 @@ Verify it with cosign v3. This checks that the release workflow of this reposito
 
 ```sh
 cosign verify-blob --bundle "windlass-selfhost-$version.tar.gz.sigstore.json" \
-  --certificate-identity "https://github.com/WindlassAI/windlass-platform/.github/workflows/platform-release.yml@refs/tags/platform-v$version" \
+  --certificate-identity "https://github.com/WindlassAI/windlass/.github/workflows/platform-release.yml@refs/tags/platform-v$version" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "windlass-selfhost-$version.tar.gz"
 ```
@@ -58,7 +58,7 @@ Before the first start, edit the two files:
    any GitHub or Google account is admitted. Set `WLP_PLAN_USERS` (user ids, or `*`) for people to run hosted
    turns on a connected Claude or ChatGPT plan; while it is unset the server warns at start and refuses those turns.
    The sign-in providers, the sandbox provider and every other setting are in
-   [configuration.md](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md).
+   [configuration.md](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md).
 
 Then start it and check it:
 
@@ -72,7 +72,7 @@ curl -fsS http://127.0.0.1:26440/health
 The web app listens on `127.0.0.1:26440` and the engine's gateway on `127.0.0.1:26420`. Put your tunnel or reverse
 proxy in front of both. `tunnel.example.yml` is a Cloudflare Tunnel configuration that opens only the paths
 browsers and runners use; keep the engine's other paths private whatever you put in front.
-[Routing](https://github.com/WindlassAI/windlass-platform/blob/main/deploy/selfhost/README.md#routing-and-a-future-live-stack)
+[Routing](https://github.com/WindlassAI/windlass/blob/main/deploy/selfhost/README.md#routing-and-a-future-live-stack)
 has the list.
 
 To try it on your own machine first, run `./init-env.sh staging` instead: demo sign-in, stand-in sandboxes, and the
@@ -100,7 +100,7 @@ You can go from any release to any later one unless the notes of a release in be
 
 Settings a release turns off by default stay off on upgrade until the server env file sets them. Repo setup is one:
 a stack that used it must set `WLP_REPO_SETUP=1` in its server env file before upgrading to a release that has the
-setting ([configuration.md, "Repo setup"](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#repo-setup)).
+setting ([configuration.md, "Repo setup"](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#repo-setup)).
 
 ## Roll back
 
@@ -117,7 +117,7 @@ an archive into a new volume and leaves the running stack alone; `offsite.sh` co
 bucket; `drill.sh` restores one into a throwaway stack and checks it. `export.sh` writes the platform's own export of
 every actor's state beside the archives, and `import-drill.sh` imports one into a throwaway stack with an empty engine
 and checks it. Their settings and the restore procedure are in
-[Backup and restore](https://github.com/WindlassAI/windlass-platform/blob/main/deploy/selfhost/README.md#backup-and-restore).
+[Backup and restore](https://github.com/WindlassAI/windlass/blob/main/deploy/selfhost/README.md#backup-and-restore).
 
 Back up before every upgrade, and keep a protected copy of the two env files: an archive is of no use without the
 secrets it was written under.
@@ -143,9 +143,9 @@ the stack env file replace them, for a mirror or a registry of your own.
 ## Support
 
 Self-hosting is supported by the community: report problems as
-[issues](https://github.com/WindlassAI/windlass-platform/issues), without a promised response time. Security
-reports go through [SECURITY.md](https://github.com/WindlassAI/windlass-platform/blob/main/SECURITY.md). Fixes ship
+[issues](https://github.com/WindlassAI/windlass/issues), without a promised response time. Security
+reports go through [SECURITY.md](https://github.com/WindlassAI/windlass/blob/main/SECURITY.md). Fixes ship
 in the next release; earlier releases are not patched.
 
 Running from a checkout, building the images yourself and releasing a commit to a running stack are covered by the
-[operator notes](https://github.com/WindlassAI/windlass-platform/blob/main/deploy/selfhost/README.md).
+[operator notes](https://github.com/WindlassAI/windlass/blob/main/deploy/selfhost/README.md).

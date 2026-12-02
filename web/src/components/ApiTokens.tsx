@@ -82,7 +82,7 @@ function NewTokenDialog({ onClose, onMade }: { onClose(): void; onMade(token: Ap
 		return (
 			<Dialog
 				title={`“${name.trim()}” is made`}
-				lede="Copy its value now. It is not shown again: the platform keeps only a digest of it."
+				lede="Copy it now. It is not shown again."
 				onClose={onClose}
 				footer={
 					<button type="button" className="button button-primary" onClick={onClose} data-autofocus>

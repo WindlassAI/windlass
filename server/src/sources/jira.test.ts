@@ -160,7 +160,7 @@ test("notices mention the item's person; a question says what is needed in plain
 	)!;
 	assert.deepEqual(agent.blocks![1], {
 		kind: "quote",
-		label: "The agent asks (its own words):",
+		label: "The agent asks:",
 		text: "Which **Redis**?",
 	});
 	assert.ok(!JSON.stringify(agent).includes("stopped to ask you a question"));

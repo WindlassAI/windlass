@@ -52,15 +52,13 @@ export class SetupPhase {
 	private lastMessage: string | null = null;
 	private outcome = "failed";
 	private stopReason: string | null = null;
+	private refusedAsks = 0;
 	private noteLines: string[] = [];
 	/** Pieces of the note lines, `QUOTE` long, at every `QUOTE_STEP`th offset: any shared run of `QUOTE + QUOTE_STEP - 1` holds one. */
 	private notePieces = new Set<string>();
 	private seq = 0;
 	private checked = 0;
 	private limited = false;
-	private overMcp = false;
-	private reviewVia: "mcp" | "host" | null = null;
-	private draftOverMcp = false;
 
 	constructor(
 		private readonly model: string,
@@ -123,16 +121,14 @@ export class SetupPhase {
 		this.lastMessage = null;
 		this.outcome = "failed";
 		this.stopReason = null;
+		this.refusedAsks = 0;
 		this.checked = 0;
 		this.limited = false;
-		this.overMcp = false;
 	}
 
 	/** What the diagnosis says of a phase that reached `SETUP_FILINGS`. */
 	private limitText() {
-		return this.overMcp
-			? `The call limit of ${SETUP_FILINGS} filings was reached. Any process in the sandbox may have made the calls, not only the agent.`
-			: `The agent reached the call limit of ${SETUP_FILINGS} filings.`;
+		return `The agent reached the call limit of ${SETUP_FILINGS} filings.`;
 	}
 
 	startSkillFiling(files: unknown, revision: boolean): SkillFiling {
@@ -195,13 +191,12 @@ export class SetupPhase {
 			toolOffered: this.offered,
 			attempts: this.calls.size,
 			...(this.limited && { callLimit: this.limitText() }),
-			...(this.draftOverMcp && { draftOverMcp: true }),
-			...(this.reviewVia === "mcp" && { reviewOverMcp: true }),
 			...(this.leftOut.length > 0 && { leftOut: this.leftOut }),
 			rejections: [...this.calls.values()].filter((s): s is string => s !== null),
 			lastMessage: this.lastMessage,
 			outcome: this.outcome,
 			stopReason: this.stopReason,
+			...(this.refusedAsks > 0 && { refusedAsks: this.refusedAsks }),
 		};
 	}
 
@@ -215,12 +210,10 @@ export class SetupPhase {
 		const tool = reviewing ? "file_repo_setup_review" : "file_repo_setup";
 		let filing: T | undefined;
 		let checking = false;
-		let via = "host" as "mcp" | "host";
 		const handle = async (call: TurnPublishRequest, withdrawn: AbortSignal) => {
 			// An MCP call may come without an id: each is still its own attempt.
 			const id = call.callId ? call.messageId + "/" + call.callId : "call-" + ++this.seq;
 			this.calls.set(id, null);
-			if (call.via === "mcp") this.overMcp = true;
 			const signal = AbortSignal.any([input.signal!, withdrawn]);
 			const refuse = (reason: string) => {
 				this.calls.set(id, reason);
@@ -238,7 +231,6 @@ export class SetupPhase {
 				const checked = await check(call.arguments, signal);
 				signal.throwIfAborted();
 				filing = checked;
-				via = call.via ?? "host";
 				return reviewing ? "Review filed. End the turn." : "Guides filed. End the turn.";
 			} catch (error) {
 				// The agent is told the precise reason; the diagnosis keeps the one without filed text (`FilingRefusal`).
@@ -282,7 +274,9 @@ export class SetupPhase {
 				: result.failure
 					? "failed"
 					: String(result.summary?.outcome ?? "ended");
-		this.stopReason = this.clean(result.failure?.reason ?? result.stopReason ?? "") || null;
+		// Windlass's stop reason is the result's; an ACP agent's is its `session/prompt` answer's.
+		this.stopReason = this.clean(result.failure?.reason ?? result.stopReason ?? result.acp?.stopReason ?? "") || null;
+		this.refusedAsks = result.acp?.refused ?? 0;
 		if (timeout) throw Error(agent + " ran out of time. Run setup again.");
 		if (result.aborted) throw Error(agent + " was interrupted. Run setup again.");
 		if (result.failure)
@@ -294,14 +288,22 @@ export class SetupPhase {
 			const refused = this.diagnosis().rejections.at(-1);
 			if (refused)
 				throw Error((reviewing ? "The review was refused. " : "The proposed guides were refused. ") + refused);
+			// A refused request to run a tool is most often why the agent stopped: say so.
+			const refusedAsks =
+				this.refusedAsks === 0
+					? ""
+					: this.refusedAsks === 1
+						? " One of its requests to run a tool was refused."
+						: ` ${this.refusedAsks} of its requests to run a tool were refused.`;
 			throw Error(
 				agent +
-					(reviewing ? " stopped without filing a review." : " stopped without proposing any guides.") +
+					(reviewing
+						? ` ended its turn without calling ${tool}.`
+						: ` ended its turn without calling ${tool}, so no guides were proposed.`) +
+					refusedAsks +
 					" Run setup again.",
 			);
 		}
-		if (reviewing) this.reviewVia = via;
-		else if (via === "mcp") this.draftOverMcp = true;
-		return { filed: filing, result, via };
+		return { filed: filing, result };
 	}
 }

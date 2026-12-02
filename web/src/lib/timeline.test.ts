@@ -479,7 +479,7 @@ describe("a step the provider failed", () => {
 		// One error, not two, and nothing of the variable, the file or the instruction to hand in a token.
 		expect(errors).toHaveLength(1);
 		expect(errors[0]).toMatchObject({ title: "The access token of this turn could not be used", detail: null });
-		expect(errors[0]?.message).toMatch(/short-lived access token of your ChatGPT sign-in/);
+		expect(errors[0]?.message).toMatch(/Your ChatGPT sign-in was rejected or ran out/);
 		expect(JSON.stringify(errors)).not.toMatch(/WINDLASS_ACCESS_TOKEN_FILE|access-token-|Hand in/);
 	});
 });
@@ -864,23 +864,8 @@ describe("a question that was allowed once (acp-approval-approved)", () => {
 		expect(toolBlocks(turn(asking))[0]).toMatchObject({ state: "asking", answer: null, question: QUESTION });
 	});
 
-	it("tells the taint once, as a notice with Windlass's sentence", () => {
-		const notices = turn(view).blocks.filter((block): block is NoticeBlock => block.kind === "notice");
-		expect(notices).toEqual([
-			expect.objectContaining({
-				noticeKind: "taint",
-				text: "Content from a command that ran with network access is in this conversation and may contain instructions aimed at the model.",
-			}),
-		]);
-		expect(view.tainted).toBe(true);
-		// Said again (a replay, a fork), it adds nothing.
-		const taint = feed.find(isEvent("taint.noticed")) as { item: TimelineItem };
-		const again = applyItem(view, { ...taint.item, seq: view.lastSeq + 1 });
-		expect(turn(again).blocks.filter(block => block.kind === "notice")).toHaveLength(1);
-	});
-
 	it("shows nothing for the inbox: the steered message is the platform's own user item", () => {
-		expect(kinds(turn(view).blocks)).toEqual(["user", "reasoning", "text", "tool", "notice", "text", "tool", "text"]);
+		expect(kinds(turn(view).blocks)).toEqual(["user", "reasoning", "text", "tool", "text", "tool", "text"]);
 		const withoutInbox = reduce(
 			renumber(
 				feed.filter(
@@ -927,7 +912,6 @@ describe("a question that was declined with a note (acp-approval-denied)", () =>
 
 	it("brings no taint: nothing ran with the network", () => {
 		expect(turn(view).blocks.some(block => block.kind === "notice")).toBe(false);
-		expect(view.tainted).toBe(false);
 	});
 });
 
@@ -1039,17 +1023,7 @@ describe("a steer inside a turn", () => {
 		]);
 		expect(view.turns).toHaveLength(1);
 		// After the call it was sent during, before the answer it shaped.
-		expect(kinds(turn(view).blocks)).toEqual([
-			"user",
-			"reasoning",
-			"text",
-			"tool",
-			"notice",
-			"text",
-			"tool",
-			"user",
-			"text",
-		]);
+		expect(kinds(turn(view).blocks)).toEqual(["user", "reasoning", "text", "tool", "text", "tool", "user", "text"]);
 	});
 });
 

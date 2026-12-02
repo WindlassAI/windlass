@@ -31,7 +31,7 @@ it("describes the remaining Claude model route on a machine with general network
 	const html = renderToStaticMarkup(
 		createElement(ProfileFacts, { profile, claude: { mode: { id: "default", name: "Default", description: null } } }),
 	);
-	expect(html).toContain("only this session’s Claude model relay");
+	expect(html).toContain("commands reach only the model");
 	expect(html).toContain("relay holds the setup token");
 });
 
@@ -70,7 +70,7 @@ it("says a relayed sandbox's commands read only a placeholder", () => {
 	);
 	expect(hardened.details).not.toMatch(/can read the session's access token/);
 	expect(renderToStaticMarkup(createElement(ProfileFacts, { profile: hardened }))).toContain(
-		"Commands can read only a placeholder for this turn",
+		"Commands see only a placeholder that works while the turn runs.",
 	);
 	const plain = profileFor("docker");
 	expect(plain.modelRelay).toBeUndefined();

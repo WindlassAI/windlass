@@ -41,8 +41,7 @@ const VALUE = "re_live_5f2c9a81d0b74e3a";
 const WHY =
 	'Needed for the test. <img src=x onerror="alert(1)"> **bold** [click](https://evil.example/steal) <b>now</b>';
 const request = { name: "RESEND_API_KEY", why: WHY };
-const NOTICE =
-	"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.\nIf supplied, this will be saved for this repository: its agents will have it. <b>**not bold**</b>";
+const NOTICE = "If supplied, this will be saved for this repository: its agents will have it. <b>**not bold**</b>";
 
 function render(patch: Partial<SecretAskProps> = {}) {
 	const props: SecretAskProps = {
@@ -83,7 +82,7 @@ describe("the reason", () => {
 		expect(host.querySelector("img")).toBeNull();
 		expect(host.querySelector("a")).toBeNull();
 		expect(host.querySelector("strong, b, em")).toBeNull();
-		expect(host.textContent).toContain("in the agent's own words");
+		expect(host.textContent).toContain("The agent's reason. Check it before you give a value.");
 	});
 
 	it("is apart from the platform's notice, which is shown as the platform's text, a line each", () => {
@@ -98,7 +97,7 @@ describe("the reason", () => {
 		expect(notice.querySelector("b, strong, em, a")).toBeNull();
 		expect(notice.closest("blockquote, figure")).toBeNull();
 		expect(host.querySelector("blockquote")!.textContent).toBe(WHY);
-		expect(host.querySelector(".secret-ask-why")!.textContent).not.toContain("inside the agent's sandbox");
+		expect(host.querySelector(".secret-ask-why")!.textContent).not.toContain("saved for this repository");
 		expect(notice.classList.contains("secret-notice-account")).toBe(false);
 	});
 
@@ -235,7 +234,7 @@ const asked: TimelineItem = {
 	turn: 1,
 	kind: "platform",
 	level: "info",
-	text: `A secret was requested for RESEND_API_KEY.\n${NOTICE}`,
+	text: "The agent asked for the secret RESEND_API_KEY.",
 	secretRequest: { id: "1", ...request, notice: NOTICE },
 };
 
@@ -264,7 +263,7 @@ describe("the timeline's line", () => {
 		expect(line()).toBe("Asked for a secret: RESEND_API_KEY · answer it below");
 		expect(host.querySelector(".system-secret code.secret-ask-name")?.textContent).toBe("RESEND_API_KEY");
 		expect(host.querySelector(".system-secret blockquote, .system-secret .secret-notice")).toBeNull();
-		expect(host.textContent).not.toContain("inside the agent's sandbox");
+		expect(host.textContent).not.toContain("saved for this repository");
 		expect(host.textContent).not.toContain("Needed for the test.");
 		expect(toggle()).toBeUndefined();
 		expect(host.querySelector(".system-secret a, .system-secret img, .system-secret input")).toBeNull();
@@ -287,7 +286,7 @@ describe("the timeline's line", () => {
 		expect([...notice.querySelectorAll(".secret-notice-line")].map(one => one.textContent)).toEqual(NOTICE.split("\n"));
 		expect(notice.closest("blockquote")).toBeNull();
 		expect(notice.classList.contains("secret-notice-account")).toBe(false);
-		expect(host.textContent!.split("inside the agent's sandbox").length).toBe(2);
+		expect(host.textContent!.split("saved for this repository").length).toBe(2);
 	});
 
 	it("records going on without it, and marks the notice of a session with no repository, whose value would be the account's", () => {
@@ -351,13 +350,13 @@ describe("a save the server refuses as secret_exists", () => {
 		const reading = user.item(listed.id);
 		await vi.advanceTimersByTimeAsync(1000);
 		const before = (await reading).question!;
-		expect(before.secret?.notice).toContain("inside the agent's sandbox");
+		expect(before.secret?.notice).toContain("saved for this repository");
 		function Screen() {
 			return createElement(Item, { page: useItem(listed.id) });
 		}
 		act(() => root.render(createElement(AppProvider, { client, children: createElement(Screen) })));
 		await wait();
-		expect(host.querySelector(".item-question .secret-notice")?.textContent).toContain("inside the agent's sandbox");
+		expect(host.querySelector(".item-question .secret-notice")?.textContent).toContain("saved for this repository");
 
 		// Saved under Secrets since the agent asked.
 		const saving = user.saveRepositorySecret(7101, {

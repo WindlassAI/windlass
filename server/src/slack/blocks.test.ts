@@ -609,9 +609,7 @@ test("a claim of no change says whether a second agent agreed, and the full post
 		],
 	);
 	// The reason is outside text: plain text in the full form, never in the brief one.
-	assert.deepEqual(richTexts(unchecked.full!.blocks), [
-		`${leads[2]} The agent's own words, which Windlass did not check: "<!here> already done"`,
-	]);
+	assert.deepEqual(richTexts(unchecked.full!.blocks), [`${leads[2]} The agent's reason: "<!here> already done"`]);
 	assert.ok(inlines(unchecked.full!.blocks).every(e => e.type === "text"));
 	assert.ok(!JSON.stringify(unchecked.brief).includes("already done"));
 	assert.equal(elements(questionPost("i_1", claim("agreed"), url, words).full!.blocks)[0]!.style, "primary");

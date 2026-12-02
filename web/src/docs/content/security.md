@@ -1,6 +1,6 @@
 ## The rule that holds everywhere
 
-Your ChatGPT sign-in is never in a sandbox. The platform keeps it. For a Windlass turn using your ChatGPT plan, the sandbox gets a file for that turn. The file holds only a placeholder for the turn, and the access token stays in a [relay](#the-model-relay) where the agent cannot read it. A demo turn receives neither.
+Your ChatGPT sign-in is never in a sandbox. The platform keeps it. A Windlass turn on your plan gets only a placeholder, and the access token stays in a [relay](#the-model-relay) the agent cannot read. A demo turn gets neither.
 
 The same holds for your other credentials. A key saved on **Connections** never reaches a sandbox: the platform's relay adds it to each model request. A plan's token (a Claude plan's, or a ChatGPT access token for Codex) goes only to a relay for one turn, never to the agent.
 
@@ -13,9 +13,9 @@ Windlass's model requests always go through a relay, so the sandbox never holds 
 
 Hosted runs on your ChatGPT plan are enabled per account by the operator. Where they are not, a hosted Windlass turn on a ChatGPT model is refused with "Your ChatGPT plan isn't enabled for hosted runs on this account"; models of a Settings key and your machines still work.
 
-When the turn ends, the relay forgets the token, stops the turn's requests still running, and the placeholder stops working. Anything in the sandbox can still make model requests on your plan through the relay while a turn runs, within the limits: 8 requests at once per session, with up to 32 more waiting, and 16 at once per hosted user. On a machine the relay allows 24 at once across sessions. These limits bound how many requests run at once, not how much of your plan they use.
+When the turn ends, the relay forgets the token and the placeholder stops working. While a turn runs, anything in the sandbox can make model requests on your plan through the relay, up to 8 at once per session.
 
-If the relay cannot be started, the turn fails. The platform never falls back to putting the token in the sandbox. If the relay refuses a turn's placeholder (the turn ended, or the relay restarted), the turn fails with "send the prompt again". Your sign-in is untouched.
+If the relay can't start, the turn fails; the token is never put in the sandbox instead. If the relay refuses a turn's placeholder (the turn ended, or the relay restarted), the turn fails with "send the prompt again". Your sign-in is untouched.
 
 ## Signing out on all devices
 
@@ -56,7 +56,7 @@ See [Secrets](#secrets) for what a command can read of a saved secret.
 
 ## E2B sandboxes
 
-On a platform that runs on E2B, each sandbox is a microVM of its own, hosted by E2B, where commands run as a non-root user. There is no sandbox inside the microVM: commands follow the microVM's network policy, can write outside the workspace and can read the turn's token file, which holds a placeholder when the model relay is in use.
+On a platform that runs on E2B, each sandbox is a microVM of its own where commands run as a non-root user, follow the microVM's network policy and can read the turn's token file (a placeholder when the model relay is in use).
 
 E2B never lets a sandbox reach private or link-local addresses on its side. The platform's operator can limit the microVMs' network further, for the whole platform. E2B enforces the limit outside the microVM, so nothing inside it can lift it, and it applies to everything there: the agent's commands, a setup command, MCP servers, and the platform's own clone, push and model calls.
 
@@ -102,15 +102,13 @@ The platform can ask the runner only for what its protocol names. In short, it c
 
 It cannot sign an agent in. That is done only in a terminal on the machine.
 
-With those same requests it builds a repository's [prepared environment](/docs/settings#environment) on the machine: a sandbox where it clones the repository, runs the setup command and the saved checks, and keeps the image only when they pass. It does this only for repositories your sessions or work items ran there lately, never on a machine set to **When named** or **Never** under [Let features use it](/docs/machines#let-features-use-it), and within the machine's snapshot limits.
+With those same requests it builds a repository's [prepared environment](/docs/settings#environment) on the machine, only for repositories your sessions or work items ran there lately, never on a machine set to **When named** or **Never** under [Let features use it](/docs/machines#let-features-use-it), and within the machine's snapshot limits.
 
 > **Careful** The platform can run any command in the containers the runner made, every agent's included. In those containers, commands can use the session’s model relay and consume your quota.
 
 ### What the platform cannot do there
 
-The runner cannot start a container of another image. It cannot run anything on the machine outside the containers it made. It cannot touch a container or a volume it did not make. It cannot reach a session that did not hand it a ticket.
-
-The platform cannot reach your machine except through its runner. It does not control the machine: whoever runs the machine can change what runs there and what it reports. That is why a session on a machine says that its checks and changes are what the machine reports.
+The platform cannot reach your machine except through its runner, and the runner runs nothing outside the containers it made. Whoever runs the machine controls what runs there and what it reports.
 
 ### How the runner proves who it is
 

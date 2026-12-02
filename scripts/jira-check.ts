@@ -307,9 +307,7 @@ async function run() {
 		assert.notEqual(theirs.state, "draft");
 		const theirView = await a.item(theirs.id);
 		assert.match(theirView.task.body, /> Print a greeting/);
-		const chose = theirView.events.filter(
-			e => e.said === runAnywayWords("windlass", [bobSource], "labelled this issue"),
-		);
+		const chose = theirView.events.filter(e => e.said === runAnywayWords([bobSource], "labelled this issue"));
 		assert.deepEqual(
 			chose.map(e => e.by),
 			[`person:${uid}`],
@@ -368,9 +366,7 @@ async function run() {
 		assert.ok(!(await b.item(draft.id)).events.some(e => chosen.test(e.said)));
 		const begun = await b.actOnItem({ id: draft.id, action: { kind: "start" } });
 		assert.equal(
-			begun.events.filter(
-				e => e.said === runAnywayWords("windlass", ["Jira issue ENG-120 by Ada"], "started this item"),
-			).length,
+			begun.events.filter(e => e.said === runAnywayWords(["Jira issue ENG-120 by Ada"], "started this item")).length,
 			1,
 			begun.events.map(e => e.said).join(" | "),
 		);

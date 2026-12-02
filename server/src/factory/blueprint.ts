@@ -1227,7 +1227,7 @@ function branchPushed(c: Change, fact: Extract<Fact, { kind: "branch_push" }>): 
 	const theirs =
 		push.own || item.runsOthers?.length
 			? ""
-			: ` Continuing runs text from someone else (${untrustedWords.push(head, push.pusher)}) with ${harnessName(itemAgent(item).harness)}, which acts on it with its commands. ${COVERS.item}`;
+			: ` Continuing runs @${push.pusher}'s commit with ${harnessName(itemAgent(item).harness)}. ${COVERS.item}`;
 	ask(
 		c,
 		"branch_push",
