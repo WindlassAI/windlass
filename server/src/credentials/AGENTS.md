@@ -57,6 +57,7 @@ start by `server/src/actors/user-payer.ts`.
 - Approving names the plan (`approvePlanConnect(code, provider)`, from the page's `plan`): a code for another plan approves nothing. An upload that is not a finished sign-in (`uploadedSignIn`), or a handover for the other plan, is refused before the request is taken; one the provider could not be asked about (`plan_check_unavailable`) puts it back (`internalUntake`), and the command hands it over again.
 - Connect requests wait three minutes for approval (`CONNECT_PENDING_TTL_MS`) and ten once approved; at the bound (`LIVE_REQUESTS`) a new one pushes out the oldest unapproved one.
 - A plan's models are never hard-coded: without a report a plan offers only the agent's default.
+- Whoever approves a code receives the plan, so the poll names the approver (`ConnectPoll`'s `approvedBy`) for the command to show and ask about. It is derived at approval (`approverOf` in `./index.ts`): the email in the user's signed token, or without one the names the account signs in with; never text from the caller. An account with neither cannot approve.
 - A connect request is taken once, and only after its user approved it (`approvePlanConnect`). A wrong code counts against the user who typed it, so a signed-in stranger cannot guess a live code and receive someone else's token.
 - A plan's limits are its own account, never the key's of the same provider; its health is reset when it is connected again.
 - Answers from the provider can echo the token. Read only the fields you need, and never log a body.

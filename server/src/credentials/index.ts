@@ -12,9 +12,12 @@ import { requireServiceFor, requireUser, serviceParams } from "../auth.js";
 import {
 	isModelProvider,
 	type CredentialRef,
+	type LinkedLogin,
+	type LoginProvider,
 	type ModelPlans,
 	type ModelPlanStatus,
 	type PlanProvider,
+	type UserProfile,
 	validSignInUpload,
 } from "../contract.js";
 import type { DefaultsDb } from "../repository-defaults.js";
@@ -110,19 +113,39 @@ function saved(db: DefaultsDb, uid: string, ref: Saved, chatgpt: ChatgptPlan | u
 	return planAllowed(uid, provider, onMachine) && chatgpt ? chatgpt.token() : null;
 }
 
+const LOGIN_NAMES: Record<LoginProvider, string> = { github: "GitHub", google: "Google" };
+
+/**
+ * Who the terminal is told approved its request: the email the user's signed token carries (verified by the login
+ * provider), or without one the names the account signs in with. Never text the caller supplies. An account with
+ * neither cannot approve: the terminal would have nobody to name.
+ */
+async function approverOf(c: HasClient, { uid, email }: UserProfile): Promise<string> {
+	if (email) return email;
+	const logins: LinkedLogin[] = await c
+		.client()
+		.accountIdentities.getOrCreate(["platform"], { params: serviceParams() })
+		.internalLinked(uid);
+	const names = logins.flatMap(login => (login.display ? [`${login.display} on ${LOGIN_NAMES[login.provider]}`] : []));
+	if (!names.length)
+		throw new UserError("This account has no email or sign-in name for the terminal to show, so it cannot approve.", {
+			code: "approver_unnamed",
+		});
+	return names.join(", ");
+}
+
 async function decideConnect(
 	c: HasClient,
 	uid: string,
 	userCode: unknown,
-	approve: boolean,
-	provider?: PlanProvider,
+	approval: { provider: PlanProvider; approvedBy: string } | null,
 ): Promise<void> {
 	const digest = connectCodeDigest.ofUserCode(userCode);
 	if (!digest) throw new UserError("That is not a connect code. It looks like KQ2M-8XF4.", { code: "bad_input" });
 	const decided: ConnectDecision = await c
 		.client()
 		.connectCodes.getOrCreate(["codes"], { params: serviceParams() })
-		.internalDecide(digest, uid, approve, provider);
+		.internalDecide(digest, uid, approval);
 	if (decided === "rate_limited")
 		throw new UserError("Too many codes did not match. Wait ten minutes, then run the command again.", {
 			code: "rate_limited",
@@ -158,15 +181,15 @@ export const credentialActions = {
 	 * for every signed-in user (only paying for hosted Codex with it is gated), so connecting it is not.
 	 */
 	async approvePlanConnect(c: Context & HasClient, userCode: unknown, raw: unknown): Promise<void> {
-		const { uid, demo } = requireUser(c);
+		const profile = requireUser(c);
 		const provider = planProviderOf(raw);
-		if (provider === "openai" ? demo : !plansAllowed(uid))
+		if (provider === "openai" ? profile.demo : !plansAllowed(profile.uid))
 			throw new UserError("Connecting a plan is not available on this account.", { code: "plans_off" });
-		await decideConnect(c, uid, userCode, true, provider);
+		await decideConnect(c, profile.uid, userCode, { provider, approvedBy: await approverOf(c, profile) });
 	},
 	async denyPlanConnect(c: Context & HasClient, userCode: unknown): Promise<void> {
 		const { uid } = requireUser(c);
-		await decideConnect(c, uid, userCode, false);
+		await decideConnect(c, uid, userCode, null);
 	},
 	async removeModelPlan(c: Context, raw: PlanProvider, chatgpt?: ChatgptPlan): Promise<void> {
 		requireUser(c);

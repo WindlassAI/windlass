@@ -83,7 +83,7 @@ async function connect(env: Record<string, string>, decision: "approved" | "deni
 	mkdirSync(join(userData, "windlass"));
 	writeFileSync(join(userData, "windlass", "auth.json"), "the user's own sign-in");
 	const site = await platform({ decision, connect: 200, body: { account: "a@b.com · Plus" } });
-	const run = await cli(installed, ["connect", "codex", "--no-browser"], {
+	const run = await cli(installed, ["connect", "codex", "--no-browser", "--yes"], {
 		WINDLASS_PLATFORM: site.url,
 		TMPDIR: tmp,
 		XDG_DATA_HOME: userData,
@@ -149,7 +149,10 @@ test("a refused sign-in reads as the platform means it, still without the files 
 	mkdirSync(record);
 	const tmp = mkdtempSync(join(root, "tmp-"));
 	const site = await platform({ decision: "approved", connect: 400, body: { code: "bad_sign_in", message: AUTH } });
-	const run = await cli(installed, ["connect", "codex", "--no-browser"], { WINDLASS_PLATFORM: site.url, TMPDIR: tmp });
+	const run = await cli(installed, ["connect", "codex", "--no-browser", "--yes"], {
+		WINDLASS_PLATFORM: site.url,
+		TMPDIR: tmp,
+	});
 	assert.equal(run.code, 1);
 	assert.match(run.stderr, /did not save a finished ChatGPT sign-in/);
 	assert.ok(!run.stderr.includes(REFRESH) && !run.stdout.includes(REFRESH));

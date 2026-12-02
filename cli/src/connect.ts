@@ -1,12 +1,13 @@
 /**
  * `connect claude` and `connect codex`, `gh auth login`-style: the platform opens a request and gives a code; the
- * user approves that code on the platform's web page, signed in there; only then does this get the plan's secret on
- * this computer (`claude setup-token`'s token, or the files of a ChatGPT sign-in through Windlass) and hand it over,
- * once, to the account that approved. The secret is never printed, logged or stored here.
+ * user approves that code on the platform's web page, signed in there; this then names the account that approved and
+ * asks, since whoever approves the code receives the plan; only on a yes does it get the plan's secret on this computer
+ * (`claude setup-token`'s token, or the files of a ChatGPT sign-in through Windlass) and hand it over, once, to that
+ * account. The secret is never printed, logged or stored here.
  */
 import {
 	CONNECT_PATHS,
-	type ConnectRequestState,
+	type ConnectPoll,
 	type ConnectStart,
 	type PlanProvider,
 	type SignInUpload,
@@ -14,7 +15,7 @@ import {
 } from "../../server/src/contract/connect.ts";
 import { CliError, post } from "./platform.ts";
 import { runSetupToken } from "./setup-token.ts";
-import { openBrowser, printable, readHidden, say } from "./terminal.ts";
+import { ask, openBrowser, printable, readHidden, say } from "./terminal.ts";
 import { windlassSignIn } from "./windlass-login.ts";
 
 /** What is handed to the platform: a Claude plan's token, or a ChatGPT sign-in's files (which the platform then refreshes). */
@@ -72,11 +73,18 @@ export interface ConnectOptions {
 	/** A Claude plan's token read from standard input (`--token-stdin`) instead of running `claude setup-token`. */
 	token?: string;
 	browser: boolean;
+	/** `--yes`: hand the plan to the account that approved without asking. */
+	yes: boolean;
 }
 
 export async function connectPlan(source: PlanSource, options: ConnectOptions): Promise<void> {
 	if (options.token !== undefined && !validPlanToken(source.provider, options.token))
 		throw new CliError("Standard input does not hold a setup token (it starts with sk-ant-oat01-).");
+	// Asked up front, before anyone approves: --token-stdin has used standard input up, so it cannot answer either.
+	if (!options.yes && (options.token !== undefined || !process.stdin.isTTY))
+		throw new CliError(
+			`This asks before it hands your ${source.name} to the account that approved, and there is no terminal to ask on. Pass --yes to hand it over without asking.`,
+		);
 	const started = await post(options.platform, CONNECT_PATHS.start, { provider: source.provider });
 	if (started.status !== 201) throw refusal(started);
 	const request = parseStart(started.body);
@@ -88,11 +96,17 @@ export async function connectPlan(source: PlanSource, options: ConnectOptions): 
 	else say(`Open this page in a browser where you are signed in to Windlass:\n\n  ${url}\n`);
 	say("Waiting for approval…");
 
-	const state = await waitForDecision(options.platform, request);
-	if (state === "denied") throw new CliError("The request was denied in the browser. Nothing was connected.");
-	if (state === "expired") throw new CliError("The code expired before it was approved. Run the command again.");
+	const decision = await waitForDecision(options.platform, request);
+	if (decision.state === "denied") throw new CliError("The request was denied in the browser. Nothing was connected.");
+	if (decision.state !== "approved")
+		throw new CliError("The code expired before it was approved. Run the command again.");
 
-	say("Approved.");
+	// Whoever approved the code receives the plan: nothing is obtained or sent until the person here accepts that account.
+	say(`Approved by ${decision.approvedBy}.`);
+	if (!options.yes && !(await confirmed(`Hand your ${source.name} to this account? [y/N] `)))
+		throw new CliError(
+			"Nothing was handed over. If that account is not yours, someone else approved your code: run the command again and share neither the code nor the link.",
+		);
 	let handover: Handover | null = options.token !== undefined ? { token: options.token } : await source.obtain();
 	const body = { request: request.request, ...handover };
 	handover = null;
@@ -116,7 +130,10 @@ function checkUnavailable(answer: { status: number; body: Record<string, unknown
 
 const pollInterval = (request: ConnectStart) => Math.min(Math.max(request.interval, 1_000), 10_000);
 
-async function waitForDecision(platform: string, request: ConnectStart): Promise<ConnectRequestState> {
+/** Yes only when the person types it: Enter, anything else or a closed terminal is no. */
+const confirmed = async (question: string) => /^y(es)?$/i.test(await ask(question));
+
+async function waitForDecision(platform: string, request: ConnectStart): Promise<ConnectPoll> {
 	const interval = pollInterval(request);
 	// The platform decides when the request expires; this only stops a poll that never hears back.
 	const giveUp = Date.now() + 15 * 60_000;
@@ -140,10 +157,17 @@ async function waitForDecision(platform: string, request: ConnectStart): Promise
 		}
 		if (answer.status !== 200) throw refusal(answer);
 		failures = 0;
-		const state = answer.body.state;
-		if (state === "approved" || state === "denied" || state === "expired") return state;
+		const { state, approvedBy } = answer.body;
+		if (state === "denied" || state === "expired") return { state };
+		if (state !== "approved") continue;
+		const approver = typeof approvedBy === "string" ? printable(approvedBy).trim() : "";
+		if (!approver)
+			throw new CliError(
+				"The platform did not say which account approved, so nothing was handed over. It may need an update.",
+			);
+		return { state, approvedBy: approver };
 	}
-	return "expired";
+	return { state: "expired" };
 }
 
 /** Signs in with ChatGPT through Windlass on this computer, in a directory of its own (windlass-login.ts). */

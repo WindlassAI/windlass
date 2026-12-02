@@ -60,7 +60,7 @@ export function validSignInUpload(value: unknown): value is SignInUpload {
 /**
  * The connect command (`npx @windlassai/cli connect claude|codex`) over HTTP, without signing in: `start` opens a
  * request and answers `ConnectStart`; the user approves its code on the web page (`/connect?code=&plan=`); `poll`
- * answers `{ state }`; then the terminal posts to `connect` once, answered `{ account }`: `{ request, token }` for
+ * answers `ConnectPoll`; then the terminal posts to `connect` once, answered `{ account }`: `{ request, token }` for
  * a Claude plan, `{ request, signIn }` (a `SignInUpload`) for a ChatGPT plan.
  */
 export const CONNECT_PATHS = {
@@ -70,6 +70,14 @@ export const CONNECT_PATHS = {
 } as const;
 
 export type ConnectRequestState = "pending" | "approved" | "denied" | "expired";
+
+/**
+ * `poll`'s answer. `approvedBy` names the account that approved, as the platform knows it (its email, or without one
+ * its sign-in names): the terminal shows it and asks before it hands anything over, since whoever approves receives the plan.
+ */
+export type ConnectPoll =
+	| { state: Exclude<ConnectRequestState, "approved"> }
+	| { state: "approved"; approvedBy: string };
 
 export interface ConnectStart {
 	/** What the terminal shows and the page asks the user to compare, like KQ2M-8XF4. */

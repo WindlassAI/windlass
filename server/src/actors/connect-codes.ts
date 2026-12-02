@@ -1,7 +1,7 @@
 import { actor } from "rivetkit";
 import { db } from "rivetkit/db";
 import { internalConnection, requireServiceFor } from "../auth.js";
-import type { ConnectRequestState, PlanProvider } from "../contract.js";
+import type { ConnectPoll, ConnectRequestState, PlanProvider } from "../contract.js";
 
 /**
  * How long an approved request waits for its token: long enough for `claude setup-token` or a ChatGPT sign-in. Also
@@ -25,6 +25,7 @@ export type TakenRequest = {
 	request: string;
 	userCode: string;
 	uid: string;
+	approvedBy: string;
 	provider: PlanProvider;
 	expires: number;
 };
@@ -43,6 +44,9 @@ export const connectCodes = actor({
 					state TEXT NOT NULL DEFAULT 'pending', uid TEXT, expires INTEGER NOT NULL
 				)`,
 			);
+			const columns = await db.execute<{ name: string }>("PRAGMA table_info(requests)");
+			if (!columns.some(column => column.name === "approver"))
+				await db.execute("ALTER TABLE requests ADD COLUMN approver TEXT");
 			await db.execute("CREATE TABLE IF NOT EXISTS misses (uid TEXT NOT NULL, at INTEGER NOT NULL)");
 		},
 	}),
@@ -78,27 +82,32 @@ export const connectCodes = actor({
 			);
 			return rows[0]?.expires ?? null;
 		},
-		/** Where the terminal's request stands. A request that is gone, used or out of time is expired. */
-		internalPoll: async (c, request: string): Promise<ConnectRequestState> => {
+		/**
+		 * Where the terminal's request stands, and once approved by whom. A request that is gone, used or out of time
+		 * is expired.
+		 */
+		internalPoll: async (c, request: string): Promise<ConnectPoll> => {
 			requireServiceFor(c, "call");
-			const [row] = await c.db.execute<{ state: ConnectRequestState }>(
-				"SELECT state FROM requests WHERE request = ? AND expires > ?",
+			// An approved row has its approver: `internalDecide` writes both at once.
+			const [row] = await c.db.execute<{ state: ConnectRequestState; approvedBy: string }>(
+				"SELECT state, approver AS approvedBy FROM requests WHERE request = ? AND expires > ?",
 				request,
 				Date.now(),
 			);
-			return row?.state ?? "expired";
+			if (!row) return { state: "expired" };
+			return row.state === "approved" ? { state: "approved", approvedBy: row.approvedBy } : { state: row.state };
 		},
 		/**
-		 * The signed-in user approves or denies the code on the page. Only a pending, live request is decided, and
-		 * an approval only for the plan the page named (`provider`), so a link that names another plan approves
-		 * nothing. Approving gives the terminal a fresh TTL for its sign-in. Wrong codes count against the user.
+		 * The signed-in user approves (`approval`) or denies (null) the code on the page. Only a pending, live request
+		 * is decided, and an approval only for the plan the page named (`provider`), so a link that names another plan
+		 * approves nothing. `approvedBy` is what the terminal shows of the approver before it hands anything over.
+		 * Approving gives the terminal a fresh TTL for its sign-in. Wrong codes count against the user.
 		 */
 		internalDecide: async (
 			c,
 			userCode: string,
 			uid: string,
-			approve: boolean,
-			provider?: PlanProvider,
+			approval: { provider: PlanProvider; approvedBy: string } | null,
 		): Promise<ConnectDecision> => {
 			requireServiceFor(c, "call");
 			const now = Date.now();
@@ -109,15 +118,16 @@ export const connectCodes = actor({
 			);
 			if ((misses?.n ?? 0) >= MISSES_PER_USER) return "rate_limited";
 			const decided = await c.db.execute(
-				`UPDATE requests SET state = ?, uid = ?, expires = ?
+				`UPDATE requests SET state = ?, uid = ?, approver = ?, expires = ?
 				WHERE user_code = ? AND state = 'pending' AND expires > ? AND (? IS NULL OR provider = ?) RETURNING provider`,
-				approve ? "approved" : "denied",
+				approval ? "approved" : "denied",
 				uid,
-				approve ? now + CONNECT_REQUEST_TTL_MS : now + 60_000,
+				approval?.approvedBy ?? null,
+				approval ? now + CONNECT_REQUEST_TTL_MS : now + 60_000,
 				userCode,
 				now,
-				provider ?? null,
-				provider ?? null,
+				approval?.provider ?? null,
+				approval?.provider ?? null,
 			);
 			if (decided.length) return "ok";
 			await c.db.execute("INSERT INTO misses VALUES (?, ?)", uid, now);
@@ -132,7 +142,7 @@ export const connectCodes = actor({
 			const now = Date.now();
 			const [row] = await c.db.execute<TakenRequest>(
 				`DELETE FROM requests WHERE request = ? AND state = 'approved' AND expires > ? AND provider = ?
-				RETURNING request, user_code AS userCode, uid, provider, expires`,
+				RETURNING request, user_code AS userCode, uid, approver AS approvedBy, provider, expires`,
 				request,
 				now,
 				provider,
@@ -149,12 +159,13 @@ export const connectCodes = actor({
 		internalUntake: async (c, taken: TakenRequest): Promise<void> => {
 			requireServiceFor(c, "call");
 			await c.db.execute(
-				`INSERT OR IGNORE INTO requests (request, user_code, provider, state, uid, expires)
-				VALUES (?, ?, ?, 'approved', ?, ?)`,
+				`INSERT OR IGNORE INTO requests (request, user_code, provider, state, uid, approver, expires)
+				VALUES (?, ?, ?, 'approved', ?, ?, ?)`,
 				taken.request,
 				taken.userCode,
 				taken.provider,
 				taken.uid,
+				taken.approvedBy,
 				taken.expires,
 			);
 		},
