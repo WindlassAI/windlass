@@ -17,6 +17,9 @@
  *      before anything runs, port 22 is closed and no password is empty, since the masks and locks are on its disk;
  *      a connect from a provider that has not seen it then hardens it and the checks pass again.
  *
+ * At each of the three, a port an agent's command serves answers inside the sandbox and is refused at its sandbox
+ * URL from here, which has no traffic access token (`allowPublicTraffic: false` at create).
+ *
  * Whatever happens, `finally` kills every sandbox with this run's own deployment label. Exit code 0 when every
  * check passed, 1 when one failed, 2 without a key.
  */
@@ -46,6 +49,20 @@ systemctl start ssh.socket 2>/dev/null || systemctl start ssh.service 2>/dev/nul
 systemctl start rpcbind.socket rpcbind.service 2>/dev/null
 id -u user >/dev/null 2>&1 && passwd -d user >/dev/null
 echo undone`;
+
+/** A port no check above uses, for the agent's own server. */
+const SERVED_PORT = 18080;
+
+/** The status a sandbox URL answers a request without the traffic access token with, or why there was none. */
+async function fromOutside(id: string): Promise<string> {
+	const domain = (process.env.E2B_DOMAIN ?? "").trim() || "e2b.app";
+	try {
+		const response = await fetch(`https://${SERVED_PORT}-${id}.${domain}/`, { signal: AbortSignal.timeout(15_000) });
+		return String(response.status);
+	} catch (error) {
+		return messageOf(error);
+	}
+}
 
 async function step(name: string, body: () => Promise<void>): Promise<void> {
 	console.log(`\n== ${name}`);
@@ -116,6 +133,21 @@ async function hardened(handle: E2bSandboxHandle, when: string): Promise<void> {
 		`${when}: no account has an empty password (read as root)`,
 		empty?.code === 0 && empty.stdout.trim() === "end",
 		oneLine(empty?.stdout ?? "no answer"),
+	);
+	// Served for 20 s, so the answer from outside is E2B's and not that of a port nothing listens on.
+	const serving = agent(
+		`timeout 20 python3 -m http.server ${SERVED_PORT} --bind 0.0.0.0 --directory /tmp </dev/null >/dev/null 2>&1`,
+	);
+	const inside = await agent(
+		`curl -s -o /dev/null -w '%{http_code}' --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:${SERVED_PORT}/`,
+	);
+	const outside = await fromOutside(handle.id);
+	await serving;
+	expect(`${when}: a port an agent's command serves answers inside the sandbox`, inside.out === "200", inside.out);
+	expect(
+		`${when}: its sandbox URL refuses a request without the traffic access token (403)`,
+		outside === "403",
+		outside,
 	);
 }
 

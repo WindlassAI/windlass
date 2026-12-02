@@ -58,7 +58,7 @@ See [Secrets](#secrets) for what a command can read of a saved secret.
 
 On a platform that runs on E2B, each sandbox is a microVM of its own where commands run as a non-root user, follow the microVM's network policy and can read the turn's token file (a placeholder when the model relay is in use).
 
-E2B never lets a sandbox reach private or link-local addresses on its side. The platform's operator can limit the microVMs' network further, for the whole platform. E2B enforces the limit outside the microVM, so nothing inside it can lift it, and it applies to everything there: the agent's commands, a setup command, MCP servers, and the platform's own clone, push and model calls.
+Nothing on the internet reaches a port a command opens in the microVM: the platform turns off the public address E2B would give it. E2B never lets a sandbox reach private or link-local addresses on its side. The platform's operator can limit the microVMs' network further, for the whole platform. E2B enforces the limit outside the microVM, so nothing inside it can lift it, and it applies to everything there: the agent's commands, a setup command, MCP servers, and the platform's own clone, push and model calls.
 
 | Network | What the microVM can reach |
 | --- | --- |

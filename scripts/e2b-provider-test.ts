@@ -2372,6 +2372,10 @@ await section("network modes", async () => {
 		JSON.stringify(n.fake.sandboxes.get(noneId)?.network?.allowOut) === JSON.stringify(none.hosts),
 	);
 	expect(
+		"in every mode the sandbox is made closed to public traffic: no port of it is served at its sandbox URL",
+		[openBox, box, n.fake.sandboxes.get(noneId)].every(made => made?.allowPublicTraffic === false),
+	);
+	expect(
 		"the provider says its mode, for the launch's refusal and the factory",
 		n.sandboxes.egress() === "none" && w.sandboxes.egress() === "restricted" && opened.sandboxes.egress() === "open",
 	);

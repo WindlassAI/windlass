@@ -35,7 +35,7 @@ export interface E2bNetwork {
 	parts?: { platform: string[]; presets: string[] };
 }
 
-/** What is sent to E2B: `network` of `Sandbox.create`, and the body of `updateNetwork`. Null: no option (open). */
+/** What E2B is told to let out: in `network` of `Sandbox.create`, and the body of `updateNetwork`. Null: no rule (open). */
 export interface E2bNetworkConfig {
 	denyOut: string[];
 	allowOut: string[];
@@ -273,7 +273,7 @@ export function withPlanHosts(network: E2bNetwork, harness: string | undefined):
 	return { ...network, hosts, ...(parts && { parts }) };
 }
 
-/** What E2B is asked for. Null in `open`: nothing is sent, as before network modes. */
+/** What E2B is asked to let out. Null in `open`: no rule is sent, as before network modes. */
 export function networkConfig(network: E2bNetwork): E2bNetworkConfig | null {
 	if (network.mode === "open") return null;
 	return { denyOut: ["0.0.0.0/0"], allowOut: [...network.hosts], dnsServers: [] };

@@ -136,6 +136,8 @@ interface FakeSandbox {
 	onTimeout: "pause" | "kill";
 	/** As E2B keeps it: what create was given, replaced by every `updateNetwork`. */
 	network: E2bNetworkConfig | null;
+	/** As create set it: no `updateNetwork` changes it. */
+	allowPublicTraffic: boolean;
 	startedAt: number;
 	endAt: number;
 	machine: FakeMachine;
@@ -214,6 +216,7 @@ export class FakeE2b implements E2bClient {
 			metadata,
 			envs: {},
 			onTimeout: "kill",
+			allowPublicTraffic: false,
 		});
 		if (state === "paused") await this.pause(connection.sandboxId);
 		// Not a call of the provider's.
@@ -248,6 +251,7 @@ export class FakeE2b implements E2bClient {
 			envs: { ...input.envs },
 			onTimeout: input.onTimeout,
 			network: input.network ? structuredClone(input.network) : null,
+			allowPublicTraffic: input.allowPublicTraffic,
 			startedAt: now,
 			endAt: now + input.timeoutMs,
 			machine,

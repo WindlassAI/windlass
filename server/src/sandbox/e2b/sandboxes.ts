@@ -1168,6 +1168,7 @@ export class E2bProvider implements HostedSandboxProvider {
 				envs: SANDBOX_ENVS,
 				onTimeout: this.settings.pause && !build ? "pause" : "kill",
 				...(config === null ? {} : { network: config }),
+				allowPublicTraffic: false,
 			});
 		} catch (error) {
 			if (error instanceof E2bLimitError) throw new SandboxUserError(ACCOUNT_LIMIT);

@@ -98,6 +98,7 @@ async function relayGuest(
 		metadata: {},
 		envs: {},
 		onTimeout: "kill",
+		allowPublicTraffic: false,
 	});
 	return new E2bSandboxHandle(owner, connection, connection.sandboxId, uid, "e2b-open", undefined, session);
 }
