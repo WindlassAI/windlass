@@ -301,15 +301,9 @@ interface AcpQuirks {
 	/**
 	 * What `session/new` carries besides the servers so that the agent asks before the tools of the person's servers
 	 * named in `ask` and runs those of `unasked` without asking, where its record holds it to asking (`asksAsSet`);
-	 * for a `review` turn, so that it runs none of the repository's hooks; and so that it runs the platform's tools
-	 * named in `platform` without asking (`unaskedPlatformTools`).
+	 * and, for a `review` turn, so that it runs none of the repository's hooks.
 	 */
-	sessionRules?: (
-		ask: readonly string[],
-		unasked: readonly string[],
-		review: boolean,
-		platform: readonly string[],
-	) => Fields;
+	sessionRules?: (ask: readonly string[], unasked: readonly string[], review: boolean) => Fields;
 	/**
 	 * What `session/new` carries for a plan critic (`RunTurnInput.onFinalMessage`), in place of `sessionRules`, so that
 	 * its run runs no command the repository or the home can choose: no shell, edit, subagent, hook, helper, MCP server
@@ -334,16 +328,6 @@ const KEEPS_FINAL_TEXT: ReadonlySet<string> = new Set([
 	"config_option_update",
 ]);
 
-/**
- * The platform tools a turn serves that its agent must run without asking: repository setup's filing tools. Nobody
- * answers a setup turn's permission requests (it has no `onQuestion`, so `permission` rejects them), and Claude Code's
- * image allows only the builder's tools by name (sandbox/harness/claude/managed-settings.json): unlisted, the filing
- * call is asked about (or put to the auto-mode classifier), refused, and the turn ends with nothing filed.
- */
-const SETUP_FILING_TOOLS: ReadonlySet<string> = new Set(["file_repo_setup", "file_repo_setup_review"]);
-export const unaskedPlatformTools = (input: RunTurnInput, served: Iterable<string>) =>
-	input.onSetup || input.onSetupReview ? [...served].filter(name => SETUP_FILING_TOOLS.has(name)) : [];
-
 /** A turn that reviews someone's work: the second review, a requested review, the plan critic. */
 const reviews = (input: RunTurnInput) => !!(input.onReview || input.onPlanReview || input.onFinalMessage);
 
@@ -357,21 +341,16 @@ const reviews = (input: RunTurnInput) => !!(input.onReview || input.onPlanReview
  * A review turn runs none either. The reviewer checks the builder's work, and a hook on the builder's branch is the
  * builder's code deciding what the reviewer runs or files: the review would not be independent of what it reviews.
  */
-const claudeSessionRules = (
-	ask: readonly string[],
-	unasked: readonly string[],
-	review: boolean,
-	platform: readonly string[],
-): Fields => ({
+const claudeSessionRules = (ask: readonly string[], unasked: readonly string[], review: boolean): Fields => ({
 	_meta: {
 		claudeCode: {
 			options: {
 				settings: {
 					...((review || ask.length > 0) && { disableAllHooks: true }),
-					...(ask.length + unasked.length + platform.length > 0 && {
+					...(ask.length + unasked.length > 0 && {
 						permissions: {
 							ask: ask.map(n => `mcp__${n}`),
-							allow: [...unasked.map(n => `mcp__${n}`), ...platform.map(n => `mcp__${PLATFORM_MCP_SERVER.name}__${n}`)],
+							allow: unasked.map(n => `mcp__${n}`),
 						},
 					}),
 				},
@@ -798,8 +777,12 @@ export class AcpHarness implements Harness {
 					asking++;
 					try {
 						const answer = await permission(params, input, AbortSignal.any([questions.signal, withdrawn]), profile);
-						// Nobody was there to answer: the request was refused for the agent, which the turn's caller may say.
-						if (!input.unattended && !input.onQuestion) acp.unanswered = (acp.unanswered ?? 0) + 1;
+						// Refused with nobody asked (no one answers the turn, or it offered no way to allow it once): the caller may say so.
+						const chosen = objects(params.options).find(
+							o => answer.outcome.outcome === "selected" && o.optionId === answer.outcome.optionId,
+						);
+						if ((input.unattended || !input.onQuestion) && !text(chosen?.kind).startsWith("allow"))
+							acp.refused = (acp.refused ?? 0) + 1;
 						return answer;
 					} finally {
 						asking--;
@@ -921,15 +904,13 @@ export class AcpHarness implements Harness {
 			for (const left of own.left)
 				if (input.onServerLeft) input.onServerLeft(left);
 				else input.onAcpNote?.(leftNote(profile.name, left));
-			const platform = served ? unaskedPlatformTools(input, tools.keys()) : [];
 			// The platform's server first, under its own name; a person's cannot take it (acp-servers.ts).
 			const settings = {
 				cwd: input.reviewDirectory ?? handle.cwd,
 				mcpServers: [...(served ? [PLATFORM_MCP_SERVER] : []), ...own.servers],
 				...(critic
 					? quirks.criticRules
-					: (own.servers.length > 0 || reviews(input) || platform.length > 0) &&
-						quirks.sessionRules?.(own.ask, own.unasked, reviews(input), platform)),
+					: (own.servers.length > 0 || reviews(input)) && quirks.sessionRules?.(own.ask, own.unasked, reviews(input))),
 			};
 			const prior = input.windlassSessionId;
 			// Enable updates synchronously at the open reply. Replay preceding a load reply is
@@ -971,7 +952,7 @@ export class AcpHarness implements Harness {
 			}
 			if (input.unattended && !modes.modes.some(m => m.id === requested))
 				throw new Error(
-					`${profile.name} does not offer the mode “${requested}” here, and a work item runs only in a mode that never asks.`,
+					`${profile.name} does not offer the mode “${requested}” here, and a turn nobody answers runs only in a mode that never asks.`,
 				);
 			const chosen = modes.modes.some(m => m.id === requested) ? requested : modes.current;
 			if (!chosen) throw new Error(`${profile.name} did not report its current mode.`);
@@ -990,7 +971,9 @@ export class AcpHarness implements Harness {
 				if (!modes.current || !modes.modes.some(m => m.id === modes.current))
 					throw new Error(`${profile.name} did not acknowledge its mode.`);
 				if (input.unattended && modes.current !== requested)
-					throw new Error(`${profile.name} did not switch to the mode “${requested}”, which a work item needs.`);
+					throw new Error(
+						`${profile.name} did not switch to the mode “${requested}”, which a turn nobody answers needs.`,
+					);
 				input.onAcpModes?.(modes.current, modes.modes, modes.current === requested ? undefined : requested);
 			} else if (strict) {
 				// No reply reports the mode here: the agent must have opened in it or reported switching to it.

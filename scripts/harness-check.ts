@@ -1843,6 +1843,36 @@ async function clientCheck(state: string) {
 			answered: 1,
 		});
 		ok("an OpenCode session in Build still asks the person before its command");
+		// A repository's setup turn, as the session builds it (agent-session/turn.ts): nobody answers it, so it runs in the
+		// item mode and the bash request OpenCode's config asks about is allowed once in its sandbox, not refused.
+		const setupTurn = async () => {
+			const seen: AcpUpdate[] = [];
+			answers.length = 0;
+			const result = await opencode.runTurn(handle, {
+				prompt: "modework",
+				mode: OPENCODE.itemMode,
+				unattended: true,
+				onSetup: async () => "",
+				onAcpUpdate: u => seen.push(u),
+			});
+			assert.equal(result.failure, null, JSON.stringify(result.failure));
+			return {
+				answers: [...answers],
+				ran: seen.some(u => u.sessionUpdate === "tool_call_update" && u.status === "completed"),
+				refused: result.acp?.refused,
+			};
+		};
+		assert.deepEqual(await setupTurn(), {
+			answers: [{ outcome: "selected", optionId: "allow-once" }],
+			ran: true,
+			refused: undefined,
+		});
+		// Without `unattended` (as before), the same request is refused, and the refusal is counted for the diagnosis.
+		answers.length = 0;
+		const before = await opencode.runTurn(handle, { prompt: "modework", mode: "build", onSetup: async () => "" });
+		assert.deepEqual(answers, [{ outcome: "selected", optionId: "reject" }]);
+		assert.equal(before.acp?.refused, 1);
+		ok("an OpenCode setup turn's bash request is allowed once in its sandbox; unanswered, it was refused and counted");
 		variant = "opencode-old";
 		assert.deepEqual(await run("full"), {
 			asked: ["npm test"],
@@ -2349,39 +2379,6 @@ async function platformToolsCheck(state: string) {
 	assert.equal((await harness.runTurn(handle, { prompt: "plain", ...builder })).failure, null);
 	assert.equal(openedMeta.at(-1), undefined);
 	ok("a reviewer turn's session settings turn hooks off; a builder turn's do not");
-
-	// A setup turn's filing tool runs without asking: nobody answers its permission requests, and the image allows
-	// only the builder's tools by name. A refused request is counted for the setup's diagnosis.
-	const setupHandle = async () => "";
-	for (const [tool, input] of [
-		["file_repo_setup", { onSetup: setupHandle }],
-		["file_repo_setup_review", { onSetupReview: setupHandle }],
-	] as const) {
-		assert.equal((await harness.runTurn(handle, { prompt: "plain", ...input })).failure, null, tool);
-		assert.deepEqual(
-			openedMeta.at(-1),
-			{
-				claudeCode: { options: { settings: { permissions: { ask: [], allow: [`mcp__windlass_platform__${tool}`] } } } },
-			},
-			tool,
-		);
-	}
-	const { permission } = await import("../server/src/sandbox/acp-harness.js");
-	const { CLAUDE } = await import("../server/src/sandbox/harnesses.js");
-	const unanswered = await permission(
-		{
-			toolCall: { title: "file" },
-			options: [
-				{ optionId: "no", kind: "reject_once" },
-				{ optionId: "yes", kind: "allow_once" },
-			],
-		},
-		{ prompt: "plain", onSetup: setupHandle },
-		new AbortController().signal,
-		CLAUDE,
-	);
-	assert.deepEqual(unanswered, { outcome: { outcome: "selected", optionId: "no" } }, "nobody answers a setup turn");
-	ok("a setup turn runs its filing tool without asking");
 
 	variant = { acp: true, late: false };
 	await mcpPushCheck(harness, handle, opened, said);

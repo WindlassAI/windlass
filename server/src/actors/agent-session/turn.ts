@@ -329,8 +329,13 @@ export function newTurnScope(
 	const startedAt = Date.now();
 	const turn = active.number;
 	const effort = active.effort;
-	// A work item runs Windlass without asking, or its agent's mode that never asks (harnesses.ts, `itemMode`).
-	const mode = meta.origin ? itemModeOf(meta.harness) : meta.mode;
+	// A work item runs Windlass without asking, or its agent's mode that never asks (harnesses.ts, `itemMode`). A
+	// repository's setup has nobody to answer either: an ACP agent runs in that mode too, Windlass in the session's.
+	const mode = meta.origin
+		? itemModeOf(meta.harness)
+		: meta.readiness
+			? (itemModeOf(meta.harness) ?? meta.mode)
+			: meta.mode;
 	const reviewer = meta.origin?.role === "reviewer";
 	const checkout = active.item?.row.checkout;
 	const requested = checkout?.requested;
@@ -1642,7 +1647,8 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(c, t, l, {
 		...launchInput(t, l),
-		...(item && { unattended: true }),
+		// Nobody answers an item's or a setup's turn: each request the agent still asks is allowed once in its sandbox.
+		...((item || meta.readiness) && { unattended: true }),
 		onOwnSignIn: ownSignInSaid(c, t),
 		...(ownServers && {
 			servers: held.servers,

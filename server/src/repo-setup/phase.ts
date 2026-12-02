@@ -52,7 +52,7 @@ export class SetupPhase {
 	private lastMessage: string | null = null;
 	private outcome = "failed";
 	private stopReason: string | null = null;
-	private unanswered = 0;
+	private refusedAsks = 0;
 	private noteLines: string[] = [];
 	/** Pieces of the note lines, `QUOTE` long, at every `QUOTE_STEP`th offset: any shared run of `QUOTE + QUOTE_STEP - 1` holds one. */
 	private notePieces = new Set<string>();
@@ -124,7 +124,7 @@ export class SetupPhase {
 		this.lastMessage = null;
 		this.outcome = "failed";
 		this.stopReason = null;
-		this.unanswered = 0;
+		this.refusedAsks = 0;
 		this.checked = 0;
 		this.limited = false;
 		this.overMcp = false;
@@ -204,7 +204,7 @@ export class SetupPhase {
 			lastMessage: this.lastMessage,
 			outcome: this.outcome,
 			stopReason: this.stopReason,
-			...(this.unanswered > 0 && { unanswered: this.unanswered }),
+			...(this.refusedAsks > 0 && { refusedAsks: this.refusedAsks }),
 		};
 	}
 
@@ -287,7 +287,7 @@ export class SetupPhase {
 					: String(result.summary?.outcome ?? "ended");
 		// Windlass's stop reason is the result's; an ACP agent's is its `session/prompt` answer's.
 		this.stopReason = this.clean(result.failure?.reason ?? result.stopReason ?? result.acp?.stopReason ?? "") || null;
-		this.unanswered = result.acp?.unanswered ?? 0;
+		this.refusedAsks = result.acp?.refused ?? 0;
 		if (timeout) throw Error(agent + " ran out of time. Run setup again.");
 		if (result.aborted) throw Error(agent + " was interrupted. Run setup again.");
 		if (result.failure)
@@ -299,13 +299,13 @@ export class SetupPhase {
 			const refused = this.diagnosis().rejections.at(-1);
 			if (refused)
 				throw Error((reviewing ? "The review was refused. " : "The proposed guides were refused. ") + refused);
-			// A request to run a tool that nobody could answer is most often why the agent stopped: say so.
+			// A refused request to run a tool is most often why the agent stopped: say so.
 			const refusedAsks =
-				this.unanswered === 0
+				this.refusedAsks === 0
 					? ""
-					: this.unanswered === 1
-						? " One of its requests to run a tool was refused, as nobody answers them during setup."
-						: ` ${this.unanswered} of its requests to run a tool were refused, as nobody answers them during setup.`;
+					: this.refusedAsks === 1
+						? " One of its requests to run a tool was refused."
+						: ` ${this.refusedAsks} of its requests to run a tool were refused.`;
 			throw Error(
 				agent +
 					(reviewing
