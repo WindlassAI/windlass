@@ -60,7 +60,7 @@ Setup keeps its answers in `setup.json` in the volume. The options of [Run optio
 
 ### Codex
 
-Enable Codex during `windlass-runner setup`, or start the runner with `--harness codex`. It needs no sign-in on the machine: it pays with your ChatGPT plan or your OpenAI key, as **Connections → Pay with** says, or with [its own login kept on the machine](/docs/machines#codexs-own-login-on-this-machine) (`login codex`). A plan's token goes to a relay on the machine for each turn, never into the session. Commands in a session can use that relay to make model requests while the turn runs. Its mode is **Container access**: commands run as `agent` in the session’s container under the machine’s egress setting, and Codex asks for nothing. Choose **Plan mode** to request a plan before changes.
+Enable Codex during `windlass-runner setup`, or start the runner with `--harness codex`. It needs no sign-in on the machine: it pays with your ChatGPT plan or your OpenAI key, as **Connections → Pay with** says, or with [its own login kept on the machine](/docs/machines#codexs-own-login-on-this-machine) (`login codex`). A plan's token never enters the session. Its mode is **Container access**: commands run as `agent` in the session’s container under the machine’s egress setting, and Codex asks for nothing. Choose **Plan mode** to request a plan before changes.
 
 ### Status
 
@@ -118,7 +118,7 @@ These options go after the runner image, with the `run` command or with no comma
 | `--snapshot-user SIZE` | 2GB | Disk for one user's setup snapshots. |
 | `--keep-free SIZE` | 40GB | Free disk kept. Below it, snapshots are evicted oldest-first and no snapshot or Git mirror is saved. |
 | `--name TEXT` | Docker daemon name or system hostname | Set the machine’s display name for pairing and reports. |
-| `--egress MODE` | `restricted` for a new pairing; `open` for one made before network modes | The network mode of the agents' commands: `restricted`, `open` or `none`. See [Network access](/docs/machines#network-access). Claude Code, OpenCode and Codex keep their model relay in all three. |
+| `--egress MODE` | `restricted` for a new pairing; `open` for one made before network modes | The network mode of the agents' commands: `restricted`, `open` or `none`. See [Network access](/docs/machines#network-access). |
 | `--egress-allow HOST[,HOST]` | Empty | In `restricted` mode, let commands reach these hosts on your private network. Exact DNS names, up to 64. Given alone, it means `--egress restricted`. The machine's own addresses, Docker's networks and metadata addresses stay blocked. |
 | `--egress-domains ENTRY[,ENTRY]` | Any public host | In `restricted` mode, let commands reach only these public hosts: DNS names, `*.name` for subdomains, or the presets `@npm`, `@pypi`, `@github`, `@crates` and `@go`. The platform's git host and `api.openai.com` are always added. Up to 64 hosts. A wildcard on a public suffix (`*.github.io`, `*.amazonaws.com`) is refused. Given alone, it means `--egress restricted`. See [Only some public hosts](/docs/machines#only-some-public-hosts). |
 | `--allow-profile ID` | None | No longer used. It is accepted so that an older start command keeps working, and the runner says so once: "--allow-profile is no longer used: every sandbox runs its commands directly in its container." |
