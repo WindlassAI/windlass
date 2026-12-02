@@ -104,7 +104,7 @@ export function planRecovery(
 function agentWords(agent: SubtaskAgent | undefined): string {
 	if (!agent) return "the resolved default agent";
 	const choice = [agent.model ?? "its default model", ...(agent.effort ? [agent.effort + " effort"] : [])].join(", ");
-	return `${harnessName(agent.harness)} (${choice})`;
+	return `${agent.harness ? harnessName(agent.harness) : "the resolved default agent"} (${choice})`;
 }
 
 /** The choices that approve a proposed plan: as planned, or as one implementer. */
@@ -305,7 +305,9 @@ export function agentOf(value: unknown): SubtaskAgent | undefined {
 	const a = record(value);
 	for (const key of Object.keys(a))
 		requirePlan(["harness", "model", "effort"].includes(key), "Unknown agent field: " + key);
-	const harness = knownHarness(a.harness);
+	// No agent named: decideRun picks one for the model.
+	const named = a.harness !== undefined && a.harness !== null;
+	const harness = named ? knownHarness(a.harness) : undefined;
 	requirePlan(
 		harness !== null,
 		`Choose a supported agent: ${anyOf(["windlass", ...SUBTASK_HARNESSES.map(agent => agent.id)])}.`,
@@ -321,7 +323,12 @@ export function agentOf(value: unknown): SubtaskAgent | undefined {
 		a.model === undefined || a.model === null || a.model === "" ? undefined : id(a.model, "model", MAX_AGENT_ID);
 	const effort =
 		a.effort === undefined || a.effort === null || a.effort === "" ? undefined : id(a.effort, "effort", 64);
-	return { harness, ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) };
+	if (harness === undefined && model === undefined && effort === undefined) return undefined;
+	return {
+		...(harness !== undefined && { harness }),
+		...(model !== undefined && { model }),
+		...(effort !== undefined && { effort }),
+	};
 }
 
 function placementFields(s: Record<string, unknown>): Pick<PlanSubtask, "place" | "needs" | "agent"> {

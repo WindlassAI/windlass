@@ -1225,7 +1225,7 @@ describe("agents in a feature's plan", () => {
 		expect(updated.plan?.subtasks.map(t => t.resolved?.agent)).toEqual(["claude", "codex"]);
 	});
 
-	it("offers a part the models decideRun runs at its place, model first, and saves the agent that runs it", async () => {
+	it("offers a part the models decideRun runs at its place, model first, and saves the model apart from the agent", async () => {
 		make({ items: "features" }, undefined, false);
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await show(`/items/${feature.id}`);
@@ -1238,16 +1238,25 @@ describe("agents in a feature's plan", () => {
 		await settle(2);
 		await act(async () => button("Save as version 2")?.click());
 		await settle();
-		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toMatchObject({ harness: "claude" });
+		// The model alone: the agent stays automatic.
+		const model = (await api().item(feature.id)).plan?.subtasks[1]?.agent;
+		expect(model?.model).toBeTruthy();
+		expect(model?.harness).toBeUndefined();
 		// The agent is an override after the model: Automatic first, then only the agents decideRun accepts.
 		act(() => agentPill("sender").click());
 		const agents = [...document.querySelectorAll('[role="menuitemradio"]')];
 		expect(agents[0]?.querySelector(".ui-item-label")?.textContent).toMatch(/^Automatic \(/);
 		expect(agents.some(one => one.getAttribute("aria-disabled") === "true")).toBe(false);
-		act(() => menuRow("Automatic")!.click());
+		act(() => menuRow("Claude Code")!.click());
 		await act(async () => button("Save as version 3")?.click());
 		await settle();
-		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toBeUndefined();
+		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ harness: "claude", model: model?.model });
+		// Automatic clears the agent and keeps the model.
+		act(() => agentPill("sender").click());
+		act(() => menuRow("Automatic")!.click());
+		await act(async () => button("Save as version 4")?.click());
+		await settle();
+		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ model: model?.model });
 	});
 
 	it("locks an approved agent when its job is queued before the child appears", async () => {

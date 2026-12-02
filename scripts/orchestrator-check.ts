@@ -2617,9 +2617,14 @@ test("plan proposals preserve an explicit agent for the approval check", () => {
 	const older = proposal();
 	Object.assign(older.subtasks[0], { needs: { harness: "opencode" } });
 	assert.deepEqual(proposed(older).featurePlan?.subtasks[0].agent, { harness: "opencode" });
+	// A part's model, effort and agent are independent: an effort alone keeps Automatic, and nothing named is no choice.
+	const effortOnly = proposal();
+	effortOnly.subtasks[0].agent = { effort: "high" } as never;
+	assert.deepEqual(proposed(effortOnly).featurePlan?.subtasks[0].agent, { effort: "high" });
+	const none = proposal();
+	Object.assign(none.subtasks[0], { agent: {} });
+	assert.equal(proposed(none).featurePlan?.subtasks[0].agent, undefined);
 	for (const bad of [
-		{ effort: "high" },
-		{},
 		{ harness: "nonesuch" },
 		{ harness: "claude", model: "a b" },
 		{ harness: "claude", extra: 1 },
