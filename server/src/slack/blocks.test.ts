@@ -117,7 +117,9 @@ test("plan post labels its sections, lists one item per line, cuts long lists an
 	const sections = richTexts(full);
 	assert.equal(sections[0], "*Goal*\nShip <!channel> search");
 	assert.ok(
-		sections.includes("*Subtasks*\n" + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `• Part ${n}`).join("\n") + "\nand 2 more"),
+		sections.includes(
+			"*Subtasks*\n" + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `• Part ${n}`).join("\n") + "\nand 2 more",
+		),
 	);
 	assert.ok(sections.includes("*Checks*\n• pnpm test passes"));
 	assert.ok(sections.includes("*Questions*\nAnswer them here to approve the plan."));
