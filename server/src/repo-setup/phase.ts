@@ -59,7 +59,6 @@ export class SetupPhase {
 	private seq = 0;
 	private checked = 0;
 	private limited = false;
-	private overMcp = false;
 
 	constructor(
 		private readonly model: string,
@@ -125,14 +124,11 @@ export class SetupPhase {
 		this.refusedAsks = 0;
 		this.checked = 0;
 		this.limited = false;
-		this.overMcp = false;
 	}
 
 	/** What the diagnosis says of a phase that reached `SETUP_FILINGS`. */
 	private limitText() {
-		return this.overMcp
-			? `The call limit of ${SETUP_FILINGS} filings was reached. Any process in the sandbox may have made the calls, not only the agent.`
-			: `The agent reached the call limit of ${SETUP_FILINGS} filings.`;
+		return `The agent reached the call limit of ${SETUP_FILINGS} filings.`;
 	}
 
 	startSkillFiling(files: unknown, revision: boolean): SkillFiling {
@@ -218,7 +214,6 @@ export class SetupPhase {
 			// An MCP call may come without an id: each is still its own attempt.
 			const id = call.callId ? call.messageId + "/" + call.callId : "call-" + ++this.seq;
 			this.calls.set(id, null);
-			if (call.via === "mcp") this.overMcp = true;
 			const signal = AbortSignal.any([input.signal!, withdrawn]);
 			const refuse = (reason: string) => {
 				this.calls.set(id, reason);

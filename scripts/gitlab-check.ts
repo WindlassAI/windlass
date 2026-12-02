@@ -240,7 +240,7 @@ async function intakeChecks(
 	}
 	if (sections.includes("intake") || sections.includes("untrusted")) {
 		const { untrustedTurn } = await import("../server/src/factory/untrusted.js");
-		const { runAnywayWords, labelledNote } = await import("../server/src/factory/untrusted.js");
+		const { runAnywayWords } = await import("../server/src/factory/untrusted.js");
 		// A teammate's issue the person labelled, the person's own issue asked for in a note, and their own issue that
 		// someone else edited since (GitLab records the edit as a system note by its editor).
 		for (const via of ["label", "note", "edited", "reworded"] as const) {
@@ -282,7 +282,7 @@ async function intakeChecks(
 			assert.ok(view.task.body.includes(target.description));
 			if (via === "note") assert.ok(view.task.body.includes("The person adds: fix the build"));
 			const source = `GitLab issue #${target.iid}`;
-			const chose = view.events.filter(e => e.said === runAnywayWords("windlass", [source], "labelled this issue"));
+			const chose = view.events.filter(e => e.said === runAnywayWords([source], "labelled this issue"));
 			assert.equal(chose.length, own ? 0 : 1, view.events.map(e => e.said).join(" | "));
 			if (!own) assert.equal(chose[0]!.by, `person:${uid}`);
 			assert.notEqual(view.question?.kind, "turn_refused");
@@ -329,12 +329,10 @@ async function intakeChecks(
 			if (sections.includes("untrusted") && via === "label") {
 				// The teammate's issue runs under the person's choice, labelled as someone else's on the prompt.
 				const session = client.agentSession.get([uid, row.sessionId], { params: { token: ownerAuth.token } });
-				const said = labelledNote("windlass", [source]);
-				await pollUntil(30_000)("the session's note that the issue's text went labelled", async () => {
+				await pollUntil(30_000)("the session's prompt with the issue's text labelled", async () => {
 					const { timeline } = await wholeSnapshot(session);
-					return timeline.some(e => e.kind === "platform" && e.text === said);
+					return timeline.some(e => e.kind === "user" && JSON.stringify(e).includes("untrusted"));
 				});
-				assert.match(said, /^This turn carries text from someone else \(GitLab issue #\d+\)\./);
 			}
 			if (sections.includes("intake") && via === "label") {
 				const until = pollUntil(60_000);

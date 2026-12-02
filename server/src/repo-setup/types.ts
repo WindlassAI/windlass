@@ -34,7 +34,7 @@ export interface SetupDiagnosis {
 	model: string;
 	toolOffered: boolean;
 	attempts: number;
-	/** Set when a phase reached its call limit (`SETUP_FILINGS`), saying so and who may have made the calls. */
+	/** Set when a phase reached its call limit (`SETUP_FILINGS`), saying so. */
 	callLimit?: string;
 	rejections: string[];
 	lastMessage: string | null;

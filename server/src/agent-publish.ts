@@ -705,14 +705,10 @@ export function askPerson(
 	};
 }
 
-export function secretRequestNotice(sandbox: boolean, account: boolean): string {
-	const source = sandbox
-		? "This request came from inside the agent's sandbox; a program there, not only the agent, could have made it."
-		: "This request came through the agent's host tool connection.";
-	const scope = account
+export function secretRequestNotice(account: boolean): string {
+	return account
 		? "If supplied, this will be saved for your account: every agent of yours will have it."
 		: "If supplied, this will be saved for this repository: its agents will have it.";
-	return source + "\n" + scope;
 }
 
 export function requestSecret(
@@ -832,12 +828,11 @@ export const PUBLISH_SESSION = "session";
 export const PUBLISH_DENY = "deny";
 
 /**
- * What allowing the rest of the session lets happen, said where that is chosen: a command in the sandbox
- * can make the call in the agent's name, so with nobody asked it can publish too. The branch and base are
+ * What allowing the rest of the session lets happen, said where that is chosen. The branch and base are
  * the session's, merging is the person's, and mentions in what nobody read are neutralised (`unmention`).
  */
 export const PUBLISH_FOR_SESSION_MEANS =
-	"With it on, a program in the sandbox could open or update a pull request from this session's branch in your name, with its own title and description, which starts the repository's CI. It cannot merge it or touch another branch, and its @mentions notify nobody.";
+	"With it on, the agent opens or updates this session's pull request without asking. It can't merge it or push to another branch.";
 
 /** The switch's name, in the launch form and the session's panel. */
 export const PUBLISH_UNASKED_LABEL = "Let the agent publish without asking";
@@ -872,12 +867,6 @@ export function unmention(text: string): string {
 	return text.replace(/(^|[^\w`])@(?=[A-Za-z0-9])/g, "$1@\u200b");
 }
 
-/** Said in the timeline of each push, fetch and publish that came over MCP (`TurnPublishRequest.via`). */
-export const MCP_CALL_WORDS =
-	"The call came over MCP from inside the sandbox, so any process there may have made it, not only the agent.";
-/** A timeline line about a call, with `MCP_CALL_WORDS` when it came over MCP. */
-export const callLine = (via: "mcp" | undefined, line: string) => (via === "mcp" ? `${line} ${MCP_CALL_WORDS}` : line);
-
 export interface PublishQuestionInput {
 	/** "owner/name". */
 	repository: string;
@@ -907,7 +896,6 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 				? `The platform commits what is uncommitted in the workspace with this message and pushes it to pull request #${open.number}, which is given this title and description.`
 				: "The platform commits what is uncommitted in the workspace with this message, pushes it to the session's branch, and opens the pull request under this title and description.",
 			"What is in the workspace and not yet at GitHub goes there as it is: Changes, in the session's panel, lists it.",
-			"The agent is given no GitHub access: the platform pushes, and tells the agent the pull request's address.",
 			`"Allow for this session" turns on "${PUBLISH_UNASKED_LABEL}" in the session's panel. ${PUBLISH_FOR_SESSION_MEANS}`,
 		],
 		choices: [

@@ -676,7 +676,7 @@ export function verifiedHeadline(verified: Verified): string {
 			return `${here.length === 1 ? "The check that applied" : `${here.length} checks`} passed on the latest change.`;
 		case "unresolved": {
 			if (failing.length === 0 && unstarted.length > 0) {
-				const fix = `That says nothing about the code, so the agent was not sent back to change anything: what there is to fix is the reason given with ${one ? "the check" : "each"} below.`;
+				const fix = `That's an environment problem, not a code problem; the reason is given with ${one ? "the check" : "each check"} below.`;
 				if (unstarted.length < here.length)
 					return `The agent finished with ${one ? "a check" : `${unstarted.length} checks`} that ${one ? "was" : "were"} not started. ${fix}`;
 				return `Nothing checked: ${one ? "the check that applied was" : `the ${unstarted.length} checks that applied were`} not started. ${fix}`;
@@ -692,7 +692,7 @@ export function verifiedHeadline(verified: Verified): string {
 			const besides =
 				unstarted.length === 0
 					? ""
-					: ` ${one ? "Another check was" : `${unstarted.length} other checks were`} not started, which says nothing about the code: the agent was not asked to change anything for ${one ? "it" : "them"}, and what there is to fix is the reason given with ${one ? "it" : "each"} below.`;
+					: ` ${one ? "Another check was" : `${unstarted.length} other checks were`} not started, an environment problem, not a code problem; the reason is given with ${one ? "it" : "each"} below.`;
 			return `The agent finished with ${failing.length === 1 ? "a check" : `${failing.length} checks`} still failing: ${why}.${besides}`;
 		}
 		case "not_needed": {
@@ -729,7 +729,7 @@ export function putBackWords(verified: Verified, name: (check: VerifiedCheck) =>
 
 /** For a turn whose user's checks were required ones while the repository's file had a say about checks: whom that held for, in a sentence. */
 export function overruledWords(owner: string): string {
-	return `The repository's \`.windlass/config.json\` says something about checks too. That holds for the repository's own checks: ${owner} checks are required, and that file can neither replace them nor switch them off.`;
+	return `\`.windlass/config.json\` can't replace or turn off ${owner} checks: they are required.`;
 }
 
 /** Why the user's checks in `unrun` did not run, in a sentence; "" where the headline already says it. */
@@ -846,9 +846,7 @@ export function verifiedSection(input: SectionInput): string {
 			inert(input.machine.name)
 				.replace(/\s+/g, " ")
 				.replace(/([\\`*_{}\[\]()<>!&~|@#:$.])/g, "\\$1");
-		parts.push(
-			`These checks ran on ${owner} own machine${name ? `, “${name}”` : ""}; this is what that machine reported.`,
-		);
+		parts.push(`These checks ran on ${owner} machine${name ? ` “${name}”` : ""}.`);
 	}
 	if (during !== null)
 		parts.push("Pushed while the agent was still working, so the newest changes aren't checked yet.");
@@ -890,8 +888,7 @@ export function verifiedSection(input: SectionInput): string {
 		),
 	];
 	if (seen.length > 0) parts.push(["To look at:", "", ...seen].join("\n"));
-	if (flags === null)
-		parts.push("Windlass could not read the changes from the agent's sandbox, so it looked for nothing in them.");
+	if (flags === null) parts.push("The changed files could not be read, so nothing is flagged.");
 	for (const check of verified?.run?.checks ?? []) {
 		if (!check.output) continue;
 		const body = inert(check.output);
@@ -905,8 +902,7 @@ export function verifiedSection(input: SectionInput): string {
 
 /** The section around its paragraphs: the heading, then a footnote saying who writes it. */
 export function sectionOf(parts: readonly string[]): string {
-	const footnote =
-		"<sub>Windlass rewrites this section on every push. It lists what ran; it isn't a code review.</sub>";
+	const footnote = "<sub>Windlass updates this section on every push.</sub>";
 	return [SECTION_START, "### What was verified", ...parts, footnote, SECTION_END].join("\n\n");
 }
 

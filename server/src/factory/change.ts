@@ -281,7 +281,7 @@ export const unsandboxedOf = (item: FactoryItem, list: readonly string[] | undef
 /** Records the person's choice to run `outside`, text from someone else, and says so once, when it is first made. */
 export function choseToRun(c: Change, outside: readonly string[], how?: string): void {
 	const { item } = c;
-	if (!item.runsOthers?.length) c.say(runAnywayWords(itemAgent(item).harness, outside, how));
+	if (!item.runsOthers?.length) c.say(runAnywayWords(outside, how));
 	item.runsOthers = sources(item.runsOthers, outside);
 }
 

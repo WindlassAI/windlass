@@ -542,11 +542,6 @@ describe("a question", () => {
 			},
 		});
 		expect(slow).toMatchObject({ state: "done" });
-		expect(
-			record.view?.turns[0]?.blocks
-				.filter(block => block.kind === "notice")
-				.map(block => block.kind === "notice" && block.noticeKind),
-		).toEqual(["taint"]);
 		expect(record.items.at(-1)).toMatchObject({ kind: "turn.ended", outcome: "succeeded", steps: 3 });
 		expect(record.summaries.at(-1)?.status).toBe("idle");
 	});

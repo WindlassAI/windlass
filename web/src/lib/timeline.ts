@@ -375,8 +375,6 @@ export interface SessionView {
 	earlier: EarlierTotals;
 	windlassSessionId: string | null;
 	cwd: string | null;
-	/** Windlass said once that untrusted content is in the conversation (`taint.noticed`). */
-	tainted: boolean;
 	/** How full an ACP harness's context is, as it last said (`usage_update`); null for Windlass and before it says. */
 	context: AcpContext | null;
 	/** Numbers the blocks that streaming output starts; a stored item's blocks are named after its `seq`. */
@@ -396,7 +394,6 @@ export function emptyView(): SessionView {
 		earlier: NO_EARLIER,
 		windlassSessionId: null,
 		cwd: null,
-		tainted: false,
 		context: null,
 		nextId: 1,
 	};
@@ -1266,21 +1263,6 @@ function applyEvent(draft: Draft, turn: number, event: WindlassEvent, at: number
 				text: str(data.message),
 			});
 			return;
-		case "taint.noticed":
-			// Windlass tells the user once; a repeat (a fork, a replay) adds nothing.
-			if (draft.view.tainted) return;
-			draft.set({ tainted: true });
-			draft.push(turn, {
-				kind: "notice",
-				at,
-				noticeKind: "taint",
-				title: "Untrusted content is in this conversation",
-				text: str(data.text),
-			});
-			return;
-		case "taint.cleared":
-			draft.set({ tainted: false });
-			return;
 		case "workspace.changes":
 			draft.patchTurn(turn, { changedFiles: strings(data.files) });
 			return;
@@ -1419,8 +1401,7 @@ const PROVIDER_ERROR_TITLES: Record<string, string> = {
 const aboutHandedIn = (message: string) => message.includes("WINDLASS_ACCESS_TOKEN_FILE");
 const HANDED_IN_ERROR = {
 	title: "The access token of this turn could not be used",
-	message:
-		"Windlass runs on a short-lived access token of your ChatGPT sign-in, which the platform hands it. That token was rejected, or it ran out before the platform replaced it.",
+	message: "Your ChatGPT sign-in was rejected or ran out during this turn.",
 };
 
 function describeStepError(error: Record<string, unknown>): { title: string; message: string; detail: string | null } {

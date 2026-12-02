@@ -373,7 +373,7 @@ function NewHookDialog({
 		return (
 			<Dialog
 				title={`“${made.hook.name}” is made`}
-				lede="Copy its address now. It is not shown again: the platform keeps only a digest of it. Treat it as a password."
+				lede="Copy it now. It is not shown again. Treat it as a password."
 				onClose={onClose}
 				footer={
 					<button type="button" className="button button-primary" onClick={onClose} data-autofocus>

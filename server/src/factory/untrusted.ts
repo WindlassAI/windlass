@@ -103,13 +103,13 @@ export function sources(...lists: Array<readonly string[] | undefined | null>): 
  * What a turn does with its outside text: the one rule for every agent (`untrustedTurn`).
  *
  *   "none"      no outside text.
- *   "labelled"  the text goes in the labelled prompt, and the timeline says so once (`note`).
+ *   "labelled"  the text goes in the labelled prompt.
  *   "stop"      the turn does not start: the item asks, with `reason`, and the person may run it anyway
  *               (`FactoryItem.unsandboxed`), after which the same turn goes "labelled".
  */
 export type UntrustedHandling =
 	| { kind: "none" }
-	| { kind: "labelled"; sources: string[]; note: string }
+	| { kind: "labelled"; sources: string[] }
 	| { kind: "stop"; sources: string[]; reason: string };
 
 /** What `untrustedTurn` decides by. */
@@ -120,7 +120,7 @@ export interface UntrustedTurn {
 	 * The turn is a reviewer's (the second review, a requested review, the plan critic): never stopped. A reviewer
 	 * is handed no secrets and none of the person's MCP servers, and its verdict only advises the person, who
 	 * merges: nothing merges by itself. So text from someone else, which a review exists to read (the pull
-	 * request, its comments, another writer's commits), goes labelled, and the timeline says so once.
+	 * request, its comments, another writer's commits), goes labelled.
 	 */
 	reviewer: boolean;
 	/** The turn's sources (`TurnPlan.untrusted`), the run's own and someone else's. */
@@ -141,7 +141,7 @@ export function untrustedTurn(turn: UntrustedTurn): UntrustedHandling {
 	if (!list.length) return { kind: "none" };
 	const outside = turn.unsandboxed || turn.reviewer ? [] : thirdParty(turn.currentSources ?? list);
 	if (outside.length) return { kind: "stop", sources: outside, reason: stopReason(turn.agent, outside) };
-	return { kind: "labelled", sources: list, note: labelledNote(turn.agent, list) };
+	return { kind: "labelled", sources: list };
 }
 
 const RUN_OR_GIVE_UP = "Run it anyway, or give up.";
@@ -177,13 +177,8 @@ export const plannerStopReason = (reason: string) =>
  * What the item or session says once the person chose to run someone else's text. `how`: they chose by asking for
  * someone else's issue themselves (sources/bindings.ts `askedBy`), not by answering the question.
  */
-export const runAnywayWords = (
-	agent: HarnessId,
-	list: readonly string[],
-	how?: string,
-	scope: keyof typeof COVERS = "item",
-) =>
-	`You ${how ? `${how} yourself, which is your choice` : "chose"} to run ${theirs(list)} with ${harnessName(agent)}, which runs its commands without asking. Later text from someone else ${scope === "item" ? "on this item" : "in this session"} runs without asking again.`;
+export const runAnywayWords = (list: readonly string[], how?: string, scope: keyof typeof COVERS = "item") =>
+	`You ${how ? `${how} yourself, so you chose` : "chose"} to run ${theirs(list)}. Later text from others ${scope === "item" ? "on this item" : "in this session"} runs without asking.`;
 
 /** What a person's own session says around its question about someone else's text; the question itself is `stopReason`. */
 export const sessionWords = {
@@ -195,18 +190,3 @@ export const sessionWords = {
 	notRun: (list: readonly string[]) => `This prompt was not run because it carries ${theirs(list)}. ${READ_IT}`,
 };
 const READ_IT = "You can read it and send your own instructions.";
-
-/**
- * Once per session: what the turn carried went to the agent labelled. Text from someone else is named as that; CI
- * logs, review findings and reports are the run's own, never called someone else's.
- */
-export function labelledNote(agent: HarnessId, list: readonly string[]): string {
-	const all = sources(list),
-		outside = thirdParty(all),
-		own = all.filter(source => !outside.includes(source));
-	const carried = [
-		...(outside.length ? [theirs(outside)] : []),
-		...(own.length ? [`the run's own logs, reviews and reports (${own.join("; ")})`] : []),
-	].join(" and ");
-	return `This turn carries ${carried}. It went to ${harnessName(agent)} labelled, and the agent runs its commands without asking.`;
-}

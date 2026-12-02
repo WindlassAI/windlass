@@ -596,8 +596,7 @@ async function delivery() {
 				assert.equal(twin!.state, "draft");
 				const begun = await owner.actOnItem({ id: twin!.id, action: { kind: "start" } });
 				assert.equal(
-					begun.events.filter(e => e.said === runAnywayWords("windlass", ["the webhook “Open”"], "started this item"))
-						.length,
+					begun.events.filter(e => e.said === runAnywayWords(["the webhook “Open”"], "started this item")).length,
 					1,
 					begun.events.map(e => e.said).join(" | "),
 				);

@@ -2608,7 +2608,7 @@ export const agentSession = actor({
 			let text: string;
 			if (input.choice === "run_anyway") {
 				meta.runsOthersText = Date.now();
-				text = runAnywayWords(meta.harness ?? "windlass", asked.sources, undefined, "session");
+				text = runAnywayWords(asked.sources, undefined, "session");
 			} else {
 				// Only someone else's part is left: the person's own feedback in the same batch still runs.
 				const pending = meta.githubFeedback?.pending;

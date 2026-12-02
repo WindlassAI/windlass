@@ -215,8 +215,8 @@ export function payerWords(payer: RunPayer | null | undefined): string | null {
  */
 export function otherAgentPlanApproval(agent: HarnessId): string {
 	return capabilitiesOf(agent).planVerdict
-		? "With automatic approval on, Windlass checks its plans where something pays for Windlass, and it checks them itself where nothing does."
-		: "You approve its plans. With automatic approval on, only Windlass's plan check can approve one, where something pays for Windlass.";
+		? "With automatic approval on, its plans are checked for you."
+		: "You approve its plans unless automatic approval is on and something pays for Windlass.";
 }
 
 /**

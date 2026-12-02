@@ -4469,8 +4469,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				id: String(ended.turn),
 				name: "RESEND_API_KEY",
 				why: "The release script sends the notes through Resend, and its integration test calls the API. Without the key the test is skipped, so the email step would ship unverified.",
-				notice:
-					"This request came through the agent's host tool connection.\nIf supplied, this will be saved for this repository: its agents will have it.",
+				notice: "If supplied, this will be saved for this repository: its agents will have it.",
 			};
 			mailing.timeline.splice(mailEnd, 0, {
 				seq: 0,
@@ -4478,7 +4477,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				turn: ended.turn,
 				kind: "platform",
 				level: "info",
-				text: `A secret was requested for ${secretRequest.name}.\n${secretRequest.notice}`,
+				text: `The agent asked for the secret ${secretRequest.name}.`,
 				secretRequest,
 			});
 			mailing.timeline.forEach((item, index) => {
@@ -4538,8 +4537,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				id: String(ended.turn),
 				name: "SLACK_WEBHOOK_URL",
 				why: "The script posts to the channel's incoming webhook. I need its URL to try the post once.",
-				notice:
-					"This request came through the agent's host tool connection.\nIf supplied, this will be saved for your account: every agent of yours will have it.",
+				notice: "If supplied, this will be saved for your account: every agent of yours will have it.",
 			};
 			pinging.timeline.splice(pingEnd, 0, {
 				seq: 0,
@@ -4547,7 +4545,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				turn: ended.turn,
 				kind: "platform",
 				level: "info",
-				text: `A secret was requested for ${secretRequest.name}.\n${secretRequest.notice}`,
+				text: `The agent asked for the secret ${secretRequest.name}.`,
 				secretRequest,
 			});
 			pinging.timeline.forEach((item, index) => {
@@ -8033,7 +8031,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					level: "info",
 					text:
 						input.choice === "run_anyway"
-							? runAnywayWords("windlass", asked.sources, undefined, "session")
+							? runAnywayWords(asked.sources, undefined, "session")
 							: sessionWords.left(asked.sources),
 					othersText: { ...asked, answer: input.choice },
 				});

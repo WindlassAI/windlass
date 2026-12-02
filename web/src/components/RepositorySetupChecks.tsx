@@ -135,18 +135,13 @@ export function RepositorySetupChecks({
 		guide:
 			"A short guide for agents with the commands to run, change recipes and traps. A second reviewer checks every line first.",
 	};
-	// The wiring pass's read-only kind (`diagnosis.wiring.readOnly`): by the agent's tools, or by instruction only.
 	const wiring = data.diagnosis?.wiring;
-	const readOnlyLine = wiring?.readOnly ? (
-		<p className="usage-note rob-readonly">
-			{wiring.readOnly === "tools"
-				? "Code reading was read-only by its tools: the agent could only list and read files."
-				: "Code reading was read-only by instruction only: the agent could run commands."}
-			{wiring.outcome !== "ran" && wiring.reason ? ` It did not finish: ${wiring.reason}` : null}
-		</p>
-	) : wiring && wiring.outcome !== "ran" && wiring.reason ? (
-		<p className="usage-note rob-readonly">Code reading did not run: {wiring.reason}</p>
-	) : null;
+	const wiringLine =
+		wiring && wiring.outcome !== "ran" && wiring.reason ? (
+			<p className="usage-note rob-readonly">
+				Code reading did not {wiring.readOnly ? "finish" : "run"}: {wiring.reason}
+			</p>
+		) : null;
 	// What the server said went wrong: the latest run's own error (the failed card shows it itself), and a failed
 	// read of the default branch for this page.
 	const runProblem = stage === "failed" || stage === "running" ? null : data.runError;
@@ -543,7 +538,7 @@ export function RepositorySetupChecks({
 									</ul>
 								</>
 							) : null}
-							{readOnlyLine}
+							{wiringLine}
 						</div>
 						{questionsBox}
 					</div>
@@ -722,7 +717,7 @@ export function RepositorySetupChecks({
 								Check pull requests for broken guide references
 							</label>
 						)}
-						{stage !== "review" ? readOnlyLine : null}
+						{stage !== "review" ? wiringLine : null}
 						{notesFold}
 						{stage !== "review" && !!data.diagnosis?.leftOut?.length && (
 							<div className="setup-result">

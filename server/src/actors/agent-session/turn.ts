@@ -439,13 +439,6 @@ function refuseUntrusted(
 	throw new TurnProblem(stop.reason);
 }
 
-function unmarked(c: Ctx, t: TurnScope, text: string) {
-	if (t.meta.untrustedUnmarkedNoted) return;
-	t.meta.untrustedUnmarkedNoted = true;
-	note(c, t.turn, "warn", text);
-	void persist(c);
-}
-
 /** Told the first time the agent says anything: from then on a resume continues its conversation of this turn. */
 function prompted(c: Ctx, t: TurnScope) {
 	if (!t.run || t.run.prompted) return;
@@ -617,7 +610,6 @@ function secretRequestHandler(
 	turn: number,
 	item: ActiveTurn["item"],
 	redactor: Redactor,
-	acp: boolean,
 	isOpen: () => boolean,
 ): NonNullable<RunTurnInput["onRequestSecret"]> {
 	return async (request, withdrawn) => {
@@ -657,14 +649,14 @@ function secretRequestHandler(
 		// Another tool call or a third-party event may have landed during the lookups.
 		const current = validate();
 		if (!current.request) return refuse(current.told);
-		const notice = secretRequestNotice(acp, !setupProjectOf(meta));
+		const notice = secretRequestNotice(!setupProjectOf(meta));
 		const secretRequest = { ...current.request, notice, id: String(turn) };
 		meta.secretRequest = secretRequest;
 		append(c, {
 			turn,
 			kind: "platform",
 			level: "info",
-			text: `A secret was requested for ${name}.\n${notice}`,
+			text: `The agent asked for the secret ${name}.`,
 			secretRequest,
 		});
 		await persist(c);
@@ -1207,7 +1199,7 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 				: undefined;
 	const onRequestSecret: RunTurnInput["onRequestSecret"] =
 		!planner && !reviewer && (!item || typeof item.row.asksLeft === "number") && platformTool("request_secret")
-			? secretRequestHandler(c, meta, turn, item, held.redactor, caps.events === "acp", () => t.open)
+			? secretRequestHandler(c, meta, turn, item, held.redactor, () => t.open)
 			: undefined;
 	// Only a builder with a remaining question allowance may ask its owner.
 	const onAsk: RunTurnInput["onAsk"] =
@@ -1643,8 +1635,6 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const ownServers =
 		takesServersInSessionNew(capabilitiesOf(meta.harness)) && turnTakesOwnServers({ planner, reviewer });
 	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
-	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
-	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(c, t, l, {
 		...launchInput(t, l),
 		// Nobody answers an item's or a setup's turn: each request the agent still asks is allowed once in its sandbox.
@@ -1814,8 +1804,6 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 		secrets: setupProjectOf(meta) ? held.opened.map(({ name }) => ({ name })) : null,
 		accountSecrets: accountSecretsFor(held.account, held.opened).map(secret => secret.name),
 	};
-	// Told of no source (above): the timeline says once that the text went labelled only.
-	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(c, t, l, windlassInputOf(c, t, l, servers, clearPlanner));
 	// On a checks-only delivery run every saved command the native diff-based gate omitted.
 	if (

@@ -363,7 +363,7 @@ describe("an agent's mode on its page", () => {
 				?.querySelector("[class*=warn], [class*=open]:not(.outcome-open)"),
 		).toBeNull();
 		expect(sandbox).toContain(
-			"commands in this container can use your Claude login. Runners without a credential relay also expose the setup token.",
+			"commands in this container can use your Claude login. Update the runner: on this one, commands can also read the setup token.",
 		);
 		expect(sandbox).toContain("approvalAutoAutomatically assess tool permissions.");
 		expect(sandbox).not.toContain("ChatGPT");
@@ -393,7 +393,7 @@ describe("an agent's mode on its page", () => {
 		expect(panelMode()).toBe("Full");
 		const facts = host.querySelector("#panel-sandbox")?.closest("section")?.textContent;
 		expect(facts).toContain("your ChatGPT sign-in is never in the sandbox");
-		expect(facts).toContain("Approved local MCP servers can read each token.");
+		expect(facts).toContain("Commands can read this turn's access token. It lasts about an hour.");
 	});
 
 	it("draws no picker for a work item's agent, and says its profile's mode in the panel", async () => {
