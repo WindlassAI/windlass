@@ -1323,7 +1323,8 @@ function partMenu(row: AgentRow, account: RunAccount | null) {
 	const onDefault = new Set(choices.filter(choice => choice.refused && choice.onDefault).map(choice => choice.agent));
 	const chosenOptions = account ? partOptions(account, row, harness && { harness }) : null;
 	const offered = chosenOptions ? offeredAt(chosenOptions) : null;
-	const unpaid = chosenOptions ? unpaidGroup(unpaidAt(chosenOptions)) : null;
+	const unpaidModels = chosenOptions ? unpaidAt(chosenOptions) : [];
+	const unpaid = unpaidGroup(unpaidModels, model ?? "");
 	const onAgent = (agent: HarnessId | null) => {
 		if (!agent) return row.onAgent(unpinned ?? null);
 		if (onDefault.has(agent)) return row.onAgent(cleanAgent({ harness: agent }) ?? null);
@@ -1338,6 +1339,7 @@ function partMenu(row: AgentRow, account: RunAccount | null) {
 				offered,
 				chosen: model ?? "",
 				inherit: { label: "The feature's model" },
+				unpaid: unpaidModels,
 				// The model alone: the agent stays as it was, chosen or decideRun's. A new model drops the old one's effort.
 				onChoose: chosen => row.onAgent(cleanAgent({ harness, model: chosen }) ?? null),
 			}),

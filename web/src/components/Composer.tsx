@@ -271,7 +271,7 @@ export function Composer({
 	const { offered, unpaid } = useMemo(() => {
 		if (!account || !run) return { offered: null, unpaid: null };
 		const options = runOptions(account, { item: { harness: agent } }, "session", { agent, place: run.place });
-		return { offered: offeredAt(options, run.place), unpaid: unpaidGroup(unpaidAt(options)) };
+		return { offered: offeredAt(options, run.place), unpaid: unpaidAt(options) };
 	}, [account, agent, placeKey]);
 	const chosenRun = chosenModel ? offered?.find(one => one.model === chosenModel)?.run : undefined;
 	// The model as the agent spells it: the session's, or the chosen one as decideRun spelled it.
@@ -451,8 +451,8 @@ export function Composer({
 			locked={agent}
 			onAgent={() => undefined}
 			groups={[
-				...offeredGroups({ offered, chosen: currentModel ?? "", onChoose: setChosenModel }),
-				...(unpaid ? [unpaid] : []),
+				...offeredGroups({ offered, chosen: currentModel ?? "", onChoose: setChosenModel, unpaid: unpaid ?? [] }),
+				...[unpaidGroup(unpaid ?? [], currentModel ?? "")].filter(group => group !== null),
 			]}
 			empty={offered === null ? "Reading the models…" : "No model runs here with what you connected."}
 			side="top"
