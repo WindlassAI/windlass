@@ -366,7 +366,7 @@ export function RepositorySettings({ page }: { page: RepositoryPage }) {
 				<SettingsGroup
 					id="repo-group-runs"
 					title="Overrides"
-					lede={`${name} runs where your defaults say, with your default agent. Override either here for this repository only.`}
+					lede={`${name} runs with your defaults from Settings → Runs. Change a field here to set it for this repository only.`}
 				>
 					<RepositoryOverrides
 						account={account}

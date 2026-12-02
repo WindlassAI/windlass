@@ -8,12 +8,26 @@ import { saveAuth } from "../lib/authStore";
 import { AppProvider, useApp, useAuth } from "../state/app";
 import { useAccount } from "../state/hooks";
 import { withChatgpt } from "../test/connected";
-import { chooseOption } from "../test/select";
-import { DefaultAgent, RepositoryOverrides } from "./RunSettings";
+import { chooseOption, optionsOf } from "../test/select";
+import { DefaultRuns, RepositoryOverrides } from "./RunSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it("shows a repository's inherited place and agent with their source, overrides one, and goes back to the default", async () => {
+/** A field of the form by its label's words, and its "from your default" or "Use your default". */
+function fieldsOf(host: HTMLElement) {
+	const field = (label: string) =>
+		[...host.querySelectorAll<HTMLElement>(".run-fields .field")].find(
+			one => one.querySelector(".label")?.textContent === label,
+		)!;
+	return {
+		field,
+		control: (label: string) => field(label).querySelector<HTMLButtonElement>("button.select")!,
+		from: (label: string) => field(label).querySelector(".run-from")?.textContent ?? null,
+		reset: (label: string) => field(label).querySelector<HTMLButtonElement>(".run-reset"),
+	};
+}
+
+it("shows a repository's inherited fields dimmed, overrides each in place, and goes back to the default", async () => {
 	const client = withChatgpt(createMockClient({ pace: 0 }));
 	const auth = {
 		token: "mock:user:u_over:ada@example.com",
@@ -23,6 +37,7 @@ it("shows a repository's inherited place and agent with their source, overrides 
 	await user.saveAccountDefaults({
 		place: { machine: "m_nas" },
 		placeFallback: "wait",
+		harness: "claude",
 	});
 	const start = (await user.repository(7103)).defaults;
 	saveAuth("mock", auth);
@@ -43,71 +58,71 @@ it("shows a repository's inherited place and agent with their source, overrides 
 	const settle = async () => {
 		for (let i = 0; i < 10; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
 	};
-	const row = (title: string) =>
-		[...host.querySelectorAll<HTMLElement>(".run-row")].find(
-			r => r.querySelector(".run-row-title")?.textContent === title,
-		)!;
-	const press = async (scope: HTMLElement, label: string) => {
-		await act(async () => [...scope.querySelectorAll("button")].find(b => b.textContent === label)!.click());
+	const { control, from, reset } = fieldsOf(host);
+	const press = async (button: HTMLButtonElement | null) => {
+		await act(async () => button!.click());
 		await settle();
 	};
 	try {
 		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
 		await settle();
-		expect(row("Place").textContent).toContain("nas · waits when offline");
-		expect(row("Place").textContent).toContain("your default");
-		// Folded: nothing to edit until it is overridden.
-		expect(row("Place").querySelector(".select")).toBeNull();
-		await press(row("Place"), "Override for this repository");
-		await chooseOption(row("Place").querySelector<HTMLElement>(".select")!, "hosted");
+		// Every field is in view, inherited, dimmed, and says so: no rows to open.
+		expect(host.querySelector(".run-row")).toBeNull();
+		expect(control("Place").textContent).toContain("nas");
+		expect(control("Place").className).toContain("is-inherited");
+		expect(from("Place")).toBe("from your default");
+		expect(control("Model and agent").textContent).toContain("Claude Code");
+		expect(control("Model and agent").className).toContain("is-inherited");
+		expect(from("Model and agent")).toBe("from your default");
+		await chooseOption(control("Place"), "hosted");
 		await settle();
 		expect((await user.repository(7103)).defaults.place).toBe("hosted");
-		expect(row("Place").textContent).toContain("Hosted");
-		expect(row("Place").textContent).toContain("set for this repository");
-		await press(row("Place"), "Use your default");
+		expect(control("Place").className).not.toContain("is-inherited");
+		expect(from("Place")).toBeNull();
+		await press(reset("Place"));
 		expect((await user.repository(7103)).defaults.place).toBeNull();
-		expect(row("Place").textContent).toContain("your default");
-		// The agent is the last field of its row, after the model and effort.
-		const agentSelect = () => [...row("Agent").querySelectorAll<HTMLButtonElement>("button.select")].at(-1)!;
-		const chooseAgent = async () => {
-			await press(row("Agent"), "Override for this repository");
-			await chooseOption(agentSelect(), "claude");
-			await settle();
-		};
-		await chooseAgent();
-		expect((await user.repository(7103)).defaults.harness).toBe("claude");
-		// The model comes first; the agent is the last field, optional, and "Automatic" clears the one named.
-		expect(row("Agent").querySelector(".select")!.id).toMatch(/-model$/);
-		expect(agentSelect().labels?.[0]?.textContent).toBe("Agentoptional");
-		await chooseOption(agentSelect(), "");
-		await settle();
-		expect((await user.repository(7103)).defaults.harness).toBeNull();
-		expect(agentSelect().textContent).toContain("Automatic (Windlass)");
-		await chooseOption(agentSelect(), "claude");
-		await settle();
-		await press(row("Agent"), "Use your default");
-		expect(row("Place").textContent).not.toMatch(/Strict|Open/);
-		await press(row("Place"), "Override for this repository");
+		expect(from("Place")).toBe("from your default");
 		// The machine it already inherits can be pinned: choosing it saves it for the repository.
-		await chooseOption(row("Place").querySelector<HTMLElement>(".select")!, "m_nas");
+		await chooseOption(control("Place"), "m_nas");
 		await settle();
-		await chooseAgent();
-		await press(row("Agent"), "Use your default");
-		expect(row("Place").textContent).toContain("set for this repository");
 		expect((await user.repository(7103)).defaults.place).toEqual({ machine: "m_nas" });
-		expect(row("Agent").textContent).toContain("Windlass");
-		expect(row("Plans & reviews").textContent).toContain("your default");
-		await press(row("Plans & reviews"), "Override for this repository");
-		await press(row("Plans & reviews"), "Same as building");
+		expect(host.textContent).not.toMatch(/Strict|Open/);
+		// A model the inherited agent can't run says it sets the agent, and picking it saves both: nothing is refused.
+		const rows = await optionsOf(control("Model and agent"));
+		const other = rows.find(row => row.textContent?.includes("Sets the agent to"));
+		expect(other).toBeDefined();
+		await act(async () => other!.click());
+		await settle();
+		const switched = (await user.repository(7103)).defaults;
+		expect(switched.model).toBe(other!.dataset.value);
+		expect(switched.harness).not.toBeNull();
+		expect(switched.harness).not.toBe("claude");
+		expect(host.querySelector(".run-section .tone-warn")).toBeNull();
+		expect(from("Model and agent")).toBeNull();
+		await press(reset("Model and agent"));
+		expect((await user.repository(7103)).defaults).toMatchObject({ harness: null, model: null, effort: null });
+		expect(control("Model and agent").textContent).toContain("Claude Code");
+		// The agent alone, from the menu's row of logos.
+		await optionsOf(control("Model and agent"));
+		await act(async () => document.querySelector<HTMLButtonElement>('.agent-switch [data-agent="windlass"]')!.click());
+		await settle();
+		expect((await user.repository(7103)).defaults.harness).toBe("windlass");
+		await press(reset("Model and agent"));
+		expect((await user.repository(7103)).defaults.harness).toBeNull();
+		// Plans & reviews, and what pays: Pay with itself is in Settings → Runs.
+		expect(host.querySelector('.run-section[aria-label="Pay with"] a')?.getAttribute("href")).toBe(
+			"/settings#settings-runs",
+		);
+		expect(from("Planning model")).toBe("from your default");
+		await act(async () => control("Planning model").click());
 		await act(async () =>
 			document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="openai/gpt-6-sol"]')!.click(),
 		);
 		await settle();
 		expect(host.querySelector(".run-said")?.textContent).toBe("Saved.");
-		expect((await user.repository(7103)).defaults).toMatchObject({ model: null, reviewModel: "openai/gpt-6-sol" });
-		expect(row("Plans & reviews").textContent).toContain("set for this repository");
-		await press(row("Plans & reviews"), "Use your default");
-		expect(row("Plans & reviews").textContent).toContain("your default");
+		expect((await user.repository(7103)).defaults).toMatchObject({ reviewModel: "openai/gpt-6-sol" });
+		await press(reset("Planning model"));
+		expect((await user.repository(7103)).defaults.reviewModel).toBeNull();
 	} finally {
 		act(() => root.unmount());
 		host.remove();
@@ -125,7 +140,7 @@ it("warns of what pays for the agent that plans and reviews, not of Windlass whe
 	};
 	saveAuth("mock", auth);
 	function Page() {
-		return createElement(DefaultAgent, { account: useAccount() });
+		return createElement(DefaultRuns, { account: useAccount() });
 	}
 	const host = document.body.appendChild(document.createElement("div"));
 	const root = createRoot(host);
@@ -163,19 +178,16 @@ it("refuses on a repository's page a saved model no agent lists, with a way to p
 	}
 	const host = document.body.appendChild(document.createElement("div"));
 	const root = createRoot(host);
-	const row = (title: string) =>
-		[...host.querySelectorAll<HTMLElement>(".run-row")].find(
-			r => r.querySelector(".run-row-title")?.textContent === title,
-		);
+	const row = (title: string) => host.querySelector<HTMLElement>(`.run-section[aria-label="${title}"]`);
 	try {
 		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
-		expect(row("Agent")?.textContent).not.toContain("Automatic (");
-		expect(row("Agent")?.textContent).toContain("GPT-5.5 Terra isn't offered on Hosted any more");
+		expect(row("Builds with")?.textContent).not.toContain("Automatic (");
+		expect(row("Builds with")?.textContent).toContain("GPT-5.5 Terra isn't offered on Hosted any more");
 		// One sentence with the display name: the raw id is not said, and "Pick another model" is the button.
-		expect(row("Agent")?.textContent).not.toContain("openai/gpt-5.5-terra");
-		expect(row("Agent")?.textContent).not.toContain("paid the same way");
-		const pick = row("Agent")?.querySelector<HTMLButtonElement>('[data-action="pick-model"]');
+		expect(row("Builds with")?.textContent).not.toContain("openai/gpt-5.5-terra");
+		expect(row("Builds with")?.textContent).not.toContain("paid the same way");
+		const pick = row("Builds with")?.querySelector<HTMLButtonElement>('[data-action="pick-model"]');
 		expect(pick?.textContent).toBe("Pick another model");
 		await act(async () => pick!.click());
 		expect(document.querySelector('[role="menuitemradio"][data-value="openai/gpt-6.1-sol"]')).not.toBeNull();

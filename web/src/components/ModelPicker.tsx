@@ -169,6 +169,7 @@ export function EffortSelect({
 	model,
 	onChange,
 	disabled = false,
+	inherited = value === "",
 }: {
 	id?: string;
 	efforts: readonly string[];
@@ -176,6 +177,8 @@ export function EffortSelect({
 	model: string;
 	onChange(level: string): void;
 	disabled?: boolean;
+	/** The value follows another layer: dimmed. */
+	inherited?: boolean;
 }) {
 	const fallback = useId();
 	const spec: MenuSpec = {
@@ -192,7 +195,7 @@ export function EffortSelect({
 					type="button"
 					{...props}
 					id={id ?? fallback}
-					className={`select picker-effort${value === "" ? " is-inherited" : ""}`}
+					className={`select picker-effort${inherited ? " is-inherited" : ""}`}
 					data-picker="effort"
 					data-value={value}
 					disabled={disabled}

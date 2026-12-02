@@ -4,7 +4,7 @@ import { ApiTokens } from "../components/ApiTokens";
 import { Schedules } from "../components/Schedules";
 import { Webhooks } from "../components/Webhooks";
 import { SettingsSecrets } from "../components/Secrets";
-import { DefaultAgent } from "../components/RunSettings";
+import { DefaultRuns } from "../components/RunSettings";
 import { CopyButton } from "../components/Copy";
 import { GithubSettings } from "../components/GithubSettings";
 import { GitlabSettings, useGitlabSettings } from "../components/GitlabSettings";
@@ -76,33 +76,25 @@ export function Settings() {
 				</SettingsGroup>
 
 				<SettingsGroup
-					id="settings-models"
-					title="Models"
+					id="settings-runs"
+					title="Runs"
 					lede={
 						<>
-							The model your work uses, unless a repository or an item says otherwise. The agent follows from what you
-							connect. Plans and API keys are on{" "}
+							What your work builds with, where it runs and what pays, unless a repository or an item says otherwise.
+							Plans and API keys are on{" "}
 							<a className="link" {...linkProps({ name: "connections" })}>
 								Connections →
 							</a>
 						</>
 					}
 				>
-					<section className="usage-section" aria-label="Default models">
+					<section className="usage-section" aria-label="Run defaults">
 						{settings === null && account.error ? (
 							<SettingsPending subject="Your settings" error={account.error} reload={account.reload} />
 						) : (
-							<DefaultAgent account={account} />
+							<DefaultRuns account={account} />
 						)}
 					</section>
-					<div className="settings-row">
-						<span className="settings-row-text">
-							Your Claude and ChatGPT plans and your API keys are on Connections.
-						</span>
-						<a className="button button-outline button-small settings-row-end" {...linkProps({ name: "connections" })}>
-							Open Connections
-						</a>
-					</div>
 				</SettingsGroup>
 
 				<SettingsGroup id="settings-tools" title="Tools" lede="Your own MCP servers, and the secrets they read.">

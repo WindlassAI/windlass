@@ -3,7 +3,7 @@
  * `credentialRows`), then the agent and model that run work with nothing chosen, what each paired machine runs on,
  * and, for a provider with both a plan and a key, what happens at the plan's limit (Pay with, saved per agent in the
  * user's actor: server/src/pay-with.ts). One connection is enough: the agent follows from it (decideRun with nothing
- * saved), and Settings → Models overrides it; where a feature won't run with what is linked, the page says so. A link names a row as the fragment (`/connections#plan-openai`); an agent's Hosted
+ * saved), and Settings → Runs overrides it; where a feature won't run with what is linked, the page says so. A link names a row as the fragment (`/connections#plan-openai`); an agent's Hosted
  * anchor (`#codex-hosted`) lands on the plan or key that pays or would pay for it.
  */
 import { type HarnessId, type MachineSummary, type ModelList, PLAN_NAMES, type PlanProvider } from "@contract";
@@ -318,8 +318,8 @@ const capitalize = (words: string) => words.charAt(0).toUpperCase() + words.slic
 
 function RunsYourWork({ now }: { now: RunNow }) {
 	const settingsLink = (
-		<a className="link" {...linkProps({ name: "settings", section: "settings-models" })}>
-			Settings → Models
+		<a className="link" {...linkProps({ name: "settings", section: "settings-runs" })}>
+			Settings → Runs
 		</a>
 	);
 	// A connected plan whose check failed is why nothing pays: the server's sentence for it says what to do.

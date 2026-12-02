@@ -29,8 +29,7 @@ import { absoluteTime, clockTime, plural, relativeTime, spelledDuration } from "
 import { linkProps, navigate } from "../lib/router";
 import { cellId } from "../lib/connections";
 import { useApp, useAuth } from "../state/app";
-import { useAccount, useNow } from "../state/hooks";
-import { DefaultPlace, DefaultPlaceSkeleton } from "../components/RunSettings";
+import { useNow } from "../state/hooks";
 import { LoadError, Segmented, SkeletonRows } from "../components/ui";
 import { SOURCE_NAMES } from "../lib/models";
 import {
@@ -1149,7 +1148,6 @@ function useMachineLimit(): number | null {
 export function Machines({ adding }: { adding: boolean }) {
 	const { platform } = useApp();
 	const machines = useMachines();
-	const account = useAccount();
 	const now = useNow(30_000);
 	const [removing, setRemoving] = useState<MachineSummary | null>(null);
 	const info = platform.info?.machines ?? null;
@@ -1211,39 +1209,22 @@ export function Machines({ adding }: { adding: boolean }) {
 						/>
 					</section>
 				) : (
-					// The page's own shape while it loads: where work runs, then the list.
-					<>
-						<section className="usage-section" aria-labelledby="machines-default">
-							<h2 className="usage-title" id="machines-default">
-								Where work runs
-							</h2>
-							<p className="usage-lede">
-								Your default for work items and new agents. A repository or an item can choose another place.
-							</p>
-							<div className="usage-card run-card">
-								<DefaultPlaceSkeleton />
-							</div>
-						</section>
-						<section className="usage-section">
-							<SkeletonRows label="Loading your machines" rows={2} chips={2} />
-						</section>
-					</>
+					// The page's own shape while it loads: the list.
+					<section className="usage-section">
+						<SkeletonRows label="Loading your machines" rows={2} chips={2} />
+					</section>
 				)
 			) : (
 				<>
 					{machines.error ? <LoadError inline stale error={machines.error} reload={machines.reload} /> : null}
 
-					<section className="usage-section" aria-labelledby="machines-default">
-						<h2 className="usage-title" id="machines-default">
-							Where work runs
-						</h2>
-						<p className="usage-lede">
-							Your default for work items and new agents. A repository or an item can choose another place.
-						</p>
-						<div className="usage-card run-card">
-							<DefaultPlace account={account} />
-						</div>
-					</section>
+					<p className="usage-lede machines-default">
+						Where work runs by default is in{" "}
+						<a className="link" {...linkProps({ name: "settings", section: "settings-runs" })}>
+							Settings → Runs
+						</a>
+						.
+					</p>
 
 					<section className="usage-section" aria-labelledby="machines-list">
 						<h2 className="usage-title" id="machines-list">

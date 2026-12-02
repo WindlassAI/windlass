@@ -149,7 +149,7 @@ it("lists what is connected first, says what it is used for, and lands an agent'
 	expect(row("plan-openai")?.className).toContain("conn-target");
 	expect(section("runs")?.textContent).toContain("Windlass on");
 	expect(section("runs")?.textContent).toContain("Picked from what you connected.");
-	expect(section("runs")?.querySelector('a[href="/settings#settings-models"]')).not.toBeNull();
+	expect(section("runs")?.querySelector('a[href="/settings#settings-runs"]')).not.toBeNull();
 	// A key alone has no plan limit to choose for; no machines, no machine section.
 	expect(section("pay")).toBeNull();
 	expect(section("machines")).toBeNull();
@@ -526,14 +526,14 @@ it("says what could not be read, section by section, and tells what runs only on
 	expect(problem()?.textContent).toContain("The server did not answer.");
 });
 
-it("leaves only the model defaults in Settings, with the way to Connections", async () => {
+it("leaves only the run defaults in Settings, with the way to Connections", async () => {
 	client = createMockClient({ pace: 0, machine: "none" });
 	render("/settings");
 	await settle();
 	expect(host.querySelector("#plan-openai")).toBeNull();
 	expect(host.querySelector("#key-openai")).toBeNull();
-	const moved = host.querySelector("#settings-models");
-	expect(moved?.textContent).toContain("are on Connections");
+	const moved = host.querySelector("#settings-runs");
+	expect(moved?.textContent).toContain("Plans and API keys are on");
 	expect(moved?.querySelector('a[href="/connections"]')).not.toBeNull();
 });
 
