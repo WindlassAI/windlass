@@ -110,10 +110,16 @@ function separately(context: RunContext, role: RunRole, ask: RunAsk, account = A
 		byDefault: shown(withItem(context, { [key]: null }), role, ask, account),
 		automatic: shown(withItem(context, { harness: null }), role, ask, account),
 		offered: offeredModels(account, context, role, ask),
-		refusals: AGENT_ORDER.map(agent => ({
-			agent,
-			refused: shown(withItem(context, { harness: agent }), role, ask, account).refused ?? null,
-		})),
+		refusals: AGENT_ORDER.map(agent => {
+			const on = decideRun(account, withItem(context, { harness: agent }), role, ask);
+			const own = decideRun(account, withItem(context, { harness: agent, [key]: null }), role, ask);
+			const forModel = isRefused(on) && !!on.model;
+			return {
+				agent,
+				refused: shown(withItem(context, { harness: agent }), role, ask, account).refused ?? null,
+				onDefault: forModel && (!isRefused(own) || own.code === "bad_effort"),
+			};
+		}),
 		efforts: runEfforts(account, run),
 	};
 }
@@ -168,6 +174,13 @@ test("agent refusals and the automatic pick, for the context's model and for ano
 	assert.equal(refusals.windlass, null);
 	assert.equal(refusals.codex, null);
 	assert.match(refusals.claude ?? "", /Claude Code/);
+	// Claude Code is refused only for the model: on its own default it runs, so choosing it switches to that default.
+	const onDefault = Object.fromEntries(agentChoices(options).map(one => [one.agent, one.onDefault]));
+	assert.equal(onDefault.claude, true);
+	assert.equal(onDefault.windlass, false);
+	// OpenCode needs an OpenAI key for GPT-6 Sol (no plan pays OpenCode), but the Anthropic key pays for its default.
+	assert.match(refusals.opencode ?? "", /OpenAI key/);
+	assert.equal(onDefault.opencode, true);
 	// FeaturePlan's `agentsFor(…, model)`: the agents a model runs on, as the item's choice.
 	const onSonnet = agentChoices(options, "anthropic/claude-sonnet-4-5")
 		.filter(one => !one.refused)

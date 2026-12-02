@@ -729,15 +729,32 @@ export function offeredAt(options: RunOptions, place?: DefaultPlace): OfferedMod
 	});
 }
 
+/** An agent as a picker offers it: decideRun's refusal of it on the model, and whether it runs on its own default. */
+export interface AgentChoiceRun {
+	agent: HarnessId;
+	refused: string | null;
+	/**
+	 * Refused on the model (it can't run it, nothing pays for that model, or its effort): with no model chosen it runs,
+	 * on its own default. Choosing the agent then switches to that default, so no agent is a dead end because of the model.
+	 */
+	onDefault: boolean;
+}
+
 /**
  * Every agent in AGENT_ORDER chosen in the item's layer on `model` (canonical; absent: the context's own), with
- * decideRun's refusal of it, or null where it runs.
+ * decideRun's refusal of it, or null where it runs, and whether it runs on its own default where the model refuses it.
  */
-export function agentChoices(options: RunOptions, model?: string): { agent: HarnessId; refused: string | null }[] {
-	return AGENT_ORDER.map(agent => ({
-		agent,
-		refused: asShown(options.decide({ agent, ...(model && { model }) })).refused ?? null,
-	}));
+export function agentChoices(options: RunOptions, model?: string): AgentChoiceRun[] {
+	return AGENT_ORDER.map(agent => {
+		const decision = options.decide({ agent, ...(model && { model }) });
+		let onDefault = false;
+		// Any refusal with a model in play may be the model's: the agent with none chosen says whether it is.
+		if (isRefused(decision) && decision.model) {
+			const own = options.decide({ agent, model: null });
+			onDefault = !isRefused(own) || own.code === "bad_effort";
+		}
+		return { agent, refused: asShown(decision).refused ?? null, onDefault };
+	});
 }
 
 /** The efforts the run's model takes, as its agent lists them where it runs. */
