@@ -33,7 +33,7 @@ Types and inputs:
 - `./types.ts` defines `FactoryItem`, `Fact`, `Effect`, `Outcome`, `Question`, `Run` and gate evidence; it re-exports item types from `server/src/contract.ts`.
 - `./answered.ts` maps `ChoiceId` to button labels and words a logged answer.
 - `./intake.ts` turns GitHub, Linear, Jira and Slack text into item input and bindings, with the refusal sentences.
-- `./decide-run.ts` holds `decideRun`: the agent, model (spelled for the agent), effort, payer and place of every run for each `RunRole`, or a refusal that says what to change; `offeredModels` is what a picker lists.
+- `./decide-run.ts` holds `decideRun`: the agent, model (spelled for the agent), effort, payer and place of every run for each `RunRole`, or a refusal that says what to change; `offeredModels` is what a picker lists. `runOptions` decides a picker's place × agent × model choices once each, and its selectors (`chosenRun`, `defaultModelRun`, `automaticRun`, `offeredAt`, `agentChoices`, `chosenEfforts`, `offeredElsewhere`) answer every picker from it; `server/src/factory/run-options.test.ts` holds them to the separate calls.
 - `./agent-models.ts` holds `modelsAt`: the models every agent can run at a place (Hosted, a machine, any machine), from the account's list, its keys and plans, and what each machine reported. `server/src/factory/agent-models.test.ts` holds it to the readers it replaced.
 - `./default-place.ts` picks a saved place and checks machines for room and allowed profiles.
 - `./placement.ts` turns a planner's named places into destinations from the owner's inventory.
