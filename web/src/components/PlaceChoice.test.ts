@@ -1,31 +1,27 @@
-/** The harnesses the composer offers on a machine, for an agent and for a work item. */
+/** What the launch form says of a place and of the checks a pull request gets. */
 import type { MachineSummary } from "@contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { OPENCODE } from "../../../server/src/sandbox/harnesses.js";
-import { offeredHarnesses, onPullRequest } from "./PlaceChoice";
+import { machineUnusable, onPullRequest } from "./PlaceChoice";
 
-const machine = (harnesses: { id: string; signIn: string; modes?: string[] }[]) =>
+const machine = (over: Partial<MachineSummary>) =>
 	({
 		machineId: "m_1",
 		name: "Bench",
+		status: "online",
 		warnings: [],
-		// As the server lists a signed-in agent: with the method it signed in by.
-		harnesses: harnesses.map(h => ({
-			...(h.signIn === "token" && h.id === "codex" && { method: "chatgpt" }),
-			...(h.signIn === "token" && h.id === "claude" && { method: "subscription" }),
-			...h,
-		})),
+		harnesses: [],
 		profile: { id: "docker-hardened", available: true },
+		...over,
 	}) as unknown as MachineSummary;
 
-describe("offeredHarnesses", () => {
-	it("lists the agents the machine reports, Codex among them", () => {
-		const bench = machine([
-			{ id: "claude", signIn: "token" },
-			{ id: "opencode", signIn: "none" },
-			{ id: "codex", signIn: "token" },
-		]);
-		expect(offeredHarnesses(bench).map(h => h.id)).toEqual(["claude", "opencode", "codex"]);
+describe("machineUnusable", () => {
+	it("takes a connected machine, and says why not for one still connecting or without sandboxes", () => {
+		expect(machineUnusable(machine({}), "0.0.0", "item")).toBeNull();
+		expect(machineUnusable(machine({ profile: null, status: "waiting" }), "0.0.0", "agent")).toBe("Not connected yet.");
+		const busy = machine({ profile: { id: "docker-hardened", available: false } as MachineSummary["profile"] });
+		expect(machineUnusable(busy, "0.0.0", "agent")).toBeNull();
+		expect(machineUnusable(busy, "0.0.0", "item")).toBe("Can't run sandboxes right now.");
 	});
 });
 
