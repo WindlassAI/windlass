@@ -21,6 +21,8 @@ export interface AgentChoice {
 	id: HarnessId;
 	state: AgentState;
 	reason?: string;
+	/** What taking it changes besides the agent ("switches to its default model", "moves to nas"): it is still open to take. */
+	note?: string;
 }
 
 export interface AgentModelMenuOptions {
@@ -55,11 +57,20 @@ interface Stop {
 	pick: boolean;
 	/** Why it can't be taken; null when it can. */
 	blocked: string | null;
+	/** What taking it changes besides the agent. */
+	note: string | null;
 }
 
 function stopsOf({ agents, auto, locked }: Pick<AgentModelMenuOptions, "agents" | "auto" | "locked">): Stop[] {
 	const running = locked ? `${HARNESS_NAMES[locked]} is running this session.` : null;
-	const autoStop: Stop = { id: null, name: "Auto", pressed: !locked && auto, pick: false, blocked: running };
+	const autoStop: Stop = {
+		id: null,
+		name: "Auto",
+		pressed: !locked && auto,
+		pick: false,
+		blocked: running,
+		note: null,
+	};
 	return [
 		autoStop,
 		...agents.map(agent => {
@@ -70,6 +81,7 @@ function stopsOf({ agents, auto, locked }: Pick<AgentModelMenuOptions, "agents" 
 				pressed: locked ? locked === agent.id : agent.state === "chosen",
 				pick: !locked && auto && agent.state === "auto-pick",
 				blocked: locked ? (locked === agent.id ? null : running) : refused,
+				note: locked || refused ? null : (agent.note ?? null),
 			};
 		}),
 	];
@@ -139,14 +151,17 @@ export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 						stop.pressed && "agent-switch-chosen",
 						stop.pick && "agent-switch-pick",
 						focus === index && "agent-switch-focus",
+						stop.note && "agent-switch-moves",
 					]
 						.filter(Boolean)
 						.join(" ");
 					const tip = stop.blocked
 						? `${stop.name}: ${stop.blocked}`
-						: stop.pick
-							? `${stop.name} · Auto's pick`
-							: stop.name;
+						: stop.note
+							? `${stop.name} · ${stop.note}`
+							: stop.pick
+								? `${stop.name} · Auto's pick`
+								: stop.name;
 					return (
 						<Tooltip key={stop.id ?? "auto"} content={tip}>
 							<button
@@ -158,6 +173,7 @@ export function agentModelMenu(options: AgentModelMenuOptions): MenuSpec {
 								data-state={stop.pick ? "auto-pick" : undefined}
 								aria-pressed={stop.pressed}
 								aria-label={stop.name}
+								aria-description={stop.note ?? undefined}
 								aria-disabled={stop.blocked !== null || undefined}
 								onPointerDown={event => event.preventDefault()}
 								onClick={() => take(index)}

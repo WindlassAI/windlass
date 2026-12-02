@@ -131,6 +131,20 @@
 	border-style: dashed;
 	border-color: var(--ink-faint);
 }
+/* An agent that also changes the model or the place when taken: a small mark, its tooltip saying what. */
+.agent-switch-moves {
+	position: relative;
+}
+.agent-switch-moves::after {
+	content: "";
+	position: absolute;
+	top: 3px;
+	right: 3px;
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--info);
+}
 .picker-agent-line {
 	flex-basis: 100%;
 	margin: 0;

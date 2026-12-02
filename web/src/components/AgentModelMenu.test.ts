@@ -64,6 +64,19 @@ describe("agentModelMenu", () => {
 		expect(host.querySelector(".picker-agent-line")?.textContent).toBe("Automatic · picks Windlass");
 	});
 
+	it("marks an agent that also changes the model or place, keeps it open to take, and says what", () => {
+		const onAgent = vi.fn();
+		const moving: AgentChoice[] = [
+			{ id: "windlass", state: "auto-pick" },
+			{ id: "claude", state: "available", note: "switches to its default model" },
+		];
+		const { button } = header({ agents: moving, onAgent });
+		expect(button("claude").className).toContain("agent-switch-moves");
+		expect(button("claude").getAttribute("aria-description")).toBe("switches to its default model");
+		expect(button("claude").getAttribute("aria-disabled")).toBeNull();
+		expect(button("windlass").className).not.toContain("agent-switch-moves");
+	});
+
 	it("presses a chosen agent and not Auto", () => {
 		const { button } = header({ auto: false, agents: [{ id: "claude", state: "chosen" }] });
 		expect(button("auto").getAttribute("aria-pressed")).toBe("false");
