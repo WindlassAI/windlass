@@ -74,10 +74,11 @@ it("shows a repository's inherited fields dimmed, overrides each in place, and g
 		expect(control("Model and agent").textContent).toContain("Claude Code");
 		expect(control("Model and agent").className).toContain("is-inherited");
 		expect(from("Model and agent")).toBe("from your default");
-		// The inherited Claude Code runs nowhere on Hosted, nor does Automatic here (it inherits Claude Code too): disabled, with why.
+		// The inherited Claude Code runs nowhere on Hosted, nor does Automatic here (it inherits Claude Code too): Hosted
+		// names the agent that would run there, which taking it sets for the repository.
 		const hosted = (await optionsOf(control("Place"))).find(row => row.dataset.value === "hosted")!;
-		expect(hosted.getAttribute("aria-disabled")).toBe("true");
-		expect(hosted.textContent).toContain("Claude Code");
+		expect(hosted.getAttribute("aria-disabled")).toBeNull();
+		expect(hosted.textContent).toContain("sets the agent to Windlass");
 		// The machine it already inherits can be pinned: choosing it saves it for the repository.
 		await chooseOption(control("Place"), "m_nas");
 		await settle();
@@ -310,7 +311,7 @@ it("lists a model only the machines run, saving the place with it, and goes back
 		// Opus runs nowhere on Hosted: Hosted says the default model runs there, and saves that with the place in one request.
 		const hosted = (await optionsOf(page.control("Place"))).find(one => one.dataset.value === "hosted")!;
 		expect(hosted.getAttribute("aria-disabled")).toBeNull();
-		expect(hosted.textContent).toContain("runs the agent's default model there");
+		expect(hosted.textContent).toContain("runs Windlass's default model there");
 		await act(async () => hosted.click());
 		await page.settle();
 		expect(page.saved).toHaveLength(2);

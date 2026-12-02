@@ -286,6 +286,7 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 		chosen,
 		onChoose: choose,
 		inherit: { label: inheritLabel },
+		unpaid,
 	}).map(group => ({
 		...group,
 		items: group.items.map(item => {
@@ -302,7 +303,7 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 		onChange({ model, effort: null, ...placePatch(place) }),
 	);
 	if (away) groups.push(away);
-	const unpaidRows = unpaidGroup(unpaid);
+	const unpaidRows = unpaidGroup(unpaid, chosen);
 	if (unpaidRows) groups.push(unpaidRows);
 	const choices = agentChoices(besideModel);
 	const agents = HARNESS_DISPLAY_ORDER.flatMap((agent): AgentChoice[] => {
@@ -492,8 +493,8 @@ function PlaceFields({
 		const fix = choiceOf(next)?.fix;
 		onChange({
 			...placePatch(next === "hosted" ? "hosted" : { machine: next }),
-			...(fix && "agent" in fix && { harness: null }),
-			...(fix && "model" in fix && { model: null, effort: null }),
+			...(fix?.agent !== undefined && { harness: fix.agent }),
+			...(fix?.model === null && { model: null, effort: null }),
 		});
 	};
 	const option = (value: string, label: string) => {
