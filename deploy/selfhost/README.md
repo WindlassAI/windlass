@@ -471,6 +471,8 @@ The platform and the runner name the log driver of every container they start, w
 
 `release.sh <stack env file>` releases the checked-out commit. It builds the server image, then backs up first only when the newest backup is older than `SELFHOST_RELEASE_BACKUP_MAX_AGE_HOURS` (default 6; a stop-mode backup restarts the engine). Then it replaces only the server. The engine is replaced only when its image or its Compose definition differs from the running container. In that case the server is stopped first, and it starts once the engine reports ready (see Engine readiness). On failure the previous env file is put back and the previous release started again. `SELFHOST_RELEASE_DRY_RUN=1` prints the plan and changes nothing. The script's header lists the other settings: history and log directories, minimum free disk, backup command and wait times.
 
+Each release leaves a server image of about 1.25 GB, so after a release that succeeded, release.sh runs [`prune-images.sh`](prune-images.sh). It removes the stack's server images (`<project>-server:<tag>`, with the registry digest reference a pull leaves) except this release's and the previous one's, which a rollback needs. It keeps any image a container uses, running or stopped, and any image with a tag outside `<project>-server`. Engine images and volumes are never touched. It logs one line per image and the free disk afterwards. A failed release removes nothing, and a dry run lists what would go. `SELFHOST_RELEASE_PRUNE=0` turns it off.
+
 ```sh
 SELFHOST_RELEASE_DRY_RUN=1 deploy/selfhost/release.sh "$ENV"
 deploy/selfhost/release.sh "$ENV"
@@ -484,7 +486,7 @@ The server image is built in CI. A deploy runs only after the owner approves it,
 
 - [`server-image.yml`](../../.github/workflows/server-image.yml) runs on every push to `main`. It stages the pinned Windlass and builds the Compose server service's image (repository root, `server/Dockerfile`, `production` target) for linux/arm64 on a native runner. It pushes the image as `ghcr.io/windlassai/windlass-platform-server:sha-<first 12 of the commit>` and signs it with cosign keyless.
 - [`deploy.yml`](../../.github/workflows/deploy.yml) is started by hand with a commit of `main` (blank means main's head) and `dry_run`. It runs in the `production` environment, so it waits for a required reviewer. It resolves the image's digest and assumes an AWS role through GitHub OIDC. Then it sends one AWS Systems Manager Run Command (`AWS-RunShellScript`) to the instance and waits for it, printing the host's output. The job fails when the command fails. Only one deploy runs at a time.
-- On the host, the command ([`deploy-command.sh`](deploy-command.sh) prints it) runs as the stack's user. It fetches the checkout and checks that the commit is on `origin/main`. Then it runs [`pull-release.sh`](pull-release.sh) from that commit. pull-release.sh refuses a checkout with local changes or a deploy that is already running. It checks out the commit, detached, and runs `release.sh` with `SELFHOST_RELEASE_IMAGE`. After a dry run or a failed release, it checks out the previous commit again.
+- On the host, the command ([`deploy-command.sh`](deploy-command.sh) prints it) runs as the stack's user. It fetches the checkout and checks that the commit is on `origin/main`. Then it runs [`pull-release.sh`](pull-release.sh) from that commit. pull-release.sh refuses a checkout with local changes or a deploy that is already running. It checks out the commit, detached, and runs `release.sh` with `SELFHOST_RELEASE_IMAGE`. After a dry run or a failed release, it checks out the previous commit again. Old server images are removed only once the release has succeeded and `DEPLOY_SITE_URL`, when set, answers with a 2xx or 3xx status.
 
 **One-time setup, cloud side** (AWS here; the same pattern fits other clouds):
 
@@ -515,7 +517,7 @@ SELFHOST_RELEASE_BACKUP_CMD=/home/ubuntu/backups/live-backup.sh
 
 **Roll back** by running the Deploy workflow with an earlier commit of `main`. Its image is still in the registry, so nothing is rebuilt. The engine is replaced only if its definition differs. A data migration still needs the restore described under Logs, upgrade and rollback.
 
-`deploy/selfhost/check-pull-release.sh` tests the host side without a cloud account. It uses a local `registry:2`, a stand-in image and a throwaway origin, checkout and stack env file. It dry-runs the command a deploy sends and checks the pull, tag and refusals. It removes everything it created.
+`deploy/selfhost/check-pull-release.sh` tests the host side without a cloud account. It uses a local `registry:2`, a stand-in image and a throwaway origin, checkout and stack env file. It dry-runs the command a deploy sends and checks the pull, tag and refusals. With a stand-in `docker compose`, it also runs a failed, a site-down and a successful release and checks which old server images each removes. It removes everything it created.
 
 ### Docker daemon settings
 
