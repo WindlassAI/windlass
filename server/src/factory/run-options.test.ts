@@ -314,12 +314,17 @@ test("no option is a dead end: an agent says where it runs, a place what it chan
 	const byPlace = Object.fromEntries(placeChoices(opus).map(one => [JSON.stringify(one.place), one]));
 	assert.equal(byPlace[JSON.stringify(MACHINE)]?.refused, null);
 	assert.ok(byPlace['"hosted"']?.refused);
-	assert.deepEqual(byPlace['"hosted"']?.fix, { model: null });
+	assert.deepEqual(byPlace['"hosted"']?.fix, { runs: "claude", model: null });
 	// Codex chosen: the machine has no Codex, even on a default, so Automatic runs there instead.
 	const codexOnly = runOptions(ACCOUNT, { item: { harness: "codex" } }, "builder", { place: "hosted" });
 	const box = placeChoices(codexOnly).find(one => typeof one.place === "object")!;
 	assert.ok(box.refused);
 	assert.deepEqual(box.fix, { agent: null, runs: "windlass" });
+	// An agent saved on a farther layer, which Automatic can't put aside: the fix names the agent that runs there.
+	const saved = runOptions(ACCOUNT, { account: { harness: "codex" } }, "builder", { place: "hosted" });
+	const savedBox = placeChoices(saved).find(one => typeof one.place === "object")!;
+	assert.ok(savedBox.refused);
+	assert.deepEqual(savedBox.fix, { runs: "windlass", agent: "windlass" });
 
 	// Windlass held to its plan: Sonnet needs the Anthropic key, so it is listed as unpaid, saying why.
 	const planOnly: RunAccount = {

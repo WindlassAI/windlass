@@ -781,11 +781,11 @@ export interface PlaceChoiceRun {
 	place: DefaultPlace;
 	refused: string | null;
 	/**
-	 * Where the choice as it stands can't run there: run there on the agent's own default model, or with no agent
-	 * chosen (Automatic runs `agent` there, with no model chosen where `model` is null too). Null where it runs as it is,
-	 * or nothing one change makes run.
+	 * Where the choice as it stands can't run there, the one change that lets it, and the agent that then runs (`runs`):
+	 * `model: null` runs that agent's own default; `agent: null` chooses none (Automatic); an agent names one, for a
+	 * layer that inherits an agent Automatic can't put aside. Null where it runs as it is, or no one change makes it run.
 	 */
-	fix: { model: null } | { agent: null; runs: HarnessId; model?: null } | null;
+	fix: { runs: HarnessId; agent?: HarnessId | null; model?: null } | null;
 }
 
 /** Hosted and each machine of the account, each with decideRun's refusal of the run there and the change that fixes it. */
@@ -793,15 +793,27 @@ export function placeChoices(options: RunOptions): PlaceChoiceRun[] {
 	return options.places.map(place => {
 		const decision = options.decide({ place });
 		if (!isRefused(decision)) return { place, refused: null, fix: null };
-		const refused = asShown(decision).refused ?? null;
-		const ownDefault = decision.model ? options.decide({ place, model: null }) : null;
-		if (ownDefault && !isRefused(ownDefault)) return { place, refused, fix: { model: null } };
-		const automatic = options.decide({ place, agent: null });
-		if (!isRefused(automatic)) return { place, refused, fix: { agent: null, runs: automatic.agent } };
-		const bare = options.decide({ place, agent: null, model: null });
-		if (!isRefused(bare)) return { place, refused, fix: { agent: null, runs: bare.agent, model: null } };
-		return { place, refused, fix: null };
+		return { place, refused: asShown(decision).refused ?? null, fix: placeFix(options, place, !!decision.model) };
 	});
+}
+
+/** The one change that lets the run go to `place`, tried from the least to the most it changes. */
+function placeFix(options: RunOptions, place: DefaultPlace, model: boolean): PlaceChoiceRun["fix"] {
+	const runs = (choice: RunChoice) => {
+		const decision = options.decide({ place, ...choice });
+		return isRefused(decision) ? null : decision.agent;
+	};
+	const tries: { agent?: HarnessId | null; model?: null }[] = [
+		...(model ? [{ model: null }] : []),
+		{ agent: null },
+		{ agent: null, model: null },
+		...AGENT_ORDER.flatMap(agent => [{ agent }, { agent, model: null }]),
+	];
+	for (const change of tries) {
+		const agent = runs(change);
+		if (agent) return { runs: agent, ...change };
+	}
+	return null;
 }
 
 /**
