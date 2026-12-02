@@ -696,9 +696,9 @@ export interface PlacementNeeds {
 	memoryGiB?: number;
 }
 
-/** A part inherits its resolved implementation agent unless the plan specifies one. */
+/** A part inherits its resolved implementation agent unless the plan specifies one. A model alone leaves the agent to decideRun. */
 export interface SubtaskAgent {
-	harness: HarnessId;
+	harness?: HarnessId;
 	/** One the place offers for this agent. Left out: the feature's model for Windlass, the agent's own default otherwise. */
 	model?: string;
 	/** One the place offers for the model. Left out: the feature's effort for Windlass on its model, the agent's default otherwise. */

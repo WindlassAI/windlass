@@ -5,7 +5,6 @@ import {
 	HOSTED_SIZE_NAMES,
 	MAX_NOTE_CHARS,
 	type FeaturePlan,
-	type HarnessId,
 	type ItemBudget,
 	type SubtaskBudget,
 	type ItemQuestion,
@@ -1304,7 +1303,9 @@ const partShown = (row: AgentRow): ResolvedRun | undefined =>
 function agentMenu(row: AgentRow, title: string): MenuSpec {
 	const current = row.draft?.harness ?? null;
 	const model = row.draft?.model ? canonicalModelId(row.draft.model, row.draft.harness) : null;
-	const automatic = row.account ? shownRun(row.account, row.context, "part", partAsk(row)) : row.inherited;
+	// Automatic keeps the part's model and effort: only the agent is left to decideRun.
+	const unpinned = cleanAgent({ ...row.draft, harness: undefined });
+	const automatic = row.account ? shownRun(row.account, row.context, "part", partAsk(row, unpinned)) : row.inherited;
 	const agents = row.account ? agentsFor(row.account, row.context, "part", partAsk(row), model) : [];
 	return {
 		label: `Agent for ${title}`,
@@ -1321,7 +1322,7 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 							(automatic && `${runModelName(automatic)}, ${SOURCE_WORDS[sourceOf(automatic, ["agent", "model"])]}.`),
 						wrap: true,
 						checked: current === null,
-						onSelect: () => row.onAgent(null),
+						onSelect: () => row.onAgent(unpinned ?? null),
 					},
 				],
 			},
@@ -1352,27 +1353,18 @@ function modelMenu(row: AgentRow): MenuSpec {
 			offered,
 			chosen: canonicalModelId(row.draft?.model, harness) ?? "",
 			inherit: { label: "The feature's model" },
-			// A model is the part's choice with the agent that runs it, the one chosen or decideRun's.
-			onChoose: model => {
-				const runs = offered?.find(one => one.model === model)?.run.agent;
-				const agent = harness ?? runs;
-				row.onAgent(agent ? { harness: agent, ...(model && { model }) } : null);
-			},
+			// The model alone: the agent stays as it was, chosen or decideRun's. A new model drops the old one's effort.
+			onChoose: model => row.onAgent(cleanAgent({ harness, model }) ?? null),
 		}),
 		empty: offered === null ? "Reading the models…" : "No model runs here with what you connected.",
 		hints: false,
 	};
 }
 
-function effortMenu(row: AgentRow, harness: HarnessId, efforts: string[], model: string): MenuSpec {
-	const pick = (effort: string) => {
-		const next = {
-			harness,
-			...(row.draft?.model && { model: row.draft.model }),
-			...(effort && effort !== "default" && { effort }),
-		};
-		row.onAgent(cleanAgent(next) ?? null);
-	};
+function effortMenu(row: AgentRow, efforts: string[], model: string): MenuSpec {
+	// The effort alone: the agent and model stay as they were.
+	const pick = (effort: string) =>
+		row.onAgent(cleanAgent({ ...row.draft, effort: effort === "default" ? undefined : effort }) ?? null);
 	return {
 		label: "Effort",
 		width: 220,
@@ -1418,18 +1410,12 @@ function SubtaskAgentFact({
 			/>
 		) : null;
 	if (child?.agent) {
-		const ran = cleanAgent({
-			harness: child.agent.harness,
-			model: child.agent.model,
-			...(child.agent.effort && { effort: child.agent.effort }),
-		});
-		const words = agentParts(ran ?? { harness: child.agent.harness, model: child.agent.model });
 		return (
 			<div className="plan-agent">
 				<dt>agent</dt>
 				<dd>
 					<AgentGlyph harness={child.agent.harness} size={11} inline />
-					<strong className="plan-agent-name">{words.name}</strong>
+					<strong className="plan-agent-name">{HARNESS_NAMES[child.agent.harness]}</strong>
 					<span className="tone-dim">
 						{" "}
 						· {modelWords(child.agent.model)}
@@ -1481,7 +1467,7 @@ function SubtaskAgentFact({
 						/>
 						{efforts.length > 0 || row.draft?.effort ? (
 							<Menu
-								spec={effortMenu(row, harness, efforts, parts.model)}
+								spec={effortMenu(row, efforts, parts.model)}
 								trigger={props => (
 									<Pill
 										{...props}
@@ -1562,6 +1548,7 @@ function PlanRoutes({ view, plan, refusal }: { view: ItemView; plan: FeaturePlan
 					const route = task.review;
 					const problem = refusalFor(task, refusal) ?? task.placementProblem ?? task.resolved?.refused;
 					const wait = !problem && task.placementWait;
+					const named = task.agent?.harness && agentParts(task.agent);
 					const agent = task.resolved
 						? {
 								harness: task.resolved.agent,
@@ -1569,7 +1556,7 @@ function PlanRoutes({ view, plan, refusal }: { view: ItemView; plan: FeaturePlan
 								model: runModelName(task.resolved),
 								effort: task.resolved.effort,
 							}
-						: task.agent && { harness: task.agent.harness, ...agentParts(task.agent) };
+						: task.agent?.harness && named && { harness: task.agent.harness, ...named };
 					return (
 						<li key={task.key} className="plan-route">
 							<span className="plan-route-n" aria-hidden="true">

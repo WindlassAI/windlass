@@ -31,10 +31,8 @@ export type Catalogs = Record<string, Partial<Record<HarnessId, HarnessOptions>>
  * models. No agent named: nothing to say until decideRun's run for it is known.
  */
 type AgentParts = { name: string; model: string; effort: string | null };
-export function agentParts(agent: SubtaskAgent): AgentParts;
-export function agentParts(agent: SubtaskAgent | undefined): AgentParts | null;
 export function agentParts(agent: SubtaskAgent | undefined): AgentParts | null {
-	if (!agent) return null;
+	if (!agent?.harness) return null;
 	const model = agent.model
 		? cleanModelName(agent.model)
 		: capabilitiesOf(agent.harness).models === "account"
@@ -77,9 +75,9 @@ export function featureContext(run: ResolvedRun | undefined, planning = false): 
 
 /** The agent a draft names, as the plan saves it. No agent runs what decideRun gives the part; Windlass is a choice of its own. */
 export function cleanAgent(agent: SubtaskAgent | null | undefined): SubtaskAgent | undefined {
-	if (!agent) return undefined;
+	if (!agent || (!agent.harness && !agent.model && !agent.effort)) return undefined;
 	return {
-		harness: agent.harness,
+		...(agent.harness && { harness: agent.harness }),
 		...(agent.model && { model: agent.model }),
 		...(agent.effort && { effort: agent.effort }),
 	};
