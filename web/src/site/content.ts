@@ -15,7 +15,7 @@ export const LANDING_DESCRIPTION =
 export const ONE_LINER =
 	"Windlass is an open-source software factory: it takes an issue from GitHub, GitLab, Linear, Jira or Slack, has a coding agent (Windlass, Claude Code, Codex or OpenCode) build it in a sandbox, and hands back a pull request only after your checks and CI pass on the exact commit and a second agent reviews it.";
 
-export const REPO_URL = "https://github.com/WindlassAI/windlass-platform";
+export const REPO_URL = "https://github.com/WindlassAI/windlass";
 
 export interface Proof {
 	key: "ci" | "keys" | "open";

@@ -27,7 +27,7 @@ Before drafting, a read-only pass reads the code and the repository's recent his
 
 **Check pull requests for broken guide references** is on by default. After you finish setup, look for **windlass/guides** on a pull request’s Checks tab. It checks the root and folder guides, and the repository’s shared skills against the build setup and file names for the checkout. It reports new broken references as failures and shows the number of earlier findings separately. The check reads repository files and uses no build, workflow or agent time. Turn the switch off to stop sending setup check results to the repository.
 
-For a check using your own Actions workflow instead, copy the repository checker’s [read-only rules](https://github.com/WindlassAI/windlass-platform/blob/main/server/src/repo-setup/guide-check.ts) and [command](https://github.com/WindlassAI/windlass-platform/blob/main/scripts/agents-docs-check.ts) into the same paths in your repository. In the command, omit the check for binaries if you do not install your dependencies. Add the following workflow to your repo. It checks every current reference against the files it receives.
+For a check using your own Actions workflow instead, copy the repository checker’s [read-only rules](https://github.com/WindlassAI/windlass/blob/main/server/src/repo-setup/guide-check.ts) and [command](https://github.com/WindlassAI/windlass/blob/main/scripts/agents-docs-check.ts) into the same paths in your repository. In the command, omit the check for binaries if you do not install your dependencies. Add the following workflow to your repo. It checks every current reference against the files it receives.
 
 ```yaml
 name: Check contributor guides
@@ -144,7 +144,7 @@ Removing a label, unassigning, editing or closing the Linear issue leaves the it
 
 ### From a Jira issue
 
-Connect Jira Cloud and map a project to a writable GitHub repository in [Settings](/docs/settings#jira-cloud). If Jira is missing, ask the operator to enable work items and [configure the Jira app](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#jira-cloud).
+Connect Jira Cloud and map a project to a writable GitHub repository in [Settings](/docs/settings#jira-cloud). If Jira is missing, ask the operator to enable work items and [configure the Jira app](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#jira-cloud).
 
 To try it, add `windlass` to an open issue or assign it to the account that connected Jira. Creating an issue with either also files an item. Use `windlass-quick` or `windlass:quick` for Quick mode. A qualifying Bug or issue labelled `bug` also uses Quick. An issue you created, whose summary and description nobody else changed, is your own text and starts at once; being its reporter is not enough. Anyone else's is quoted. Adding the label to it yourself is your choice to run it, so it starts. Assigning it to yourself is not, since that is also how you take an issue as ordinary work: it is filed as a draft for you to read and start in Windlass.
 

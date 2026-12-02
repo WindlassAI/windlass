@@ -117,7 +117,7 @@ test("the release gate compares each embedded pin and verifies all nine indexes"
 		commit: "a".repeat(40),
 		windlass: "v0.5.0",
 		signer:
-			"https://github.com/WindlassAI/windlass-platform/.github/workflows/release-images.yml@refs/tags/runner-v" +
+			"https://github.com/WindlassAI/windlass/.github/workflows/release-images.yml@refs/tags/runner-v" +
 			version,
 		images: {},
 	};

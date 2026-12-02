@@ -16,11 +16,11 @@ A runner release contains nine Linux image indexes in GHCR: the runner, the base
 
 ## Verify before setup
 
-Choose the published runner tag on the [release page](https://github.com/WindlassAI/windlass-platform/releases). Use cosign v3 and set `tag` to that exact tag. Both commands check the same GitHub Actions workflow identity and issuer.
+Choose the published runner tag on the [release page](https://github.com/WindlassAI/windlass/releases). Use cosign v3 and set `tag` to that exact tag. Both commands check the same GitHub Actions workflow identity and issuer.
 
 ```sh
 tag=runner-v0.3.10  # replace with the chosen release
-repo=WindlassAI/windlass-platform
+repo=WindlassAI/windlass
 gh release download "$tag" --repo "$repo" -p release.json -p release.json.sigstore.json
 signer="https://github.com/$repo/.github/workflows/release-images.yml@refs/tags/$tag"
 issuer=https://token.actions.githubusercontent.com
@@ -41,7 +41,7 @@ Compare the full reference printed above with the runner digest in the Machines 
 2. Dispatch a dry build from reviewed `main` using the runner package's version. Use an unpublished version for a new release.
 
    ```sh
-   repo=WindlassAI/windlass-platform
+   repo=WindlassAI/windlass
    version=$(node -p "require('./runner/package.json').version")
    tag=runner-v$version
    gh workflow run release-images.yml --repo "$repo" --ref main -f version="$version" -f push=false
@@ -54,7 +54,7 @@ Compare the full reference printed above with the runner digest in the Machines 
    commit=$(gh run view "$run_id" --repo "$repo" --json headSha --jq .headSha)
    git fetch origin main
    git tag "$tag" "$commit" &&
-     git push git@github.com:WindlassAI/windlass-platform.git "refs/tags/$tag"
+     git push git@github.com:WindlassAI/windlass.git "refs/tags/$tag"
    ```
 
 4. Wait for the tag workflow. It publishes the six indexes under `runner-v<version>` and `sha-<12 commit characters>`, with BuildKit provenance, SBOMs and keyless cosign signatures. It signs the manifest and verifies the runner's embedded pins and all six index signatures before creating the draft. To retry a failed run, use **Re-run failed jobs** on that tag run or dispatch the workflow at the same tag with its version and **push** enabled.
@@ -96,7 +96,7 @@ does not use it; it releases commits of `main` ([CI deploys](../deploy/selfhost/
 1. Dispatch a dry build from reviewed `main`. It builds both images for both architectures and publishes nothing.
 
    ```sh
-   gh workflow run platform-release.yml --repo WindlassAI/windlass-platform --ref main -f version=<version> -f push=false
+   gh workflow run platform-release.yml --repo WindlassAI/windlass --ref main -f version=<version> -f push=false
    ```
 
 2. Tag that commit `platform-v<version>` and push the tag. [Platform release](../.github/workflows/platform-release.yml)

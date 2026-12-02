@@ -31,15 +31,15 @@ jobs:
       - name: Check out the Windlass CLI's main
         run: |
           set -euo pipefail
-          sha=$(git ls-remote https://github.com/WindlassAI/windlass refs/heads/main | cut -f1)
+          sha=$(git ls-remote https://github.com/WindlassAI/agent refs/heads/main | cut -f1)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           git init -q inputs/cli
-          git -C inputs/cli fetch -q --depth=1 https://github.com/WindlassAI/windlass "$sha"
+          git -C inputs/cli fetch -q --depth=1 https://github.com/WindlassAI/agent "$sha"
           git -C inputs/cli checkout -q --detach FETCH_HEAD
           echo "WLP_INPUT_PLATFORM=$GITHUB_WORKSPACE/run-from" >> "$GITHUB_ENV"
           echo "WLP_INPUT_CLI=$GITHUB_WORKSPACE/inputs/cli" >> "$GITHUB_ENV"
-          echo "WLP_INPUTS=$(jq -cn --arg self "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg cli "$sha" '{platform: {repository: $self, sha: $sha}, cli: {repository: "WindlassAI/windlass", sha: $cli}}')" >> "$GITHUB_ENV"
-          echo "cli: WindlassAI/windlass at $sha"
+          echo "WLP_INPUTS=$(jq -cn --arg self "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg cli "$sha" '{platform: {repository: $self, sha: $sha}, cli: {repository: "WindlassAI/agent", sha: $cli}}')" >> "$GITHUB_ENV"
+          echo "cli: WindlassAI/agent at $sha"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.22.2'

@@ -5,12 +5,12 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/WindlassAI/windlass-platform.git",
+    "url": "git+https://github.com/WindlassAI/windlass.git",
     "directory": "cli"
   },
   "homepage": "https://usewindlass.com",
   "bugs": {
-    "url": "https://github.com/WindlassAI/windlass-platform/issues"
+    "url": "https://github.com/WindlassAI/windlass/issues"
   },
   "type": "module",
   "bin": {
