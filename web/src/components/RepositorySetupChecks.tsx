@@ -325,26 +325,8 @@ export function RepositorySetupChecks({
 			]
 		: [];
 	const skillName = (path: string) => path.replace(/^.*skills\/([^/]+)\/SKILL\.md$/, "$1");
-	// Guides setup did not write (a requested guide at a symbolic link, such as AGENTS.md -> CLAUDE.md), and what a
-	// draft or review filed over MCP means for how far it can be trusted, in words that need neither term.
+	// Guides setup did not write (a requested guide at a symbolic link, such as AGENTS.md -> CLAUDE.md).
 	const leftOut = data?.diagnosis?.leftOut ?? [];
-	const overMcp =
-		data?.diagnosis?.draftOverMcp || data?.diagnosis?.reviewOverMcp ? (
-			<div className="rob-mcp" role="note">
-				{data.diagnosis.draftOverMcp && (
-					<p>
-						Any process in the sandbox could have handed in these guides, not only the drafting agent. Read them before
-						merging: future agents will follow them as instructions.
-					</p>
-				)}
-				{data.diagnosis.reviewOverMcp && (
-					<p>
-						Any process in the sandbox could have handed in the review, so it is not an independent check of these
-						guides.
-					</p>
-				)}
-			</div>
-		) : null;
 
 	const questionsBox = questions.length > 0 && (
 		<div className="rob-questions">
@@ -561,7 +543,6 @@ export function RepositorySetupChecks({
 									</ul>
 								</>
 							) : null}
-							{overMcp}
 							{readOnlyLine}
 						</div>
 						{questionsBox}

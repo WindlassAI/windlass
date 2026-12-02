@@ -160,7 +160,7 @@ export async function reviewSetup(
 		);
 	}
 
-	let { filed, result, via: draftVia } = await draft(draftPrompt, input.windlassSessionId, draftDeadline);
+	let { filed, result } = await draft(draftPrompt, input.windlassSessionId, draftDeadline);
 	// Nothing the draft turn started may file the review or the revision (an agent served its tools over MCP can leave
 	// processes): each phase starts with none left. What the turn wrote outside the workspace stays (platform-tools.ts).
 	await clearProcesses(turn);
@@ -186,7 +186,7 @@ export async function reviewSetup(
 			),
 		{ revokeAfter: true },
 	);
-	const { filed: review, via: reviewVia } = await observation.file(
+	const { filed: review } = await observation.file(
 		{
 			...input,
 			...budget,
@@ -217,7 +217,6 @@ export async function reviewSetup(
 			true,
 		);
 		({ filed, result } = revised);
-		if (revised.via === "mcp") draftVia = "mcp";
 	}
 	const accepted = reconcileReview(original, filed, review);
 	observation.skills.kept = accepted.skills.size;
@@ -252,12 +251,5 @@ export async function reviewSetup(
 	// Nothing was proposed because every requested guide is a link setup leaves alone: that is the outcome, not a failure.
 	if (!accepted.files.size && (original.files.size || !accepted.leftOut.length))
 		throw Error("The review left no files to publish.");
-	return {
-		filed: {
-			...accepted,
-			...(draftVia === "mcp" && { draftOverMcp: true as const }),
-			...(reviewVia === "mcp" && { reviewOverMcp: true as const }),
-		},
-		result,
-	};
+	return { filed: accepted, result };
 }

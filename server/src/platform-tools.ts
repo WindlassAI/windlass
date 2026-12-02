@@ -71,8 +71,7 @@
  *               sandbox's processes are stopped before the review and the revision. The review is weaker over MCP
  *               than through Windlass: what the draft turn wrote outside the workspace (the agent's home and
  *               settings) is still there for the review turn, and a process started during the review may file
- *               it. So a draft or a review filed over MCP is said to be so where the owner reads it
- *               (`SetupDiagnosis.draftOverMcp`, `reviewOverMcp`, the pull request's description). At most
+ *               it. At most
  *               `SETUP_FILINGS` filings are checked a phase (repo-setup/phase.ts), whoever makes them. With notes
  *               selected, what is stored and shown of a filing never repeats its lines (`SetupPhase.filed`).
  *

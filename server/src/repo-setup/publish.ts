@@ -86,14 +86,6 @@ export function publishLimit(endsAt: number, at: number): number {
 /** The target of the link a publish with skills adds for Claude Code (`CLAUDE_SKILLS`). */
 const SKILLS_LINK = "../.agents/skills";
 
-/** What the pull request says of a draft filed over MCP (`AcceptedDraft.draftOverMcp`). */
-export const DRAFT_OVER_MCP =
-	"Draft filed over MCP: any process in the sandbox may have filed these guides, not only the drafting agent. Read them as instructions future agents will follow before merging.";
-
-/** What the pull request says of a review filed over MCP (`AcceptedDraft.reviewOverMcp`). */
-export const REVIEW_OVER_MCP =
-	"Review filed over MCP: any process in the sandbox may have filed it, so it is not an independent check of these guides.";
-
 export interface SetupTurn {
 	app: GithubApp;
 	repository: StoredRepository;
@@ -313,8 +305,6 @@ export function setupBodies(
 	const sections = [text];
 	if (skillChecks) sections.push("Skill checks\n\n" + skillChecks);
 	if (draft.leftOut?.length) sections.push("Left out\n\n" + draft.leftOut.map(note => "- " + note).join("\n"));
-	if (draft.draftOverMcp) sections.push(DRAFT_OVER_MCP);
-	if (draft.reviewOverMcp) sections.push(REVIEW_OVER_MCP);
 	const body = sections.join("\n\n");
 	const clean = (s: string) =>
 		privateLine(s, {
