@@ -361,7 +361,8 @@ export function unpaidGroup(unpaid: readonly { model: string; refused: string }[
 			textValue: `${modelWords(model)} ${model}`,
 			icon: <ProviderGlyph source={providerOf(model) ?? "other"} />,
 			tone: "warn" as const,
-			checked: model === chosen,
+			// Only a saved one is a checked row: the rest are not choices at all.
+			...(model === chosen && { checked: true }),
 			disabled: true,
 		})),
 	};
