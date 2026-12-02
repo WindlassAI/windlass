@@ -189,20 +189,23 @@ async function screen(name: string, render: () => ReturnType<typeof createElemen
 	};
 }
 
-it("chooses the default agent in Settings → Models, and says what plans and reviews", async () => {
+/** The agent row atop the open model-and-agent menu: one of its logos, or Auto. */
+const agentStop = (agent: string) => document.querySelector<HTMLButtonElement>(`.agent-switch [data-agent="${agent}"]`);
+
+it("chooses the default model and agent in Settings → Runs in one control, and says what plans and reviews", async () => {
 	const s = await screen("agent", () => createElement(Settings));
 	try {
-		// Nothing is chosen: the agent follows from what is connected, and the model is the first field.
-		expect(s.field("Agent")?.dataset.value).toBe("");
-		expect(s.field("Agent")?.textContent).toContain("Automatic (Windlass)");
-		expect(s.field("Agent")?.labels?.[0]?.textContent).toBe("Agentoptional");
-		const fields = [...s.host.querySelectorAll(".run-default .run-fields")[0]!.querySelectorAll(".label")];
-		expect(fields.map(label => label.firstChild?.textContent).slice(0, 1)).toEqual(["Model"]);
-		expect(fields.at(-1)?.firstChild?.textContent).toBe("Agent");
-		expect(s.host.textContent).toContain("The model your work uses");
-		expect(s.host.textContent).toContain("Builds with");
-		expect(s.host.textContent).toContain("Plans & reviews with");
-		const planning = [...s.host.querySelectorAll<HTMLButtonElement>('[data-picker="model"]')][1]!;
+		const build = () => s.field("Model and agent")!;
+		// Nothing is chosen: the agent follows from what is connected.
+		expect(build().dataset.agent).toBe("");
+		expect(build().textContent).toContain("Windlass");
+		expect(s.host.textContent).toContain("What your work builds with");
+		for (const part of ["Builds with", "Plans & reviews with", "Runs on", "Pay with"])
+			expect(s.host.querySelector(`.run-section[aria-label="${part}"]`)).not.toBeNull();
+		expect(s.host.querySelector("#settings-models")).toBeNull();
+		// Settings has no "from your default": the account's layer is the default.
+		expect(s.host.querySelector(".run-from, .run-reset")).toBeNull();
+		const planning = s.field("Planning model")!;
 		expect(planning.textContent).toBe("Same as building");
 		await act(async () => planning.click());
 		await act(async () =>
@@ -210,35 +213,60 @@ it("chooses the default agent in Settings → Models, and says what plans and re
 		);
 		await s.settle();
 		expect((await s.user.account()).defaults).toMatchObject({ model: null, reviewModel: "openai/gpt-6-luna" });
-		await s.select("Agent", "claude");
+		// The agent is a logo in the menu's top row; Auto is pressed while none is chosen.
+		await optionsOf(build());
+		expect(agentStop("auto")?.getAttribute("aria-pressed")).toBe("true");
+		await act(async () => agentStop("claude")!.click());
+		await s.settle();
 		expect((await s.user.account()).defaults.harness).toBe("claude");
-		expect(s.field("Agent")?.dataset.value).toBe("claude");
+		expect(build().dataset.agent).toBe("claude");
 		expect(planning.textContent).toContain("GPT-6 Luna");
-		// Back to automatic: the named agent is cleared, not replaced by another.
-		await s.select("Agent", "");
+		// A model only another agent runs says so, and picking it saves that agent with it: nothing is refused.
+		const rows = await optionsOf(build());
+		const other = rows.find(row => row.textContent?.includes("Sets the agent to"));
+		expect(other).toBeDefined();
+		await act(async () => other!.click());
+		await s.settle();
+		const switched = (await s.user.account()).defaults;
+		expect(switched.model).toBe(other!.dataset.value);
+		expect(switched.harness).not.toBe("claude");
+		expect(switched.harness).not.toBeNull();
+		expect(s.host.querySelector(".run-section .tone-warn")).toBeNull();
+		// Back to Auto: the named agent is cleared, not replaced by another.
+		await optionsOf(build());
+		await act(async () => agentStop("auto")!.click());
+		await s.settle();
 		expect((await s.user.account()).defaults.harness).toBeNull();
-		expect(s.field("Agent")?.dataset.value).toBe("");
-		expect(s.field("Agent")?.textContent).toContain("Automatic (Windlass)");
-		expect(s.host.querySelector("#settings-defaults")).toBeNull();
+		expect(build().dataset.agent).toBe("");
 	} finally {
 		s.close();
 	}
 });
 
-it("chooses the default place on Machines and what happens when it is offline, with no isolation to choose", async () => {
-	const s = await screen("place", () => createElement(Machines, { adding: false }));
+it("chooses the default place in Settings → Runs and what happens when it is offline, with no isolation to choose", async () => {
+	const s = await screen("place", () => createElement(Settings));
 	try {
-		expect(s.field("Runs on")?.dataset.value).toBe("hosted");
-		await s.select("Runs on", "m_nas");
+		expect(s.field("Place")?.dataset.value).toBe("hosted");
+		await s.select("Place", "m_nas");
 		expect(s.field("Isolation")).toBeUndefined();
 		await act(async () => [...s.host.querySelectorAll<HTMLInputElement>(".run-fields .segmented input")][1]!.click());
 		await s.settle();
 		const defaults = (await s.user.account()).defaults;
 		expect(defaults).toMatchObject({ place: { machine: "m_nas" }, placeFallback: "hosted" });
 		expect(s.host.textContent).toContain("the item asks whether to wait or run on Hosted");
-		await s.select("Runs on", "hosted");
+		await s.select("Place", "hosted");
 		expect(s.field("Isolation")).toBeUndefined();
 		expect((await s.user.account()).defaults.place).toBe("hosted");
+	} finally {
+		s.close();
+	}
+});
+
+it("leaves only a link to Settings → Runs on Machines", async () => {
+	const s = await screen("machines", () => createElement(Machines, { adding: false }));
+	try {
+		expect(s.host.querySelector(".run-default")).toBeNull();
+		expect(s.host.querySelector('a[href="/settings#settings-runs"]')?.textContent).toBe("Settings → Runs");
 	} finally {
 		s.close();
 	}

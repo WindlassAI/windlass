@@ -5327,6 +5327,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			runAccountFor(auth),
 			{ account: accountDefaultsOf(world), repository: defaultsOf(world, repositoryId) },
 			"repository",
+			change,
 		);
 		const next = changedDefaults(world.defaults.get(repositoryId) ?? null, change, models, machines);
 		if (hostedSize === null) hostedSizes.delete(repositoryId);
@@ -7092,7 +7093,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				current.account.defaults = changedDefaults(
 					current.account.defaults,
 					change,
-					savedModels(runAccountFor(auth), { account: accountDefaultsOf(current) }, "account"),
+					savedModels(runAccountFor(auth), { account: accountDefaultsOf(current) }, "account", change),
 					machinesView(auth),
 				);
 				return accountDefaultsOf(current);

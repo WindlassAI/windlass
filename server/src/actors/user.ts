@@ -1829,7 +1829,7 @@ async function cleanRunDefaults(
 	]);
 	return cleanDefaults(
 		input,
-		savedModels(runs, { account, repository }, project ? "repository" : "account"),
+		savedModels(runs, { account, repository }, project ? "repository" : "account", input),
 		sizesOf(c, layer).map(size => size.id),
 	);
 }

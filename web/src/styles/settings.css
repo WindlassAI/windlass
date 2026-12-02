@@ -207,7 +207,7 @@
 
 /*
  * Where work runs and which agent does it (components/RunSettings.tsx): fields three to a row on a
- * wide screen, a repository's overrides as folded rows that say the value and where it comes from,
+ * wide screen, a repository's overrides with the same fields,
  * and the one line the composer and the new-item form show.
  */
 .run-default {
@@ -240,57 +240,7 @@
 
 .run-overrides {
 	display: grid;
-}
-.run-row {
-	padding-block: 12px;
-}
-.run-row + .run-row {
-	border-top: 1px solid var(--line);
-}
-.run-row-head {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 4px 10px;
-	font-size: var(--text-13);
-}
-.run-row-title {
-	flex: 0 0 120px;
-	font-weight: var(--weight-strong);
-	color: var(--ink);
-}
-.run-row-value {
-	font-weight: var(--weight-medium);
-	color: var(--ink);
-}
-.run-row-source {
-	color: var(--ink-faint);
-}
-.run-row-own {
-	color: var(--accent-text, var(--accent));
-}
-.run-row-action {
-	margin-left: auto;
-	font-size: var(--text-13);
-	text-decoration: none;
-}
-.run-row-body {
-	margin-top: 12px;
-	padding-left: 130px;
-}
-.run-row-body .run-fields + .field-note {
-	margin-top: 6px;
-}
-@media (max-width: 640px) {
-	.run-row-title {
-		flex-basis: 100%;
-	}
-	.run-row-action {
-		margin-left: 0;
-	}
-	.run-row-body {
-		padding-left: 0;
-	}
+	gap: 10px;
 }
 
 .run-line {
@@ -340,4 +290,41 @@
 }
 .run-said.tone-bad {
 	color: var(--bad);
+}
+
+/* Settings → Runs and a repository's overrides (components/RunSettings.tsx): a heading per part, each field's label
+ * with where its value comes from on a repository's page, or the way back to your default. */
+.run-section {
+	display: grid;
+	gap: 8px;
+}
+.run-section + .run-section {
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+.run-section .usage-title {
+	margin: 0;
+}
+.run-label {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 2px 8px;
+}
+.run-from {
+	font-size: var(--text-12);
+	color: var(--ink-faint);
+}
+.run-reset {
+	font-size: var(--text-12);
+	text-decoration: none;
+}
+.run-fields .run-build {
+	grid-column: span 2;
+}
+@media (max-width: 640px) {
+	.run-fields .run-build {
+		grid-column: auto;
+	}
 }

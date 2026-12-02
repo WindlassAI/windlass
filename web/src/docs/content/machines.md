@@ -20,12 +20,12 @@ An account can connect up to 3 machines by default, or 10 on Pro where plans are
 
 ## Where work runs
 
-At the top of the Machines page, **Runs on** chooses your default place: **Hosted** or one of your machines. Work items and the agents you start use it unless a repository overrides it or you choose another for one item. For a machine, choose what happens **When it's offline**:
+Your default place is in [Settings → Runs](/docs/settings#where-each-choice-lives), under **Runs on**: **Hosted** or one of your machines. Work items and the agents you start use it unless a repository overrides it or you choose another for one item. For a machine, choose what happens **When it's offline**:
 
 - **Wait for it**: the item waits until the machine is back.
 - **Offer Hosted**: the item asks whether to wait or run on Hosted.
 
-Where Hosted can be used, choose its size here too. The agent and model are in [Settings → Models](/docs/settings#where-each-choice-lives).
+The Machines page links there.
 
 ## Add a machine
 

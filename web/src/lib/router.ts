@@ -19,7 +19,7 @@ export type Route =
 	/** The user's sandbox time and kept sandboxes. */
 	| { name: "usage" }
 	/** What the user keeps for their account, whatever the repository: defaults, their own MCP servers, and those servers' secrets. */
-	| { name: "settings"; section?: "settings-models" | "settings-github" | "settings-integrations" }
+	| { name: "settings"; section?: "settings-runs" | "settings-github" | "settings-integrations" }
 	/** Free and Pro side by side, with the way to upgrade: where the deployment has billing (`PlatformInfo.billing`). */
 	| { name: "plans" }
 	/**
