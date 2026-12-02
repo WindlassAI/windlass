@@ -2354,8 +2354,8 @@ async function run() {
 			assert.ok(prompt.kind === "user");
 			const preference = prompt.text.split("Owner preference (data): ")[1].split("\n")[0];
 			// The run decideRun made for the planner: the saved agent, on the model it runs at the place.
-			const { selection, harness, model } = JSON.parse(preference);
-			assert.deepEqual([selection, harness, typeof model], ["any compatible machine", "windlass", "string"]);
+			const { selection, agent, model } = JSON.parse(preference);
+			assert.deepEqual([selection, agent, typeof model], ["any compatible machine", "windlass", "string"]);
 			// Its owner takes no work out of it: the planner's session pushes nothing and opens no pull request.
 			await assert.rejects(planner.publish({ message: { title: "From the planner", body: "" } }), {
 				message: publishRefusal({ role: "builder", planner: true })!,
