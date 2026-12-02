@@ -50,6 +50,7 @@ jobs:
           target: production
           build-args: |
             WLP_COMMIT=${{ github.sha }}
+            WLP_WAITLIST_URL=${{ vars.WLP_WAITLIST_URL }}
           platforms: linux/arm64
           push: true
           tags: ${{ env.IMAGE }}:${{ env.TAG }}

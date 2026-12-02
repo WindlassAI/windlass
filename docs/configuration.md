@@ -276,7 +276,7 @@ Read at build time (Vite) unless a row says otherwise.
 | `VITE_WLP_MOCK` | `1`: the web app runs on its mock, with no server |
 | `VITE_WLP_SITE_URL` | the origin the public pages are canonical at (defaults to the origin in `web/src/site/config.ts`) |
 | `VITE_WLP_ACCESS_URL` | where "Request access" leads (a form or a `mailto:` link); unset, the public pages offer "Sign in" alone and say that access is by invitation |
-| `VITE_WLP_WAITLIST_URL` | a form service's endpoint (Formspree, formzero or another that takes a plain form post) that the landing's waitlist form posts the email to. Set, the landing's hero card is that form, and the sign-in buttons move to `/signin`, the address to send an approved person (someone just signed out still gets them on `/`). Set `WLP_WAITLIST_URL` on the server to the same address |
+| `VITE_WLP_WAITLIST_URL` | a form service's endpoint (Formspree, formzero or another that takes a plain form post) that the landing's waitlist form posts the email to. Set, the landing's hero card is that form, and the sign-in buttons move to `/signin`, the address to send an approved person (someone just signed out still gets them on `/`). Set `WLP_WAITLIST_URL` on the server to the same address. `server/Dockerfile` takes it as the `WLP_WAITLIST_URL` build argument and sets both; `server-image.yml` passes the repository variable `WLP_WAITLIST_URL` |
 
 ## Build scripts
 
