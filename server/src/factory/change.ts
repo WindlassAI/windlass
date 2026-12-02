@@ -637,7 +637,7 @@ export function nextTurn(c: Change, plan: TurnPlan): void {
 	else if (plan.kind !== "review") c.enter(plan.kind);
 	run.step.turn = "delivered";
 	run.step.checks = 0;
-	c.state(item.state === "queued" || item.place.kind === "machine" ? "queued" : "working");
+	c.state(item.state === "queued" || typeof item.place === "object" ? "queued" : "working");
 	const summary = plan.kind === "summary" ? summaryTask(item) : null;
 	// A newly delivered summary, including a retry saved by an older server, has all its evidence
 	// even when its agent starts a new conversation. Keep any instructions the person added.
@@ -776,8 +776,8 @@ export function sandboxFailed(c: Change, said: string, resume: TurnPlan): void {
 }
 
 export function outOfMemory(c: Change, memory: OutOfMemory, resume: TurnPlan): void {
-	if (c.item.place.kind === "machine") {
-		const text = `${outOfMemoryWords(memory, [], "machine")} The agent's turn did not finish. Go on anyway to try again in the same slot.`;
+	if (typeof c.item.place === "object") {
+		const text = `${outOfMemoryWords(memory, [], c.item.place)} The agent's turn did not finish. Go on anyway to try again in the same slot.`;
 		const handoff = handOverAny(c.item).map(({ id }) => ({ id, label: "Hand over" }));
 		ask(
 			c,
@@ -835,7 +835,7 @@ export function chargeTurn(item: FactoryItem, spend: TurnSpend): void {
 			addTurn((item.spent.retryUsage ??= noUsage()), spend.meter);
 	}
 	item.spent.turns += 1;
-	if (item.place.kind === "hosted") item.spent.hostedSeconds = Math.max(item.spent.hostedSeconds, spend.hostedSeconds);
+	if (item.place === "hosted") item.spent.hostedSeconds = Math.max(item.spent.hostedSeconds, spend.hostedSeconds);
 	noteHostedTime(item, spend.hosted);
 }
 
@@ -846,7 +846,7 @@ const roundCents = (usd: number) => Math.round(usd * 10_000) / 10_000;
  * sandbox time costs. A feature's parts keep their own, so theirs are left out of its own.
  */
 export function noteHostedTime(item: FactoryItem, hosted?: HostedSplit): void {
-	if (item.place.kind !== "hosted") return;
+	if (item.place !== "hosted") return;
 	// What billing made of the item's own hosted time so far: a lifetime total, so the latest replaces it.
 	if (hosted) (item.spent.usage ??= noUsage()).hosted = hosted;
 	const parts = (item.jobs ?? []).reduce((sum, job) => sum + job.spent.hostedSeconds, 0);
@@ -868,8 +868,8 @@ export function askProviderRefusal(c: Change, refusal: ItemProviderRefusal, plan
 		c.run.step.providerRetries = retries + 1;
 		const at = reset + MINUTE;
 		const place =
-			refusal.placeName ?? c.item.placement?.name ?? (c.item.place.kind === "hosted" ? "hosted" : "your machine");
-		const wait = providerWait(itemAgent(c.item).harness, place, at, reset);
+			refusal.placeName ?? c.item.placement?.name ?? (c.item.place === "hosted" ? "hosted" : "your machine");
+		const wait = providerWait(itemAgent(c.item).agent, place, at, reset);
 		c.state("waiting", { ...wait, accountKey: refusal.accountKey });
 		c.say(wait.sentence);
 		c.effects.push({ kind: "provider_retry", key: c.key, at, plan: { ...plan, ...refusal.retry, newStep: false } });
@@ -1115,7 +1115,7 @@ export function dispatchAgain(c: Change, at = c.at) {
 }
 
 function summaryTask(item: FactoryItem): Pick<TurnPlan, "text" | "untrusted"> {
-	const harness = item.agent?.harness ?? "windlass";
+	const harness = item.agent?.agent ?? "windlass";
 	const tool =
 		harness === "windlass"
 			? REPORT_TOOL

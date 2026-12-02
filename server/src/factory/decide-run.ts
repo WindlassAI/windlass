@@ -31,7 +31,6 @@ import {
 	type PlanProvider,
 	type PlanSubtask,
 	type RunPayer,
-	type SandboxPlace,
 } from "../contract.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
 import { payWithCause } from "../pay-with.js";
@@ -88,11 +87,6 @@ export interface ResolvedRun {
 	refusedCode?: RefusalCode;
 }
 export type ActualRun = Omit<ResolvedRun, "size"> & { size: HostedSize | number | null };
-export const runAgent = (run: Pick<ResolvedRun, "agent" | "model" | "effort">) => ({
-	harness: run.agent,
-	model: run.model ?? undefined,
-	effort: run.effort ?? undefined,
-});
 
 /** Why the run cannot be made, saying what to change, with the agent and place it was judged for. */
 export interface RunRefusal {
@@ -176,9 +170,6 @@ const WORK: Record<RunRole, Role> = {
 	session: "session",
 };
 
-export const runPlace = (place: SandboxPlace): DefaultPlace =>
-	place.kind === "machine" ? { machine: place.machineId } : "hosted";
-
 export function deploymentSize(offered: readonly HostedSize[], preferred = ITEM_HOSTED_SIZE) {
 	return offered.includes(preferred) ? preferred : offered[0];
 }
@@ -189,8 +180,8 @@ export function partContext(context: RunContext, repo?: string): RunContext {
 }
 
 /** A chosen or saved agent and model as a layer keeps them: the model canonical (`provider/model`), from the agent's spelling. */
-export function canonicalLayer({ harness, model, ...rest }: RunSettings): RunSettings {
-	return { ...rest, ...(harness && { harness }), model: canonicalModelId(model, harness ?? undefined) };
+export function canonicalLayer({ agent: harness, model, ...rest }: RunSettings): RunSettings {
+	return { ...rest, ...(harness && { agent: harness }), model: canonicalModelId(model, harness ?? undefined) };
 }
 
 /** The payer of `whatPays`'s answer; null where nothing pays. */
@@ -241,7 +232,7 @@ export function payKindsOf(
 	ownList?: readonly string[] | null,
 ): ("plan" | "key")[] {
 	const provider = model ? providerOf(model) : planProviders(agent)[0];
-	const saved = paying?.payWith.find(one => one.harness === agent && one.updatedAt !== null);
+	const saved = paying?.payWith.find(one => one.agent === agent && one.updatedAt !== null);
 	if (saved?.payWith === "key") return ["key"];
 	if (saved?.payWith === "plan") return ["plan"];
 	const plan = planProviders(agent).find(p => p === provider);
@@ -295,8 +286,8 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		layers.push([
 			"item",
 			{
-				harness: own?.harness,
-				model: canonicalModelId(own?.model, own?.harness),
+				agent: own?.agent,
+				model: canonicalModelId(own?.model, own?.agent),
 				effort: own?.effort,
 				hostedSize: ask.part.needs?.hostedSize,
 			},
@@ -322,7 +313,7 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	const placeLayer = nearest("place");
 	const fallbackLayer = nearest("placeFallback");
 	const sizeLayer = nearest("hostedSize");
-	const agentLayer = role === "setup" ? undefined : nearest("harness");
+	const agentLayer = role === "setup" ? undefined : nearest("agent");
 	const sources: ResolvedRun["sources"] = {
 		place: ask.place ? "item" : (placeLayer?.[0] ?? "deployment"),
 		fallback: fallbackLayer?.[0] ?? "deployment",
@@ -379,7 +370,7 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	const heldToPlan = (agent: HarnessId, model: string | null, place: DefaultPlace) =>
 		!!paying &&
 		!paying.payWith.some(
-			one => one.harness === agent && one.updatedAt !== null && (one.payWith !== "plan-then-key" || one.keyIfStopped),
+			one => one.agent === agent && one.updatedAt !== null && (one.payWith !== "plan-then-key" || one.keyIfStopped),
 		) &&
 		paying.plans.some(p => planProviders(agent).includes(p.provider)) &&
 		payKinds(agent, model, place).join() === "plan";
@@ -394,7 +385,7 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		let why: string | null = null;
 		let whyCode: string | undefined;
 		const vendor = model ? providerOf(model) : undefined;
-		const payWith = paying?.payWith.find(one => one.harness === agent && one.updatedAt !== null)?.payWith;
+		const payWith = paying?.payWith.find(one => one.agent === agent && one.updatedAt !== null)?.payWith;
 		/**
 		 * Why one payer refused, held to it (`via`): whatPays then reads Pay with as saved to that payer, so where the
 		 * person saved no such choice its "is set to pay with" (`payWithCause`) is not why; the payer missing is. Any
@@ -545,7 +536,7 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	/** The agents to try at a place, in order. */
 	const agentsAt = (): readonly HarnessId[] => {
 		if (role === "critic") return [DEFAULT_AGENT, ...(ask.agent && ask.agent !== DEFAULT_AGENT ? [ask.agent] : [])];
-		const fixed = ask.agent ?? agentLayer?.[1].harness;
+		const fixed = ask.agent ?? agentLayer?.[1].agent;
 		return fixed ? [fixed] : AGENT_ORDER;
 	};
 	/** The places to try, in order: the one fixed or saved, else Hosted then the machines. */
@@ -659,7 +650,7 @@ const placeKey = (place: DefaultPlace) => (typeof place === "object" ? `machine:
 export function runOptions(account: RunAccount, context: RunContext, role: RunRole, ask: RunAsk = {}): RunOptions {
 	const saved = ask.place ?? [context.item, context.repository, context.account].find(l => l?.place)?.place;
 	const key = PLANNING.has(role) ? "reviewModel" : "model";
-	const givenAgent = context.item?.harness ?? null;
+	const givenAgent = context.item?.agent ?? null;
 	const givenModel = context.item?.[key] ?? null;
 	const decisions = new Map<string, Decision>();
 	const decide = (choice: RunChoice = {}): Decision => {
@@ -670,7 +661,7 @@ export function runOptions(account: RunAccount, context: RunContext, role: RunRo
 		if (!decision) {
 			const item = {
 				...context.item,
-				...(choice.agent !== undefined && { harness: choice.agent }),
+				...(choice.agent !== undefined && { agent: choice.agent }),
 				...(choice.model !== undefined && { [key]: choice.model }),
 			};
 			decision = decideRun(account, { ...context, item }, role, choice.place ? { ...ask, place: choice.place } : ask);
@@ -698,7 +689,7 @@ export function runOptions(account: RunAccount, context: RunContext, role: RunRo
 /** Each canonical model the agents list at some places, once, in the lists' order: the fixed agent's only where one is fixed. */
 function listedModels(options: RunOptions, places: readonly DefaultPlace[]): string[] {
 	const { account, context, role, ask } = options;
-	const agent = ask.agent ?? (role === "setup" ? undefined : context.item?.harness);
+	const agent = ask.agent ?? (role === "setup" ? undefined : context.item?.agent);
 	const ids: string[] = [];
 	for (const place of places)
 		for (const [id, list] of Object.entries(account.models(place)) as [HarnessId, PlaceList | NoModels | null][]) {

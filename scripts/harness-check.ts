@@ -35,7 +35,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		},
 	};
 	const take = (harness: string, turnCredential: () => Promise<unknown>, item?: object) => {
-		const meta = { place: { kind: "machine", machineId: "desk" }, uid: "owner", sessionId: "s1", harness, model: "m" };
+		const meta = { place: { machine: "desk" }, uid: "owner", sessionId: "s1", harness, model: "m" };
 		const scope = {
 			meta: { ...meta, machineName: "Desk" },
 			active: { item },
@@ -69,12 +69,12 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	// A part that needs screenshots and got a sandbox without them is told which cause it is: a machine's runner
 	// says what the sandbox was made from, and its last report what a new sandbox would be made from.
 	const { missingScreenshots } = await import("../server/src/actors/agent-session/turn.js");
-	const machine = { kind: "machine", machineId: "desk" };
+	const machine = { machine: "desk" };
 	const say = (
 		harness: string,
 		runnerScreenshots: boolean,
 		report?: object,
-		place: object = machine,
+		place: unknown = machine,
 		profile = "docker-hardened",
 	) => missingScreenshots({ harness, place, profile } as never, { runnerScreenshots } as never, report as never);
 	const now = { screenshots: true, harnesses: [{ id: "claude", screenshots: true }] };
@@ -92,7 +92,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		/makes Windlass sandboxes without screenshots\. Start it with --screenshots\.$/,
 	);
 	assert.match(say("claude", true, now), /made from the screenshots image, but its screenshot tool does not run/);
-	const hosted = { kind: "hosted" };
+	const hosted = "hosted";
 	assert.match(
 		say("claude", false, undefined, hosted),
 		/Hosted sandboxes on this deployment have no Claude Code screenshots image/,
@@ -108,8 +108,8 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 {
 	const { turnCredential } = await import("../server/src/actors/agent-session.js");
 	const { turnPayerDecision } = await import("../server/src/pay-with.js");
-	const machine = { kind: "machine", machineId: "desk" },
-		hosted = { kind: "hosted" };
+	const machine = { machine: "desk" },
+		hosted = "hosted";
 	const keys = [
 		{ provider: "openai", generation: "first" },
 		{ provider: "google", generation: "second" },
@@ -135,7 +135,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		turnPayerDecision(
 			{ choices: [], plans: new Map(), keys: keys as never, offers: [], at: Date.now() },
 			{
-				harness: "windlass",
+				agent: "windlass",
 				model: input.model,
 				origin: "interactive",
 				plansAllowed: true,
@@ -374,7 +374,7 @@ function stringTexts(source: string): Array<{ line: number; text: string }> {
 	}
 	return out;
 }
-const itemHasHarness: "harness" extends keyof CreateItemInput ? true : false = true;
+const itemHasHarness: "agent" extends keyof CreateItemInput ? true : false = true;
 assert.equal(itemHasHarness, true);
 assert.equal(
 	typedField({ sessionUpdate: "plan", entries: [{ content: "Read", priority: "low", status: "pending" }] }),
@@ -1550,7 +1550,7 @@ async function clientCheck(state: string) {
 		assert.ok(reading);
 		const stored = observeUsage(
 			{
-				account: { key: "fixture", harness: harness.id, state: "ok", limitedUntil: null, windows: [] },
+				account: { key: "fixture", agent: harness.id, state: "ok", limitedUntil: null, windows: [] },
 				backoff: 0,
 				lastRefusal: -1,
 				lastSuccess: -1,

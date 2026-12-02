@@ -1138,7 +1138,7 @@ async function memoryDbWithTables() {
 		uid: profile.uid,
 		hostedSize: "standard",
 		sandboxId: "old-box",
-		place: { kind: "hosted" },
+		place: "hosted",
 		status: "idle",
 	};
 	const session = {

@@ -42,7 +42,7 @@ function session(patch: Partial<SessionSummary> = {}): SessionSummary {
 		id: `s${made}`,
 		capabilities: sessionCapabilities("windlass"),
 		title: `Agent ${made}`,
-		place: { kind: "hosted" },
+		place: "hosted",
 		profile: "docker-hardened",
 		model: "gpt-6.1-sol",
 		mode: "full",
@@ -251,7 +251,7 @@ describe("an agent's title, from its task", () => {
 
 describe("what is at work", () => {
 	it("counts what the server counts against the ceiling: the user's agents and work items on hosted sandboxes, never a machine's", () => {
-		const machine = { kind: "machine" as const, machineId: "m_nas" };
+		const machine = { machine: "m_nas" };
 		const sessions = [
 			session({ status: "running" }),
 			session({ status: "waiting" }),

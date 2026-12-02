@@ -786,7 +786,7 @@ function FirstItemStep({ repository, onFiled }: { repository: PickedRepository; 
 			mode: "single" as const,
 			start: true,
 			// The agent the step names, by name: Windlass included.
-			...(agent && { harness: agent }),
+			...(agent && { agent }),
 		};
 		asked.current = submissionOf(JSON.stringify(input), asked.current);
 		setBusy(true);

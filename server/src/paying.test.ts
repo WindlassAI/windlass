@@ -68,7 +68,7 @@ type Spec = {
 	keys: KeySpec[];
 	plans: PlanSpec[];
 	plansOn: boolean;
-	payWith?: { harness: "windlass" | "claude" | "codex"; payWith: PayWith; keyIfStopped?: true };
+	payWith?: { agent: "windlass" | "claude" | "codex"; payWith: PayWith; keyIfStopped?: true };
 };
 
 const MODELS: Record<ModelProvider, string[]> = {
@@ -213,8 +213,7 @@ function causeOf(
 	if (row && row.ok !== false && !onMachine && !here && planAllowedAt(provider, spec.plansOn, true))
 		return "machines-only";
 	// A saved "Key only" or "Plan only" is the cause at the turn, and at launch where nothing pays (`nothing_pays`).
-	if (choiceCounts(step) && spec.payWith?.harness === agent && spec.payWith.payWith !== "plan-then-key")
-		return "choice";
+	if (choiceCounts(step) && spec.payWith?.agent === agent && spec.payWith.payWith !== "plan-then-key") return "choice";
 	return "other";
 }
 
@@ -328,9 +327,9 @@ async function turn(
 	// An item's turn (role "quick") or a person's session (no item: Pay with's interactive rule).
 	const session = {
 		id: "s1",
-		harness: agent,
+		agent,
 		model,
-		place: { kind: onMachine ? "machine" : "hosted" },
+		place: onMachine ? { machine: "desk" } : "hosted",
 		status: "idle",
 		...(role === "quick" && { item: { id: "i1" } }),
 	};
@@ -364,7 +363,7 @@ async function backupOf(
 	role: "quick" | "session",
 	model = "default",
 ): Promise<string | null> {
-	if (spec.payWith?.harness !== agent || !spec.payWith.keyIfStopped) return null;
+	if (spec.payWith?.agent !== agent || !spec.payWith.keyIfStopped) return null;
 	const once = await turn(db, uid, agent, model, onMachine, role, true);
 	return once.ref && !once.ref.plan ? once.ref.provider : null;
 }
@@ -400,15 +399,15 @@ const PLANS: PlanSpec[][] = [
 ];
 const CHOICES: Spec["payWith"][] = [
 	undefined,
-	{ harness: "claude", payWith: "key" },
-	{ harness: "claude", payWith: "plan" },
+	{ agent: "claude", payWith: "key" },
+	{ agent: "claude", payWith: "plan" },
 	// The default saved is as nothing saved; only "If the plan stops, let my key pay" ticked lets the key stand in where
 	// the plan cannot pay (owner's decision A).
-	{ harness: "claude", payWith: "plan-then-key" },
-	{ harness: "claude", payWith: "plan-then-key", keyIfStopped: true },
-	{ harness: "codex", payWith: "key" },
-	{ harness: "windlass", payWith: "key" },
-	{ harness: "windlass", payWith: "plan" },
+	{ agent: "claude", payWith: "plan-then-key" },
+	{ agent: "claude", payWith: "plan-then-key", keyIfStopped: true },
+	{ agent: "codex", payWith: "key" },
+	{ agent: "windlass", payWith: "key" },
+	{ agent: "windlass", payWith: "plan" },
 ];
 
 test("plans are on for one user and off for the other, as the accounts below need", () => {
@@ -571,13 +570,13 @@ test("Key only with a plan and no key, and Plan only with a key and no plan, are
 			keys: [],
 			plans: [{ provider: "anthropic" as const }],
 			plansOn: true,
-			payWith: { harness: "claude" as const, payWith: "key" as const },
+			payWith: { agent: "claude" as const, payWith: "key" as const },
 		},
 		{
 			keys: [{ provider: "anthropic" as const }],
 			plans: [],
 			plansOn: true,
-			payWith: { harness: "claude" as const, payWith: "plan" as const },
+			payWith: { agent: "claude" as const, payWith: "plan" as const },
 		},
 	]) {
 		const db = await database(spec);
@@ -624,7 +623,7 @@ test("a stopped plan with no Pay with saved refuses for every agent; the key pay
 			keys: [{ provider }],
 			plans,
 			plansOn: true,
-			payWith: { harness: agent, payWith: "plan-then-key" },
+			payWith: { agent, payWith: "plan-then-key" },
 		});
 		const still = whatPays(
 			{ ...account, payWith: await readPayWith(savedDefault) },
@@ -640,7 +639,7 @@ test("a stopped plan with no Pay with saved refuses for every agent; the key pay
 			keys: [{ provider }],
 			plans,
 			plansOn: true,
-			payWith: { harness: agent, payWith: "plan-then-key", keyIfStopped: true },
+			payWith: { agent, payWith: "plan-then-key", keyIfStopped: true },
 		});
 		// Windlass's model is named, as its caller names it (a model both the plan and the key offer).
 		const paid = whatPays(

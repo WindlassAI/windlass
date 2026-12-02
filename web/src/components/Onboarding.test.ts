@@ -183,7 +183,7 @@ it("moves from the repository to the agents to a first item, filed through the e
 		{
 			repository: { id: 7101 },
 			title: "Fix #142: Tide table shows yesterday after midnight UTC",
-			harness: "windlass",
+			agent: "windlass",
 			mode: "single",
 			start: true,
 		},

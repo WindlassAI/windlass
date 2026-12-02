@@ -125,7 +125,7 @@ export function FactoryUsage({ value }: { value: FactoryLimits }) {
 											</td>
 											<td className="usage-number usage-wide tone-dim">{sandboxTime(item.spent.activeSeconds)}</td>
 											<td className="usage-number">
-												{item.place.kind === "hosted" ? (
+												{item.place === "hosted" ? (
 													<Of spent={item.spent.hostedSeconds} budget={item.budget.hostedSeconds} spell={sandboxTime} />
 												) : (
 													<span className="tone-faint">your machine</span>

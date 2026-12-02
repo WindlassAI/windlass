@@ -52,7 +52,7 @@ import type { RawAccess } from "rivetkit/db";
 import type {
 	HostedMonth,
 	PlanId,
-	SandboxPlace,
+	ConcretePlace,
 	SessionSummary,
 	TurnUsage,
 	WindlassEvent,
@@ -71,8 +71,8 @@ import { PLANS } from "./billing/plans.js";
  * the turn queue in user-items.ts). Not on one of the user's machines: what bounds one is its runner's
  * own caps, which its owner sets (`--max-running`, `--max-sandboxes`; `MachineSummary`).
  */
-export function hostedLimitsApply(place: SandboxPlace): boolean {
-	return place.kind === "hosted";
+export function hostedLimitsApply(place: ConcretePlace): boolean {
+	return place === "hosted";
 }
 
 export const DAY_MS = 86_400_000;

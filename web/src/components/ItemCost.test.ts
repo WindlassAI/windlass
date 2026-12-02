@@ -35,7 +35,7 @@ function used(turn: Partial<Parameters<typeof turnMeter>[0]>, seconds = 0): Spen
 const spent = (usage: SpendUsage) => ({ tokens: 0, turns: 1, activeSeconds: 0, hostedSeconds: 0, usage });
 
 function view(more: Partial<ItemView>): ItemView {
-	return { place: { kind: "hosted" }, spent: spent(used({}, 3600)), ...more } as ItemView;
+	return { place: "hosted", spent: spent(used({}, 3600)), ...more } as ItemView;
 }
 
 function render(of: ItemView, rates: CostRates | null = RATES): HTMLElement {
@@ -87,7 +87,7 @@ describe("the item page's dollars", () => {
 	it("says a machine's plan carried it all, and a machine's sandbox costs nothing", () => {
 		const host = render(
 			view({
-				place: { kind: "machine", machineId: "m1" },
+				place: { machine: "m1" },
 				spent: spent(
 					used({ harness: "claude", model: "claude-sonnet-4-5", key: undefined, signIn: "subscription", size: null }),
 				),

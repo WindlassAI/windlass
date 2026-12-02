@@ -126,12 +126,12 @@ export interface PayerAnswer {
  * (`planPays`); or on a machine (`onMachine`, from the session's turn), of a plan agent with no login of its own there.
  */
 export function paysWithRule(
-	session: Pick<SessionSummary, "place" | "harness" | "payer">,
+	session: Pick<SessionSummary, "place" | "agent" | "payer">,
 	onMachine = false,
 	model?: string,
 ): boolean {
-	if (session.place.kind === "hosted") return planPays(session.harness, viaOf(session.payer));
-	return onMachine && !!session.harness && PAY_WITH_HARNESSES.includes(session.harness);
+	if (session.place === "hosted") return planPays(session.agent, viaOf(session.payer));
+	return onMachine && !!session.agent && PAY_WITH_HARNESSES.includes(session.agent);
 }
 
 /** Pay with for one turn of `session`, synchronously from `context` (pay-with.ts `turnPayerDecision` is the rule). */
@@ -142,9 +142,9 @@ export function payerOf(
 	model: string,
 	keyOnce = false,
 ): PayerAnswer {
-	const harness = session.harness ?? "windlass";
+	const harness = session.agent ?? "windlass";
 	const provider = planProviders(harness)[0] ?? null;
-	const onMachine = session.place.kind === "machine";
+	const onMachine = typeof session.place === "object";
 	// The platform's own agent says at the turn what its launch says in the same state (`windlassRefusal`).
 	const unpaid = machineHarness(harness)
 		? null
@@ -158,7 +158,7 @@ export function payerOf(
 				model,
 			);
 	const { key: _key, ...answer } = turnPayerDecision(context, {
-		harness,
+		agent: harness,
 		model,
 		origin: session.item ? "item" : "interactive",
 		plansAllowed: plansAllowed(c.key[0]!),
@@ -204,7 +204,7 @@ export async function turnPayer(
 	if (!stored) return null;
 	const session = withPayer(stored, payer);
 	// Hosted, it decides for every agent and model: one no plan pays for pays with its key (`payWithFor`).
-	if (session.place.kind !== "hosted" && !paysWithRule(session, onMachine)) return null;
+	if (session.place !== "hosted" && !paysWithRule(session, onMachine)) return null;
 	const context = await payerContext(c, onMachine);
 	const answer = payerOf(c, context, session, sessionModel(session, model), keyOnce);
 	if (answer.ref?.plan && answer.plan && answer.capped) holdPlanTurn(c, answer.plan, sessionId);
@@ -215,14 +215,14 @@ export async function turnPayer(
 	// The person hears what the launch check says; the operator, the setting that decides it.
 	if (
 		"refuse" in decision &&
-		session.place.kind === "hosted" &&
+		session.place === "hosted" &&
 		context.paying.chatgpt.connected &&
 		!plansAllowed(c.key[0]!)
 	)
 		console.log(`[wlp] plan.off uid=${c.key[0]} session=${sessionId}: WLP_PLAN_USERS does not name this user`);
 	const said = "pay" in decision ? `pay=${decision.pay}` : Object.keys(decision)[0];
 	console.log(
-		`[wlp] paywith.turn uid=${c.key[0]} session=${sessionId} harness=${session.harness} rule=${answer.rule.payWith}/${answer.rule.whenLimited} ${said}`,
+		`[wlp] paywith.turn uid=${c.key[0]} session=${sessionId} harness=${session.agent} rule=${answer.rule.payWith}/${answer.rule.whenLimited} ${said}`,
 	);
 	return answer;
 }
@@ -237,7 +237,7 @@ export async function useKeyOnce(c: ItemsCtx, sessionId: string): Promise<boolea
 	await c.db.execute(
 		"INSERT OR REPLACE INTO pay_once (session, harness, at) VALUES (?, ?, ?)",
 		sessionId,
-		session.harness ?? "",
+		session.agent ?? "",
 		Date.now(),
 	);
 	return true;

@@ -185,7 +185,7 @@ export const WHEN_LIMITED_DEFAULTS: Record<TurnOrigin, WhenLimited> = { item: "w
 
 /** One agent's Pay-with choice, for each agent that can pay with a plan. */
 export interface PayWithChoice {
-	harness: HarnessId;
+	agent: HarnessId;
 	payWith: PayWith;
 	/** Null keeps the defaults by origin (`WHEN_LIMITED_DEFAULTS`). */
 	whenLimited: WhenLimited | null;
@@ -200,7 +200,7 @@ export interface PayWithChoice {
 }
 
 /** What a save sends; `keyIfStopped` absent is off. */
-export type PayWithPatch = Pick<PayWithChoice, "harness" | "payWith" | "whenLimited"> & { keyIfStopped?: boolean };
+export type PayWithPatch = Pick<PayWithChoice, "agent" | "payWith" | "whenLimited"> & { keyIfStopped?: boolean };
 
 /**
  * UserError codes of a hosted turn Pay with held back (pay-with.ts `decidePayer`): `plan_ask`, the plan is limited or

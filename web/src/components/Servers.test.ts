@@ -467,7 +467,7 @@ describe("the mock's servers", () => {
 		};
 		return { api, record, lines, ended, until };
 	}
-	const launch = async (input: { repository?: { id: number }; repoUrl?: string; harness?: "windlass" } = {}) =>
+	const launch = async (input: { repository?: { id: number }; repoUrl?: string; agent?: "windlass" } = {}) =>
 		watch((await after(500, client.user(auth).createSession({ ...input }))).id);
 	const named = (servers: SessionServers, name: string) =>
 		servers.servers.find(server => server.name === name) as SessionServer;
@@ -545,7 +545,7 @@ describe("the mock's servers", () => {
 		expect(second.lines()).toHaveLength(1);
 
 		// That repository saves a model no longer offered: naming the agent runs its own default (decideRun rule 5b).
-		const elsewhere = await launch({ repository: { id: 7102 }, harness: "windlass" });
+		const elsewhere = await launch({ repository: { id: 7102 }, agent: "windlass" });
 		await after(300, elsewhere.api.prompt({ text: "List the berths with the mcp server" }));
 		await elsewhere.until(() => elsewhere.record.question !== null);
 		const alone = await launch();

@@ -76,7 +76,7 @@ test("a hosted Claude Code prompt can use the place freed during a provider swee
 		key: "sk-ant-api03-" + randomBytes(32).toString("hex"),
 	});
 	assert.ok(key.ok);
-	const make = () => user.createSession({ harness: "claude" });
+	const make = () => user.createSession({ agent: "claude" });
 	const run = async (id: string) => {
 		const session = client.agentSession.get([uid, id], { params });
 		const { turn } = await session.prompt({ text: "plain" });
@@ -277,7 +277,7 @@ test("a failed environment turn destroys its source before reporting the result"
 		model: "demo",
 		titleIsTyped: true,
 		repoUrl: null,
-		place: { kind: "hosted" },
+		place: "hosted",
 		demo: true,
 		createdAt: Date.now(),
 		environmentBuild: { project: "github:1", place: "hosted", screenshots: false },

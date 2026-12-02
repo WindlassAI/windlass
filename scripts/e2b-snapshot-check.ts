@@ -21,7 +21,7 @@
 
 import { snapshotsFor } from "../server/src/config.js";
 import { choosePlacement, type PlacementInventory, SNAPSHOT_BONUS } from "../server/src/factory/placement.js";
-import type { PlanSubtask } from "../server/src/contract.js";
+import type { ConcretePlace, PlanSubtask } from "../server/src/contract.js";
 import { digest, DEFERRED_INPUTS, type SnapshotSelection } from "../server/src/sandbox/snapshot-key.js";
 import type { E2bClient } from "../server/src/sandbox/e2b/client.js";
 import { DEFAULT_SNAPSHOT_LIMITS } from "../server/src/sandbox/hosted-settings.js";
@@ -182,10 +182,10 @@ async function fakeChecks() {
 		const base = { hosted: SETTINGS, snapshots: false };
 		expect(
 			"hosted on E2B follows WLP_E2B_SNAPSHOTS, a machine WLP_SNAPSHOTS, hosted Docker WLP_SNAPSHOTS",
-			snapshotsFor({ kind: "hosted" }, base) &&
-				!snapshotsFor({ kind: "machine" }, base) &&
-				!snapshotsFor({ kind: "hosted" }, { ...base, hosted: null }) &&
-				snapshotsFor({ kind: "hosted" }, { hosted: null, snapshots: true }),
+			snapshotsFor("hosted", base) &&
+				!snapshotsFor({ machine: "m1" }, base) &&
+				!snapshotsFor("hosted", { ...base, hosted: null }) &&
+				snapshotsFor("hosted", { hosted: null, snapshots: true }),
 		);
 	});
 
@@ -612,15 +612,13 @@ function placementChecks() {
 		hosted: { id: "e2b-open" as const, available: true },
 		...(snapshotPlaces && { snapshotPlaces }),
 	});
+	const placeOf = (id: string): ConcretePlace => (id === "hosted" ? "hosted" : { machine: id });
 	const route = (preferred: string, ...alternatives: string[]) => ({
-		preferred:
-			preferred === "hosted" ? { kind: "hosted" as const } : { kind: "machine" as const, machineId: preferred },
-		alternatives: alternatives.map(id =>
-			id === "hosted" ? { kind: "hosted" as const } : { kind: "machine" as const, machineId: id },
-		),
+		preferred: placeOf(preferred),
+		alternatives: alternatives.map(placeOf),
 	});
 	const at = (fit: ReturnType<typeof choosePlacement>) =>
-		fit.decision ? (fit.decision.place.kind === "hosted" ? "hosted" : fit.decision.place.machineId) : "none";
+		fit.decision ? (fit.decision.place === "hosted" ? "hosted" : fit.decision.place.machine) : "none";
 	console.log("\n== the snapshot bonus in placement");
 	expect("the bonus is worth less than the preferred place's own", SNAPSHOT_BONUS < 3);
 	expect(

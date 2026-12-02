@@ -79,7 +79,9 @@ describe("an item's cost in words", () => {
 			{ label: "Included in your Windlass plan", value: "50 hosted min" },
 			{ label: "Extra hosted time", value: "10 hosted min · $0.06" },
 		]);
-		expect(sandboxRows(billed, "machine", RATES)).toEqual([{ label: "Sandbox", value: "$0.00: your machine" }]);
+		expect(sandboxRows(billed, { machine: "m_nas" }, RATES)).toEqual([
+			{ label: "Sandbox", value: "$0.00: your machine" },
+		]);
 		expect(sandboxRows(estimated, "hosted", { sandbox: null })[0]?.value).toBe("1 h, not billed by time here");
 		const sandboxOnly = noUsage();
 		addSandbox(sandboxOnly, "standard", 3600);

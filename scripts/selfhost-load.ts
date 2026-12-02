@@ -196,12 +196,12 @@ try {
 	const user = client.user.get([uid], { params: { token } });
 	await runner.pair(user);
 	await runner.connectControl();
-	const place = { kind: "machine" as const, machineId: runner.id.machineId };
+	const place = { machine: runner.id.machineId };
 	await until("machine report", async () =>
-		(await user.machines()).find(m => m.machineId === place.machineId && m.profile !== null),
+		(await user.machines()).find(m => m.machineId === place.machine && m.profile !== null),
 	);
 	async function createSession() {
-		const { id } = await user.createSession({ harness: "claude", place });
+		const { id } = await user.createSession({ agent: "claude", place });
 		const handle = client.agentSession.get([uid, id], { params: { token } });
 		const conn = handle.connect();
 		dispose.push(() => conn.dispose());
@@ -303,7 +303,7 @@ try {
 	await Promise.all(pending);
 	phase = "teardown";
 	for (const { id } of sessions) await deadline(user.freeSandbox(id), 30_000);
-	await user.removeMachine({ machineId: place.machineId, removeSandboxes: true });
+	await user.removeMachine({ machineId: place.machine, removeSandboxes: true });
 	if (values.proof) {
 		const { id, handle } = sessions[0]!;
 		const { timeline } = await wholeSnapshot(handle);

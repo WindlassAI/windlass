@@ -27,7 +27,7 @@ export function ItemCost({ view, rates }: { view: ItemView; rates: CostRates | n
 					value: onPlan(payer) ? plural(payer.turns, "turn") : payerAmount(payer),
 				}))
 			: [{ label: "Models", value: "None yet" }]),
-		...sandboxRows(total, view.place.kind, rates),
+		...sandboxRows(total, view.place, rates),
 	];
 	return (
 		<div className="item-dollars">
@@ -86,9 +86,9 @@ export function CostByModel({ view, rates }: { view: ItemView; rates: CostRates 
 	return (
 		<ul className="item-models">
 			{total.lines.map(line => (
-				<li key={`${line.harness}:${line.model}:${line.provider}:${line.payer}`} className="item-model">
+				<li key={`${line.agent}:${line.model}:${line.provider}:${line.payer}`} className="item-model">
 					<div className="item-model-name">
-						{HARNESS_NAMES[line.harness] ?? line.harness} · {modelName(line.model)}
+						{HARNESS_NAMES[line.agent] ?? line.agent} · {modelName(line.model)}
 					</div>
 					<div className="item-model-cost">{lineWords(line)}</div>
 					<div className="item-model-meta">

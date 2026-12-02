@@ -285,7 +285,7 @@ export function Composer({
 	// Those its agent lists that nothing pays for are shown too, disabled, each saying why.
 	const { offered, unpaid } = useMemo(() => {
 		if (!account || !run) return { offered: null, unpaid: null };
-		const options = runOptions(account, { item: { harness: agent } }, "session", { agent, place: run.place });
+		const options = runOptions(account, { item: { agent } }, "session", { agent, place: run.place });
 		return { offered: offeredAt(options, run.place), unpaid: unpaidAt(options) };
 	}, [account, agent, placeKey]);
 	const chosenRun = chosenModel ? offered?.find(one => one.model === chosenModel)?.run : undefined;

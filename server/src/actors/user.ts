@@ -22,7 +22,6 @@ import {
 	decideRun,
 	deploymentSize,
 	isRefused,
-	runPlace,
 } from "../factory/decide-run.js";
 import { checkRunPlace, changesPlace, changedPlace, hasRoom, placeProblem } from "../factory/default-place.js";
 import type {
@@ -148,6 +147,7 @@ import {
 	type RepositoryStage,
 	type RunPayer,
 	type SessionSummary,
+	type ConcretePlace,
 	type UsageNumbers,
 	type UserProfile,
 } from "../contract.js";
@@ -648,7 +648,7 @@ async function readSetup(db: RawAccess, project: string): Promise<RepositorySetu
 }
 
 async function dropHostedSnapshots(uid: string, repo?: string) {
-	if (config.sandbox !== "fake" && snapshotsFor({ kind: "hosted" }))
+	if (config.sandbox !== "fake" && snapshotsFor("hosted"))
 		await (await getLayer()).sandboxes.dropSnapshots?.(uid, repo).catch(() => {
 			console.warn("[wlp] snapshot cleanup deferred");
 		});
@@ -1092,7 +1092,7 @@ async function pushNetwork(
 	const lately = Date.now() - READER_MS;
 	const sessions = [...c.vars.sessions.values()].filter(
 		session =>
-			session.place.kind === "hosted" &&
+			session.place === "hosted" &&
 			(session.sandbox !== "none" || (c.vars.networkReaders?.get(session.id) ?? 0) > lately) &&
 			sessionUsesProject(c, session, project),
 	);
@@ -1368,7 +1368,7 @@ async function continueFrom(
 					from: { id: parent.id, title: source.title, pull: source.pull, stacked },
 					copy,
 					// A machine's copy is made by the new session itself, over its own connection to the runner.
-					machineCopy: source.place.kind === "machine" && source.copy ? { from: parent.id, ...source.copy } : null,
+					machineCopy: typeof source.place === "object" && source.copy ? { from: parent.id, ...source.copy } : null,
 					// Kept beside a copy: should the copy not come back in the new sandbox, the agent still learns what came before.
 					handoff: source.handoff,
 				},
@@ -1428,7 +1428,7 @@ async function makeSession(
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
 	const size = item?.size ?? input.size ?? 1;
 	const named = input.place === undefined ? undefined : launchPlace(input.place);
-	const asked = input.harness === undefined ? undefined : knownHarness(input.harness);
+	const asked = input.agent === undefined ? undefined : knownHarness(input.agent);
 	if (asked === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
 	// What the account connected, read once for what pays below.
 	let read: Promise<Connections> | undefined;
@@ -1440,7 +1440,7 @@ async function makeSession(
 	// session's own choice: honoured or refused, never replaced. An environment build runs no agent.
 	let decided = item?.run ?? setupRun;
 	if (decided) {
-		if (named && JSON.stringify(runPlace(named)) !== JSON.stringify(decided.place) && decided.place !== "any-machine")
+		if (named && JSON.stringify(named) !== JSON.stringify(decided.place) && decided.place !== "any-machine")
 			throw new Error("a run decided for another place was given to this session");
 	} else if (!build) {
 		const project = input.repository ? setupProjectKey(input.repository.id) : null;
@@ -1448,14 +1448,14 @@ async function makeSession(
 			account: await readAccountDefaults(c.db),
 			...(project && { repository: await readDefaults(c.db, project) }),
 			item: canonicalLayer({
-				...(named && { place: runPlace(named) }),
-				harness: asked,
+				...(named && { place: named }),
+				agent: asked,
 				model: input.model ?? null,
 				effort: input.effort,
 			}),
 		};
 		const account = await runAccount(c, profile.demo);
-		const ask: RunAsk = { ...(asked && { agent: asked }), ...(named && { place: runPlace(named) }) };
+		const ask: RunAsk = { ...(asked && { agent: asked }), ...(named && { place: named }) };
 		let decision = decideRun(account, context, "session", ask);
 		// A saved "any of my machines" with none online: Hosted where the saved fallback offers it, else refused.
 		if (!isRefused(decision) && decision.place === "any-machine") {
@@ -1479,11 +1479,7 @@ async function makeSession(
 	if (decided) input = { ...input, model: decided.model ?? undefined };
 	// A person's session keeps its effort for every turn a prompt names none in; a continued one, the earlier one's.
 	const effort = continued ? continued.effort : !item && !setupRun && !build ? (decided?.effort ?? null) : null;
-	const place =
-		named ??
-		(decided && typeof decided.place === "object"
-			? { kind: "machine" as const, machineId: decided.place.machine }
-			: { kind: "hosted" as const });
+	const place: ConcretePlace = named ?? (decided && typeof decided.place === "object" ? decided.place : "hosted");
 	const harness = asked ?? decided?.agent;
 	if (!harness) throw new UserError("Choose an agent.", { code: "bad_input" });
 	// The ACP agent's record; null for Windlass.
@@ -1545,22 +1541,22 @@ async function makeSession(
 
 	let summary: SessionSummary;
 	try {
-		const machine = place.kind === "machine" ? await launchMachineProfiles(c.db, c.key[0]!, place.machineId) : null;
+		const machine = typeof place === "object" ? await launchMachineProfiles(c.db, c.key[0]!, place.machine) : null;
 		if (size > 1 && !machine?.slots)
 			throw new UserError("Choose a machine reporting slots for a large sandbox.", { code: "bad_input" });
 		if (repoUrl && machine?.egress === "none") throw new UserError(OFFLINE_REPOSITORY, { code: "bad_input" });
-		if (repoUrl && place.kind === "hosted" && (await getLayer()).sandboxes.egress?.() === "none")
+		if (repoUrl && place === "hosted" && (await getLayer()).sandboxes.egress?.() === "none")
 			throw new UserError(HOSTED_OFFLINE_REPOSITORY, { code: "bad_input" });
 		const offered = machine?.harnesses?.find(entry => entry.id === harness);
 		// A hosted agent's own model list comes from the checks of the plans and keys that can pay for it (`hostedCatalog`).
 		// A build calls no model, so it reads none.
 		const credentials =
-			place.kind === "hosted" && caps.models === "harness" && !build ? (await connections()).credentials : undefined;
+			place === "hosted" && caps.models === "harness" && !build ? (await connections()).credentials : undefined;
 		// Connections → Pay with: launch applies the choice the turn will (`payerUnder`), on Hosted and on a machine.
 		const payWith = acp && !profile.demo ? (await connections()).payWith : undefined;
 		// On a machine the listing says what pays (`listedPaying`); a plan that stopped working is named as the cause.
 		const stoppedPlans =
-			place.kind === "machine" && acp && !profile.demo
+			typeof place === "object" && acp && !profile.demo
 				? (await connections()).credentials.filter(one => one.plan && one.stopped)
 				: [];
 		// What pays for Windlass, wherever it runs: the ChatGPT sign-in for its own models where it may pay there
@@ -1570,7 +1566,7 @@ async function makeSession(
 			caps.models === "account" && paymentJudged(profile) && !build
 				? windlassCredentials(
 						await connections(),
-						place.kind === "machine",
+						typeof place === "object",
 						config.machines !== null,
 						viaOf(decided?.payer),
 					)
@@ -1602,14 +1598,14 @@ async function makeSession(
 			: null;
 		if (unaskedProblem !== null) throw new UserError(unaskedProblem, { code: "bad_input" });
 		const hostedSize =
-			place.kind === "hosted"
+			place === "hosted"
 				? await sessionHostedSize(c, input.hostedSize, repo?.provider === "github" ? setupKeyOf(repo.id) : null, item)
 				: undefined;
 		// The place's one profile: a `profile` a client still sends is not read.
 		const chosen = { id: verdict.profile };
 		const catalog =
-			offered?.optionsDigest && place.kind === "machine"
-				? await machineCatalog(c, place.machineId, offered.id).catch(() => null)
+			offered?.optionsDigest && typeof place === "object"
+				? await machineCatalog(c, place.machine, offered.id).catch(() => null)
 				: undefined;
 		if (offered?.optionsDigest && !catalog)
 			throw new UserError("The machine’s current model list could not be read. Try again.", { code: "bad_input" });
@@ -1630,7 +1626,7 @@ async function makeSession(
 				? initialHarnessModels(options ?? undefined)
 				: build
 					? standInModels("demo")
-					: await modelsOf(c, profile.demo, windlass ? { onMachine: place.kind === "machine" } : undefined);
+					: await modelsOf(c, profile.demo, windlass ? { onMachine: typeof place === "object" } : undefined);
 		// What pays for Windlass's model is judged before the model is chosen from the list (`windlassLaunchRefusal`).
 		const unpaid = windlassLaunchRefusal(windlass, models, input.model);
 		if (unpaid) throw new UserError(unpaid, { code: "harness_signed_out" });
@@ -1672,7 +1668,7 @@ async function makeSession(
 			id: readiness?.attempt ?? item?.sessionId ?? continued?.sessionId ?? `s_${randomBytes(8).toString("hex")}`,
 			title,
 			place,
-			harness,
+			agent: harness,
 			capabilities: sessionCapabilities(harness),
 			profile: chosen.id,
 			...(hostedSize && { hostedSize }),
@@ -1711,7 +1707,7 @@ async function makeSession(
 			}),
 		};
 		// What its repository's setting narrows its hosted sandbox to, from the start: the side panel says it before the first turn.
-		const networkProject = summary.place.kind === "hosted" ? sessionSetupKey(summary) : null;
+		const networkProject = summary.place === "hosted" ? sessionSetupKey(summary) : null;
 		const networkSetting = networkProject ? (await sessionNetwork(c, summary, networkProject)).setting : null;
 		if (networkSetting) summary = { ...summary, networkSetting };
 		await createSessionActor(c, profile.uid, summary.id, {
@@ -2006,9 +2002,9 @@ async function assessRepository(
 				throw new UserError("The setup session has ended. Run setup again.", { code: "bad_input" });
 			// The drafter's session keeps the agent and place it was made with: the answer runs there only if
 			// setup still would.
-			if (drafter.harness !== agent)
+			if (drafter.agent !== agent)
 				throw new UserError("Setup now runs on another agent. Run setup again.", { code: "bad_input" });
-			if (JSON.stringify(runPlace(drafter.place)) !== JSON.stringify(runPlace(destination.place)))
+			if (JSON.stringify(drafter.place) !== JSON.stringify(destination.place))
 				throw new UserError("Setup now runs at another place. Run setup again.", { code: "bad_input" });
 			await sessionActor(c, profile.uid, pending.drafter).internalAssessRepository(prompt, readiness);
 			return;
@@ -2020,8 +2016,8 @@ async function assessRepository(
 				repository: { id },
 				place: destination.place,
 				// Named, so the session never takes a default of its own.
-				harness: run.agent,
-				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),
+				agent: run.agent,
+				...(run.sources.size !== "deployment" && destination.place === "hosted" && { hostedSize: run.size }),
 			},
 			null,
 			undefined,
@@ -2095,13 +2091,12 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 				{ revokeAfter: true },
 			);
 		},
-		snapshots: { hosted: snapshotsFor({ kind: "hosted" }), machines: snapshotsFor({ kind: "machine" }) },
+		snapshots: { hosted: snapshotsFor("hosted"), machines: snapshotsFor({ machine: "" }) },
 		hostedUserMax: config.hosted?.snapshots?.maxPerUser ?? null,
 		createBuild: async request => {
 			const profile = c.vars.profile;
 			if (!profile) throw new Error("Sign in again so the platform can build environments.");
-			const place =
-				request.place === HOSTED ? { kind: "hosted" as const } : { kind: "machine" as const, machineId: request.place };
+			const place: ConcretePlace = request.place === HOSTED ? "hosted" : { machine: request.place };
 			let summary: SessionSummary;
 			try {
 				summary = await makeSession(
@@ -2110,7 +2105,7 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 					{
 						place,
 						// A build runs no agent turn: the agent only picks the image setup and the checks run on.
-						harness: request.harness,
+						agent: request.harness,
 						hostedSize: request.hostedSize,
 						repository: { id: githubId(request.repositoryId) ?? request.repositoryId },
 					},
@@ -2200,17 +2195,22 @@ async function switchedRun(
 /** `switchedRun` with the account read: the run decideRun gives the session's agent and place on `model`. */
 export function switchedDecision(
 	account: RunAccount,
-	session: Pick<SessionSummary, "harness" | "place">,
+	session: Pick<SessionSummary, "agent" | "place">,
 	model: string,
 ): { payer: RunPayer | null; model: string | null } {
-	const agent = session.harness;
+	const agent = session.agent;
 	if (!agent) throw new UserError("This agent's model can't be changed.", { code: "bad_model" });
-	const decision = decideRun(account, { item: canonicalLayer({ harness: agent, model }) }, "session", {
+	const decision = decideRun(account, { item: canonicalLayer({ agent, model }) }, "session", {
 		agent,
-		place: runPlace(session.place),
+		place: session.place,
 	});
 	// As the launch says it: a model a machine agent's reported list lacks is bad input.
-	if (isRefused(decision) && decision.code === "bad_model" && machineHarness(agent) && session.place.kind === "machine")
+	if (
+		isRefused(decision) &&
+		decision.code === "bad_model" &&
+		machineHarness(agent) &&
+		typeof session.place === "object"
+	)
 		throw new UserError(decision.refused, { code: "bad_input" });
 	const run = decidedOrThrow(decision);
 	if (run.agent !== agent)
@@ -2230,8 +2230,8 @@ async function criticRun(
 	context: RunContext,
 ): Promise<ResolvedRun | string> {
 	const decided = decideRun(await runAccount(c, profile.demo), context, "critic", {
-		place: runPlace(builder.place),
-		...(builder.harness && { agent: builder.harness }),
+		place: builder.place,
+		...(builder.agent && { agent: builder.agent }),
 	});
 	return isRefused(decided) ? `${CRITIC_UNPAID} If you want plans checked automatically: ${decided.refused}` : decided;
 }
@@ -2360,7 +2360,7 @@ async function loadUserState(c: { key: string[]; db: RawAccess }): Promise<UserV
 	for (const { summary, key, sent, launch_until, launch_claim } of rows) {
 		// A summary stored before it carried its agent's capabilities, or with those of an older build, takes this build's.
 		const parsed = { ...readStored<SessionSummary>(summary) };
-		parsed.capabilities = sessionCapabilities(parsed.harness);
+		parsed.capabilities = sessionCapabilities(parsed.agent);
 		sessions.set(parsed.id, parsed);
 		if (launch_until !== null) launchUntil.set(parsed.id, launch_until);
 		if (launch_until !== null && launch_claim !== null) launchClaim.set(parsed.id, launch_claim);
@@ -3433,7 +3433,7 @@ export const user = actor({
 				{
 					title: builder.title,
 					place: builder.place,
-					harness: run.agent,
+					agent: run.agent,
 					repository: { id, branch },
 				},
 				null,
@@ -3697,7 +3697,7 @@ export const user = actor({
 			const session = c.vars.sessions.get(boundedText(sessionId, 200));
 			if (!session) return null;
 			const project = sessionSetupKey(session);
-			if (project === null || session.place.kind !== "hosted") return { setting: null, hosts: [] };
+			if (project === null || session.place !== "hosted") return { setting: null, hosts: [] };
 			noteReader(c, session.id);
 			const network = await sessionNetwork(c, session, project);
 			return session.readiness ? { setting: network.setting, hosts: [] } : network;
@@ -3830,10 +3830,10 @@ export const user = actor({
 				environmentNudge(
 					host,
 					project,
-					session.place.kind === "hosted" ? HOSTED : session.place.machineId,
+					session.place === "hosted" ? HOSTED : session.place.machine,
 					kind,
 					{
-						harness: session.harness ?? "windlass",
+						harness: session.agent ?? "windlass",
 						hostedSize: session.hostedSize,
 						screenshots,
 					},
@@ -3911,7 +3911,7 @@ export const user = actor({
 			const project = sessionSetupKey(session) ?? ACCOUNT_SECRET_PROJECT;
 			if (project !== input.project)
 				throw new UserError("The requested secret’s scope has changed.", { code: "bad_secret" });
-			if (session.place.kind === "machine" && !(await machineSecrets(c.db, session.place.machineId)))
+			if (typeof session.place === "object" && !(await machineSecrets(c.db, session.place.machine)))
 				throw new UserError("Enable sending secrets to this machine before continuing.", { code: "secrets_disabled" });
 			const { name, sealed } = input;
 			try {
@@ -3966,10 +3966,10 @@ export const user = actor({
 			// A session this user does not have is handed nothing, of the account's either.
 			const session = c.vars.sessions.get(id);
 			if (!session) return { project: null, secrets: [], checks: [], account: { secrets: [], servers: [] } };
-			const send = session.place.kind === "hosted" || (await machineSecrets(c.db, session.place.machineId)) === true;
+			const send = session.place === "hosted" || (await machineSecrets(c.db, session.place.machine)) === true;
 			const redactOnly =
 				session.readiness ||
-				(!send && (session.item?.role === "reviewer" || (!!session.harness && session.harness !== "windlass")));
+				(!send && (session.item?.role === "reviewer" || (!!session.agent && session.agent !== "windlass")));
 			const kept =
 				send || redactOnly
 					? await c.db.execute<{ name: string; sealed: string }>(
@@ -3988,7 +3988,7 @@ export const user = actor({
 			if (project === null)
 				return { project: null, secrets: [], checks: [], account, ...(redactOnly && { redactOnly }) };
 			// What its sandbox may reach (`sessionNetwork`); a readiness check gets none of the list, as before, but the setting: it only ever narrows.
-			const combined = session.place.kind === "hosted" ? await sessionNetwork(c, session, project) : null;
+			const combined = session.place === "hosted" ? await sessionNetwork(c, session, project) : null;
 			if (combined) noteReader(c, session.id);
 			const network = session.readiness || !combined ? [] : combined.hosts;
 			const networkSetting = combined?.setting ?? undefined;
@@ -4021,18 +4021,18 @@ export const user = actor({
 					: undefined;
 			const screenshots = (await readDefaults(c.db, project)).screenshots && config.factory.screenshots;
 			const browserImage =
-				itemScreenshots(session.item, session.harness, screenshots) &&
-				(session.place.kind === "hosted"
-					? hostedAgentScreenshots(session.harness, config.hostedAgentScreenshots)
-					: machineScreenshots(c.vars.machines.get(session.place.machineId), session.harness));
+				itemScreenshots(session.item, session.agent, screenshots) &&
+				(session.place === "hosted"
+					? hostedAgentScreenshots(session.agent, config.hostedAgentScreenshots)
+					: machineScreenshots(c.vars.machines.get(session.place.machine), session.agent));
 			const environment = snapshotSetup?.command
 				? await sessionEnvironment(
 						c,
 						project,
-						session.place.kind === "hosted" ? HOSTED : session.place.machineId,
+						session.place === "hosted" ? HOSTED : session.place.machine,
 						snapshotSetup.command,
 						checks,
-						{ harness: session.harness ?? "windlass", hostedSize: session.hostedSize, screenshots: browserImage },
+						{ harness: session.agent ?? "windlass", hostedSize: session.hostedSize, screenshots: browserImage },
 					)
 				: undefined;
 			return {
@@ -4513,7 +4513,7 @@ export const user = actor({
 			try {
 				const saved = await savePayWith(c.db, patch);
 				console.log(
-					`[wlp] paywith.saved uid=${profile.uid} harness=${patch.harness} pay=${patch.payWith} limited=${patch.whenLimited ?? "default"}`,
+					`[wlp] paywith.saved uid=${profile.uid} harness=${patch.agent} pay=${patch.payWith} limited=${patch.whenLimited ?? "default"}`,
 				);
 				// Items waiting for a plan may run on the key now, or the other way round; a machine's agent may be paid
 				// for there now, or no longer (`listedPaying`).
@@ -4759,7 +4759,7 @@ export const user = actor({
 				await insertRows(tx, "sessions", [row]);
 				await insertRows(tx, "requested_secret_receipt", ofSession(perSession?.receipts));
 			});
-			summary.capabilities = sessionCapabilities(summary.harness);
+			summary.capabilities = sessionCapabilities(summary.agent);
 			c.vars.sessions.set(id, summary);
 			if (typeof row.key === "string" && typeof row.sent === "string")
 				c.vars.created.set(row.key, { key: row.key, sent: row.sent, id });
@@ -4901,7 +4901,7 @@ export const user = actor({
 				sessionId,
 			);
 			broadcastSessions(c);
-			if (entry.place.kind === "machine" && keptFull(c, entry)) await makeSandboxRoom(c, entry);
+			if (typeof entry.place === "object" && keptFull(c, entry)) await makeSandboxRoom(c, entry);
 			return { ok: true, running: running + factorySlots(c) + 1, known: true, until, claim };
 		},
 

@@ -80,7 +80,7 @@ export function accountOf(one: Case): RunAccount {
 export function newLayer(layer: RunSettings | undefined): RunSettings | undefined {
 	if (!layer) return undefined;
 	const { machineModel, machineEffort, ...rest } = layer;
-	const other = !!layer.harness && !!machineHarness(layer.harness);
+	const other = !!layer.agent && !!machineHarness(layer.agent);
 	return {
 		...canonicalLayer({ ...rest, ...(other && machineModel ? { model: machineModel } : {}) }),
 		...(other && machineEffort && { effort: machineEffort }),
@@ -122,9 +122,7 @@ function outcome(one: Case, decided: Decision, chosen: Outcome["chosen"], stage:
 
 /** The agent whose models the person picks from: the one they named, else the one saved, else Windlass. */
 export const shownAgent = ({ chosen, role, layers }: Case): HarnessId =>
-	chosen.agent ??
-	(role === "session" ? undefined : (layers.repository?.harness ?? layers.account.harness)) ??
-	"windlass";
+	chosen.agent ?? (role === "session" ? undefined : (layers.repository?.agent ?? layers.account.agent)) ?? "windlass";
 
 /** The case's outcome under decideRun, by the path the server takes for its role; `upTo` its item's builder's. */
 export function outcomeOf(one: Case, upTo?: "builder"): Outcome {
@@ -137,7 +135,7 @@ export function outcomeOf(one: Case, upTo?: "builder"): Outcome {
 	const saved: RunContext = { account: newLayer(one.layers.account), repository: newLayer(one.layers.repository) };
 
 	if (role === "session") {
-		const item = canonicalLayer({ ...(chosen.agent && { harness: chosen.agent }), model });
+		const item = canonicalLayer({ ...(chosen.agent && { agent: chosen.agent }), model });
 		// A session reads the saved layers under its own choices, as makeSession does.
 		const decided = decideRun(account, { ...saved, item }, "session", {
 			...(chosen.agent && { agent: chosen.agent }),
@@ -152,7 +150,7 @@ export function outcomeOf(one: Case, upTo?: "builder"): Outcome {
 	const item = ownPart
 		? {}
 		: canonicalLayer({
-				...(chosen.agent && { harness: chosen.agent }),
+				...(chosen.agent && { agent: chosen.agent }),
 				model,
 				...(chosen.effort && { effort: chosen.effort }),
 			});
@@ -166,7 +164,7 @@ export function outcomeOf(one: Case, upTo?: "builder"): Outcome {
 	if (!ownPart) return outcome(one, decideRun(account, context, role as RunRole, ask), chose, "step");
 	const agent = chosen.agent
 		? {
-				harness: chosen.agent,
+				agent: chosen.agent,
 				...(chosen.model(chosen.agent) && { model: chosen.model(chosen.agent)! }),
 				...(chosen.effort && { effort: chosen.effort }),
 			}

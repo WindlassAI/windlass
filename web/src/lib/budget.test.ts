@@ -49,7 +49,7 @@ describe("budget words", () => {
 
 	it("says which turns the dollar budget counted where a plan carried some", () => {
 		const line = (payer: ModelUse["payer"], turns: number): ModelUse => ({
-			harness: "claude",
+			agent: "claude",
 			model: "sonnet",
 			provider: "anthropic",
 			payer,
@@ -69,7 +69,7 @@ describe("budget words", () => {
 		expect(planOnly(old)).toBe(true);
 		expect(countedSpend(old).usd).toBeUndefined();
 		expect(countedSpend(old).usdUnknown).toBeUndefined();
-		expect(budgetStop(budget, countedSpend(old), { kind: "hosted" })).toBeNull();
+		expect(budgetStop(budget, countedSpend(old), "hosted")).toBeNull();
 		const mixed = spent({ usd: 0.8, usage: { models: [line("plan", 6), line("key", 2)], sandbox: [] } });
 		expect(planOnly(mixed)).toBe(false);
 		expect(budgetNote(budget, { ...mixed, keysOnly: true })).toBe(

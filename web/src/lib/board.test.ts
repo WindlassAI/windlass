@@ -51,7 +51,7 @@ function summary(fields: Partial<ItemSummary> = {}): ItemSummary {
 		id: `it_${made}`,
 		title: `Item ${made}`,
 		repository: { id: 1, owner: "acme", name: "harbor", branch: "main" },
-		place: { kind: "hosted" },
+		place: "hosted",
 		source: "web",
 		origin: null,
 		state: "working",

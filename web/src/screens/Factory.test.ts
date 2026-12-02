@@ -599,7 +599,7 @@ describe("filing a work item from the Factory page", () => {
 			effort: "high",
 		});
 		expect((await listed()).find(item => item.title === "Rename the tide table columns")?.agent).toMatchObject({
-			harness: "windlass",
+			agent: "windlass",
 			effort: "high",
 		});
 	});

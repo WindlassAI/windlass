@@ -18,7 +18,7 @@ import { AgentList, AgentTag, useAgentActions } from "./Agents";
 import { FileIcon, Mark, PullRequestIcon } from "./Icons";
 import { AgentGlyph } from "./ui/Pill";
 
-const placeWords = (session: SessionSummary) => (session.place.kind === "machine" ? "your machine" : "hosted");
+const placeWords = (session: SessionSummary) => (typeof session.place === "object" ? "your machine" : "hosted");
 
 const repositoryWords = (session: SessionSummary) =>
 	session.repository ? `${session.repository.owner}/${session.repository.name}` : "no repository";
@@ -43,7 +43,7 @@ export function AgentCard({ session, now, onDelete }: AgentProps & { now: number
 		<li className="board-card board-card-agent">
 			<p className="board-card-kind">
 				<AgentTag />
-				<AgentGlyph harness={session.harness ?? "windlass"} size={11} inline />
+				<AgentGlyph harness={session.agent ?? "windlass"} size={11} inline />
 				{asks ? null : <Mark size={13} turning className="status-glyph status-running" />}
 				{actions.buttons}
 			</p>
@@ -87,7 +87,7 @@ export function EndedAgent({ session, onDelete }: AgentProps) {
 		<li className="board-ended-agent" data-state={failed ? "failed" : "cancelled"}>
 			{actions.form ?? (
 				<a className="board-ended-title" {...linkProps({ name: "session", id: session.id })}>
-					<AgentGlyph harness={session.harness ?? "windlass"} size={10} inline />
+					<AgentGlyph harness={session.agent ?? "windlass"} size={10} inline />
 					{session.title}
 				</a>
 			)}
@@ -227,7 +227,7 @@ export function RecentAgents({ recent, now }: { recent: readonly SessionSummary[
 								{...linkProps({ name: "session", id: session.id })}
 								title={session.title}
 							>
-								<AgentGlyph harness={session.harness ?? "windlass"} size={11} inline />
+								<AgentGlyph harness={session.agent ?? "windlass"} size={11} inline />
 								<span className="recent-agent-text">{session.title}</span>
 							</a>
 							<span className="recent-agent-repo">

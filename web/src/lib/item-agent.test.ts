@@ -4,7 +4,7 @@ import type { ResolvedRun } from "../../../server/src/factory/decide-run";
 import { agentFacts, agentLine, agentTokens, agentWhenStarts } from "./item-agent";
 
 const agent = (patch: Partial<ItemAgent>): ItemAgent => ({
-	harness: "claude",
+	agent: "claude",
 	model: "sonnet",
 	tokens: "not_reported",
 	reportedTokens: 0,
@@ -17,20 +17,20 @@ describe("an item's agent on its page", () => {
 	it("names the agent and its model", () => {
 		expect(agentLine(undefined)).toBe("Windlass");
 		expect(agentLine(agent({}))).toBe("Claude Code · Sonnet");
-		expect(agentLine(agent({ harness: "opencode", model: "default" }))).toBe("OpenCode · its default model");
+		expect(agentLine(agent({ agent: "opencode", model: "default" }))).toBe("OpenCode · its default model");
 		expect(agentLine(agent({ effort: "high" }))).toBe("Claude Code · Sonnet · effort high");
 	});
 	it("never shows tokens that were not measured as 0, and draws a meter only for counted ones", () => {
 		expect(agentTokens(undefined)).toBeNull();
-		expect(agentTokens(agent({ harness: "windlass", tokens: "counted" }))).toBeNull();
+		expect(agentTokens(agent({ agent: "windlass", tokens: "counted" }))).toBeNull();
 		expect(agentTokens(agent({}))).toBe("Not reported by Claude Code");
 		expect(agentTokens(agent({ tokens: "subscription", reportedTokens: 33_500 }))).toBe(
 			"33,500 reported by Claude Code, not counted: a subscription is not billed by token",
 		);
 	});
 	it("says the 5-hour window where there is one, never a reported dollar cost", () => {
-		expect(agentFacts(agent({ harness: "opencode" }))).toEqual([]);
-		expect(agentFacts(agent({ harness: "codex", tokens: "counted", subscriptionTokens: 12 }))).toContainEqual({
+		expect(agentFacts(agent({ agent: "opencode" }))).toEqual([]);
+		expect(agentFacts(agent({ agent: "codex", tokens: "counted", subscriptionTokens: 12 }))).toContainEqual({
 			label: "Subscription tokens",
 			value: "12",
 		});

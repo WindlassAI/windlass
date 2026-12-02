@@ -138,7 +138,7 @@ function launchOnMachine(agents: readonly MachineAgent[], id: HarnessId) {
 const PAY_WITH: (PayWithChoice[] | undefined)[] = [
 	undefined,
 	...(["key", "plan"] as const).map(payWith =>
-		PAY_WITH_HARNESSES.map(harness => ({ harness, payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 })),
+		PAY_WITH_HARNESSES.map(agent => ({ agent, payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 })),
 	),
 ];
 

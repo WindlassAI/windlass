@@ -143,7 +143,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 		plain(await readDefaults(db, HARBOR)) ===
 			plain({
 				place: null,
-				harness: null,
+				agent: null,
 				placeFallback: null,
 				screenshots: false,
 				model: null,
@@ -204,7 +204,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 		plain(gone) ===
 			plain({
 				place: null,
-				harness: null,
+				agent: null,
 				placeFallback: null,
 				screenshots: false,
 				model: null,

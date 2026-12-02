@@ -72,7 +72,7 @@ function Facts({ summary, view }: { summary: SessionSummary; profile: SandboxPro
 			<dl className="kv">
 				<dt>agent</dt>
 				<dd className="kv-agent">
-					<AgentGlyph harness={summary.harness ?? "windlass"} />
+					<AgentGlyph harness={summary.agent ?? "windlass"} />
 					<span className="kv-clip">
 						{harness ?? "Windlass"}
 						<span className="kv-quiet"> · {sessionModelWords(summary)}</span>
@@ -190,7 +190,7 @@ export function BlockedNetworkLine({ view }: { view: SessionView }) {
 
 /** "Small · $0.07/h": a hosted sandbox's size and its price an hour, where the deployment offers sizes. */
 function sizeWords(summary: SessionSummary, offered: readonly HostedSizeOption[] | undefined): string | null {
-	if (summary.place.kind !== "hosted" || !offered?.length) return null;
+	if (summary.place !== "hosted" || !offered?.length) return null;
 	// A session made without a size runs at the smallest (agent-session.ts reserves "small").
 	const size = summary.hostedSize ?? "small";
 	const price = perHour(offered.find(one => one.id === size)?.usdPerHour);
@@ -215,17 +215,17 @@ function WhereItRuns({
 	const { platform } = useApp();
 	const paid = view.turns.findLast(turn => turn.end?.modelKey)?.end?.modelKey ?? view.earlier.modelKey;
 	const claude =
-		summary.harness && summary.harness !== "windlass"
+		summary.agent && summary.agent !== "windlass"
 			? {
-					hosted: summary.place.kind === "hosted",
+					hosted: summary.place === "hosted",
 					...(paid && { paidBy: paid.plan ? ("plan" as const) : ("key" as const) }),
-					codex: summary.harness === "codex",
-					opencode: summary.harness === "opencode",
+					codex: summary.agent === "codex",
+					opencode: summary.agent === "opencode",
 					mode: currentMode(summary),
 				}
 			: null;
 	const size = sizeWords(summary, platform.info?.hostedSizes);
-	const place = summary.place.kind === "hosted" ? "Hosted" : (machineName ?? "Your machine");
+	const place = summary.place === "hosted" ? "Hosted" : (machineName ?? "Your machine");
 	return (
 		<section className="panel-section" aria-labelledby="panel-sandbox">
 			<h2 className="panel-title" id="panel-sandbox">
@@ -244,7 +244,7 @@ function WhereItRuns({
 				</p>
 			) : null}
 			<IsolationOutcomes
-				outcomes={isolationOutcomes(profile, claude, summary.place.kind === "machine" ? egress : undefined)}
+				outcomes={isolationOutcomes(profile, claude, typeof summary.place === "object" ? egress : undefined)}
 			/>
 			<BlockedNetworkLine view={view} />
 			<details className="panel-more">
@@ -391,7 +391,7 @@ export function uncountedWords(view: SessionView, perCall: boolean): { text: str
  */
 function Usage({ view, summary }: { view: SessionView; summary: SessionSummary }) {
 	const usage = summary.capabilities.usage;
-	const harness = HARNESS_NAMES[summary.harness ?? "windlass"];
+	const harness = HARNESS_NAMES[summary.agent ?? "windlass"];
 	const perCall = usage === "tokens";
 	const tokens = perCall || reportsTokens(view);
 	const unreported = tokensUnreported(view);

@@ -120,7 +120,7 @@ it("offers only the default branch before anything is pushed, and opens the new 
 	expect(made).toBeDefined();
 	expect(window.location.pathname).toContain(made!.id);
 	expect(made!.model).toBe(parent!.model);
-	expect(made!.harness).toBe(parent!.harness);
+	expect(made!.agent).toBe(parent!.agent);
 	expect(made!.profile).toBe(parent!.profile);
 	expect(made!.pullRequest).toBeNull();
 	expect(made!.continuedFrom).toEqual({ id: parent!.id, title: parent!.title });

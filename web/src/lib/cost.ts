@@ -3,7 +3,7 @@
  * included (its turns, and what they are worth at API prices), what an API key paid, and hosted time the Windlass plan
  * included or billed as extra. The headline is what the item added to your bills. Token counts are only details.
  */
-import type { CostRates, ItemSize, ItemSummary, ModelKeySpend, SpendUsage, WorkType } from "@contract";
+import type { ConcretePlace, CostRates, ItemSize, ItemSummary, ModelKeySpend, SpendUsage, WorkType } from "@contract";
 import { PLAN_NAMES } from "@contract";
 import {
 	type CostLine,
@@ -131,11 +131,11 @@ export function hostedMinutes(seconds: number): string {
  */
 export function sandboxRows(
 	cost: ItemCost,
-	place: "hosted" | "machine",
+	place: ConcretePlace,
 	rates: Pick<CostRates, "sandbox">,
 ): { label: string; value: string }[] {
 	const { sandbox } = cost;
-	if (place === "machine") return [{ label: "Sandbox", value: "$0.00: your machine" }];
+	if (place !== "hosted") return [{ label: "Sandbox", value: "$0.00: your machine" }];
 	if (sandbox.billed)
 		return [
 			{ label: "Included in your Windlass plan", value: hostedMinutes(sandbox.includedSeconds) },

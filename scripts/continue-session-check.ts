@@ -61,7 +61,7 @@ function meta(change: Partial<SessionMeta> = {}): SessionMeta {
 		sessionId: "s_parent",
 		demo: false,
 		title: "Fix the harbor light",
-		place: { kind: "hosted" },
+		place: "hosted",
 		profile: "e2b-strict" as never,
 		model: "claude-opus",
 		effort: "high",
@@ -159,7 +159,7 @@ await check(
 				source.model === "claude-opus" &&
 				source.effort === "high" &&
 				source.mode === "auto" &&
-				source.place.kind === "hosted" &&
+				source.place === "hosted" &&
 				source.hostedSize === ("medium" as never) &&
 				source.profile === ("e2b-strict" as never) &&
 				source.repo.id === 42,
@@ -289,7 +289,7 @@ const SOURCE: ForkSource = {
 	model: "claude-opus",
 	effort: "high",
 	mode: "auto",
-	place: { kind: "hosted" },
+	place: "hosted",
 	size: 2,
 	hostedSize: "medium" as never,
 	profile: "e2b-strict" as never,
@@ -306,12 +306,12 @@ await check(
 		const plain = continuedInput(SOURCE, false);
 		const stacked = continuedInput(SOURCE, true);
 		assert(
-			plain.harness === "claude" &&
+			plain.agent === "claude" &&
 				plain.model === "claude-opus" &&
 				plain.mode === "auto" &&
 				plain.size === 2 &&
 				plain.hostedSize === ("medium" as never) &&
-				plain.place?.kind === "hosted",
+				plain.place === "hosted",
 			`it asks for ${JSON.stringify(plain)}`,
 		);
 		assert(
@@ -360,7 +360,7 @@ await check("no copy on a machine, without a store, on shared agent data, or wit
 	const tried = {
 		machine: await copyAgentSession(hostedOwn, "u_ada", "s_parent", "s_m", {
 			...SOURCE,
-			place: { kind: "machine", machineId: "m_1" },
+			place: { machine: "m_1" },
 		}),
 		noStore: await copyAgentSession({ ...hostedOwn, backups: null }, "u_ada", "s_parent", "s_n", SOURCE),
 		shared: await copyAgentSession(
@@ -424,7 +424,7 @@ await check(
 				},
 				sandboxes: { sessionsLiveInSandbox: false, privateSessionData: async () => false },
 			}) as unknown as SandboxLayer;
-		const machine = { place: { kind: "machine", machineId: "m_1" } as SessionMeta["place"], sessionId: "s_child" };
+		const machine = { place: { machine: "m_1" } as SessionMeta["place"], sessionId: "s_child" };
 		const claude = meta({ ...machine, harness: "claude" });
 		const ok = async () => true;
 		const results = {

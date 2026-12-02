@@ -1499,7 +1499,7 @@ await section("a machine slot that ran out of memory", async () => {
 			log: console,
 			broadcast: (_name: string, row: TimelineItem) => rows.push(row),
 		};
-		const meta = { sessionId: "s1", place: { kind: "machine", machineId: "local" } };
+		const meta = { sessionId: "s1", place: { machine: "local" } };
 		const active: { item?: { outOfMemory?: OutOfMemory } } = workItem ? { item: {} } : {};
 		await noteTurnMemory(c as never, meta as never, active as never, sandbox, start, 0, 1);
 		const row = rows[0];
@@ -3045,7 +3045,7 @@ await section("network modes", async () => {
 	const placed = (hostedEgress?: "open" | "restricted" | "none") =>
 		choosePlacement(
 			hostedTask,
-			{ preferred: { kind: "hosted" }, alternatives: [] },
+			{ preferred: "hosted", alternatives: [] },
 			{ machines: [], hosted: { id: "e2b-open" as const, available: true }, hostedEgress },
 		);
 	const [offline, limited] = [placed("none"), placed("restricted")];
@@ -3058,7 +3058,7 @@ await section("network modes", async () => {
 	const sized = (needs: { cpus?: number; memoryGiB?: number }, hostedSizes?: ("small" | "standard" | "large")[]) =>
 		choosePlacement(
 			{ ...hostedTask, needs },
-			{ preferred: { kind: "hosted" }, alternatives: [] },
+			{ preferred: "hosted", alternatives: [] },
 			{ machines: [], hosted: { id: "e2b-open" as const, available: true }, hostedSizes },
 		);
 	const all = ["small", "standard", "large"] as ("small" | "standard" | "large")[];

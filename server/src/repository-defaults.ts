@@ -105,7 +105,7 @@ export function savedModels(
 	const read = new Map<ModelKey, OfferedModel[]>();
 	const together: RunSettings = {
 		...context[layer],
-		...(patch.harness !== undefined && { harness: patch.harness }),
+		...(patch.agent !== undefined && { agent: patch.agent }),
 		...(patch.place !== undefined && { place: patch.place }),
 	};
 	const offered = (key: ModelKey) => {
@@ -286,7 +286,7 @@ export async function readDefaults(db: DefaultsDb, project: string): Promise<Rep
 	} = readStored<Partial<RepositoryDefaults> & { profile?: unknown; machineProfile?: unknown }>(row?.settings ?? "{}");
 	return {
 		place: null,
-		harness: null,
+		agent: null,
 		placeFallback: null,
 		screenshots: row?.screenshots === 1,
 		model: null,

@@ -31,8 +31,8 @@ export const stalePause = (paused: NonNullable<TurnRun["paused"]>) => Date.now()
 export async function staleOnline(c: Ctx, meta: SessionMeta, paused: NonNullable<TurnRun["paused"]>): Promise<boolean> {
 	return (
 		stalePause(paused) &&
-		meta.place.kind === "machine" &&
-		(await runnerLink(c, meta.place.machineId).facts()).status === "online"
+		typeof meta.place === "object" &&
+		(await runnerLink(c, meta.place.machine).facts()).status === "online"
 	);
 }
 
@@ -142,7 +142,7 @@ export async function pauseTurn(
 // Return an item's slot while its machine is offline. Its resume requests a new grant.
 export async function machinePaused(c: Ctx, meta: SessionMeta, run: TurnRun): Promise<void> {
 	const paused = run.paused;
-	if (!paused || meta.place.kind !== "machine") return;
+	if (!paused || typeof meta.place !== "object") return;
 	const row = await rowOfTurn(c.db, run.turn);
 	if (row && !paused.told) {
 		await serial(c, async () => {
@@ -173,7 +173,7 @@ export async function machinePaused(c: Ctx, meta: SessionMeta, run: TurnRun): Pr
 		await c.schedule.at(paused.at + config.turnResume.machineAskMs, "internalMachineAsk").catch(() => undefined);
 	}
 	if (meta.run !== run || run.paused !== paused) return;
-	const alreadyOnline = await machineActor(() => c.client(), meta.uid, meta.place.machineId)
+	const alreadyOnline = await machineActor(() => c.client(), meta.uid, meta.place.machine)
 		.pausedSession(meta.sessionId, true)
 		.catch((error: unknown) =>
 			c.log.warn({

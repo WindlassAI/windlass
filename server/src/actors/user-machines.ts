@@ -13,7 +13,7 @@ import {
 	type PlanProvider,
 	type MachineClaim,
 	type MachineSummary,
-	type SandboxPlace,
+	type ConcretePlace,
 	type SessionSummary,
 } from "../contract.js";
 import type { Registry } from "../registry.js";
@@ -24,6 +24,7 @@ import { codeDigest } from "../runner-keys.js";
 import { compactReport, type CatalogId } from "../runner/catalog.js";
 import { MACHINE_ID, MIN_RUNNER_VERSION, PAIRING_TTL_MS, versionAtLeast } from "../runner/control.js";
 import { createGrant, isActorGone } from "./internal.js";
+import { isRecord } from "../util.js";
 import type { MachineUpdate } from "./machine.js";
 import { asPairingError, pairingGone } from "./machine-pairing.js";
 
@@ -66,11 +67,10 @@ function enabled() {
 	if (!config.machines) throw new UserError("Machines are not available on this platform.", { code: "machines_off" });
 }
 
-export function launchPlace(raw: unknown): SandboxPlace {
-	const place = raw as Partial<{ kind: string; machineId: unknown }> | null | undefined;
-	if (place === undefined || place?.kind === "hosted") return { kind: "hosted" };
-	if (place?.kind === "machine" && typeof place.machineId === "string" && MACHINE_ID.test(place.machineId))
-		return { kind: "machine", machineId: place.machineId };
+export function launchPlace(raw: unknown): ConcretePlace {
+	if (raw === undefined || raw === "hosted") return "hosted";
+	const machine = isRecord(raw) ? raw.machine : undefined;
+	if (typeof machine === "string" && MACHINE_ID.test(machine)) return { machine };
 	throw new UserError("Choose where the sandbox runs.", { code: "bad_input" });
 }
 
@@ -170,7 +170,7 @@ export async function listMachines(c: {
 		const { report, ...facts }: MachineUpdate = JSON.parse(row.facts);
 		const harnesses = report?.harnesses?.map(h => listedPaying(h, keys, plans, choices, connected));
 		const sessions = [...c.vars.sessions.values()].filter(
-			s => s.place.kind === "machine" && s.place.machineId === row.id,
+			s => typeof s.place === "object" && s.place.machine === row.id,
 		);
 		const titles = new Map(sessions.map(s => [s.id, sessionTitle(s)]));
 		return {
@@ -436,10 +436,10 @@ export const machineActions = {
 	 * (`ownMachineLogin`), so that agent pays through Pay with again. Its next report says so; the list is read after
 	 * the runner answered.
 	 */
-	async removeMachineLogin(c: Ctx, input: { machineId: string; harness: MachineHarnessId }): Promise<MachineSummary[]> {
+	async removeMachineLogin(c: Ctx, input: { machineId: string; agent: MachineHarnessId }): Promise<MachineSummary[]> {
 		requireUser(c);
 		enabled();
-		const profile = machineHarness(input?.harness);
+		const profile = machineHarness(input?.agent);
 		if (!profile?.ownMachineLogin)
 			throw new UserError("That agent keeps no login of its own on a machine.", { code: "bad_input" });
 		if (typeof input.machineId !== "string" || (await machineSecrets(c.db, input.machineId)) === null) throw missing();

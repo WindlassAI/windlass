@@ -100,7 +100,7 @@ describe("the mock's repository page", () => {
 		expect(await user.saveRepositoryDefaults(7103, {})).toMatchObject({ model: "openai/gpt-6-luna" });
 		expect(await user.saveRepositoryDefaults(7103, { model: null })).toEqual({
 			place: null,
-			harness: null,
+			agent: null,
 			placeFallback: null,
 			screenshots: false,
 			model: null,

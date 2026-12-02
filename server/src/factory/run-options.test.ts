@@ -110,11 +110,11 @@ function separately(context: RunContext, role: RunRole, ask: RunAsk, account = A
 	return {
 		chosen: run,
 		byDefault: shown(withItem(context, { [key]: null }), role, ask, account),
-		automatic: shown(withItem(context, { harness: null }), role, ask, account),
+		automatic: shown(withItem(context, { agent: null }), role, ask, account),
 		offered: offeredModels(account, context, role, ask),
 		refusals: AGENT_ORDER.map(agent => {
-			const on = decideRun(account, withItem(context, { harness: agent }), role, ask);
-			const own = decideRun(account, withItem(context, { harness: agent, [key]: null }), role, ask);
+			const on = decideRun(account, withItem(context, { agent }), role, ask);
+			const own = decideRun(account, withItem(context, { agent, [key]: null }), role, ask);
 			const forModel = isRefused(on) && !!on.model;
 			const onDefault = forModel && (!isRefused(own) || own.code === "bad_effort");
 			// The other places, where the place is fixed (by the ask, or a saved place other than any machine).
@@ -125,12 +125,12 @@ function separately(context: RunContext, role: RunRole, ask: RunAsk, account = A
 				for (const place of ["hosted" as const, ...account.machines.map(m => ({ machine: m.machineId }))]) {
 					if (JSON.stringify(place) === JSON.stringify(fixed)) continue;
 					const at = { ...ask, place };
-					const there = decideRun(account, withItem(context, { harness: agent }), role, at);
+					const there = decideRun(account, withItem(context, { agent }), role, at);
 					if (!isRefused(there)) {
 						elsewhere = { place, onDefault: false };
 						break;
 					}
-					const bare = decideRun(account, withItem(context, { harness: agent, [key]: null }), role, at);
+					const bare = decideRun(account, withItem(context, { agent, [key]: null }), role, at);
 					if (there.model && !isRefused(bare)) {
 						elsewhere = { place, onDefault: true };
 						break;
@@ -138,7 +138,7 @@ function separately(context: RunContext, role: RunRole, ask: RunAsk, account = A
 				}
 			return {
 				agent,
-				refused: shown(withItem(context, { harness: agent }), role, ask, account).refused ?? null,
+				refused: shown(withItem(context, { agent }), role, ask, account).refused ?? null,
 				onDefault,
 				elsewhere,
 			};
@@ -158,8 +158,8 @@ const together = (options: RunOptions) => ({
 const CASES: [string, RunContext, RunRole, RunAsk][] = [
 	["nothing chosen", {}, "builder", {}],
 	["a model chosen", { item: { model: "anthropic/claude-sonnet-4-5" } }, "builder", {}],
-	["an agent chosen", { item: { harness: "claude" } }, "session", { place: "hosted" }],
-	["an agent and model saved", { account: { harness: "codex", model: "openai/gpt-6-sol" } }, "builder", {}],
+	["an agent chosen", { item: { agent: "claude" } }, "session", { place: "hosted" }],
+	["an agent and model saved", { account: { agent: "codex", model: "openai/gpt-6-sol" } }, "builder", {}],
 	["the machine's own model", { item: { model: "anthropic/opus" } }, "session", { place: MACHINE }],
 	["a model nothing offers", { item: { model: "openai/gpt-gone" } }, "builder", {}],
 	["the planning model", { account: { reviewModel: "openai/gpt-6-sol" } }, "critic", {}],
@@ -211,7 +211,7 @@ test("agent refusals and the automatic pick, for the context's model and for ano
 	const direct = AGENT_ORDER.filter(
 		agent =>
 			!isRefused(
-				decideRun(ACCOUNT, { item: { harness: agent, model: "anthropic/claude-sonnet-4-5" } }, "builder", {
+				decideRun(ACCOUNT, { item: { agent, model: "anthropic/claude-sonnet-4-5" } }, "builder", {
 					place: "hosted",
 				}),
 			),
@@ -308,7 +308,7 @@ test("no option is a dead end: an agent says where it runs, a place what it chan
 	assert.ok(agentChoices(loose).every(one => one.elsewhere === null));
 
 	// Claude Code on Opus: the machine runs it as chosen; Hosted doesn't list Opus, but Claude Code's default runs there.
-	const opus = runOptions(ACCOUNT, { item: { harness: "claude", model: "anthropic/opus" } }, "builder", {
+	const opus = runOptions(ACCOUNT, { item: { agent: "claude", model: "anthropic/opus" } }, "builder", {
 		place: MACHINE,
 	});
 	const byPlace = Object.fromEntries(placeChoices(opus).map(one => [JSON.stringify(one.place), one]));
@@ -316,12 +316,12 @@ test("no option is a dead end: an agent says where it runs, a place what it chan
 	assert.ok(byPlace['"hosted"']?.refused);
 	assert.deepEqual(byPlace['"hosted"']?.fix, { runs: "claude", model: null });
 	// Codex chosen: the machine has no Codex, even on a default, so Automatic runs there instead.
-	const codexOnly = runOptions(ACCOUNT, { item: { harness: "codex" } }, "builder", { place: "hosted" });
+	const codexOnly = runOptions(ACCOUNT, { item: { agent: "codex" } }, "builder", { place: "hosted" });
 	const box = placeChoices(codexOnly).find(one => typeof one.place === "object")!;
 	assert.ok(box.refused);
 	assert.deepEqual(box.fix, { agent: null, runs: "windlass" });
 	// An agent saved on a farther layer, which Automatic can't put aside: the fix names the agent that runs there.
-	const saved = runOptions(ACCOUNT, { account: { harness: "codex" } }, "builder", { place: "hosted" });
+	const saved = runOptions(ACCOUNT, { account: { agent: "codex" } }, "builder", { place: "hosted" });
 	const savedBox = placeChoices(saved).find(one => typeof one.place === "object")!;
 	assert.ok(savedBox.refused);
 	assert.deepEqual(savedBox.fix, { runs: "windlass", agent: "windlass" });
@@ -331,10 +331,10 @@ test("no option is a dead end: an agent says where it runs, a place what it chan
 		...ACCOUNT,
 		paying: {
 			...PAYING,
-			payWith: [{ harness: "windlass", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+			payWith: [{ agent: "windlass", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
 		},
 	};
-	const held = runOptions(planOnly, { item: { harness: "windlass" } }, "builder", { place: "hosted" });
+	const held = runOptions(planOnly, { item: { agent: "windlass" } }, "builder", { place: "hosted" });
 	const unpaid = unpaidAt(held);
 	assert.deepEqual(
 		unpaid.map(one => one.model),

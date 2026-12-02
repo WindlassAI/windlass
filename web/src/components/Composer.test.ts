@@ -379,7 +379,7 @@ describe("the model menu", () => {
 				},
 			],
 			plansAllowed: true,
-			payWith: [{ harness: "windlass", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+			payWith: [{ agent: "windlass", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
 			machinesOffered: true,
 		};
 		const held: RunAccount = { paying, machines: [], models: () => ({ windlass }) };

@@ -259,7 +259,7 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	// Saved now, and still the default: marked as one, listed once.
 	expect(card.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
 	expect(card.querySelector("#pay-codex-with")?.textContent).toBe("Plan first, then key (default)");
-	expect((await client.user(ada).payWith()).find(one => one.harness === "codex")).toMatchObject({
+	expect((await client.user(ada).payWith()).find(one => one.agent === "codex")).toMatchObject({
 		payWith: "plan-then-key",
 		whenLimited: "key",
 	});
@@ -267,8 +267,8 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	await settle();
 	// Plan only: the limit choice no longer applies, but the one saved can still go back to the default.
 	expect(card.querySelector<HTMLButtonElement>("#pay-codex-limited")!.disabled).toBe(false);
-	const saved = (await client.user(ada).payWith()).find(one => one.harness === "codex");
-	expect(saved).toMatchObject({ harness: "codex", payWith: "plan", whenLimited: "key" });
+	const saved = (await client.user(ada).payWith()).find(one => one.agent === "codex");
+	expect(saved).toMatchObject({ agent: "codex", payWith: "plan", whenLimited: "key" });
 	expect(saved?.updatedAt).toEqual(expect.any(Number));
 
 	// Read back on a new visit, the card marked as the others are; the Claude plan is not connected, so no card.
@@ -279,7 +279,7 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	expect(host.querySelector("#pay-codex")?.className).toContain("conn-target");
 	expect(host.querySelector("#pay-claude")).toBeNull();
 	await expect(
-		client.user(ada).savePayWith({ harness: "opencode", payWith: "plan", whenLimited: null }),
+		client.user(ada).savePayWith({ agent: "opencode", payWith: "plan", whenLimited: null }),
 	).rejects.toMatchObject({ reason: "bad_input" });
 });
 
@@ -325,7 +325,7 @@ it("gives Windlass the Pay with row the other agents have, each row led by its a
 	await settle();
 	expect(payWith().dataset.value).toBe("default");
 	expect(payWith().textContent).toBe("Plan first, then key (default)");
-	expect((await client.user(ada).payWith()).find(one => one.harness === "windlass")?.payWith).toBe("plan-then-key");
+	expect((await client.user(ada).payWith()).find(one => one.agent === "windlass")?.payWith).toBe("plan-then-key");
 	expect(meaning()).toBe(
 		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, Windlass stops and tells you.",
 	);
@@ -335,7 +335,7 @@ it("gives Windlass the Pay with row the other agents have, each row led by its a
 	await settle();
 	expect(box()?.checked).toBe(true);
 	expect(await client.user(ada).payWith()).toContainEqual(
-		expect.objectContaining({ harness: "windlass", payWith: "plan-then-key", keyIfStopped: true, whenLimited: null }),
+		expect.objectContaining({ agent: "windlass", payWith: "plan-then-key", keyIfStopped: true, whenLimited: null }),
 	);
 	expect(payWith().textContent).toBe("Plan first, then key (default)");
 	expect(meaning()).toBe(
@@ -365,8 +365,8 @@ it("gives Windlass the Pay with row the other agents have, each row led by its a
 it("pays as the saved Pay with choice says: a Claude plan and a key, key only, Claude Code chosen", async () => {
 	const base = createMockClient({ pace: 0, machine: "sources" });
 	await base.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey("9f3e") });
-	await base.user(ada).saveAccountDefaults({ harness: "claude" });
-	await base.user(ada).savePayWith({ harness: "claude", payWith: "key", whenLimited: null });
+	await base.user(ada).saveAccountDefaults({ agent: "claude" });
+	await base.user(ada).savePayWith({ agent: "claude", payWith: "key", whenLimited: null });
 	client = withClaudePlan(base);
 	render("/connections");
 	await settle();
@@ -401,8 +401,8 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 it("keeps a saved Plan only in view once the plan is gone, says nothing pays, and lands Claude Code's link on it", async () => {
 	const base = createMockClient({ pace: 0, machine: "none" });
 	await base.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey("9f3e") });
-	await base.user(ada).saveAccountDefaults({ harness: "claude" });
-	await base.user(ada).savePayWith({ harness: "claude", payWith: "plan", whenLimited: null });
+	await base.user(ada).saveAccountDefaults({ agent: "claude" });
+	await base.user(ada).savePayWith({ agent: "claude", payWith: "plan", whenLimited: null });
 	client = base;
 	render("/connections#claude-hosted");
 	await settle();
@@ -584,7 +584,7 @@ it("tells an agent not signed in, a sign-in to do and a check that failed on a m
 			account: async () => {
 				const settings = await base.user(a).account();
 				return chosen
-					? { ...settings, defaults: { ...settings.defaults, harness: "claude", place: { machine: chosen } } }
+					? { ...settings, defaults: { ...settings.defaults, agent: "claude", place: { machine: chosen } } }
 					: settings;
 			},
 			machines: async () =>
@@ -710,7 +710,7 @@ it("runs Windlass on the key's model where plans are off and a key is saved, as 
 
 it("shows a Claude plan whose check Anthropic refused as connected but failed, and holds its key back", async () => {
 	client = createMockClient({ pace: 0, machine: "none", claudePlanRefused: true });
-	await client.user(ada).saveAccountDefaults({ harness: "claude" });
+	await client.user(ada).saveAccountDefaults({ agent: "claude" });
 	render("/connections");
 	await settle();
 	expect(tag("plan-anthropic")).toBe("Check failed");
@@ -757,7 +757,7 @@ it("shows a plan's badge on a machine's agent whose answer there differs from Ho
 it("shows no card for a plan that is not connected, whatever choice was saved for it", async () => {
 	client = createMockClient({ pace: 0, machine: "none" });
 	await client.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey() });
-	await client.user(ada).savePayWith({ harness: "claude", payWith: "plan-then-key", whenLimited: "key" });
+	await client.user(ada).savePayWith({ agent: "claude", payWith: "plan-then-key", whenLimited: "key" });
 	await client.user(ada).removeModelProvider("anthropic");
 	render("/connections");
 	await settle();

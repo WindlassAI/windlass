@@ -8,8 +8,6 @@ import {
 	canonicalLayer,
 	decideRun,
 	isRefused,
-	runAgent,
-	runPlace,
 	type ResolvedRun,
 	type RunAccount,
 	type RunContext,
@@ -87,7 +85,7 @@ import {
 	type FeaturePlan,
 	type PlanSubtask,
 	type MachineSummary,
-	type SandboxPlace,
+	type ConcretePlace,
 	type SessionRepository,
 	type SessionSummary,
 	type StepKind,
@@ -237,7 +235,7 @@ interface Seed {
 	/** Minutes ago it was filed. */
 	filed: number;
 	/** Left out: hosted. */
-	place?: SandboxPlace;
+	place?: ConcretePlace;
 	wait?: { reason: Waiting["reason"]; sentence: string; since: number; retryAt: number | null };
 	question?: Omit<ItemQuestion, "id" | "askedAt" | "asked"> & {
 		asked: number /** An `agent_ask` question's own words (`ItemQuestion.asked`). */;
@@ -951,7 +949,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 				usage: {
 					models: [
 						{
-							harness: "windlass",
+							agent: "windlass",
 							model: "gpt-5",
 							provider: "openai",
 							payer: "plan",
@@ -1452,7 +1450,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 				usage: {
 					models: [
 						{
-							harness: "windlass",
+							agent: "windlass",
 							model: "gpt-5",
 							provider: "openai",
 							payer: "plan",
@@ -1465,7 +1463,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 							priced: { inputTokens: 2_600_000, cachedInputTokens: 2_200_000, outputTokens: 120_000 },
 						},
 						{
-							harness: "windlass",
+							agent: "windlass",
 							model: "anthropic/claude-sonnet-4-5",
 							provider: "anthropic",
 							payer: "key",
@@ -1753,7 +1751,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 		);
 		const online = usable.find(machine => machine.status === "online");
 		const away = usable.find(machine => machine.status === "offline");
-		const on = (machine: MachineSummary): SandboxPlace => ({ kind: "machine", machineId: machine.machineId });
+		const on = (machine: MachineSummary): ConcretePlace => ({ machine: machine.machineId });
 		const made: Seed[] = [];
 		if (online) {
 			made.push({
@@ -1835,7 +1833,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 			title: "Show the tide height in feet as well",
 			body: "Next to every height in metres, show it in feet, rounded to a tenth.",
 			on: TIDES,
-			place: { kind: "machine", machineId: REMOVED_MACHINE_ID },
+			place: { machine: REMOVED_MACHINE_ID },
 			state: "waiting",
 			filed: 190,
 			pr: 58,
@@ -2566,7 +2564,7 @@ function viewOf(seed: Seed, at: number, uid: string): ItemView {
 	};
 	const head = seed.pr === undefined ? null : hex(seed.n);
 	const repository = seed.on.repository;
-	const place: SandboxPlace = seed.place ?? { kind: "hosted" };
+	const place: ConcretePlace = seed.place ?? "hosted";
 	const verdicts = (seed.verdicts ?? []).map(({ ago: when, repositoryChecks: _, ...verdict }, index) => ({
 		...verdict,
 		moved: null,
@@ -2575,8 +2573,8 @@ function viewOf(seed: Seed, at: number, uid: string): ItemView {
 		item: id,
 		head: index === (seed.verdicts?.length ?? 0) - 1 && head !== null ? head : hex(seed.n * 10 + index),
 		at: ago(when),
-		place: place.kind,
-		attestedBy: place.kind === "hosted" ? "platform" : `machine:${place.machineId}`,
+		place: place === "hosted" ? "hosted" : "machine",
+		attestedBy: place === "hosted" ? "platform" : `machine:${place.machine}`,
 		acceptance: seed.acceptance ?? [],
 	})) as Verdict[];
 	const last = verdicts[verdicts.length - 1];
@@ -3137,8 +3135,8 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 	} else exporting.children = [writer, flag].map(summaryOf);
 	const longOnes: ItemView[] = [];
 	if (long) {
-		const studio: SandboxPlace = { kind: "machine", machineId: "m_studio" };
-		const onNas: SandboxPlace = { kind: "machine", machineId: "m_nas" };
+		const studio: ConcretePlace = { machine: "m_studio" };
+		const onNas: ConcretePlace = { machine: "m_nas" };
 		const reason = exportPlan.subtasks[0]!.place!.reason;
 		writer.placement = {
 			place: onNas,
@@ -3448,7 +3446,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			filed: 18,
 			body: "Capture the tide chart on every pull request and compare it with a baseline.",
 			acceptance: chartPlan.spec.acceptance,
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 			question: {
 				kind: "plan_approval",
 				text: approvalText(chartPlan),
@@ -3529,7 +3527,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			pr: 71,
 			body: "Publish the nightly tide table as a PDF too.",
 			acceptance: tablePlan.spec.acceptance,
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 			run: {
 				n: 1,
 				started: 74,
@@ -3550,7 +3548,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		tablePlan,
 		{ reason: "machine", sentence: slotWaitSentence("studio", 2, 0), since: ago(7), retryAt: at + 30_000 },
 	);
-	const nas: SandboxPlace = { kind: "machine", machineId: "m_nas" };
+	const nas: ConcretePlace = { machine: "m_nas" };
 	const query = child(table, "query", {
 		n: 70,
 		title: "",
@@ -3695,7 +3693,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			pr: 74,
 			body: "Mail subscribers when a station crosses its flood line.",
 			acceptance: alertsPlan.spec.acceptance,
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 			question: {
 				kind: "placement_refused",
 				text: "Send the alert mails: ‘ci-box’: owner placement policy is never.",
@@ -3827,7 +3825,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 				owns: ["src/mail/templates/**"],
 				budget: { tokens: 400_000 },
 				place: { prefer: "nas", reason: "Claude Code is signed in there." },
-				agent: { harness: "claude", model: "opus", effort: "high" },
+				agent: { agent: "claude", model: "opus", effort: "high" },
 			},
 			{
 				key: "sender",
@@ -3850,7 +3848,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			filed: 9,
 			body: "Subscribers want alerts by email.",
 			acceptance: mailPlan.spec.acceptance,
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 			question: {
 				kind: "plan_approval",
 				text: approvalText(mailPlan),
@@ -3984,7 +3982,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			filed: 6,
 			body: "Comments starting with /windlass on a session's pull request should reach that session.",
 			acceptance: feedbackPlan.spec.acceptance,
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 			question: {
 				kind: "plan_approval",
 				text: approvalText(feedbackPlan),
@@ -4148,7 +4146,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		n: 98,
 		state: "working",
 		filed: 21,
-		place: { kind: "machine", machineId: "m_studio" },
+		place: { machine: "m_studio" },
 		run: {
 			n: 1,
 			started: 19,
@@ -4162,7 +4160,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 	cache.agent = { ...newAgent("claude", "opus", "high"), tokens: "subscription", reportedTokens: 480_000 };
 	cache.spent.tokens = 0;
 	cache.placement = {
-		place: { kind: "machine", machineId: "m_studio" },
+		place: { machine: "m_studio" },
 		name: "studio",
 		reason: importPlan.subtasks[2]!.place!.reason,
 		units: 1,
@@ -4301,9 +4299,9 @@ function seededUsage(item: ItemView, index: number, parts: readonly ItemView[]):
 	const turns = Math.max(1, item.spent.turns - parts.reduce((n, p) => n + p.spent.turns, 0));
 	const agent = item.agent;
 	const keyed = !agent && index % 3 === 0;
-	const harness = agent?.harness ?? "windlass";
+	const harness = agent?.agent ?? "windlass";
 	const model = keyed ? SEEDED_KEY_MODEL : (agent?.model ?? "default");
-	const size = item.place.kind === "hosted" ? "standard" : null;
+	const size = item.place === "hosted" ? "standard" : null;
 	const perTurn = Math.round(raw / turns);
 	for (let turn = 0; raw > 0 && turn < turns; turn++) {
 		const input = Math.round(perTurn * 0.95);
@@ -4665,9 +4663,9 @@ export function createMockItems(deps: MockItemsDeps) {
 	}
 
 	function machineOfItem(auth: AuthResult, item: ItemView): { machine: MachineSummary | null } | null {
-		if (item.place.kind !== "machine") return null;
-		const { machineId } = item.place;
-		return { machine: deps.machines(auth)?.list.find(one => one.machineId === machineId) ?? null };
+		if (typeof item.place !== "object") return null;
+		const { machine } = item.place;
+		return { machine: deps.machines(auth)?.list.find(one => one.machineId === machine) ?? null };
 	}
 
 	/** The question of an item whose machine was removed (blueprint.ts, `askRemoved`): hand over what the run pushed, or give up. */
@@ -4737,7 +4735,7 @@ export function createMockItems(deps: MockItemsDeps) {
 		}
 	}
 
-	function reviewAt(place?: SandboxPlace) {
+	function reviewAt(place?: ConcretePlace) {
 		let reviewNone = null;
 		if (place && deps.reviewer === false) reviewNone = DEPLOYMENT_OFF;
 		return { review: reviewNone ? { state: "off" as const, recommendation: null } : null, reviewNone };
@@ -4770,7 +4768,7 @@ export function createMockItems(deps: MockItemsDeps) {
 				...reviewAt(session.place),
 				place: session.place,
 				sessionId: session.id,
-				agent: newAgent(session.harness ?? "windlass", session.model, pending.input.effort),
+				agent: newAgent(session.agent ?? "windlass", session.model, pending.input.effort),
 			});
 			beginRun(auth, item, "A compatible machine has a free slot.");
 		} catch (error) {
@@ -4786,7 +4784,7 @@ export function createMockItems(deps: MockItemsDeps) {
 			title: input.title,
 			repository: input.repository,
 			place: destination.place,
-			harness: destination.harness,
+			agent: destination.agent,
 			model: input.model,
 		});
 	}
@@ -4946,13 +4944,13 @@ export function createMockItems(deps: MockItemsDeps) {
 				"person",
 			);
 		// The subtask's own agent and model: a machine agent never takes the feature's Windlass model (user-items.ts, `childAgent`).
-		const agent = sub.resolved ? runAgent(sub.resolved) : sub.agent;
-		const agentHarness = fit.decision.harness ?? "windlass";
+		const agent = sub.resolved ?? sub.agent;
+		const agentHarness = fit.decision.agent ?? "windlass";
 		const session = await deps.session(auth, {
 			title: sub.title,
 			place: fit.decision.place,
 			repository: { id: item.repository.id, branch: "windlass/feature-" + item.id },
-			...(agentHarness !== "windlass" && { harness: agentHarness }),
+			...(agentHarness !== "windlass" && { agent: agentHarness }),
 			...(agent?.model && { model: agent.model }),
 		});
 		if (item.revision !== revision) throw conflict("The plan changed.");
@@ -4989,7 +4987,7 @@ export function createMockItems(deps: MockItemsDeps) {
 			},
 			place: fit.decision.place,
 			placement: fit.decision,
-			agent: newAgent(session.harness ?? "windlass", session.model, agent?.effort),
+			agent: newAgent(session.agent ?? "windlass", session.model, agent?.effort),
 		};
 		keptOf(auth).items.push(child);
 		deps.itemChanged(auth, child);
@@ -5326,7 +5324,7 @@ export function createMockItems(deps: MockItemsDeps) {
 						action.choice === "use_windlass" ? "windlass" : action.choice === "use_claude" ? "claude" : "opencode";
 					const completed = currentParts(auth, item);
 					const edit = structuredClone(plan);
-					for (const task of unsupportedParts(edit, completed)) task.agent = { harness };
+					for (const task of unsupportedParts(edit, completed)) task.agent = { agent: harness };
 					return act(auth, item, { kind: "edit_plan", version: plan.version, plan: edit });
 				}
 				if (current && action.choice === "larger_sandbox" && question.choices.some(c => c.id === action.choice)) {
@@ -5639,7 +5637,7 @@ export function createMockItems(deps: MockItemsDeps) {
 						`An acceptance criterion is at most ${MAX_NOTE_CHARS.toLocaleString("en-US")} characters.`,
 						{ reason: "bad_input" },
 					);
-				const requested = knownHarness(input.harness ?? "windlass");
+				const requested = knownHarness(input.agent ?? "windlass");
 				if (requested === null)
 					throw new PlatformError("user", "Choose an agent this platform runs: windlass, or one of your machine's.", {
 						reason: "bad_input",
@@ -5652,8 +5650,8 @@ export function createMockItems(deps: MockItemsDeps) {
 				const context: RunContext = {
 					...deps.runContext(auth, input.repository.id),
 					item: canonicalLayer({
-						place: input.place && runPlace(input.place),
-						harness: input.harness,
+						place: input.place && input.place,
+						agent: input.agent,
 						hostedSize: input.hostedSize,
 						model: input.model ?? null,
 						effort: input.effort,
@@ -5676,7 +5674,7 @@ export function createMockItems(deps: MockItemsDeps) {
 				// A Plan-first item's session is its builder's, on the build model where it goes.
 				const built =
 					role === "planner" && !destination.wait
-						? decideRun(account, context, "builder", { place: runPlace(place), agent: harness })
+						? decideRun(account, context, "builder", { place: place, agent: harness })
 						: run;
 				input.model = isRefused(built) ? undefined : (built.model ?? undefined);
 				input.effort = run.effort ?? undefined;
@@ -5703,7 +5701,7 @@ export function createMockItems(deps: MockItemsDeps) {
 					verdict: null,
 					budget: { ...MOCK_FACTORY_LIMITS.item },
 					spent: { tokens: 0, rawTokens: 0, turns: 0, activeSeconds: 0, hostedSeconds: 0 },
-					agent: newAgent(session?.harness ?? harness, session?.model ?? "default", input.effort),
+					agent: newAgent(session?.agent ?? harness, session?.model ?? "default", input.effort),
 					sessionId: session?.id ?? id,
 					...(!session && { awaitingPlace: true }),
 					createdAt: at,
@@ -5726,7 +5724,7 @@ export function createMockItems(deps: MockItemsDeps) {
 							...run,
 							model: run.model ?? session.model,
 							size: session.hostedSize ?? run.size,
-							place: run.place === "any-machine" ? runPlace(session.place) : run.place,
+							place: run.place === "any-machine" ? session.place : run.place,
 						}
 					: run;
 				contexts.set(item, context);

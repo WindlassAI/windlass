@@ -356,7 +356,7 @@ export function newTurnScope(
 		: null;
 	const resumed = meta.windlassSessionId;
 	const account: AccountLocation = {
-		place: meta.place.kind === "machine" ? meta.place.machineId : "hosted",
+		place: typeof meta.place === "object" ? meta.place.machine : "hosted",
 		harness: meta.harness ?? ("windlass" as const),
 	};
 	const itemSignIn = run?.credential?.itemSignIn ?? meta.origin?.signIn;
@@ -514,7 +514,7 @@ function failureMessage(result: RunTurnResult): string {
 
 /** The turn's start clock: at the first output (or the turn's end) it keeps the record on the session, shows it, and logs it. */
 function startClock(c: Ctx, meta: SessionMeta, turn: number, waited: number | null): StartClock {
-	const place = meta.profile.startsWith("e2b") ? "e2b" : meta.place.kind === "machine" ? "machine" : "hosted";
+	const place = meta.profile.startsWith("e2b") ? "e2b" : typeof meta.place === "object" ? "machine" : "hosted";
 	return new StartClock(turn, meta.harness ?? "windlass", place, waited, times => {
 		meta.startTimes = keepStartTimes(meta.startTimes, times);
 		console.log(startTimesLog(meta.sessionId, times));
@@ -524,7 +524,7 @@ function startClock(c: Ctx, meta: SessionMeta, turn: number, waited: number | nu
 }
 
 async function resizeOptions(c: Ctx, meta: SessionMeta, layer: SandboxLayer): Promise<HostedSize[]> {
-	if (meta.place.kind === "hosted" && billing(meta.uid)) return userActor(c, meta.uid).internalHostedSizes();
+	if (meta.place === "hosted" && billing(meta.uid)) return userActor(c, meta.uid).internalHostedSizes();
 	return layer.sandboxes.sizes?.().map(size => size.id) ?? [];
 }
 
@@ -549,7 +549,7 @@ export async function noteTurnMemory(
 		if (end && killed <= 0) return;
 		const peak = (await sandbox.memoryPeak?.(began).catch(() => null)) ?? null;
 		if (peak === null && !end) return;
-		const hosted = meta.place.kind === "hosted";
+		const hosted = meta.place === "hosted";
 		const memory: OutOfMemory = peak ?? {
 			usedMiB: end!.totalMiB,
 			totalMiB: end!.totalMiB,
@@ -560,7 +560,7 @@ export async function noteTurnMemory(
 		const what = end
 			? ` Its kernel stopped ${killed === 1 ? "a program" : `${killed} programs`} to free memory during this turn: a command that ended with "Killed" or exit code 137 was one of them.`
 			: " It stopped answering commands.";
-		note(c, turn, "warn", `${outOfMemoryWords(memory, offered, meta.place.kind)}${what}`);
+		note(c, turn, "warn", `${outOfMemoryWords(memory, offered, meta.place)}${what}`);
 		const allocation = hosted ? `size=${meta.hostedSize ?? "small"} used=${memory.usedMiB}` : "place=machine";
 		console.log(
 			`[wlp] sandbox.out_of_memory session=${meta.sessionId} turn=${turn} ${allocation} total=${memory.totalMiB} killed=${killed}`,
@@ -593,7 +593,7 @@ function planWait(meta: SessionMeta, item: ActiveTurn["item"], wait: PlanWaitErr
 
 /** Where the session runs, as an item's refusal names it. */
 export function placeNameOf(meta: Pick<SessionMeta, "place" | "machineName">): string | undefined {
-	return meta.place.kind === "hosted" ? "hosted" : (meta.machineName ?? undefined);
+	return meta.place === "hosted" ? "hosted" : (meta.machineName ?? undefined);
 }
 
 function refuseItemPolicy(item: ActiveTurn["item"], reason: string): never {
@@ -669,7 +669,7 @@ export async function startTurn(c: Ctx, t: TurnScope): Promise<void> {
 	const { meta, machine, signal, turn, run, active } = t;
 	await persist(c);
 	const waiting = Date.now();
-	if (machine && meta.place.kind === "machine") {
+	if (machine && typeof meta.place === "object") {
 		let announced = false;
 		for (;;) {
 			signal.throwIfAborted();
@@ -678,7 +678,7 @@ export async function startTurn(c: Ctx, t: TurnScope): Promise<void> {
 			if (slot.state === "granted") break;
 			if (slot.state === "unsupported") throw new TurnProblem("This runner does not support sizing beyond one slot.");
 			if (slot.state === "offline" || slot.state === "removed")
-				throw runnerLink(c, meta.place.machineId).away(slot.state);
+				throw runnerLink(c, meta.place.machine).away(slot.state);
 			if (!announced && slot.state === "waiting") {
 				const size = slot.size ?? 1;
 				const waiting = slot.behind
@@ -755,8 +755,8 @@ export async function takeCredential(
 	// A person's turn is checked when it is sent; nobody sends an item's. Refused before the sandbox opens: the item asks, with the login hint.
 	// Only a machine agent's turn reads what the runner offers; Windlass's does not.
 	const facts =
-		meta.place.kind === "machine" && machineHarness(meta.harness)
-			? await runnerLink(c, meta.place.machineId).facts()
+		typeof meta.place === "object" && machineHarness(meta.harness)
+			? await runnerLink(c, meta.place.machine).facts()
 			: null;
 	const offered = facts?.report?.harnesses?.find(h => h.id === meta.harness);
 	const credential =
@@ -791,7 +791,7 @@ export async function takeCredential(
 		});
 	if (run) {
 		run.credential = credential;
-		if (key && meta.place.kind === "hosted") run.remainingRequests ??= config.modelRelay.turnRequests;
+		if (key && meta.place === "hosted") run.remainingRequests ??= config.modelRelay.turnRequests;
 		await writeMeta(c, meta);
 	}
 	const takeRequest =
@@ -1045,7 +1045,7 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 				takeRequest,
 				openSecret: () =>
 					openSavedCredential(meta.uid, key, (uid, ref, nonce) =>
-						modelKeyActor(c, uid).internalCredential(ref, nonce, meta.place.kind === "machine"),
+						modelKeyActor(c, uid).internalCredential(ref, nonce, typeof meta.place === "object"),
 					),
 				// A plan's relay in the sandbox tells what the provider said of the plan's health (credentials/plan-health.ts).
 				...(key.plan &&
@@ -1634,7 +1634,7 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	// once text from someone else is in the session.
 	const ownServers =
 		takesServersInSessionNew(capabilitiesOf(meta.harness)) && turnTakesOwnServers({ planner, reviewer });
-	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
+	const egress = meta.place === "hosted" ? layer.sandboxes.egress?.() : undefined;
 	const result = await runOrSetUp(c, t, l, {
 		...launchInput(t, l),
 		// Nobody answers an item's or a setup's turn: each request the agent still asks is allowed once in its sandbox.
@@ -1797,9 +1797,7 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 		project: projectOf(meta),
 		machine: machineOf(meta),
 		hostedEgress:
-			meta.place.kind === "hosted"
-				? repositoryEgress(layer.sandboxes.egress?.() ?? "open", meta.networkSetting)
-				: undefined,
+			meta.place === "hosted" ? repositoryEgress(layer.sandboxes.egress?.() ?? "open", meta.networkSetting) : undefined,
 		// Null for a session that is not on a repository of the GitHub connection: it can have none.
 		secrets: setupProjectOf(meta) ? held.opened.map(({ name }) => ({ name })) : null,
 		accountSecrets: accountSecretsFor(held.account, held.opened).map(secret => secret.name),
@@ -2098,7 +2096,7 @@ export async function endSegment(c: Ctx, t: TurnScope): Promise<SegmentEnd> {
 		((t.agentStarted || active.resume !== undefined || active.item?.started === true) &&
 			(t.thrown instanceof ConversationLost ||
 				(t.thrown instanceof MachineUnreachable && t.thrown.reason === "offline")));
-	if (run && meta.place.kind === "machine" && !signal.aborted && lostLink) active.pausing ??= "machine";
+	if (run && typeof meta.place === "object" && !signal.aborted && lostLink) active.pausing ??= "machine";
 	// A turn that ended by itself just as the server went away has ended: only one that was cut short pauses.
 	const ownEnd =
 		!!result &&
@@ -2202,7 +2200,7 @@ function turnOutcome(
 			message = `${said || "Windlass no longer has the session this agent was working in."}\nThe next prompt starts a new Windlass session; the files in the workspace are still there.`;
 		} else if (failure?.reason === "host_tools_required") {
 			outcome = "error";
-			message = oldSandbox(meta.place.kind);
+			message = oldSandbox(meta.place);
 			if (active.item) active.item.refused = message;
 		} else if (reported !== undefined && WINDLASS_OUTCOMES.includes(reported)) {
 			// Windlass's own outcome stands. If the turn failed, its events in the timeline say how.
@@ -2330,7 +2328,7 @@ async function keepPlanModels(
 	key: CredentialRef | undefined,
 	models: ModelList | null | undefined,
 ): Promise<void> {
-	if (!key?.plan || meta.place.kind !== "hosted" || !models?.models.length) return;
+	if (!key?.plan || meta.place !== "hosted" || !models?.models.length) return;
 	try {
 		await modelKeyActor(c, meta.uid).internalPlanModels(
 			key,
@@ -2511,7 +2509,7 @@ export function missingScreenshots(
 	const agent = !!machineHarness(meta.harness);
 	const cannot = screenshotsProblem(meta.harness);
 	if (cannot) return `${cannot}.`;
-	if (meta.place.kind === "hosted")
+	if (meta.place === "hosted")
 		return hostedAgentScreenshots(meta.harness, config.hostedAgentScreenshots)
 			? `This sandbox has no working screenshot tool. If it was made before screenshots were allowed here${agent ? ` or ${name}’s screenshots image was listed` : ""}, run this subtask in a new sandbox; otherwise check the deployment’s ${agent ? `${name} ` : ""}screenshots image.`
 			: `Hosted sandboxes on this deployment have no ${name} screenshots image. Run this subtask on a machine that has one, or choose Windlass.`;

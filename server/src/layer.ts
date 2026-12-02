@@ -1,7 +1,7 @@
 /** Load the selected sandbox layer and its vendor SDK on first use. */
 
 import { config } from "./config.js";
-import type { SandboxPlace } from "./contract.js";
+import type { ConcretePlace } from "./contract.js";
 import type { SandboxLayer } from "./sandbox/api.js";
 import type { RunnerLink } from "./sandbox/runner-layer.js";
 
@@ -47,9 +47,9 @@ export function getLayer(): Promise<SandboxLayer> {
  * they fail (sandbox/runner-layer.ts). It throws only for a link that is not the session's own, which
  * is the caller's mistake.
  */
-export async function layerFor(place: SandboxPlace, uid: string, link: RunnerLink | null): Promise<SandboxLayer> {
-	if (place.kind === "hosted") return getLayer();
-	if (link === null || link.who.uid !== uid || link.who.machineId !== place.machineId)
+export async function layerFor(place: ConcretePlace, uid: string, link: RunnerLink | null): Promise<SandboxLayer> {
+	if (place === "hosted") return getLayer();
+	if (link === null || link.who.uid !== uid || link.who.machineId !== place.machine)
 		throw new Error("A machine's layer is its session's: pass the session's link.");
 	const { machineLayer } = await import("./sandbox/runner-layer.js");
 	return machineLayer(link, await getLayer());

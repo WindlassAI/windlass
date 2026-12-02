@@ -65,8 +65,8 @@ export function keepNetwork(
 ): boolean {
 	if (ticket < (c.vars.networkKept ?? 0)) return false;
 	c.vars.networkKept = ticket;
-	meta.networkSetting = meta.place.kind === "hosted" ? (read.setting ?? undefined) : undefined;
-	meta.networkHosts = meta.place.kind === "hosted" && read.hosts.length > 0 ? [...read.hosts] : undefined;
+	meta.networkSetting = meta.place === "hosted" ? (read.setting ?? undefined) : undefined;
+	meta.networkHosts = meta.place === "hosted" && read.hosts.length > 0 ? [...read.hosts] : undefined;
 	meta.networkSeq = (meta.networkSeq ?? 0) + 1;
 	return true;
 }
@@ -94,7 +94,7 @@ export async function refreshNetwork(
 	sandboxes?: () => Promise<NetworkLayer>,
 ): Promise<boolean> {
 	const project = setupProjectOf(meta);
-	if (meta.place.kind !== "hosted" || !project) return true;
+	if (meta.place !== "hosted" || !project) return true;
 	// An actor that is stopping keeps what it holds: a call to `user` then may not be answered before the process
 	// ends, and a turn closing on its way out (its unpushed-work check connects) must not wait on it.
 	if (c.vars.stopping) return true;
@@ -127,7 +127,7 @@ export function networkUnread(
 	sandboxes?: () => Promise<NetworkLayer>,
 ): void {
 	const project = setupProjectOf(meta);
-	if (meta.place.kind !== "hosted" || !project) return;
+	if (meta.place !== "hosted" || !project) return;
 	// Only a read that was kept narrows the session: a later-asked one that succeeded stands.
 	if (!keepNetwork(c, meta, { setting: "none", hosts: [] }, ticket)) return;
 	if (!c.vars.networkDegraded) {
@@ -196,7 +196,7 @@ export async function applyNetworkNow(
 	sandboxes: NetworkLayer,
 	voice: NetworkVoice,
 ): Promise<NetworkOutcome> {
-	if (meta.place.kind !== "hosted" || !meta.sandboxId || !sandboxes.setNetwork) return "kept";
+	if (meta.place !== "hosted" || !meta.sandboxId || !sandboxes.setNetwork) return "kept";
 	const id = meta.sandboxId;
 	try {
 		const applied = await sandboxes.setNetwork(id, { unheld: true, latest: networkReader(meta, c) });
@@ -253,7 +253,7 @@ export async function checkNetworkGiven(
 	sandboxes: NetworkLayer,
 	voice: NetworkVoice,
 ): Promise<void> {
-	if (meta.place.kind !== "hosted" || !handle || handle.networkSeq === undefined) return;
+	if (meta.place !== "hosted" || !handle || handle.networkSeq === undefined) return;
 	if (handle.networkSeq === (meta.networkSeq ?? 0)) return;
 	await applyNetworkNow(c, meta, sandboxes, voice);
 }

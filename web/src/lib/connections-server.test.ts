@@ -105,7 +105,7 @@ const openaiBoth = key("openai", { models: ["gpt-6.1-sol", "gpt-5.5-codex"] });
 const limited = { health: "limited" as const, limitedUntil: NOW + HOUR, resetKnown: true };
 const stopped = { health: "invalid" as const };
 const choose = (harness: "windlass" | "claude" | "codex", payWith: PayWithChoice["payWith"]): PayWithChoice[] => [
-	{ harness, payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 },
+	{ agent: harness, payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 },
 ];
 
 /** An account as the server reads it; the ChatGPT plan's row is there only while the sign-in is. */
@@ -541,7 +541,7 @@ describe("launch, plan approval and the turn agree on every enumerated account",
 		a.payWith === "unset"
 			? []
 			: PAY_WITH_HARNESSES.map(harness => ({
-					harness,
+					agent: harness,
 					payWith: a.payWith as PayWithChoice["payWith"],
 					whenLimited: a.whenLimited,
 					keyIfStopped: false,

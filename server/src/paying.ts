@@ -268,7 +268,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 		account = {
 			...account,
 			payWith: account.payWith.map(one =>
-				one.harness === agent ? { ...one, payWith: via, updatedAt: one.updatedAt ?? 0 } : one,
+				one.agent === agent ? { ...one, payWith: via, updatedAt: one.updatedAt ?? 0 } : one,
 			),
 		};
 	const onMachine = place.kind === "machine";
@@ -298,7 +298,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 	});
 	const turn = () =>
 		turnPayerDecision(turnContextOf(account, onMachine, at), {
-			harness: agent,
+			agent,
 			model,
 			origin,
 			plansAllowed: account.plansAllowed,

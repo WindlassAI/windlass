@@ -279,7 +279,7 @@ export async function sessionServers(c: Ctx, meta: SessionMeta): Promise<Session
 		project,
 		machine: machineOf(meta),
 		hostedEgress:
-			meta.place.kind === "hosted" ? repositoryEgress(sandboxes.egress?.() ?? "open", meta.networkSetting) : undefined,
+			meta.place === "hosted" ? repositoryEgress(sandboxes.egress?.() ?? "open", meta.networkSetting) : undefined,
 	};
 	const view = serversView(project, known, approvals, forgettingWords(context), server =>
 		serverPanelWords(server, context),
@@ -419,7 +419,7 @@ export function abortTurn(c: Ctx, meta: SessionMeta, active: ActiveTurn): void {
 		void persist(c);
 	}
 	const shutdown =
-		active.pausing === "restart" && meta.place.kind === "hosted" && (meta.harness ?? "windlass") === "windlass";
+		active.pausing === "restart" && meta.place === "hosted" && (meta.harness ?? "windlass") === "windlass";
 	active.controller.abort(shutdown ? PLATFORM_RESTART : undefined);
 }
 

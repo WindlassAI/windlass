@@ -71,7 +71,7 @@ export interface EnvironmentBuild {
 	/** Whether the build used the screenshots image. */
 	screenshots?: true;
 	/** The agent whose image it was built on: only that agent's sessions start from it. */
-	harness: HarnessId;
+	agent: HarnessId;
 	/** The image the sandbox was made from, as the place says it; "" where it does not (an older runner). */
 	image: string;
 	/** Digests of the setup command and of the checks as they were when the build started. */
@@ -557,14 +557,23 @@ export interface RepositoryAutonomy {
 	waitForCiOnEachPart?: boolean;
 }
 
+/** Where work runs: Windlass's hosted sandboxes, whichever machine has room, or one machine by its id. */
 export type DefaultPlace = "hosted" | "any-machine" | { machine: string };
+
+/** Where a session or sandbox actually is. A session keeps its place for its whole life. */
+export type ConcretePlace = Exclude<DefaultPlace, "any-machine">;
+
+/** The machine a place names, or null for Hosted and "any machine". */
+export function machineOf(place: DefaultPlace): string | null {
+	return typeof place === "object" ? place.machine : null;
+}
 
 /** Each omitted or null choice inherits from the next settings layer. */
 export interface ItemPlaceDefaults {
 	place?: DefaultPlace | null;
 	placeFallback?: "wait" | "hosted" | null;
 	/** The agent, where one is saved or chosen over the one the model and what pays pick (decideRun). */
-	harness?: HarnessId | null;
+	agent?: HarnessId | null;
 }
 
 export interface RepositoryDefaults extends RepositoryAutonomy, ItemPlaceDefaults {

@@ -18,7 +18,7 @@ export function preferredMachine(
 ): MachineSummary | null {
 	const bound = task.review?.places[0]?.place;
 	if (bound)
-		return bound.kind === "hosted" ? null : (machines?.find(machine => machine.machineId === bound.machineId) ?? null);
+		return bound === "hosted" ? null : (machines?.find(machine => machine.machineId === bound.machine) ?? null);
 	const name = task.place?.prefer ?? parent;
 	return machines?.find(machine => machineLabel(machine) === name) ?? null;
 }
@@ -32,13 +32,13 @@ export type Catalogs = Record<string, Partial<Record<HarnessId, HarnessOptions>>
  */
 type AgentParts = { name: string; model: string; effort: string | null };
 export function agentParts(agent: SubtaskAgent | undefined): AgentParts | null {
-	if (!agent?.harness) return null;
+	if (!agent?.agent) return null;
 	const model = agent.model
 		? cleanModelName(agent.model)
-		: capabilitiesOf(agent.harness).models === "account"
+		: capabilitiesOf(agent.agent).models === "account"
 			? "the feature's model"
 			: "its default model";
-	return { name: HARNESS_NAMES[agent.harness], model, effort: agent.effort ?? null };
+	return { name: HARNESS_NAMES[agent.agent], model, effort: agent.effort ?? null };
 }
 
 /**
@@ -66,7 +66,7 @@ export function featureContext(run: ResolvedRun | undefined, planning = false): 
 	const put = (source: Source, patch: RunSettings) => {
 		if (source !== "deployment") context[source] = { ...context[source], ...patch };
 	};
-	put(run.sources.agent, { harness: run.agent });
+	put(run.sources.agent, { agent: run.agent });
 	if (planning) return context;
 	put(run.sources.model, { model: canonicalModelId(run.model, run.agent) });
 	put(run.sources.effort, { effort: run.effort });
@@ -75,9 +75,9 @@ export function featureContext(run: ResolvedRun | undefined, planning = false): 
 
 /** The agent a draft names, as the plan saves it. No agent runs what decideRun gives the part; Windlass is a choice of its own. */
 export function cleanAgent(agent: SubtaskAgent | null | undefined): SubtaskAgent | undefined {
-	if (!agent || (!agent.harness && !agent.model && !agent.effort)) return undefined;
+	if (!agent || (!agent.agent && !agent.model && !agent.effort)) return undefined;
 	return {
-		...(agent.harness && { harness: agent.harness }),
+		...(agent.agent && { agent: agent.agent }),
 		...(agent.model && { model: agent.model }),
 		...(agent.effort && { effort: agent.effort }),
 	};

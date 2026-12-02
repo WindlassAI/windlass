@@ -124,7 +124,7 @@ const hasOverrides = (view: RepositoryView) =>
 	[
 		view.defaults.place,
 		view.defaults.placeFallback,
-		view.defaults.harness,
+		view.defaults.agent,
 		view.defaults.model,
 		view.defaults.effort,
 		view.defaults.reviewModel,

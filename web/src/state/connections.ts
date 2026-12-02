@@ -264,7 +264,7 @@ export function usePayWith() {
 	const auth = useAuth();
 	const [choices, setChoices] = useState<PayWithChoice[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [saving, setSaving] = useState<PayWithPatch["harness"] | null>(null);
+	const [saving, setSaving] = useState<PayWithPatch["agent"] | null>(null);
 	const [round, setRound] = useState(0);
 	useEffect(() => {
 		let live = true;
@@ -285,10 +285,10 @@ export function usePayWith() {
 	}, []);
 	const save = useCallback(
 		async (patch: PayWithPatch) => {
-			setSaving(patch.harness);
+			setSaving(patch.agent);
 			setError(null);
 			// Shown at once; the server's answer replaces it.
-			setChoices(now => now?.map(one => (one.harness === patch.harness ? { ...one, ...patch } : one)) ?? now);
+			setChoices(now => now?.map(one => (one.agent === patch.agent ? { ...one, ...patch } : one)) ?? now);
 			try {
 				setChoices(await client.user(auth).savePayWith(patch));
 				// What every other reader shows as paid follows the choice (`useConnectionInputs`).

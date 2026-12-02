@@ -104,7 +104,7 @@ describe("a session page drawn by its agent's flags", () => {
 		// One on a repository: its saved secrets are listed for every agent, by no flag.
 		const summary = await open(sessions =>
 			sessions.find(
-				one => (one.harness ?? "windlass") === "windlass" && one.item === undefined && one.turns > 0 && one.repository,
+				one => (one.agent ?? "windlass") === "windlass" && one.item === undefined && one.turns > 0 && one.repository,
 			),
 		);
 		expect(summary.capabilities.usage).toBe("context");

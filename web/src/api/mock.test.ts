@@ -113,8 +113,8 @@ describe("what the mock serves", () => {
 				500,
 				user.createSession({
 					title,
-					harness: "claude",
-					place: { kind: "machine", machineId: "m_nas" },
+					agent: "claude",
+					place: { machine: "m_nas" },
 				}),
 			);
 			await after(5000, client.session(auth, session.id).prompt({ text: "plain" }));
@@ -127,8 +127,8 @@ describe("what the mock serves", () => {
 		["claude", "docker-hardened", "auto", ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]],
 		["windlass", "docker-hardened", "full", ["ask", "full"]],
 	] as const)("serves and changes %s modes on %s", async (harness, _profile, mode, ids) => {
-		const place = harness === "claude" ? { kind: "machine" as const, machineId: "m_nas" } : undefined;
-		const summary = await after(500, client.user(auth).createSession({ harness, place }));
+		const place = harness === "claude" ? { machine: "m_nas" } : undefined;
+		const summary = await after(500, client.user(auth).createSession({ agent: harness, place }));
 		expect(summary.mode).toBe(mode);
 		expect(summary.availableModes.map(m => m.id)).toEqual(ids);
 		expect(summary.availableModes.every(m => m.name && m.description)).toBe(true);

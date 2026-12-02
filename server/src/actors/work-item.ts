@@ -41,7 +41,6 @@ import { requiredCiBranches } from "../factory/autonomy.js";
 import { APPROVALS, editablePartAgents, openPlanQuestions, PlanError } from "../factory/feature-plan.js";
 import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { plannerFinished } from "../factory/change.js";
-import { runPlace } from "../factory/decide-run.js";
 import { itemRun, limitApplies, runAccountOf, type PlacementInventory } from "../factory/placement.js";
 import { branchesWithoutPushCi, repositoryAdmission } from "../github/feature-ci.js";
 import { branchFor } from "../codehost/branch.js";
@@ -117,7 +116,7 @@ import {
 	MAX_NOTE_CHARS,
 	MAX_PUBLISH_TITLE_CHARS,
 	MAX_PUBLISH_BODY_CHARS,
-	type SandboxPlace,
+	type ConcretePlace,
 	type SessionRepository,
 	type Verdict,
 } from "../contract.js";
@@ -826,7 +825,7 @@ async function takeSessionFact(c: Ctx, stored: Stored, fact: Fact): Promise<void
 			}
 		}
 		const hostedSeconds =
-			stored.item.place.kind === "hosted"
+			stored.item.place === "hosted"
 				? lifetimeSeconds(stored.meta, await userActor(c, stored.meta.uid).internalItemFacts(sessionsOf(stored.meta))) +
 					childSeconds(stored.item)
 				: 0;
@@ -2396,7 +2395,7 @@ function lifetimeSeconds(meta: ItemMeta, facts: ItemFacts): number {
 async function factsOf(c: Ctx, meta: ItemMeta): Promise<ItemFacts> {
 	const facts = await userActor(c, meta.uid).internalItemFacts(sessionsOf(meta));
 	const stored = c.vars.stored;
-	if (stored?.item.place.kind === "hosted") {
+	if (stored?.item.place === "hosted") {
 		const seconds = lifetimeSeconds(stored.meta, facts) + childSeconds(stored.item);
 		const { hosted } = stored.meta.ledger;
 		if (seconds > stored.item.spent.hostedSeconds)
@@ -3457,7 +3456,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					place: session.place,
 					reviewer: result.reviewer,
 					reviewerSessionId: result.reviewerSessionId,
-					agent: newAgent(session.harness ?? "windlass", session.model, result.run.effort, session.item?.signIn),
+					agent: newAgent(session.agent ?? "windlass", session.model, result.run.effort, session.item?.signIn),
 					defaults: result.defaults,
 					resolved: result.run,
 				});
@@ -4025,15 +4024,11 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				}));
 				const parent = item.place;
 				const parentName =
-					parent.kind === "hosted" ? "hosted" : inventory.machines.find(m => m.machineId === parent.machineId)?.name;
+					parent === "hosted" ? "hosted" : inventory.machines.find(m => m.machineId === parent.machine)?.name;
 				const run = itemRun(held, item.context!, "part");
 				const selected = run.place;
-				const defaultPlace: SandboxPlace =
-					typeof selected === "object"
-						? { kind: "machine", machineId: selected.machine }
-						: selected === "hosted"
-							? { kind: "hosted" }
-							: parent;
+				const defaultPlace: ConcretePlace =
+					typeof selected === "object" ? { machine: selected.machine } : selected === "hosted" ? "hosted" : parent;
 				if (await autoApprovePlans(c, stored))
 					text +=
 						"\nThis repository auto-approves small plans. Ask only questions whose answers change the work and state the obvious defaults in the spec.";
@@ -4045,7 +4040,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						? inventory.machines.find(m => m.machineId === selected.machine)?.name
 						: selected === "hosted"
 							? "hosted"
-							: parent.kind === "machine"
+							: typeof parent === "object"
 								? parentName
 								: undefined;
 				text +=
@@ -4053,7 +4048,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					JSON.stringify({
 						prefer,
 						selection: selected === "any-machine" ? "any compatible machine" : undefined,
-						harness: run.agent,
+						agent: run.agent,
 						model: run.model ?? undefined,
 						effort: run.effort ?? undefined,
 					});
@@ -4075,12 +4070,12 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						hostedEgress: inventory.hostedEgress,
 						...(inventory.hostedSizes && { hostedSizes: inventory.hostedSizes }),
 						// Windlass's at the feature's place, where its parts run unless placed elsewhere.
-						windlassModels: listed(runnable(account.models(runPlace(item.place))[DEFAULT_AGENT])),
+						windlassModels: listed(runnable(account.models(item.place)[DEFAULT_AGENT])),
 						featureModel: itemRun(
 							held,
-							{ ...item.context, item: { ...item.context?.item, harness: DEFAULT_AGENT } },
+							{ ...item.context, item: { ...item.context?.item, agent: DEFAULT_AGENT } },
 							"part",
-							runPlace(item.place),
+							item.place,
 						).model,
 						machines: places,
 					});
@@ -4571,7 +4566,7 @@ export const workItem = actor({
 			await db.execute(VERDICT_COMMENT_TABLE);
 			const stored = await load(db);
 			// An older server could consume a started turn's check while its receipt was pending.
-			if (stored?.item.place.kind === "machine" && stored.item.run?.step.turn === "started") {
+			if (typeof stored?.item.place === "object" && stored.item.run?.step.turn === "started") {
 				const poll = turnCheckEffect(currentKey(stored.item)!, stored.item.run.step, Date.now());
 				if (live(stored.item, poll))
 					await db.execute(

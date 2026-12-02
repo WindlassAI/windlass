@@ -316,7 +316,7 @@ describe("subtasks in parallel, grouped", () => {
 			question: null,
 			wait: null,
 			createdAt: 500,
-			place: { kind: "hosted" },
+			place: "hosted",
 			spent: { tokens: 0, turns: 1 },
 			parent: { itemId: "f", key, title: "F" },
 			...(step && {

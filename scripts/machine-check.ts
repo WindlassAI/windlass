@@ -283,9 +283,9 @@ async function check() {
 		console.log("ok   session creation grant, kind isolation and one redacted refusal");
 		await refused(other.confirmMachine({ ...code, keyEnd: runner.keyEnd }), "pairing_not_found");
 		await refused(other.setMachineSecrets({ machineId, send: false }), "machine_not_found");
-		await refused(other.createSession({ place: { kind: "machine", machineId } }), "machine_not_found");
+		await refused(other.createSession({ place: { machine: machineId } }), "machine_not_found");
 		// Paired, but its runner has not reported yet: told so, not that the sandbox does not exist.
-		await assert.rejects(user.createSession({ place: { kind: "machine", machineId } }), {
+		await assert.rejects(user.createSession({ place: { machine: machineId } }), {
 			code: "machine_not_connected",
 			message: /Linux arm64 machine \(012345\)/,
 		});
@@ -320,7 +320,7 @@ async function check() {
 		);
 		await eventually(async () => (await row()).warnings.some(w => w.kind === "outdated"));
 		assert.equal((await row()).runnerVersion, "0.3.12");
-		await assert.rejects(user.createSession({ place: { kind: "machine", machineId } }), {
+		await assert.rejects(user.createSession({ place: { machine: machineId } }), {
 			code: "runner_outdated",
 			message: /^Update your runner on “Linux arm64 machine \(012345\)” to 0\.3\.13 or later/,
 		});
@@ -399,7 +399,7 @@ async function check() {
 		const listed = await row();
 		assert.equal(listed.profile?.id, "docker-hardened");
 		assert(listed.profile?.available && listed.profile.details?.includes('your machine "Workshop"'));
-		const launched = await user.createSession({ place: { kind: "machine", machineId } });
+		const launched = await user.createSession({ place: { machine: machineId } });
 		await user.saveAccountSecret({
 			name: "EXAMPLE_SETTING",
 			value: "fixture value",

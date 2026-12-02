@@ -8,7 +8,7 @@ import type { SessionMeta, Ctx } from "./state.js";
 export function summaryOf(meta: SessionMeta): SessionSummary {
 	return {
 		id: meta.sessionId,
-		...(meta.harness ? { harness: meta.harness } : {}),
+		...(meta.harness ? { agent: meta.harness } : {}),
 		capabilities: sessionCapabilities(meta.harness),
 		...(meta.harnessModels !== undefined ? { harnessModels: meta.harnessModels } : {}),
 		title: meta.title,
@@ -41,7 +41,7 @@ export function summaryOf(meta: SessionMeta): SessionSummary {
 		...(meta.spent?.models.length ? { spent: { models: meta.spent.models, sandbox: [] } } : {}),
 		...(meta.startTimes?.length ? { startTimes: meta.startTimes } : {}),
 		sandbox: meta.sandbox,
-		...(meta.place.kind === "hosted" && meta.networkSetting && { networkSetting: meta.networkSetting }),
+		...(meta.place === "hosted" && meta.networkSetting && { networkSetting: meta.networkSetting }),
 		...(meta.servers && meta.servers.length > 0
 			? { servers: { count: meta.servers.length, changedAt: meta.serversChangedAt } }
 			: {}),

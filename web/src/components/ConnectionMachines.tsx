@@ -61,7 +61,7 @@ function OwnLogin({
 			setError(null);
 			client
 				.user(auth)
-				.removeMachineLogin({ machineId: own.machineId, harness })
+				.removeMachineLogin({ machineId: own.machineId, agent: harness })
 				.then(onMachines, failure => setError(explain(failure)))
 				.finally(() => setBusy(false));
 		};

@@ -15,7 +15,7 @@ import type { Continuation, ForkSource } from "./internal.js";
 export function continuedInput(source: ForkSource, stacked: boolean): CreateSessionInput {
 	return {
 		// The earlier session's agent, by name: one that records none is decided again (decideRun).
-		...(source.harness && { harness: source.harness }),
+		...(source.harness && { agent: source.harness }),
 		place: source.place,
 		model: source.model,
 		mode: source.mode,
@@ -40,7 +40,7 @@ export async function copyAgentSession(
 	to: string,
 	source: ForkSource,
 ): Promise<Continuation["copy"]> {
-	if (!source.copy || source.place.kind !== "hosted" || !capabilitiesOf(source.harness).backups) return null;
+	if (!source.copy || source.place !== "hosted" || !capabilitiesOf(source.harness).backups) return null;
 	const facts = { harness: source.harness, profile: source.profile };
 	if (!layer.backups || !(await privateSessionData(facts, layer.sandboxes, null))) return null;
 	try {

@@ -401,14 +401,14 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 
 	it("refuses Windlass at launch with nothing connected, and with plans off and no key, naming no model", async () => {
 		const nothing = createMockClient({ pace: 0 });
-		await expect(nothing.user(off).createSession({ place: { kind: "hosted" } })).rejects.toMatchObject({
+		await expect(nothing.user(off).createSession({ place: "hosted" })).rejects.toMatchObject({
 			reason: "harness_signed_out",
 			message: "Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.",
 		});
 		nothing.dispose();
 		const plansOff = createMockClient({ pace: 0, plansOff: true });
 		plansOff.mockChatgpt(off);
-		await expect(plansOff.user(off).createSession({ place: { kind: "hosted" } })).rejects.toMatchObject({
+		await expect(plansOff.user(off).createSession({ place: "hosted" })).rejects.toMatchObject({
 			reason: "harness_signed_out",
 			message: expect.stringMatching(/^Your ChatGPT plan isn't enabled for hosted runs on this account\./),
 		});
@@ -420,20 +420,20 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 		for (const plansOff of [false, true]) {
 			const refused = createMockClient({ pace: 0, claudePlanRefused: true, plansOff });
 			const user = refused.user(off);
-			await expect(user.createSession({ harness: "claude", place: { kind: "hosted" } })).rejects.toMatchObject({
+			await expect(user.createSession({ agent: "claude", place: "hosted" })).rejects.toMatchObject({
 				reason: "harness_signed_out",
 			});
 			await user.saveModelProvider({ provider: "anthropic", key: anthropicKey });
 			// The key pays only where Pay with says so (decided by the owner): with nothing saved, still refused.
-			await expect(user.createSession({ harness: "claude", place: { kind: "hosted" } })).rejects.toMatchObject({
+			await expect(user.createSession({ agent: "claude", place: "hosted" })).rejects.toMatchObject({
 				reason: "harness_signed_out",
 			});
-			await user.savePayWith({ harness: "claude", payWith: "key", whenLimited: null });
+			await user.savePayWith({ agent: "claude", payWith: "key", whenLimited: null });
 			const made = await user.createSession({
-				harness: "claude",
-				place: { kind: "hosted" },
+				agent: "claude",
+				place: "hosted",
 			});
-			expect(made.harness).toBe("claude");
+			expect(made.agent).toBe("claude");
 			refused.dispose();
 		}
 	});

@@ -69,7 +69,7 @@ async function session(start: Answer = { setting: "listed", hosts: ["registry.ex
 	const meta = {
 		uid: "u1",
 		sessionId: "s1",
-		place: { kind: "hosted" },
+		place: "hosted",
 		repo: { provider: "github", id: 7101, owner: "acme", name: "harbor" },
 		turns: 1,
 		sandboxId: null as string | null,

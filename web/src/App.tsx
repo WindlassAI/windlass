@@ -80,7 +80,7 @@ function SessionRoute({ sessionId, bar }: { sessionId: string; bar: Bar }) {
 					place={state.summary?.place}
 					machine={machine}
 					item={state.summary?.item}
-					harness={state.summary?.harness}
+					harness={state.summary?.agent}
 					summary={state.summary ?? null}
 					itemView={item}
 				/>

@@ -27,8 +27,8 @@ function costSoFar(item: ItemSummary, rates: CostRates | null): string | null {
 function placeOf(item: ItemSummary, machines: Map<string, string>): string | null {
 	if (item.state === "draft") return null;
 	if (item.placement?.name) return item.placement.name;
-	if (item.place.kind === "hosted") return "hosted";
-	return machines.get(item.place.machineId) ?? "your machine";
+	if (item.place === "hosted") return "hosted";
+	return machines.get(item.place.machine) ?? "your machine";
 }
 
 function Card({
@@ -72,7 +72,7 @@ function Card({
 		line = fact ? `${word} · ${fact}` : word;
 	}
 	const place = placeOf(item, machines);
-	const agent = HARNESS_NAMES[item.agent?.harness ?? "windlass"];
+	const agent = HARNESS_NAMES[item.agent?.agent ?? "windlass"];
 	const action =
 		needs && asking
 			? { words: "Answer", id: asking.id }
@@ -185,7 +185,9 @@ export function FactoryBoard({
 	}, [needsPages, endedTarget, pages]);
 	if (pages.items.length) columns.ended = boardCards(pages.items, undefined, reviewer).ended;
 
-	const onMachine = list.some(item => item.place.kind === "machine" && !item.placement?.name && item.state !== "draft");
+	const onMachine = list.some(
+		item => typeof item.place === "object" && !item.placement?.name && item.state !== "draft",
+	);
 	const machineList = useMachines(onMachine).list;
 	const machines = new Map(machineList?.map(machine => [machine.machineId, machineLabel(machine)]));
 	const rates = useCostRates();

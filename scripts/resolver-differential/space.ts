@@ -69,9 +69,9 @@ const PLANS: PlanSpec[][] = [
 ];
 /** Every agent a plan can pay for, Windlass among them: its choice is read once it has one (PR #175), ignored before. */
 const PLAN_AGENTS = HARNESS_IDS.filter(id => planProviders(id).length > 0);
-const CHOICES: ({ harness: HarnessId; payWith: PayWith } | null)[] = [
+const CHOICES: ({ agent: HarnessId; payWith: PayWith } | null)[] = [
 	null,
-	...PLAN_AGENTS.flatMap(harness => (["key", "plan"] as const).map(payWith => ({ harness, payWith }))),
+	...PLAN_AGENTS.flatMap(agent => (["key", "plan"] as const).map(payWith => ({ agent, payWith }))),
 ];
 
 const keyStatus = (key: KeySpec): ModelProviderStatus => ({
@@ -157,7 +157,7 @@ const OTHER = HARNESS_IDS.filter(id => !usesAccountModels(id)).at(-1)!;
 const REPOSITORY: (RunSettings | null)[] = [
 	null,
 	{ model: "anthropic/claude-sonnet-5-5" },
-	{ harness: OTHER, machineModel: OWN[OTHER][0] },
+	{ agent: OTHER, machineModel: OWN[OTHER][0] },
 ];
 const PLACES = ["none", "hosted", "machine", "any-machine"] as const;
 /** The work, as `availability` names it: a person's session, then each step of an item, and repository setup. */
@@ -187,7 +187,7 @@ const DIMENSIONS: { name: string; values: string[] }[] = [
 		),
 	},
 	{ name: "plans on Hosted", values: ["allowed", "not allowed"] },
-	{ name: "Pay with", values: CHOICES.map(c => (c ? `${c.harness}: ${c.payWith} only` : "the defaults")) },
+	{ name: "Pay with", values: CHOICES.map(c => (c ? `${c.agent}: ${c.payWith} only` : "the defaults")) },
 	{ name: "place", values: [...PLACES] },
 	{ name: "machine", values: MACHINES.map(m => m.name) },
 	{ name: "account agent", values: AGENTS.map(a => a ?? "none") },
@@ -229,7 +229,7 @@ const UNREAD_RELAY = {
 	name: "Claude Code there not signed in, keys relayed, its list not read yet",
 	report: [raw("claude", "none", { keyRelay: true, catalog: undefined, optionsDigest: "d2" })],
 };
-const MORE_CHOICES = PLAN_AGENTS.flatMap(harness => [false, true].map(keyIfStopped => ({ harness, keyIfStopped })));
+const MORE_CHOICES = PLAN_AGENTS.flatMap(agent => [false, true].map(keyIfStopped => ({ agent, keyIfStopped })));
 const OPENROUTER = "openrouter/qwen/qwen3-coder";
 const EXTRA_DIMENSIONS: { name: string; values: string[] }[] = [
 	{
@@ -237,7 +237,7 @@ const EXTRA_DIMENSIONS: { name: string; values: string[] }[] = [
 		values: [
 			"as above",
 			...MORE_CHOICES.map(
-				c => `${c.harness}: plan then key${c.keyIfStopped ? ", “If the plan stops, let my key pay” ticked" : ""}`,
+				c => `${c.agent}: plan then key${c.keyIfStopped ? ", “If the plan stops, let my key pay” ticked" : ""}`,
 			),
 		],
 	},
@@ -326,13 +326,13 @@ export function caseAt(digits: number[], n = -1): Case {
 	const plansAllowed = on === 0;
 	const choice = CHOICES[pay]!;
 	const thenKey = more > 0 ? MORE_CHOICES[more - 1]! : null;
-	const harnesses = [...new Set([...PAY_WITH_HARNESSES, ...[choice, thenKey].flatMap(c => (c ? [c.harness] : []))])];
-	const payWith: PayWithChoice[] = harnesses.map(harness =>
-		thenKey?.harness === harness
-			? { harness, payWith: "plan-then-key", whenLimited: null, keyIfStopped: thenKey.keyIfStopped, updatedAt: 1 }
-			: choice?.harness === harness
-				? { harness, payWith: choice.payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 }
-				: { harness, payWith: "plan-then-key", whenLimited: null, keyIfStopped: false, updatedAt: null },
+	const agents = [...new Set([...PAY_WITH_HARNESSES, ...[choice, thenKey].flatMap(c => (c ? [c.agent] : []))])];
+	const payWith: PayWithChoice[] = agents.map(agent =>
+		thenKey?.agent === agent
+			? { agent, payWith: "plan-then-key", whenLimited: null, keyIfStopped: thenKey.keyIfStopped, updatedAt: 1 }
+			: choice?.agent === agent
+				? { agent, payWith: choice.payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 }
+				: { agent, payWith: "plan-then-key", whenLimited: null, keyIfStopped: false, updatedAt: null },
 	);
 	const credentials = hostedCredentialsOf(keys, plans, plansAllowed);
 	const chatgpt = plans.find(plan => plan.provider === "openai" && plan.ok);
@@ -392,7 +392,7 @@ export function caseAt(digits: number[], n = -1): Case {
 	const machineModel = saved && !usesAccountModels(saved) && own > 0 ? OWN[saved][own - 1] : undefined;
 	const account: RunSettings = {
 		...(place && { place }),
-		...(saved && { harness: saved }),
+		...(saved && { agent: saved }),
 		...(SAVED_MODELS[model] && { model: SAVED_MODELS[model] }),
 		...(openrouter >= 2 && { model: OPENROUTER }),
 		...(machineModel && { machineModel }),
@@ -421,7 +421,7 @@ export function caseAt(digits: number[], n = -1): Case {
 			effort: cEffort === 1 ? "high" : null,
 		},
 		role: ROLES[role]!,
-		override: !!saved || !!REPOSITORY[repo]?.harness || !!chosenAgent,
+		override: !!saved || !!REPOSITORY[repo]?.agent || !!chosenAgent,
 	};
 }
 

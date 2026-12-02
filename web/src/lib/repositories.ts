@@ -46,7 +46,7 @@ export function workingCounts(sessions: readonly SessionSummary[]): {
 	for (const session of sessions) {
 		if (session.status === "idle" && (!session.item?.reviewer || session.item.reviewer.status === "idle")) continue;
 		// The ceiling is on hosted sandboxes only: whatever runs on the user's machines, item or not, is theirs to bound.
-		if (session.place.kind === "machine") onMachines += 1;
+		if (typeof session.place === "object") onMachines += 1;
 		else {
 			ceilinged += 1;
 			if (session.item !== undefined) items += 1;

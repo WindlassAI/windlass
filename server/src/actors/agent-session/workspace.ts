@@ -215,12 +215,12 @@ export async function removeBackup(c: Ctx, meta: SessionMeta): Promise<void> {
 		}
 		await userActor(c, meta.uid).internalRemoveBackupLater(
 			meta.sessionId,
-			meta.place.kind === "machine" ? meta.place.machineId : undefined,
+			typeof meta.place === "object" ? meta.place.machine : undefined,
 		);
 		backupRemoved.add(meta);
 	} catch (error) {
 		console.error(
-			`[wlp] backup.remove_failed uid=${meta.uid} session=${meta.sessionId}: the copy of this deleted session's agent data may still be ${meta.place.kind === "machine" ? "on its machine" : "in the bucket"} (${describeError(error)})`,
+			`[wlp] backup.remove_failed uid=${meta.uid} session=${meta.sessionId}: the copy of this deleted session's agent data may still be ${typeof meta.place === "object" ? "on its machine" : "in the bucket"} (${describeError(error)})`,
 		);
 	}
 }

@@ -237,7 +237,7 @@ async function noteBlockedHosts(
 	layer: SandboxLayer,
 	observed: (hosts: string[]) => void,
 ): Promise<void> {
-	if (meta.place.kind !== "hosted" || !sandbox.blockedHosts) return;
+	if (meta.place !== "hosted" || !sandbox.blockedHosts) return;
 	// Named where the repository's list could allow a host, and where its own setting `none` makes that impossible, to say so.
 	const deployment = layer.sandboxes.egress?.() ?? "open";
 	const egress = repositoryEgress(deployment, meta.networkSetting);
@@ -353,7 +353,7 @@ export async function observeNetwork(
 	layer: SandboxLayer,
 ) {
 	const proxy = sandbox.blockedNetwork?.bind(sandbox);
-	const dns = meta.place.kind === "hosted" && sandbox.blockedHosts && layer.sandboxes.egress?.() === "restricted";
+	const dns = meta.place === "hosted" && sandbox.blockedHosts && layer.sandboxes.egress?.() === "restricted";
 	if (!proxy && !dns) return;
 	const save = blockedRecorder(c, meta, turn);
 	const lookups = emptyNetwork();
@@ -369,7 +369,7 @@ export async function observeNetwork(
 				broker = snapshot.broker;
 				const redactor = c.vars.turn?.secrets?.redactor;
 				const name =
-					c.vars.runner?.known?.name || meta.machineName || (meta.place.kind === "machine" ? meta.place.machineId : "");
+					c.vars.runner?.known?.name || meta.machineName || (typeof meta.place === "object" ? meta.place.machine : "");
 				current = {
 					overflow: snapshot.overflow,
 					hosts: snapshot.hosts.map(entry => {
@@ -504,7 +504,7 @@ export async function readyRecipe(
 // Restart seeds describe a base checkout. A repository with a usable environment will
 // supply its prepared image selection on the next create.
 export function canSeedOnResume(meta: Pick<SessionMeta, "place" | "repoUrl">, environment: HeldSecrets["environment"]) {
-	return meta.place.kind === "machine" && !!meta.repoUrl && !environment?.usable;
+	return typeof meta.place === "object" && !!meta.repoUrl && !environment?.usable;
 }
 
 /** Connects to the session's sandbox for a turn, creating it (and cloning the repository) when needed. */
@@ -637,7 +637,7 @@ export async function openSandbox(
 			c,
 			turn,
 			"info",
-			meta.place.kind === "hosted"
+			meta.place === "hosted"
 				? "Starting a hosted sandbox"
 				: `Starting on ${meta.machineName ? `‘${meta.machineName}’` : "your machine"}`,
 		);
@@ -649,7 +649,7 @@ export async function openSandbox(
 			...sessionSandboxInput(meta, secrets?.screenshots),
 			fromSnapshot,
 			...(allowSnapshot &&
-				meta.place.kind === "machine" &&
+				typeof meta.place === "object" &&
 				meta.repoUrl && {
 					spareRecipe: async (ready: number) => {
 						const candidate = await readyRecipe(c, meta, secrets, plan, ready === 0 ? "seed" : "claim");
@@ -910,8 +910,8 @@ export async function sweepSandboxes(c: Ctx, meta: SessionMeta, layer: SandboxLa
 
 /** Machine removals must be durable before a delete succeeds, even if the runner is offline. */
 export async function destroySessionSandboxes(c: Ctx, meta: SessionMeta): Promise<void> {
-	if (meta.place.kind === "machine") {
-		await runnerLink(c, meta.place.machineId).removeSessionSandboxes(meta.sandboxId);
+	if (typeof meta.place === "object") {
+		await runnerLink(c, meta.place.machine).removeSessionSandboxes(meta.sandboxId);
 		sandboxChanged(c);
 		meta.sandboxId = null;
 		meta.sandbox = "none";
@@ -973,7 +973,7 @@ export async function copyOnMachine(
 	sandbox: string,
 ): Promise<boolean> {
 	const backups = layer.backups;
-	if (meta.place.kind !== "machine" || !backups || !capabilitiesOf(meta.harness).backups) return false;
+	if (typeof meta.place !== "object" || !backups || !capabilitiesOf(meta.harness).backups) return false;
 	try {
 		if (!((await backups.available?.()) ?? true)) return false;
 		if (!(await privateSessionData(meta, layer.sandboxes, sandbox))) return false;

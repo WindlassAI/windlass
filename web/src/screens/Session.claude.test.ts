@@ -73,8 +73,8 @@ async function open(
 	saveAuth("mock", auth);
 	if (typeof id === "object") {
 		const pending = client.user(auth).createSession({
-			place: { kind: "machine", machineId: "m_workshop" },
-			harness: id.harness,
+			place: { machine: "m_workshop" },
+			agent: id.harness,
 			...(id.repository && { repository: id.repository }),
 		});
 		await vi.advanceTimersByTimeAsync(1000);
@@ -374,7 +374,7 @@ describe("an agent's mode on its page", () => {
 	it("gives a Windlass agent on a repository, by its flags, per-call tokens, no context section and its saved secrets", async () => {
 		await open(sessions =>
 			sessions.find(
-				one => (one.harness ?? "windlass") === "windlass" && one.item === undefined && one.turns > 0 && one.repository,
+				one => (one.agent ?? "windlass") === "windlass" && one.item === undefined && one.turns > 0 && one.repository,
 			),
 		);
 		expect(host.querySelector("[data-usage=tokens] .cache-calls")).not.toBeNull();
@@ -384,7 +384,7 @@ describe("an agent's mode on its page", () => {
 	});
 
 	it("gives a Windlass agent the picker of its two modes, and its sandbox's facts", async () => {
-		await open(sessions => sessions.find(session => session.item === undefined && session.harness !== "claude"));
+		await open(sessions => sessions.find(session => session.item === undefined && session.agent !== "claude"));
 		expect(picker()?.textContent).toBe("Full");
 		await act(async () => picker()?.click());
 		expect(
@@ -444,7 +444,7 @@ describe("the composer of a Claude Code agent", () => {
 				createElement(SessionCrumb, {
 					title: "Add the test command",
 					status: "idle",
-					place: { kind: "machine", machineId: "m_nas" },
+					place: { machine: "m_nas" },
 					machine: null,
 					harness: "claude",
 				}),
@@ -456,7 +456,7 @@ describe("the composer of a Claude Code agent", () => {
 				createElement(SessionCrumb, {
 					title: "Add the test command",
 					status: "idle",
-					place: { kind: "machine", machineId: "m_nas" },
+					place: { machine: "m_nas" },
 					machine: { name: "nas" } as never,
 					harness: "claude",
 				}),
@@ -468,7 +468,7 @@ describe("the composer of a Claude Code agent", () => {
 				createElement(SessionCrumb, {
 					title: "Run the tests",
 					status: "idle",
-					place: { kind: "machine", machineId: "m_nas" },
+					place: { machine: "m_nas" },
 					machine: { name: "nas" } as never,
 				}),
 			),

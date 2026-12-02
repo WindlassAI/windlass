@@ -221,7 +221,7 @@ describe("the mock's work items", () => {
 					reason: "item_session",
 				});
 			}
-			if (item.place.kind === "machine") expect(view.reviewerSessionId).toBeNull();
+			if (typeof item.place === "object") expect(view.reviewerSessionId).toBeNull();
 			expect(session?.title).toBe(item.title);
 			expect(session?.repository?.id).toBe(item.repository.id);
 			expect(session?.status !== "idle").toBe(view.run?.step.turn === "started" && view.run.step.kind !== "review");
@@ -274,50 +274,47 @@ describe("the mock's work items", () => {
 		const online = paying(undefined, "online");
 		const user = online.user(auth);
 		const task = { repository: { id: 7101 }, title: "Log the release's checksum", body: "", mode: "single" as const };
-		await expect(
-			user.createItem({ ...task, harness: "claude", model: "opus", place: { kind: "hosted" } }),
-		).rejects.toMatchObject({ reason: "harness_signed_out" });
+		await expect(user.createItem({ ...task, agent: "claude", model: "opus", place: "hosted" })).rejects.toMatchObject({
+			reason: "harness_signed_out",
+		});
 		// The repository's saved Windlass model is no model Claude Code runs: Claude Code, chosen nearer, runs its own
 		// default (decideRun rule 5b), where it is signed in.
-		const ownDefault = await user.createItem({ ...task, harness: "claude" });
-		expect([ownDefault.agent?.harness, ownDefault.place]).toEqual(["claude", { kind: "machine", machineId: "m_nas" }]);
+		const ownDefault = await user.createItem({ ...task, agent: "claude" });
+		expect([ownDefault.agent?.agent, ownDefault.place]).toEqual(["claude", { machine: "m_nas" }]);
 		// With no place chosen, the agent and model chosen run where they can: the machine it is signed in on.
-		expect((await user.createItem({ ...task, harness: "claude", model: "opus" })).place).toEqual({
-			kind: "machine",
-			machineId: "m_nas",
-		});
+		expect((await user.createItem({ ...task, agent: "claude", model: "opus" })).place).toEqual({ machine: "m_nas" });
 		const feature = await user.createItem({
 			...task,
-			harness: "claude",
+			agent: "claude",
 			model: "opus",
 			mode: "orchestrate",
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 		});
-		expect(feature).toMatchObject({ mode: "orchestrate", agent: { harness: "claude" } });
+		expect(feature).toMatchObject({ mode: "orchestrate", agent: { agent: "claude" } });
 		const claude = await user.createItem({
 			...task,
-			harness: "claude",
+			agent: "claude",
 			model: "opus",
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 		});
-		expect(claude.agent).toMatchObject({ harness: "claude", tokens: "not_reported", reportedTokens: 0 });
+		expect(claude.agent).toMatchObject({ agent: "claude", tokens: "not_reported", reportedTokens: 0 });
 		expect((await user.listSessions()).find(session => session.id === claude.sessionId)).toMatchObject({
-			harness: "claude",
+			agent: "claude",
 		});
 		const windlass = await user.createItem(task);
-		expect(windlass.agent).toMatchObject({ harness: "windlass", tokens: "counted" });
+		expect(windlass.agent).toMatchObject({ agent: "windlass", tokens: "counted" });
 		online.dispose();
 		const fresh = make(undefined, "fresh");
-		const there = { ...task, place: { kind: "machine" as const, machineId: "m_workshop" } };
-		await expect(fresh.user(auth).createItem({ ...there, harness: "claude", model: "opus" })).rejects.toMatchObject({
+		const there = { ...task, place: { machine: "m_workshop" } };
+		await expect(fresh.user(auth).createItem({ ...there, agent: "claude", model: "opus" })).rejects.toMatchObject({
 			reason: "harness_signed_out",
 		});
 		// acme/harbor's saved Windlass model is none OpenCode lists there: OpenCode, chosen nearer, runs its own default
 		// (rule 5b); a model chosen beside it would still be refused (rule 5).
-		expect((await fresh.user(auth).createItem({ ...there, harness: "opencode" })).agent?.harness).toBe("opencode");
+		expect((await fresh.user(auth).createItem({ ...there, agent: "opencode" })).agent?.agent).toBe("opencode");
 		// On a repository with no model saved, OpenCode runs its own default there too.
 		const bare = { ...there, repository: { id: 7103 } };
-		expect((await fresh.user(auth).createItem({ ...bare, harness: "opencode" })).agent?.harness).toBe("opencode");
+		expect((await fresh.user(auth).createItem({ ...bare, agent: "opencode" })).agent?.agent).toBe("opencode");
 		fresh.dispose();
 	});
 
@@ -325,17 +322,17 @@ describe("the mock's work items", () => {
 		const online = paying(undefined, "online");
 		const user = online.user(auth);
 		const task = { repository: { id: 7101 }, title: "Log the release's checksum", body: "", mode: "single" as const };
-		const nas = { kind: "machine" as const, machineId: "m_nas" };
+		const nas = { machine: "m_nas" };
 		const windlass = await user.createItem({ ...task, effort: "high" });
-		expect(windlass.agent).toMatchObject({ harness: "windlass", effort: "high" });
+		expect(windlass.agent).toMatchObject({ agent: "windlass", effort: "high" });
 		expect((await user.createItem(task)).agent?.effort).toBeUndefined();
-		await expect(user.createItem({ ...task, harness: "windlass", effort: "ultra" })).rejects.toMatchObject({
+		await expect(user.createItem({ ...task, agent: "windlass", effort: "ultra" })).rejects.toMatchObject({
 			reason: "bad_effort",
 		});
-		const claude = await user.createItem({ ...task, harness: "claude", place: nas, model: "opus", effort: "high" });
-		expect(claude.agent).toMatchObject({ harness: "claude", model: "opus", effort: "high" });
+		const claude = await user.createItem({ ...task, agent: "claude", place: nas, model: "opus", effort: "high" });
+		expect(claude.agent).toMatchObject({ agent: "claude", model: "opus", effort: "high" });
 		await expect(
-			user.createItem({ ...task, harness: "claude", place: nas, model: "opus", effort: "ultra" }),
+			user.createItem({ ...task, agent: "claude", place: nas, model: "opus", effort: "ultra" }),
 		).rejects.toMatchObject({ reason: "bad_effort" });
 		online.dispose();
 	});
@@ -414,7 +411,7 @@ describe("the mock's work items", () => {
 				run: seed.run,
 				head: "0".repeat(40),
 				at: 0,
-				place: { kind: "hosted" },
+				place: "hosted",
 				gate,
 				ci: seed.ci,
 				acceptance: [],
@@ -484,7 +481,7 @@ describe("the mock's work items", () => {
 		const first = await user.createItem(input);
 		const again = await user.createItem(input);
 		expect(again.id).toBe(first.id);
-		expect(first).toMatchObject({ state: "queued", source: "web", place: { kind: "hosted" } });
+		expect(first).toMatchObject({ state: "queued", source: "web", place: "hosted" });
 		expect(seen.at(-1)?.open.map(item => item.id)).toEqual([first.id]);
 		expect(seen.at(-1)?.counts.ended).toBe(0);
 		await expect(user.createItem({ ...input, title: "Another" })).rejects.toMatchObject({
@@ -538,9 +535,9 @@ describe("the mock's work items", () => {
 		const all = await user.listItems();
 		// Every seed is its own item.
 		expect(new Set(all.map(item => item.id)).size).toBe(all.length);
-		const onMachines = all.filter(item => item.place.kind === "machine");
+		const onMachines = all.filter(item => typeof item.place === "object");
 		const machineOf = ({ place }: ItemSummary) =>
-			place.kind === "machine" ? machines.find(one => one.machineId === place.machineId) : undefined;
+			typeof place === "object" ? machines.find(one => one.machineId === place.machine) : undefined;
 		const working = onMachines.find(item => item.state === "working") as ItemSummary;
 		expect(machineOf(working)?.status).toBe("online");
 		// A machine item never spends hosted time.
@@ -552,7 +549,7 @@ describe("the mock's work items", () => {
 			"Used its 1M-token budget. Give it more to continue.",
 		);
 		const removed = onMachines.find(item => item.question?.kind === "machine_removed") as ItemSummary;
-		expect(removed.place).toEqual({ kind: "machine", machineId: REMOVED_MACHINE_ID });
+		expect(removed.place).toEqual({ machine: REMOVED_MACHINE_ID });
 		expect(machineOf(removed)).toBeUndefined();
 		expect(removed.question).toMatchObject({
 			text: "Your machine was removed. This item can no longer work on it.",
@@ -562,10 +559,10 @@ describe("the mock's work items", () => {
 		mock.dispose();
 		// Without machines, every item is hosted; with only an online one, nothing waits for a machine.
 		const off = make("all", "off");
-		expect((await off.user(auth).listItems()).every(item => item.place.kind === "hosted")).toBe(true);
+		expect((await off.user(auth).listItems()).every(item => item.place === "hosted")).toBe(true);
 		off.dispose();
 		const online = make("all", "online");
-		const kinds = (await online.user(auth).listItems()).filter(item => item.place.kind === "machine");
+		const kinds = (await online.user(auth).listItems()).filter(item => typeof item.place === "object");
 		expect(kinds.some(item => item.wait?.reason === "machine")).toBe(false);
 		expect(kinds.some(item => item.state === "working")).toBe(true);
 		online.dispose();
@@ -581,11 +578,11 @@ describe("the mock's work items", () => {
 			body: "Once per run.",
 			start: true,
 		};
-		const made = await user.createItem({ ...input, place: { kind: "machine", machineId: "m_nas" } });
-		expect(made).toMatchObject({ place: { kind: "machine", machineId: "m_nas" }, state: "queued" });
+		const made = await user.createItem({ ...input, place: { machine: "m_nas" } });
+		expect(made).toMatchObject({ place: { machine: "m_nas" }, state: "queued" });
 		const session = (await user.listSessions()).find(one => one.id === made.sessionId);
 		expect(session).toMatchObject({
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 		});
 		await tick();
 		expect((await user.item(made.id)).state).toBe("working");
@@ -593,7 +590,7 @@ describe("the mock's work items", () => {
 		const away = await user.createItem({
 			...input,
 			title: "Away",
-			place: { kind: "machine", machineId: "m_workshop" },
+			place: { machine: "m_workshop" },
 		});
 		await tick();
 		const waiting = await user.item(away.id);
@@ -604,7 +601,7 @@ describe("the mock's work items", () => {
 		expect(waiting.events.at(-1)?.said).toBe("“workshop” is offline.");
 		expect(waiting.spent).toEqual({ tokens: 0, rawTokens: 0, turns: 0, activeSeconds: 0, hostedSeconds: 0 });
 		// Without a place, it is hosted, as before.
-		expect((await user.createItem({ ...input, title: "Hosted" })).place).toEqual({ kind: "hosted" });
+		expect((await user.createItem({ ...input, title: "Hosted" })).place).toEqual("hosted");
 		mock.dispose();
 	});
 
@@ -617,7 +614,7 @@ describe("the mock's work items", () => {
 		];
 		for (const [machine, message] of refused) {
 			const mock = paying("none", machine);
-			const filing = mock.user(auth).createItem({ ...input, place: { kind: "machine", machineId: "m_nas" } });
+			const filing = mock.user(auth).createItem({ ...input, place: { machine: "m_nas" } });
 			await expect(filing, machine).rejects.toMatchObject({ message: expect.stringContaining(message) });
 			// Nothing was filed.
 			expect(await mock.user(auth).listItems()).toEqual([]);
@@ -625,7 +622,7 @@ describe("the mock's work items", () => {
 		}
 		// A machine not listed is none the run can go to yet: the item waits, as the server's check of the place says.
 		const mock = paying("none", "online");
-		const gone = await mock.user(auth).createItem({ ...input, place: { kind: "machine", machineId: "m_gone" } });
+		const gone = await mock.user(auth).createItem({ ...input, place: { machine: "m_gone" } });
 		expect((await mock.user(auth).item(gone.id)).events.at(-1)?.said).toBe("No paired machine matches this choice.");
 		mock.dispose();
 	});
@@ -638,7 +635,7 @@ describe("the mock's work items", () => {
 			mode: "single",
 			title: "On build-box",
 			body: "",
-			place: { kind: "machine", machineId: "m_build" },
+			place: { machine: "m_build" },
 			start: true,
 		});
 		await tick();
@@ -671,7 +668,7 @@ describe("the mock's work items", () => {
 			repository: { id: 7101 },
 			title: "Draft on nas",
 			body: "",
-			place: { kind: "machine", machineId: "m_nas" },
+			place: { machine: "m_nas" },
 		});
 		await user.removeMachine({ machineId: "m_nas", removeSandboxes: false });
 		expect((await user.item(draft.id)).question?.kind).toBe("machine_removed");

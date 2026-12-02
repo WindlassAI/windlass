@@ -61,7 +61,7 @@ const clock = (turn: number, place: StartTimes["place"], waited: number | null, 
 			setup: t.setup,
 			prepare: t.prepare,
 			relay: t.relay,
-			agent: t.agent,
+			agentStart: t.agentStart,
 			session: t.session,
 			firstOutput: t.firstOutput,
 		},
@@ -74,7 +74,7 @@ const clock = (turn: number, place: StartTimes["place"], waited: number | null, 
 			setup: 3_000,
 			prepare: 400,
 			relay: 250,
-			agent: 1_300,
+			agentStart: 1_300,
 			session: 1_700,
 			firstOutput: 2_100,
 		},
@@ -82,7 +82,7 @@ const clock = (turn: number, place: StartTimes["place"], waited: number | null, 
 	const line = startTimesLog("ses_1", t);
 	assert.match(
 		line,
-		/^\[wlp\] session\.start_times session=ses_1 turn=1 harness=claude place=machine new=true pulled=true waited_ms=4000 image_ms=900 sandbox_ms=2500 runnerCreate_ms=1200 setup_ms=3000 prepare_ms=400 relay_ms=250 agent_ms=1300 session_ms=1700 firstOutput_ms=2100 total_ms=\d+$/,
+		/^\[wlp\] session\.start_times session=ses_1 turn=1 agent=claude place=machine new=true pulled=true waited_ms=4000 image_ms=900 sandbox_ms=2500 runnerCreate_ms=1200 setup_ms=3000 prepare_ms=400 relay_ms=250 agentStart_ms=1300 session_ms=1700 firstOutput_ms=2100 total_ms=\d+$/,
 	);
 	console.log("ok  a new sandbox's start has every part, once, and its log line names durations only");
 }
@@ -121,7 +121,7 @@ const clock = (turn: number, place: StartTimes["place"], waited: number | null, 
 	c.finish();
 	assert.equal(done.length, 1);
 	assert.equal(done[0].total, undefined);
-	assert.equal(done[0].agent, undefined);
+	assert.equal(done[0].agentStart, undefined);
 	assert.equal(done[0].place, "e2b");
 	const none: StartTimes[] = [];
 	clock(4, "hosted", null, none).finish();
@@ -133,7 +133,7 @@ const clock = (turn: number, place: StartTimes["place"], waited: number | null, 
 {
 	let kept: StartTimes[] | undefined;
 	for (let turn = 1; turn <= START_TIMES_KEPT + 2; turn++)
-		kept = keepStartTimes(kept, { turn, at: turn, harness: "windlass", place: "hosted", newSandbox: turn === 1 });
+		kept = keepStartTimes(kept, { turn, at: turn, agent: "windlass", place: "hosted", newSandbox: turn === 1 });
 	assert.deepEqual(
 		kept!.map(t => t.turn),
 		[3, 4, 5, 6, 7],

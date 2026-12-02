@@ -122,7 +122,7 @@ test("filing sends the API's item under a key, and listing the API's query", asy
 		mode: "single",
 		start: true,
 	};
-	const filed = (await tool("file_work_item").run(filing.api, { ...item, harness: "codex" }, linkOf)) as {
+	const filed = (await tool("file_work_item").run(filing.api, { ...item, agent: "codex" }, linkOf)) as {
 		idempotency_key: string;
 		page: string;
 	};

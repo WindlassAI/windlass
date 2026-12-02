@@ -531,7 +531,7 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 		lastSuccess: -1,
 		account: {
 			key: "settings/anthropic/first",
-			harness: "claude",
+			agent: "claude",
 			provider: "anthropic",
 			state: "limited",
 			limitedUntil: until,
@@ -555,9 +555,9 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 				dependsOn: [],
 				owns: [],
 				budget: { tokens: 100 },
-				agent: { harness: "claude" },
+				agent: { agent: "claude" },
 			},
-			{ preferred: { kind: "machine", machineId: machine.machineId }, alternatives: [] },
+			{ preferred: { machine: machine.machineId }, alternatives: [] },
 			{
 				machines: plannerMachines([machine]),
 				hosted: null,

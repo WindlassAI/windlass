@@ -108,7 +108,7 @@ export interface SessionImage {
 /** Each agent runs on its own image, so a build starts only sessions of its agent, variant and (hosted) size. */
 function matchesImage(ready: EnvironmentBuild, place: EnvironmentPlace, image: SessionImage): boolean {
 	return (
-		ready.harness === image.harness &&
+		ready.agent === image.harness &&
 		(ready.screenshots === true) === image.screenshots &&
 		(place !== HOSTED || sameSize(ready, image.hostedSize))
 	);
@@ -140,7 +140,7 @@ export interface EnvironmentHost {
 }
 
 const repoOf = (project: string) => project.slice("github:".length);
-const placeOf = (s: SessionSummary): EnvironmentPlace => (s.place.kind === "hosted" ? HOSTED : s.place.machineId);
+const placeOf = (s: SessionSummary): EnvironmentPlace => (s.place === "hosted" ? HOSTED : s.place.machine);
 
 /** The places a repository's own work ran, with each one's facts. */
 export async function placeFacts(host: EnvironmentHost, project: string): Promise<PlaceFacts[]> {
@@ -265,7 +265,7 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 		.sort((a, b) => b.updatedAt - a.updatedAt)[0];
 	const allowed = config.factory.screenshots && saved.defaults.screenshots;
 	const machine = place !== HOSTED ? (await host.machines()).find(m => m.machineId === place) : undefined;
-	const wanted = saved.demo ? "windlass" : (latest?.harness ?? "windlass");
+	const wanted = saved.demo ? "windlass" : (latest?.agent ?? "windlass");
 	const deployment = saved.deployment ?? {};
 	// The size the item's agents run at: the nearest saved one.
 	const size = saved.defaults.hostedSize ?? saved.account?.hostedSize ?? deployment.hostedSize;
@@ -276,7 +276,7 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 	return {
 		profile,
 		harness: buildable(wanted, place, saved, machine) ? wanted : "windlass",
-		screenshots: latest ? itemScreenshots(latest.item, latest.harness, allowed) : allowed,
+		screenshots: latest ? itemScreenshots(latest.item, latest.agent, allowed) : allowed,
 		...(place === HOSTED && size && { hostedSize: size }),
 	};
 }
@@ -370,7 +370,7 @@ async function start(host: EnvironmentHost, due: DueBuild): Promise<void> {
 		image: "",
 		...inputs,
 		profile: sandbox.profile,
-		harness: sandbox.harness,
+		agent: sandbox.harness,
 		checks: [],
 		failure: null,
 		snapshot: false,
@@ -528,7 +528,7 @@ export async function nudge(
 	const row = await rowFor(host, project, place);
 	// Another agent, image variant or hosted size starts cold and leaves the ready build available to matching sessions.
 	if (row.ready && !matchesImage(row.ready, place, image)) {
-		if (kind === "cold" && ownWork && matchesImage(row.ready, place, { ...image, harness: row.ready.harness }))
+		if (kind === "cold" && ownWork && matchesImage(row.ready, place, { ...image, harness: row.ready.agent }))
 			await switchAgent(host, row, saved, image.harness);
 		return;
 	}

@@ -40,7 +40,7 @@ export interface UsageWindow {
 export interface ProviderAccount {
 	provider?: ModelProvider;
 	key: string;
-	harness: HarnessId;
+	agent: HarnessId;
 	state: "ok" | "warning" | "limited";
 	limitedUntil: number | null;
 	windows: UsageWindow[];

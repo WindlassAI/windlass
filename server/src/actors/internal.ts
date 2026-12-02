@@ -26,7 +26,7 @@ import type {
 	RepositoryCheck,
 	RepositoryNetworkSetting,
 	RepositorySetup,
-	SandboxPlace,
+	ConcretePlace,
 	SandboxProfileId,
 	SessionSummary,
 	UsageNumbers,
@@ -63,7 +63,7 @@ export interface SessionCreateInput {
 	grant: string;
 	title: string;
 	titleIsTyped: boolean;
-	place: SandboxPlace;
+	place: ConcretePlace;
 	/** For a place on one of the user's machines: its name when the session was launched. */
 	machineName?: string;
 	profile: SandboxProfileId;
@@ -148,7 +148,7 @@ export interface ForkSource {
 	model: string;
 	effort: string | null;
 	mode: string;
-	place: SandboxPlace;
+	place: ConcretePlace;
 	size?: number;
 	hostedSize?: HostedSize;
 	profile: SandboxProfileId;
@@ -164,7 +164,7 @@ export interface ForkSource {
 /** What a build session reports: its build, without what the user actor set when it started it. */
 export type EnvironmentBuildResult = Omit<
 	EnvironmentBuild,
-	"trigger" | "retries" | "interrupted" | "startedAt" | "setupHash" | "checksHash" | "profile" | "harness"
+	"trigger" | "retries" | "interrupted" | "startedAt" | "setupHash" | "checksHash" | "profile" | "agent"
 >;
 
 export type EnvironmentBuildReport = EnvironmentBuildResult | { interrupted: true } | { waiting: string };
@@ -179,7 +179,7 @@ export interface EnvironmentBuildOrigin {
 /** Subtask builders carry the approved choice, including false. Other work items follow the repository permission. */
 export function itemScreenshots(
 	item: { subtaskScreenshots?: boolean } | undefined,
-	harness: SessionSummary["harness"],
+	harness: SessionSummary["agent"],
 	allowed: boolean,
 ): boolean {
 	return allowed && !!item && item.subtaskScreenshots !== false && capabilitiesOf(harness).reportScreenshots;
@@ -583,7 +583,7 @@ export interface ItemInternal {
 		previous?: {
 			head: string | null;
 			report: string;
-			place?: SandboxPlace;
+			place?: ConcretePlace;
 		} /** Where the subtask's outside text came from (factory/untrusted.ts). Absent from an older parent. */;
 		untrusted?: string[] /** The feature's `FactoryItem.unsandboxed`. */;
 		unsandboxed?: string[];

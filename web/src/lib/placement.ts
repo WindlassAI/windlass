@@ -6,7 +6,7 @@ import type {
 	MachineSummary,
 	PlacementNeeds,
 	PlanSubtask,
-	SandboxPlace,
+	ConcretePlace,
 } from "@contract";
 import { machineLabel } from "./machines";
 
@@ -35,9 +35,9 @@ export const HOSTED = "hosted";
 export const placeWord = (name: string) => (name === HOSTED ? "Hosted" : name);
 
 /** The name of the feature's own place, which a subtask without one inherits. */
-export function parentPlaceName(place: SandboxPlace, machines: MachineSummary[] | null): string {
-	if (place.kind === "hosted") return HOSTED;
-	const machine = machines?.find(one => one.machineId === place.machineId);
+export function parentPlaceName(place: ConcretePlace, machines: MachineSummary[] | null): string {
+	if (place === "hosted") return HOSTED;
+	const machine = machines?.find(one => one.machineId === place.machine);
 	return machine ? machineLabel(machine) : "its machine";
 }
 
