@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { HarnessId, MachineSummary } from "../contract.js";
+import type { DefaultPlace, HarnessId, MachineSummary } from "../contract.js";
 import { canonicalModelId } from "../sandbox/harnesses.js";
 import { machineProfile } from "../machines/profiles.js";
 import type { PayingAccount } from "../paying.js";
@@ -29,8 +29,10 @@ import {
 	offeredAt,
 	offeredElsewhere,
 	offeredModels,
+	placeChoices,
 	runEfforts,
 	runOptions,
+	unpaidAt,
 } from "./decide-run.js";
 
 const MACHINE = { machine: "m_box" } as const;
@@ -114,10 +116,31 @@ function separately(context: RunContext, role: RunRole, ask: RunAsk, account = A
 			const on = decideRun(account, withItem(context, { harness: agent }), role, ask);
 			const own = decideRun(account, withItem(context, { harness: agent, [key]: null }), role, ask);
 			const forModel = isRefused(on) && !!on.model;
+			const onDefault = forModel && (!isRefused(own) || own.code === "bad_effort");
+			// The other places, where the place is fixed (by the ask, or a saved place other than any machine).
+			const saved = ask.place ?? [context.item, context.repository, context.account].find(l => l?.place)?.place;
+			const fixed = saved && saved !== "any-machine" ? saved : undefined;
+			let elsewhere: { place: DefaultPlace; onDefault: boolean } | null = null;
+			if (isRefused(on) && !onDefault && fixed)
+				for (const place of ["hosted" as const, ...account.machines.map(m => ({ machine: m.machineId }))]) {
+					if (JSON.stringify(place) === JSON.stringify(fixed)) continue;
+					const at = { ...ask, place };
+					const there = decideRun(account, withItem(context, { harness: agent }), role, at);
+					if (!isRefused(there)) {
+						elsewhere = { place, onDefault: false };
+						break;
+					}
+					const bare = decideRun(account, withItem(context, { harness: agent, [key]: null }), role, at);
+					if (there.model && !isRefused(bare)) {
+						elsewhere = { place, onDefault: true };
+						break;
+					}
+				}
 			return {
 				agent,
 				refused: shown(withItem(context, { harness: agent }), role, ask, account).refused ?? null,
-				onDefault: forModel && (!isRefused(own) || own.code === "bad_effort"),
+				onDefault,
+				elsewhere,
 			};
 		}),
 		efforts: runEfforts(account, run),
@@ -272,4 +295,46 @@ test("each choice is decided once, within (1 + places) × (1 + agents) × (2 + m
 	console.log(
 		`tray: ${once} decideRun calls through runOptions, ${calls} separately; every picker: ${options.decided}`,
 	);
+});
+
+test("no option is a dead end: an agent says where it runs, a place what it changes, a model nothing pays for why", () => {
+	// Codex isn't on the machine: refused there, it runs GPT-6 Sol on Hosted, and choosing it moves the run there.
+	const onBox = runOptions(ACCOUNT, { item: { model: "openai/gpt-6-sol" } }, "builder", { place: MACHINE });
+	const codex = agentChoices(onBox).find(one => one.agent === "codex")!;
+	assert.ok(codex.refused);
+	assert.deepEqual([codex.onDefault, codex.elsewhere], [false, { place: "hosted", onDefault: false }]);
+	// Where the place isn't fixed, nothing is moved: no "elsewhere".
+	const loose = runOptions(ACCOUNT, { item: { model: "openai/gpt-6-sol" } }, "builder");
+	assert.ok(agentChoices(loose).every(one => one.elsewhere === null));
+
+	// Claude Code on Opus: the machine runs it as chosen; Hosted doesn't list Opus, but Claude Code's default runs there.
+	const opus = runOptions(ACCOUNT, { item: { harness: "claude", model: "anthropic/opus" } }, "builder", {
+		place: MACHINE,
+	});
+	const byPlace = Object.fromEntries(placeChoices(opus).map(one => [JSON.stringify(one.place), one]));
+	assert.equal(byPlace[JSON.stringify(MACHINE)]?.refused, null);
+	assert.ok(byPlace['"hosted"']?.refused);
+	assert.deepEqual(byPlace['"hosted"']?.fix, { model: null });
+	// Codex chosen: the machine has no Codex, even on a default, so Automatic runs there instead.
+	const codexOnly = runOptions(ACCOUNT, { item: { harness: "codex" } }, "builder", { place: "hosted" });
+	const box = placeChoices(codexOnly).find(one => typeof one.place === "object")!;
+	assert.ok(box.refused);
+	assert.deepEqual(box.fix, { agent: null, runs: "windlass" });
+
+	// Windlass held to its plan: Sonnet needs the Anthropic key, so it is listed as unpaid, saying why.
+	const planOnly: RunAccount = {
+		...ACCOUNT,
+		paying: {
+			...PAYING,
+			payWith: [{ harness: "windlass", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+		},
+	};
+	const held = runOptions(planOnly, { item: { harness: "windlass" } }, "builder", { place: "hosted" });
+	const unpaid = unpaidAt(held);
+	assert.deepEqual(
+		unpaid.map(one => one.model),
+		["anthropic/claude-sonnet-4-5"],
+	);
+	assert.match(unpaid[0]!.refused, /Plan only/);
+	assert.ok(!offeredAt(held).some(one => one.model === "anthropic/claude-sonnet-4-5"));
 });
