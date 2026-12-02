@@ -36,6 +36,7 @@ Run one command from the repository root. None of these needs an E2B account.
 - A guest that ran out of memory still starts commands but never finishes one, and pause keeps that memory. The provider probes with `true` on connect and restarts from disk when it does not answer (`RESTARTED_NOTICE`).
 - E2B enforces the allow-list outside the microVM. With DNS egress closed, the guest resolves allowed names through pinned `/etc/hosts` entries.
 - A repository's network setting only narrows the deployment's; `repositoryNetwork` is the one place it becomes what E2B is given, on create, on connect and while a turn runs. Under `none` the platform's own hosts (git host, plan API) stay.
+- Every sandbox is made with `allowPublicTraffic: false`, so no port of it is served at its sandbox URL. E2B fixes that at create: `updateNetwork` carries egress rules only. Never reach a guest port over a sandbox URL.
 - E2B's template build adds systemd, an sshd that lets root in, rpcbind, and `root` and `user` with empty passwords. With them, any agent command can become root or `nobody`. `harden` runs `GUEST_HARDENING_SCRIPT` as root before anything of a session's: on create, on resume, on a restart from disk, on the refresh before a turn, and on a process's first connect to a running sandbox. If the check fails, the sandbox is not used (`hardeningRefusal`).
 - Settings read the `WLP_HOSTED_` names first and fall back to the older `WLP_E2B_` names (`hostedName` in `server/src/sandbox/hosted-settings.ts`).
 

@@ -116,7 +116,7 @@ export function createE2bSdkClient(apiKey: string): E2bClient {
 						metadata: input.metadata,
 						envs: input.envs,
 						lifecycle: { onTimeout: input.onTimeout, autoResume: false },
-						...(input.network ? { network: { ...input.network } } : {}),
+						network: { ...input.network, allowPublicTraffic: input.allowPublicTraffic },
 					}),
 				);
 			} catch (error) {

@@ -167,7 +167,9 @@ details.
   agent's commands: OpenCode reads it from its environment, and its commands run as the same user, as its children,
   so they can read that environment (`/proc/<pid>/environ`) or its memory. Keeping it from them would need OpenCode to
   run as another user than its commands, or to serve its API on a socket only the adapter holds. This also lets such a
-  process answer OpenCode's questions about `bash` and edits, which the image asks before.
+  process answer OpenCode's questions about `bash` and edits, which the image asks before. Only processes in the
+  sandbox reach it: on E2B, a sandbox's ports are not served at its public address
+  ([operating.md, "Network"](operating.md#network)).
 - **OpenCode's home is an empty directory root owns.** OpenCode 1.19.6 reads a `.opencode/` under its home even with
   project config off (`config/paths.ts`), and an agent's `permission` there outranks the image's ask rules for `bash`
   and edits. `wlp-opencode-acp` sets `OPENCODE_TEST_HOME=/etc/wlp-opencode/home` (empty, root's), the only home

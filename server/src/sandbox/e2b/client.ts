@@ -36,6 +36,13 @@ export interface E2bCreateInput {
 	onTimeout: "pause" | "kill";
 	/** `network`: what E2B lets out of the sandbox (network.ts). Absent: no option, E2B's default. https://docs.e2b.dev/network/internet-access.md */
 	network?: E2bNetworkConfig;
+	/**
+	 * `network.allowPublicTraffic`: without it a project's default serves every port of the sandbox at
+	 * `https://<port>-<sandboxId>.e2b.app` to anyone who has the id. Nothing here uses those addresses: the SDK reaches
+	 * E2B's agent with the sandbox's own access token. Fixed at create; `updateNetwork` cannot change it.
+	 * https://docs.e2b.dev/network/restrict-public-access.md
+	 */
+	allowPublicTraffic: false;
 }
 
 export interface E2bCommandOptions {
@@ -117,7 +124,8 @@ export interface E2bClient {
 	pause(sandboxId: string): Promise<boolean>;
 	/**
 	 * `Sandbox.updateNetwork(id, network)`: replaces the whole egress configuration of a running sandbox;
-	 * null clears it (E2B's default, open). https://docs.e2b.dev/api-reference/sandboxes/update-sandbox-network.md
+	 * null clears it (E2B's default, open). What reaches the sandbox from outside stays as create set it.
+	 * https://docs.e2b.dev/api-reference/sandboxes/update-sandbox-network.md
 	 */
 	updateNetwork(sandboxId: string, network: E2bNetworkConfig | null): Promise<void>;
 	/** `Sandbox.kill(id)`: running or paused, it is gone with its files. False when there was none. https://docs.e2b.dev/sandbox/persistence.md ("Removing paused sandboxes") */

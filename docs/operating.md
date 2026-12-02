@@ -388,9 +388,18 @@ microVM and share it, so the server adds the hosts its own steps need, from its 
 
 | Mode | What E2B is asked for | Repositories |
 |---|---|---|
-| `open` (default) | nothing: as before network modes. E2B still blocks private and link-local ranges | allowed |
+| `open` (default) | no rule: as before network modes. E2B still blocks private and link-local ranges | allowed |
 | `restricted` | every destination denied, the hosts above, `WLP_HOSTED_NETWORK_ALLOW` and the session's repository's network list allowed by name, no DNS server | allowed |
 | `none` | every destination denied, the model API and the bucket allowed by name, no DNS server | refused at launch and when a turn starts; the factory does not place items on hosted |
+
+The modes are about what a sandbox reaches. What reaches a sandbox is the same in every mode: it is made with
+E2B's public traffic off (`allowPublicTraffic: false`,
+[restricting public access](https://docs.e2b.dev/network/restrict-public-access.md)), so a port something listens
+on in the microVM is not served at `https://<port>-<sandbox id>.e2b.app` without the sandbox's traffic access
+token, which the platform never reads. Neither someone who learns a sandbox's id nor an accomplice of a command
+inside it reaches a port there. The platform uses no such address itself: its commands and files go through E2B's
+agent with the sandbox's own access token. E2B fixes this when a sandbox is made, and
+`scripts/e2b-hardening-check.ts` asks a served port from outside against the real service.
 
 `WLP_HOSTED_NETWORK_ALLOW` takes exact host names and presets, comma-separated, and only with `restricted`. Default
 `@npm,@pypi,@github`; at most 64 hosts in all, with the platform's own and a repository's list. No addresses,
