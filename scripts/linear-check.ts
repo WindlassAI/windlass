@@ -1103,11 +1103,13 @@ async function run() {
 						`Ada Owner, the plan for this issue is ready for your approval: [Open in Windlass](${ORIGIN}/items/${id}).`,
 					),
 			);
-			// The first notice keeps the plan it showed, with the change asked for under it.
-			const first = linear.comments.get(stableId(`${id}:ask:${plan.id}`))!;
-			await until("the first plan notice answered", async () =>
-				first.body.endsWith("\n\n**Ada Owner asked for changes:**\n\n> Clarify the scope."),
-			);
+			// The first notice keeps the plan it showed, with the change asked for under it. It is read inside the wait:
+			// on a slow runner it may not have been posted yet when the second one is.
+			const firstId = stableId(`${id}:ask:${plan.id}`);
+			const first = await until("the first plan notice answered", async () => {
+				const notice = linear.comments.get(firstId);
+				return notice?.body.endsWith("\n\n**Ada Owner asked for changes:**\n\n> Clarify the scope.") && notice;
+			});
 			assert.ok(first.body.startsWith("Ada Owner, the plan for this issue is ready for your approval: "), first.body);
 			// The status comment and the two notices, each once: nothing stopped to ask about the issue's text.
 			await notStopped(id);
