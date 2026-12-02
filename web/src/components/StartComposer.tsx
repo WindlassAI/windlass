@@ -1099,8 +1099,9 @@ export function StartComposer({
 		const pick = automatic && !automatic.refused && automatic.agent === agent;
 		return { id: agent, state: pick ? ("auto-pick" as const) : ("available" as const) };
 	});
-	// Models offered only at another place, where one is fixed: picking one moves the run there with it.
-	const elsewhere = options ? offeredElsewhere(options) : [];
+	// Models offered only at another place, where one is fixed: picking one moves the run there with it. Decided only
+	// while the menu is open, since each costs a decision per model at every other place.
+	const elsewhere = options && open === "agent" ? offeredElsewhere(options) : [];
 	const elsewhereGroup: MenuGroup | null =
 		elsewhere.length > 0
 			? {
