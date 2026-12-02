@@ -263,7 +263,22 @@ export function Composer({
 	const agent: HarnessId = run?.agent ?? (harness === null ? "windlass" : agentId(harness));
 	// The session's model by its one id: the summary holds the agent's spelling. Null is the agent's default.
 	const sessionModel = canonicalModelId(model, agent);
-	const currentModel = chosenModel ?? sessionModel;
+	// "" is the agent's own default (Claude Code's "default"), which no canonical id names.
+	const currentModel = chosenModel ?? sessionModel ?? "";
+	// The agent's default as its own list names it ("Default (recommended)"), where that default is no model of the list's
+	// own; a list that gives it no name says whose default it is.
+	const defaultId = models && canonicalModelId(models.defaultModel, agent) === null ? models.defaultModel : null;
+	const ownDefault = defaultId
+		? {
+				id: defaultId,
+				name: models?.models.find(one => one.id === defaultId)?.name ?? `${harness ?? "The agent"}'s default model`,
+			}
+		: null;
+	/** The model a prompt switches to: none where it is the session's own; the agent's default by its own id. */
+	const switchTo = (): string | undefined => {
+		if (chosenModel === null || chosenModel === (sessionModel ?? "")) return undefined;
+		return chosenModel === "" ? ownDefault?.id : chosenModel;
+	};
 	const account = run?.account ?? null;
 	const placeKey = JSON.stringify(run?.place ?? null);
 	// The models decideRun runs on the session's agent at its place, each with what pays: as the server decides a switch.
@@ -286,7 +301,9 @@ export function Composer({
 		efforts.length === 0 || currentEffort === (sessionEffort ?? "") ? undefined : currentEffort || null;
 	// An agent's own list draws its pickers only where it offers a choice.
 	const modelPicker = harness === null || listed.length > 1;
-	const modelName = currentModel ? modelWords(currentModel) : `${harness ?? "The agent"}'s default model`;
+	const modelName = currentModel
+		? modelWords(currentModel)
+		: (ownDefault?.name ?? `${harness ?? "The agent"}'s default model`);
 	const tooLong = text.length > MAX_PROMPT_CHARS;
 	const keyProblem = idle ? modelProblem?.(spelledModel) : null;
 	const canSend = !keyProblem && writable && online && !sending && text.trim() !== "" && !tooLong;
@@ -378,7 +395,7 @@ export function Composer({
 			: {
 					text: content,
 					idempotencyKey,
-					model: chosenModel !== null && chosenModel !== sessionModel ? chosenModel : undefined,
+					model: switchTo(),
 					effort: effortInput,
 				};
 		try {
@@ -451,8 +468,14 @@ export function Composer({
 			locked={agent}
 			onAgent={() => undefined}
 			groups={[
-				...offeredGroups({ offered, chosen: currentModel ?? "", onChoose: setChosenModel, unpaid: unpaid ?? [] }),
-				...[unpaidGroup(unpaid ?? [], currentModel ?? "")].filter(group => group !== null),
+				...offeredGroups({
+					offered,
+					chosen: currentModel,
+					onChoose: setChosenModel,
+					unpaid: unpaid ?? [],
+					...(ownDefault && { inherit: { label: ownDefault.name } }),
+				}),
+				...[unpaidGroup(unpaid ?? [], currentModel)].filter(group => group !== null),
 			]}
 			empty={offered === null ? "Reading the models…" : "No model runs here with what you connected."}
 			side="top"
@@ -460,7 +483,7 @@ export function Composer({
 				<Pill
 					{...props}
 					data-picker="model"
-					data-value={currentModel ?? ""}
+					data-value={currentModel}
 					disabled={!idle}
 					aria-label={`Model: ${modelName}${modelTitle ? `. ${modelTitle}` : ""}`}
 				>

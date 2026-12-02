@@ -310,6 +310,40 @@ describe("the model menu", () => {
 		expect(sent[1]?.model).toBe("anthropic/sonnet");
 	});
 
+	it("lists the agent's own default, checked while the session runs on it, and switches back to it by its own id", async () => {
+		const withDefault = {
+			...claudeModels,
+			defaultModel: "default",
+			models: [{ id: "default", name: "Default (recommended)", efforts: [] }, ...claudeModels.models],
+		};
+		const own = { ...run, account: { ...account, models: () => ({ claude: withDefault }) } };
+		show({ harness: "Claude Code", model: "default", models: withDefault, run: own });
+		expect(pill().textContent).toBe("Default (recommended)");
+		act(() => pill().click());
+		const checked = () => rows().find(row => row.getAttribute("aria-checked") === "true");
+		expect(checked()?.textContent).toContain("Default (recommended)");
+		act(() =>
+			rows()
+				.find(row => row.dataset.value === "anthropic/opus")!
+				.click(),
+		);
+		write("On Opus");
+		await send();
+		expect(sent[0]?.model).toBe("anthropic/opus");
+		// The session on Opus now: its default stays listed, and taking it switches back by the agent's own id.
+		show({ harness: "Claude Code", model: "opus", models: withDefault, run: own });
+		act(() => pill().click());
+		expect(checked()?.dataset.value).toBe("anthropic/opus");
+		act(() =>
+			rows()
+				.find(row => row.dataset.value === "inherit")!
+				.click(),
+		);
+		write("Back on the default");
+		await send();
+		expect(sent.at(-1)?.model).toBe("default");
+	});
+
 	it("says it is reading the models until the account is read", () => {
 		show({ harness: "Claude Code", model: "opus", models: claudeModels, run: { ...run, account: null } });
 		act(() => pill().click());

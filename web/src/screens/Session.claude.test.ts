@@ -141,7 +141,7 @@ it.each(["claude", "opencode", "codex"] as const)(
 		} else {
 			act(() => (host.querySelector('[data-picker="model"]') as HTMLButtonElement).click());
 			// The menu lists the models decideRun runs on the agent there, by their one id's name under their vendor.
-			const picked = harness === "claude" ? ["Opus", "Haiku"] : ["GPT-5.4", "GPT-5.4 Mini"];
+			const picked = harness === "claude" ? ["Default (recommended)", "Opus", "Haiku"] : ["GPT-5.4", "GPT-5.4 Mini"];
 			expect(Array.from(document.querySelectorAll(".ui-pop .ui-item-label"), el => el.textContent)).toEqual(picked);
 		}
 		// Under "More", in a fold of its own that reads them once it is opened.
@@ -243,7 +243,7 @@ describe("a Claude Code agent's page", () => {
 	it("has no effort picker, since Claude Code offered no thought_level, and the model picker its models", async () => {
 		await open("nas-claude");
 		expect(pickers()).toEqual(["mode", "model"]);
-		// By their one id: the agent's own default is no model of its own.
+		// By their one id, after the agent's own default, which no id names: a switch can go back to it.
 		act(() => (host.querySelector('[data-picker="model"]') as HTMLButtonElement).click());
 		expect(
 			[...document.querySelectorAll('.ui-pop [role="menuitemradio"]')].map(row => [
@@ -251,6 +251,7 @@ describe("a Claude Code agent's page", () => {
 				row.querySelector(".ui-item-label")?.textContent,
 			]),
 		).toEqual([
+			["inherit", "Default (recommended)"],
 			["anthropic/opus", "Opus"],
 			["anthropic/haiku", "Haiku"],
 		]);
