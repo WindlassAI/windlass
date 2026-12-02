@@ -10,7 +10,11 @@ import {
 	defaultModelRun,
 	offeredAt,
 	offeredElsewhere,
+	placeChoices,
 	runOptions,
+	unpaidAt,
+	type AgentChoiceRun,
+	type PlaceChoiceRun,
 	type RunAsk,
 	type RunRole,
 	type RunSettings,
@@ -39,6 +43,7 @@ import {
 	type CreateItemInput,
 	type GithubId,
 	type HostedSize,
+	type DefaultPlace,
 	type ItemMode,
 	type ItemSummary,
 	type HarnessId,
@@ -82,7 +87,8 @@ import { Menu, MenuList, PickerPanel, type MenuGroup, type MenuItem, type MenuSp
 import { Popover } from "./ui/Popover";
 import { RepoTile } from "./RepoTile";
 import { AgentModelMenu, type AgentChoice } from "./AgentModelMenu";
-import { offeredGroups } from "./ModelPicker";
+import { offeredGroups, unpaidGroup } from "./ModelPicker";
+import { agentNote, placeNote } from "../lib/choices";
 import { AgentPill, EffortButton, OptionsButton, WherePill, effortGroup } from "./TrayControls";
 import { SplitButton } from "./ui/Button";
 import { Tooltip } from "./ui/Tooltip";
@@ -207,6 +213,8 @@ export const ITEM_MODE_LINES: Record<ItemMode, string> = {
 	single: "One agent goes straight to a pull request.",
 };
 
+/** A place as the tray's place choice holds it: a machine's id, or null for Hosted ("any-machine" is no one place). */
+const machineIdOf = (place: DefaultPlace) => (typeof place === "object" ? place.machine : null);
 const shortAddress = (url: string) => url.replace(/^https:\/\//, "").replace(/\.git$/, "");
 
 export interface StartComposerProps {
@@ -979,6 +987,27 @@ export function StartComposer({
 				}
 			: null,
 	].filter(note => note !== null);
+	// Each place judged with the choice as it stands, only while the menu is open, since each costs decisions: one that
+	// can't run it says the one change taking it makes, and makes it; one no single change makes run is disabled.
+	const places = options && open === "where" ? placeChoices(options) : [];
+	const placeAt = (machineId: string | null) => places.find(one => machineIdOf(one.place) === machineId) ?? null;
+	const takePlace = (machineId: string | null, choice: PlaceChoiceRun | null) => {
+		setPlace(machineId);
+		const fix = choice?.refused ? choice.fix : null;
+		if (!fix) return;
+		if ("model" in fix) {
+			setModel("");
+			setEffort("");
+		}
+		if ("agent" in fix) setHarness(null);
+	};
+	const placeRow = (choice: PlaceChoiceRun | null) => {
+		if (!choice?.refused) return null;
+		const note = placeNote(choice);
+		return note ? { note, blocked: null } : { note: null, blocked: choice.refused };
+	};
+	const hostedChoice = placeAt(null);
+	const hostedRow = placeRow(hostedChoice);
 	const whereGroups: MenuGroup[] =
 		mine.length > 0
 			? [
@@ -991,9 +1020,12 @@ export function StartComposer({
 								id: "platform",
 								label: "Hosted",
 								icon: <CloudIcon size={15} />,
-								description: hostedWords,
+								description:
+									hostedRow?.blocked ?? (hostedRow?.note ? `${hostedWords} · ${hostedRow.note}` : hostedWords),
+								title: hostedRow?.blocked ?? undefined,
+								disabled: hostedRow?.blocked != null,
 								checked: chosenMachine === null,
-								onSelect: () => setPlace(null),
+								onSelect: () => takePlace(null, hostedChoice),
 								submenu: sizeMenu,
 							},
 						],
@@ -1003,13 +1035,16 @@ export function StartComposer({
 						label: "My machines",
 						note: "free",
 						items: mine.map(machine => {
-							const unusable = why(machine);
+							const choice = placeAt(machine.machineId);
+							// The runner's own reasons come first: no change of agent or model fixes those.
+							const unusable = why(machine) ?? placeRow(choice)?.blocked ?? null;
+							const note = unusable === null ? (placeRow(choice)?.note ?? null) : null;
 							const isChosen = chosenMachine?.machineId === machine.machineId;
 							return {
 								id: machine.machineId,
 								label: machineLabel(machine),
 								icon: <MachineIcon size={15} />,
-								description: unusable ?? machineState(machine),
+								description: unusable ?? (note ? `${machineState(machine)} · ${note}` : machineState(machine)),
 								title: unusable ?? undefined,
 								trailing: (
 									<span className={`ui-dot ui-dot-${machine.status === "online" ? "ok" : "off"}`} aria-hidden="true" />
@@ -1017,7 +1052,7 @@ export function StartComposer({
 								disabled: unusable !== null,
 								tone: unusable === null && machine.status !== "online" ? ("warn" as const) : undefined,
 								checked: isChosen,
-								onSelect: () => setPlace(machine.machineId),
+								onSelect: () => takePlace(machine.machineId, choice),
 							};
 						}),
 					},
@@ -1091,10 +1126,15 @@ export function StartComposer({
 
 	const machineEntry = chosenMachine?.harnesses?.find(entry => entry.id === harness) ?? null;
 	// Every agent, in decideRun's order: Auto's pick, the one chosen, and one it refuses here for this model with why.
-	const agents: AgentChoice[] = (
-		options ? agentChoices(options) : AGENT_ORDER.map(agent => ({ agent, refused: null }))
-	).map(({ agent, refused }) => {
+	// One refused here but run by one more change (its own default model, another place) stays open, saying that change.
+	const choices: AgentChoiceRun[] = options
+		? agentChoices(options)
+		: AGENT_ORDER.map(agent => ({ agent, refused: null, onDefault: false, elsewhere: null }));
+	const agents: AgentChoice[] = choices.map(choice => {
+		const { agent, refused } = choice;
 		if (agent === harnessChoice) return { id: agent, state: "chosen" as const };
+		const note = agentNote(choice, runMachines);
+		if (refused && note) return { id: agent, state: "available" as const, note };
 		if (refused) return { id: agent, state: "refused" as const, reason: refused };
 		const pick = automatic && !automatic.refused && automatic.agent === agent;
 		return { id: agent, state: pick ? ("auto-pick" as const) : ("available" as const) };
@@ -1135,6 +1175,8 @@ export function StartComposer({
 					}),
 				}
 			: null;
+	// Models nothing pays for as things stand, listed disabled with why; decided only while the menu is open.
+	const unpaid = options && open === "agent" ? unpaidGroup(unpaidAt(options)) : null;
 	// With no model named, the agent's own default runs: named as its list names it.
 	const agentModel = run ? runModelName({ model: run.model ?? list?.defaultModel ?? null }, list) : "default model";
 	const catalogErrors = MACHINE_HARNESS_IDS.some(id => catalogs[id].error);
@@ -1186,12 +1228,23 @@ export function StartComposer({
 			},
 		}),
 		...(elsewhereGroup ? [elsewhereGroup] : []),
+		...(unpaid ? [unpaid] : []),
 	].map(group => ({ ...group, items: group.items.map(row => ({ ...row, keepOpen: true })) }));
 	const agentMenu = {
 		agents,
 		auto: harnessChoice === null,
 		onAgent: (id: HarnessId | null) => {
 			setHarness(id);
+			// Taking an agent applies the change its note names in the same step.
+			const choice = id ? choices.find(one => one.agent === id) : null;
+			if (choice?.refused) {
+				const { onDefault, elsewhere } = choice;
+				if (elsewhere) setPlace(machineIdOf(elsewhere.place));
+				if (onDefault || elsewhere?.onDefault) {
+					setModel("");
+					setEffort("");
+				}
+			}
 			setOpen(null);
 		},
 		groups: modelGroups,

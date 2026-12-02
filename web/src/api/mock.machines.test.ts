@@ -402,11 +402,24 @@ describe("the start composer's agent picker", () => {
 		chip("on");
 		act(() => (pop()?.querySelector(`[data-value="${machineId}"]`) as HTMLElement).click());
 	};
+	/** The agents that run here as the choice stands: not refused, and taking one changes nothing else. */
 	const agents = () => {
 		chip("agent");
 		return [
-			...pop()!.querySelectorAll('.agent-switch button:not([data-agent="auto"]):not([aria-disabled="true"])'),
+			...pop()!.querySelectorAll(
+				'.agent-switch button:not([data-agent="auto"]):not([aria-disabled="true"]):not([aria-description])',
+			),
 		].map(button => button.getAttribute("aria-label"));
+	};
+	/** The agents open to take with one more change, each with what taking it changes. */
+	const notes = () => {
+		chip("agent");
+		return Object.fromEntries(
+			[...pop()!.querySelectorAll('.agent-switch button[aria-description]:not([aria-disabled="true"])')].map(button => [
+				button.getAttribute("aria-label"),
+				button.getAttribute("aria-description"),
+			]),
+		);
 	};
 	/** Takes an agent's logo; taking one shuts the menu, so it is opened again on the models. */
 	const switchAgent = (id: keyof typeof HARNESS_NAMES) => {
@@ -489,6 +502,8 @@ describe("the start composer's agent picker", () => {
 		place("m_nas");
 		await settle();
 		expect(agents()).toEqual(["Windlass", "Claude Code"]);
+		// The agents nas lacks are open to take, moving the run to Hosted.
+		expect(notes()).toEqual({ OpenCode: "moves to Hosted", Codex: "moves to Hosted" });
 		switchAgent("claude");
 		expect(text()).toContain("Claude Code · its own sign-in there");
 	}, 30_000);
@@ -538,10 +553,8 @@ describe("the start composer's agent picker", () => {
 		await open();
 		// On Hosted the ChatGPT sign-in pays for Windlass and Codex alike.
 		expect(agents()).toEqual(["Windlass", "Codex"]);
-		// Hosted Claude Code needs a Claude plan or an Anthropic key.
-		expect(pop()?.querySelector('.agent-switch [aria-label="Claude Code"]')?.getAttribute("aria-disabled")).toBe(
-			"true",
-		);
+		// Hosted Claude Code needs a Claude plan or an Anthropic key: taking it moves the run to a machine that has it.
+		expect(notes()).toEqual({ "Claude Code": "moves to nas", OpenCode: "moves to workshop" });
 		chip("agent", true);
 		// The choice is on nas, and it goes with the machine.
 		place("m_nas");
@@ -550,12 +563,9 @@ describe("the start composer's agent picker", () => {
 		place("m_build");
 		expect(value("on")).toContain("build-box");
 		expect(agents()).toEqual(["Windlass"]);
-		// The other agents are listed there too, disabled, each with where it can run or why it cannot here.
-		expect(
-			[...pop()!.querySelectorAll('.agent-switch button[aria-disabled="true"]')].map(button =>
-				button.getAttribute("aria-label"),
-			),
-		).toEqual(["Claude Code", "OpenCode", "Codex"]);
+		// The other agents are listed there too, none a dead end: each says the place taking it moves the run to.
+		expect(notes()).toEqual({ "Claude Code": "moves to nas", OpenCode: "moves to workshop", Codex: "moves to Hosted" });
+		expect(pop()!.querySelectorAll('.agent-switch button[aria-disabled="true"]')).toHaveLength(0);
 		chip("agent", true);
 		place("platform");
 		expect(agents()).toEqual(["Windlass", "Codex"]);
