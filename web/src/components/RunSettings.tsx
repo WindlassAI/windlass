@@ -102,8 +102,7 @@ interface LayerProps {
 	context: RunContext;
 	layer: Layer;
 	disabled: boolean;
-	/** Saves each patch in turn, as one save. */
-	onChange(...patches: AccountDefaultsPatch[]): void;
+	onChange(patch: AccountDefaultsPatch): void;
 }
 
 /** The layer with some of its settings changed: each selector reads its own (`runOptions` per changed layer). */
@@ -193,12 +192,10 @@ function BuildFields({ run, account, context, layer, disabled, onChange }: Layer
 	const efforts = runEfforts(account, run);
 	const repository = layer === "repository";
 	const chosen = canonicalModelId(saved.model) ?? "";
-	// A model only another agent runs saves that agent first: the server judges a saved model against the agent saved.
+	// A model only another agent runs saves that agent with it, in one patch.
 	const choose = (model: string) => {
 		const other = switching.find(one => one.model === model);
-		const pick = { model: model || null, effort: null };
-		if (other) onChange({ harness: other.run.agent }, pick);
-		else onChange(pick);
+		onChange({ ...(other && { harness: other.run.agent }), model: model || null, effort: null });
 	};
 	const inheritLabel = below.model
 		? `${runModelName(below)} (${repository ? "your default" : "default"})`
@@ -563,7 +560,7 @@ function RunForm({
 	context: RunContext;
 	inputs: RunInputs;
 	disabled: boolean;
-	onChange(...patches: AccountDefaultsPatch[]): void;
+	onChange(patch: AccountDefaultsPatch): void;
 }) {
 	const run = shownRun(runAccount, context);
 	const planning = shownRun(runAccount, context, "critic", { agent: run.agent, place: run.place });
@@ -660,12 +657,10 @@ export function DefaultRuns({ account }: { account: AccountState }) {
 	const { saving, save, status } = useSave();
 	const defaults = account.settings?.defaults ?? null;
 	if (!defaults || !inputs.info || !inputs.account) return <RunsSkeleton />;
-	const change = (...patches: AccountDefaultsPatch[]) =>
+	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
-			for (const patch of patches) {
-				const next = await client.user(auth).saveAccountDefaults(patch);
-				account.replace({ ...account.settings!, defaults: next });
-			}
+			const next = await client.user(auth).saveAccountDefaults(patch);
+			account.replace({ ...account.settings!, defaults: next });
 		});
 	return (
 		<>
@@ -733,11 +728,7 @@ export function RepositoryOverrides({
 				context={context}
 				inputs={inputs}
 				disabled={saving}
-				onChange={(...patches) =>
-					void persist(async () => {
-						for (const patch of patches) onSaved(await save(patch));
-					})
-				}
+				onChange={patch => void persist(async () => onSaved(await save(patch)))}
 			/>
 			{status}
 		</div>

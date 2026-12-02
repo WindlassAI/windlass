@@ -11,7 +11,13 @@ import {
 	isHostedSize,
 } from "./contract.js";
 import { runnable } from "./factory/agent-models.js";
-import { type OfferedModel, type RunAccount, type RunContext, offeredModels } from "./factory/decide-run.js";
+import {
+	type OfferedModel,
+	type RunAccount,
+	type RunContext,
+	type RunSettings,
+	offeredModels,
+} from "./factory/decide-run.js";
 
 const ACCOUNT = "account";
 /** The `autoMergeSingles` column stays in rows saved while a review could merge by itself: it is not read. */
@@ -89,12 +95,23 @@ export interface SaveOffer {
  * model left out; the builder's for `model`, the critic's for `reviewModel`), and the efforts those models take. Read
  * once per key, only where a save names one.
  */
-export function savedModels(account: RunAccount, context: RunContext, layer: "account" | "repository"): SaveOffer {
+export function savedModels(
+	account: RunAccount,
+	context: RunContext,
+	layer: "account" | "repository",
+	/** The patch being saved: a model is judged against the agent and place saved with it, so one save changes both. */
+	patch: ItemPlaceDefaults = {},
+): SaveOffer {
 	const read = new Map<ModelKey, OfferedModel[]>();
+	const together: RunSettings = {
+		...context[layer],
+		...(patch.harness !== undefined && { harness: patch.harness }),
+		...(patch.place !== undefined && { place: patch.place }),
+	};
 	const offered = (key: ModelKey) => {
 		let found = read.get(key);
 		if (!found) {
-			const without: RunContext = { ...context, [layer]: { ...context[layer], [key]: null } };
+			const without: RunContext = { ...context, [layer]: { ...together, [key]: null } };
 			found = offeredModels(account, without, key === "model" ? "builder" : "critic");
 			read.set(key, found);
 		}
