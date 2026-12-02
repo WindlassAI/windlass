@@ -20,7 +20,7 @@ Interfaces and assembly
 
 - `./api.ts` is the actor-facing contract: `Sandboxes`, `SandboxHandle`, `SandboxLayer`, `Windlass`, `RunTurnInput`/`RunTurnResult`, backups, sign-ins and the errors `SandboxUserError`, `MachineUnreachable`, `DeploymentFull`, `SandboxConnectionLost`.
 - `./provider.ts` defines `TurnSandbox` (what turn code may ask of any provider), the guest paths `DATA_DIR`/`WORKSPACE`, run tags, sweep and secret-file scripts and model-relay lease types.
-- `./index.ts` builds the layer: `createSandboxLayer` for Docker, `createHostedLayer` for E2B or Daytona (lazy imports). `server/src/layer.ts` chooses by `WLP_SANDBOX`.
+- `./index.ts` builds the layer: `createSandboxLayer` for Docker, `createHostedLayer` for E2B or Daytona (lazy imports). `server/src/layer.ts` chooses by `WLP_SANDBOX` (read in `server/src/config.ts`); `fake` loads `server/src/sandbox-fake.ts` instead.
 - `./hosted.ts` defines `HostedSandboxProvider` and `HostedSandboxes`, the shared `Sandboxes` for E2B and Daytona.
 - `./runner-layer.ts` serves a session placed on a user's machine: `RunnerLink` sends each provider operation over the runner channel; `machineLayer` wraps it.
 
@@ -29,10 +29,12 @@ Turns and harnesses
 - `./turn.ts` holds `SandboxWindlass`, the provider-independent Windlass turn over ACP: prompts, host tools, approvals, redaction, credential revocation and sweep.
 - `./harness.ts` defines the `Harness` interface, `WindlassHarness` and the per-session choice of harness.
 - `./harnesses.ts` holds `HarnessCapabilities`, `WINDLASS_CAPABILITIES`, the `AcpProfile` records `CLAUDE`, `OPENCODE`, `CODEX`, plus `keyProviders`, `ACCOUNT_AGENTS`, `capabilitiesOf`, `paidPerToken` and the item and sign-in problem sentences. It is also the one place that converts model ids: `canonicalModelId` (any spelling to the one provider-qualified id), `agentModelIds` and `runnableModelId` (back to an agent's spelling), `providerOf`. A spelling never says what pays.
-- `./availability.ts` answers whether an agent can do a kind of work at a place (`availability`, `availableProfiles`): one rule per refusal, with a code, one sentence and a fix. `./availability.golden.md` is its matrix.
+- `./availability.ts` answers whether an agent can do a kind of work at a place (`availability`, `windlassCredentials`, `hostedPays`): one rule per refusal, with a code, one sentence and a fix. `./availability.golden.md` is its matrix.
 - `./acp-harness.ts` runs a Claude Code, OpenCode or Codex turn over ACP and refuses inputs its record lacks (`unsupported`). Each agent's protocol quirks are in its `QUIRKS` table.
 - `./acp.ts` is one end of a JSON-RPC 2.0 ACP connection, independent of Docker and sessions.
 - `./acp-options.ts` reads model, effort and mode choices out of ACP config options.
+- `./acp-servers.ts` turns the person's own MCP servers into the server list of an ACP agent's session request (`acpServerPlan`) and says which are left out and why; `./acp-servers.test.ts` holds its cases.
+- `./policy-files.ts` lists the only managed-policy files the platform writes as root (`POLICY_FILES`), for Claude Code and Codex; it imports nothing.
 - `./platform-checks.ts` runs a repository's saved checks between prompts for harnesses whose `checks` is `"platform"`, as the agent's own commands run; `./platform-checks.test.ts` holds the snapshot's case.
 - `./platform-steps.ts` counts tool calls as steps for harnesses whose `steps` is `"platform"`.
 - `./hosted-keys.ts` maps a Settings-key or plan placeholder into each harness's environment variables (`windlassPlanEnv` for Windlass on the ChatGPT plan).
@@ -62,9 +64,10 @@ Credentials, network and data
 - `./plan-relay.ts` starts a plan's relay (Claude or ChatGPT) inside an E2B or Daytona sandbox as the transport user, its source and token on stdin (`localPlanRelay` of `TurnSandbox`). Its base URL is the wire's (`/v1` for ChatGPT).
 - `./handoff.ts` describes the ChatGPT sign-in hand-off in words and numbers.
 - `./hosted-network.ts` holds the hosted allow-list rules (`MAX_HOSTS`, `isHostName`, presets).
-- `./hosted-settings.ts` reads the `WLP_HOSTED_` settings, falling back to the older `WLP_E2B_` names (`hostedName`).
+- `./hosted-settings.ts` reads the `WLP_HOSTED_` settings, falling back to the older `WLP_E2B_` names (`hostedName`), including `WLP_HOSTED_AGENT_SCREENSHOTS`; `./screenshots.test.ts` covers that list and `machineScreenshots`.
 - `./backup.ts` copies an agent's session data to an object store for providers that can run a shell command; it knows no agent's paths.
 - `./backup-scripts.ts` holds what every copy is made and checked with: the pack and restore scripts, their one answer line, `backupStep` and the name checks. It imports no server configuration; the runner imports it.
+- `./backup-names.ts` holds the names a copy is known by (`SESSION`, `PACK_PATH`, `validOwner`), kept apart so the runner's bundle needs no agent descriptions.
 - `./machine-backups.ts` keeps a machine session's copies on that machine (`MachineSessionBackups`), through its runner over the session's socket, when the runner reports `session-backups`.
 - `./session-files.ts` describes, per agent whose record has `backups`, which files make up one session (`SessionFiles`, `sessionFilesOf`).
 - `./session-data.ts` decides whether a session's agent data lives and dies with its sandbox (only Windlass's can be on a Docker volume).
@@ -77,7 +80,7 @@ Credentials, network and data
 - Decide by `HarnessCapabilities` flags (`capabilitiesOf(id)`), `keyProviders(id)` and `ACCOUNT_AGENTS`, never by comparing a harness id to a literal. A new agent should be one more `AcpProfile`.
 - ACP agents start from `ACP_BASE` and override with `acpCapabilities`; `WINDLASS_CAPABILITIES` is Windlass's record.
 - `MCP_PLATFORM_TOOLS` must stay equal to the tools `server/src/platform-tools.ts` lets the sandbox serve; `scripts/harness-check.ts` holds them equal.
-- Web imports `./harnesses.ts` and `./profiles.ts` at runtime, so keep them and `./availability.ts` browser-safe: import only contract modules, each other, `./hosted-network.ts` and `../pay-with.ts`, never Node built-ins.
+- Web imports `./harnesses.ts` and `./profiles.ts` at runtime, so keep them and `./availability.ts` browser-safe: import only contract modules, each other, `./hosted-network.ts`, `./policy-files.ts`, `../pay-with.ts`, `../account-models.ts` and `../actor-errors.ts`, never Node built-ins.
 
 ## Non-obvious patterns
 

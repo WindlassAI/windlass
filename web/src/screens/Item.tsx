@@ -345,7 +345,7 @@ function SendBackDialog({ view, acting, onClose }: { view: ItemView; acting: Act
 			title="Send it back"
 			lede={
 				view.mode === "orchestrate"
-					? "A fix part gets your note. After it joins the feature branch, the feature goes through its checks again."
+					? "A fix subtask gets your note. After it joins the feature branch, the feature goes through its checks again."
 					: "Its agent gets your note and works on the same branch. The pull request is updated, and the work gets a new verdict."
 			}
 			onClose={onClose}
@@ -1110,7 +1110,7 @@ function PartScreenshotsSection({ view, now }: { view: ItemView; now: number }) 
 	return (
 		<section className="usage-section" aria-labelledby="item-part-shots">
 			<h2 className="usage-title" id="item-part-shots">
-				Screenshots from the parts
+				Screenshots from the subtasks
 				<span className="usage-count">
 					{plural(
 						groups.reduce((sum, sets) => sum + sets.reduce((n, set) => n + set.screenshots.length, 0), 0),
@@ -1119,7 +1119,7 @@ function PartScreenshotsSection({ view, now }: { view: ItemView; now: number }) 
 				</span>
 			</h2>
 			<p className="usage-lede">
-				Filed by each part's agents with their reports and reviews. The part that filed last comes first.
+				Filed by each subtask's agents with their reports and reviews. The subtask that filed last comes first.
 			</p>
 			<div className="item-part-shots">
 				{groups.map(sets => (
@@ -1163,7 +1163,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 		...(subscribed.length
 			? [
 					{
-						label: `${plural(subscribed.length, "part")} on a subscription`,
+						label: `${plural(subscribed.length, "subtask")} on a subscription`,
 						value: `${subscriptionSpend({ turns: subscribed.reduce((n, child) => n + child.spent.turns, 0), activeSeconds: subscribed.reduce((n, child) => n + child.spent.activeSeconds, 0) })}, included in your subscription`,
 					},
 				]
@@ -1185,7 +1185,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 					{builtBy ? <AgentGlyph harness={builtBy} size={11} inline /> : null}
 					{agentLine(view.agent)}
 					{payer ? `, paid by ${payer}` : ""}
-					{partAgents.length > 0 ? `; parts built by ${partAgents.join(" and ")}` : ""}.
+					{partAgents.length > 0 ? `; subtasks built by ${partAgents.join(" and ")}` : ""}.
 				</p>
 			)}
 			{view.state === "working" && view.spent.turns === 0 && step?.turn === "started" && (
@@ -1555,7 +1555,7 @@ export function Item({ page }: { page: ItemPage }) {
 	const reviewer = platform.info?.items?.reviewer !== false;
 	const { repository } = view;
 	const reading = readFirst(view);
-	// A subtask's place in its feature's plan, once the feature is read: "Part 2 of 5 of <feature>".
+	// A subtask's place in its feature's plan, once the feature is read: "Subtask 2 of 5 of <feature>".
 	const part = view.parent && feature.view?.plan ? partOf(feature.view.plan, view.parent.key) : null;
 	const repair = view.parent ? repairKind(view.parent.key) : null;
 
@@ -1565,10 +1565,10 @@ export function Item({ page }: { page: ItemPage }) {
 					.filter(child => TAKES_NOTES.has(child.state))
 					.map(child => {
 						const name = child.parent ? partName(view.plan, child.parent.key, child.title) : child.title;
-						return { id: child.id, label: name === child.title ? `The part: ${child.title}` : name };
+						return { id: child.id, label: name === child.title ? `The subtask: ${child.title}` : name };
 					})
 			: TAKES_NOTES.has(view.state)
-				? [{ id: view.id, label: view.parent ? "Note to this part" : "Note to the agent" }]
+				? [{ id: view.id, label: view.parent ? "Note to this subtask" : "Note to the agent" }]
 				: [];
 	const moreActions: MenuItem[] = [];
 	if (view.canUpdateFeature && !view.question?.choices.some(choice => choice.id === "update_feature")) {
@@ -1715,7 +1715,7 @@ export function Item({ page }: { page: ItemPage }) {
 					) : null}
 					{view.parent ? (
 						<span>
-							{part ? `Part ${part.n} of ${part.of} of` : repair ? "a repair the factory added to" : "subtask of"}{" "}
+							{part ? `Subtask ${part.n} of ${part.of} of` : repair ? "a repair the factory added to" : "subtask of"}{" "}
 							<a {...linkProps({ name: "item", id: view.parent.itemId })}>{view.parent.title}</a>
 						</span>
 					) : (

@@ -1,5 +1,7 @@
 # Staging validation, 21 November 2026
 
+These are dated records of what was run, kept as they were measured. Runs before 30 November 2026 used the Rivet 3.1.1 engine; the kit now builds 3.1.2-rc.9 ([Engine readiness](README.md#engine-readiness)).
+
 Test host: Oracle Ampere, Linux arm64, two CPUs, 12 GB nominal RAM. Baseline source: `7bc117c`. The staging web and gateway ports were 16440 and 16420. All platform traffic in these checks stayed on loopback or the private Compose network. Production services, public tunnels and real agent credentials were outside the test.
 
 The [security wave checks](#security-wave-on-loopback-staging) cover the restricted ingress, encrypted restore, sign-in key migration, hosted Docker refusal and browser policy.

@@ -1927,7 +1927,7 @@ async function itemTurnEnded(
 		!meta.secretRequest &&
 		!item.report?.screenshots.length
 	) {
-		fact.refused = "This part requires a report with screenshot evidence. Retry the part to capture it.";
+		fact.refused = "This subtask requires a report with screenshot evidence. Retry the subtask to capture it.";
 		fact.policyRefusal = true;
 	}
 	if (ended.stepLimit !== undefined) fact.stepLimit = ended.stepLimit;

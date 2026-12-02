@@ -81,7 +81,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	// Made without them (screenshots turned on later, or the runner updated since): a new sandbox would have them.
 	assert.match(
 		say("claude", false, now),
-		/^This sandbox was made without screenshots.*Run this part in a new sandbox\.$/,
+		/^This sandbox was made without screenshots.*Run this subtask in a new sandbox\.$/,
 	);
 	assert.match(
 		say("claude", false, { screenshots: true, harnesses: [{ id: "claude" }] }),
@@ -99,7 +99,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	);
 	assert.match(
 		say("windlass", false, undefined, hosted),
-		/made before screenshots were allowed here, run this part in a new sandbox; otherwise check the deployment’s screenshots image/,
+		/made before screenshots were allowed here, run this subtask in a new sandbox; otherwise check the deployment’s screenshots image/,
 	);
 	console.log(
 		"ok  a part refused for missing screenshots names the cause: the isolation, an old sandbox, the runner, or the image",

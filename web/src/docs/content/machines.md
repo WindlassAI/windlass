@@ -1,6 +1,6 @@
 ## Why use your own machine
 
-An agent on one of your machines runs in a Docker container there, made by a small program called the runner. Its sandboxes take none of your daily sandbox time, no place among your kept sandboxes and none of the sandboxes running at once on this platform, work items included. You set its limits yourself. On a paired machine, Claude Code and Codex pay with your connected plan or a key saved in Settings, as **Connections → Pay with** says; OpenCode uses its logins on that machine or your Settings keys.
+An agent on one of your machines runs in a Docker container there, made by a small program called the runner. Its sandboxes take none of your daily sandbox time, no place among your kept sandboxes and none of the sandboxes running at once on this platform, work items included. You set its limits yourself. On a paired machine, Claude Code and Codex pay with your connected plan or a key saved on **Connections**, as **Connections → Pay with** says; OpenCode uses its logins on that machine or your keys.
 
 The runner connects out to the platform. Nothing needs to reach your machine from outside.
 
@@ -14,7 +14,7 @@ If you have no spare computer, you can [run agents on a cheap cloud VM](/docs/ch
 - At least 5 GB of free disk for each new sandbox, inside Docker's VM where it has one.
 - A clock set from the network. The platform warns you when the machine's clock is more than a minute off.
 
-**Name the machine.** The runner names the machine after the host it sees. Under Docker Desktop that is Docker's VM, so every such machine is called `docker-desktop`. Give it a name of your own with `--name`, for example `--name "my-mac"`, in the setup command.
+**Name the machine.** `npx @windlassai/cli connect --machine` names it after the computer. Otherwise the runner names the machine after the host it sees. Under Docker Desktop that is Docker's VM, so every such machine is called `docker-desktop`. Give it a name of your own with `--name`, for example `--name "my-mac"`, in the setup command.
 
 An account can connect up to 3 machines by default, or 10 on Pro where plans are offered.
 
@@ -29,7 +29,7 @@ Where Hosted can be used, choose its size here too. The agent and model are in [
 
 ## Add a machine
 
-Open the account menu and choose **Machines**, then **Add a machine**.
+Open **Machines** in the top bar, then choose **Add a machine**.
 
 ### Connect it with one command
 
@@ -43,7 +43,7 @@ It checks that Docker is installed and running, and says what to do if it is not
 
 After you approve, it starts the runner in the background with the defaults: every agent in the runner image offered, **Restricted** [network access](#network-access) and limits sized for the computer. The machine's agents use the plans and keys connected on **Connections**.
 
-Last, it asks two questions in the terminal: "Claude Code on this machine: use your Claude plan from Windlass (recommended), or keep a login on this machine only?", then the same for Codex with your ChatGPT plan or OpenAI key from Windlass. Press Enter for Windlass. Choose the second to keep [Claude Code's own login](#claude-codes-own-login-on-this-machine) or [Codex's own login](#codexs-own-login-on-this-machine) on this machine now. `--local-claude` chooses it for Claude Code without asking; without a terminal, Windlass pays for both.
+Last, it asks in the terminal how Claude Code on this machine pays: **1. Use your Claude plan from Windlass (recommended)** or **2. Keep a login on this machine only**. Then it asks the same for Codex, with your ChatGPT plan or OpenAI key from Windlass. Press Enter for Windlass. Choose 2 to keep [Claude Code's own login](#claude-codes-own-login-on-this-machine) or [Codex's own login](#codexs-own-login-on-this-machine) on this machine now. `--local-claude` chooses it for Claude Code without asking; without a terminal, Windlass pays for both.
 
 To change the settings later, run setup on the machine:
 
@@ -129,7 +129,7 @@ Under **No Node?** in the dialog, choose **Enter the code**, type the code and c
 
 ### 3. Connect it
 
-The page shows the **machine key**, a short fingerprint of the machine's key like `K7Q2M-XR4TD`. The runner prints the same one under the code: `Machine key: K7Q2M-XR4TD`. Check that they match, then tick **The runner's terminal shows the same machine key**. If they differ, or someone gave you the code to enter, choose **Back**: the code is of their machine, and connecting it would send your agents' work there. A runner older than 0.3.2 prints no machine key. The page then asks you to tick that you started the runner yourself in the last few minutes instead.
+The page shows the **machine key**, a short fingerprint of the machine's key like `K7Q2M-XR4TD`. The runner prints the same one under the code: `Machine key: K7Q2M-XR4TD`. Check that they match, then tick **The runner's terminal shows the same machine key**. If they differ, or someone gave you the code to enter, choose **Back**: the code is of their machine, and connecting it would send your agents' work there.
 
 The page also shows what the machine says about itself: its name, OS, architecture and runner version. Connect it only if it is the machine you started the runner on. Then choose **Connect**.
 
@@ -231,10 +231,16 @@ Each entry is an exact DNS name, `*.` and a name for any of its subdomains (`*.e
 | `@github` | `github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com` |
 | `@crates` | `crates.io`, `index.crates.io`, `static.crates.io` |
 | `@go` | `proxy.golang.org`, `sum.golang.org` |
+| `@node` | `nodejs.org` |
+| `@playwright` | `cdn.playwright.dev`, `playwright.download.prss.microsoft.com` |
+| `@gcs` | `storage.googleapis.com`: every public Google Cloud Storage bucket, anyone's. Playwright's Chromium for x86-64 comes from it. |
+| `@prisma` | `binaries.prisma.sh` |
+| `@debian` | `deb.debian.org`, `security.debian.org` |
+| `@ubuntu` | `archive.ubuntu.com`, `security.ubuntu.com`, `ports.ubuntu.com` |
 
 A wildcard reaches every site under its name, whoever runs it. So a wildcard on a public suffix, a name under which different owners' sites live (the [Public Suffix List](https://publicsuffix.org/), built into the runner), is refused: for example `*.co.uk`, `*.github.io`, `*.amazonaws.com` or `*.vercel.app`. `*.githubusercontent.com` is refused too, since it serves every GitHub user's files; `@github` names GitHub's exact hosts instead. A hosting domain not on the list is not refused, so check what a wildcard covers before you give it.
 
-Two hosts are always in the list, because the platform's own steps use the same proxy: the platform's git host, for its clone, fetch and push, and `api.openai.com`, for Windlass's model requests. The git host is the one the platform names when the runner connects (its `WLP_GITHUB_URL`, `github.com` unless it uses GitHub Enterprise). A platform older than this runner names none, and the runner uses `github.com`; with such a platform and another git host, add that host to `--egress-domains` yourself. Commands can reach these two hosts too, in every agent's session. The whole list, these two included, holds up to 64 hosts. IP addresses and ports are refused.
+Two hosts are always in the list, because the platform's own steps use the same proxy: the platform's git host, for its clone, fetch and push, and `api.openai.com`, for Windlass's model requests. The git host is the one the platform names when the runner connects (its `WLP_GITHUB_URL`, `github.com` unless it uses GitHub Enterprise). Commands can reach these two hosts too, in every agent's session. The whole list, these two included, holds up to 64 hosts. IP addresses and ports are refused.
 
 The list limits which services commands can reach, not what they send there: a command with a token of its own can upload your code to GitHub, OpenAI or any listed host that stores what it is sent.
 
@@ -266,7 +272,7 @@ The new mode applies to sandboxes the runner makes from then on. A kept sandbox 
 
 ### What the session shows
 
-When you choose **Hardened Docker on your machine "…"**, the sandbox rows of the **where** menu and the session's **Sandbox** panel say what its commands can reach:
+The **where** menu says in one line whether commands can reach the internet, only allowed hosts, or nothing. A session's side panel says what its commands can reach under **How it's isolated**:
 
 | Mode | The network fact |
 | --- | --- |
@@ -314,21 +320,21 @@ An agent runs only on a machine whose runner was started with its flag: `--harne
 
 The runner does not save `--harness`. Give it each time you start the runner, or the agent is no longer offered.
 
-Claude Code and OpenCode can run a Quick item or an approved Plan-first subtask on this machine, without asking (see [Choose the agent](/docs/factory#choose-the-agent)).
+These agents can also build work items on this machine, without asking (see [Choose the agent](/docs/factory#choose-the-agent)).
 
 Codex has one mode, **Container access**: commands run as `agent` in the session's container, under the machine's egress setting, and Codex asks for nothing.
 
-Codex ignores a repository's own Codex settings (`.codex/`), and a repository's setup command cannot change Codex's settings. Codex builds Quick work items: see [Codex items](/docs/factory#codex-items).
+Codex ignores a repository's own Codex settings (`.codex/`), and a repository's setup command cannot change Codex's settings. See [Codex items](/docs/factory#codex-items).
 
 None of these agents has a tool to publish: open the pull request from the session panel. Each gets your saved secrets while **Send saved secrets to this machine** is on.
 
 ## What pays on your machine
 
-Claude Code and Codex follow **Connections → Pay with**, as hosted agents do. With a key, the machine receives a temporary relay credential: the saved key stays on the platform, and the provider bills the key owner. Claude Code and Codex work items count API-key tokens toward their budget. Plan turns show token usage separately. The Machines page says what pays for each agent and links to that agent's line in the machine's block on **Connections**. Where neither a plan nor a key is connected, it says "no plan or key connected": connect one on **Connections**.
+Claude Code and Codex follow **Connections → Pay with**, as hosted agents do. With a key, the machine receives a temporary relay credential: the saved key stays on the platform, and the provider bills the key owner. Claude Code and Codex work items count API-key tokens toward their budget. Plan turns show token usage separately. Under each machine, the Machines page says what pays for each agent (**your plan** or **your API key**), with **Paid with your plan or key · Change on Connections**, a link to that agent's line in the machine's block on **Connections**. Where neither a plan nor a key is connected, it says "no plan or key connected" and the link reads **Connect on Connections**.
 
 ### Claude Code's own login on this machine
 
-Instead of your plan from Windlass, Claude Code on one machine can use a Claude login kept on that machine only. It never leaves the machine: Windlass never receives it. On **Connections**, Claude Code's line in the machine's block offers two ways: **Your Claude plan, from Windlass** (the default) and **This machine's own login — it never leaves this machine**. Choose the second, then run the command it shows in a terminal on that machine, once it is paired:
+Instead of your plan from Windlass, Claude Code on one machine can use a Claude login kept on that machine only. It never leaves the machine: Windlass never receives it. On **Connections**, Claude Code's line in the machine's block offers two ways: what pays from Windlass, such as **Your Claude plan, from Windlass** (the default), and **This machine's own login — it never leaves this machine**. Choose the second, then run the command it shows in a terminal on that machine, once it is paired:
 
 ```sh
 npx @windlassai/cli connect claude --this-machine
@@ -338,7 +344,7 @@ It runs `claude setup-token` there. Sign in to Claude, and the command hands the
 
 While the login is kept, it pays for Claude Code on that machine, whatever **Pay with** says. Your plan and keys on Windlass still pay for Claude Code on Hosted and on your other machines. If nothing on Windlass pays for Claude Code, Hosted Claude Code needs your Claude plan or an Anthropic key on Windlass.
 
-**Switch back to your plan** on that line removes the login from the machine; its runner must be online. Claude Code there then pays through **Pay with** again. On the machine itself, `docker exec windlass-runner windlass-runner logout claude` does the same.
+**Switch back to your plan** (or **Switch back to your key**, where a key pays) on that line removes the login from the machine; its runner must be online. Claude Code there then pays through **Pay with** again. On the machine itself, `docker exec windlass-runner windlass-runner logout claude` does the same.
 
 ### Codex's own login on this machine
 
@@ -356,7 +362,7 @@ While the login is kept, it pays for Codex on that machine, whatever **Pay with*
 
 ## Sign OpenCode in
 
-OpenCode keeps its own logins on the machine. A key in **Settings → Model providers** serves the providers it is not signed in to. The Machines page shows **signed in**, **sign in needed** or **couldn't check the sign-in**, with the runner's reason when it gives one. The last is the runner's check failing, not a sign-out: work items and turns still start, a signed-out agent then says so itself, and the runner checks again after 10 s, 30 s and 60 s, then every minute. Beside it is the command that signs it in, with a copy button:
+OpenCode keeps its own logins on the machine. A key on **Connections** serves the providers it is not signed in to. The Machines page shows **signed in**, **sign in needed** or **couldn't check the sign-in**, with the runner's reason when it gives one, or **your API key** when only your keys serve it. The last is the runner's check failing, not a sign-out: work items and turns still start, a signed-out agent then says so itself, and the runner checks again after 10 s, 30 s and 60 s, then every minute. Beside it is the command that signs it in, with a copy button:
 
 ```sh
 docker exec -it windlass-runner windlass-runner login opencode
@@ -437,16 +443,16 @@ docker exec windlass-runner windlass-runner logout opencode
 
 Connect a plan once with `npx @windlassai/cli connect claude` or `npx @windlassai/cli connect codex`, and every machine of yours can use it. For each turn the plan pays for, the runner starts a relay container, `wlp-plan-relay-<sandbox>`, that holds the plan's token in memory only. The agent gets a placeholder that works only for that turn. When the turn ends, the relay and its token are gone.
 
-- **Windlass** uses your ChatGPT plan or your Settings keys, as **Connections → Pay with** says.
+- **Windlass** uses your ChatGPT plan or your keys, as **Connections → Pay with** says.
 - **Claude Code and Codex** follow **Connections → Pay with**, as hosted agents do: the plan, your key, or the plan and then your key, and what to do when the plan reaches its limit.
 
 ## The Windlass model relay
 
-For a Windlass turn on a Settings key, the runner keeps a model relay on the machine, `wlp-model-relay-<machine id>`, which sends the turn's requests to the platform. The platform adds the key, so the key never reaches the machine. It has the same limits as the other relays on the machine and works in every network mode. If it can't be started, the turn fails with "the model relay could not be started".
+For a Windlass turn on a key, the runner keeps a model relay on the machine, `wlp-model-relay-<machine id>`. Windlass in the container gets the relay's address, `http://127.0.0.1:17893/v1`, and a placeholder. A helper in the session's network namespace forwards that address to the relay, which forwards the request to the platform; the platform checks the turn's lease and adds the key. The key never reaches the machine. The relay has the same limits as the other relays on the machine: 8 requests at once per turn, with up to 32 more waiting, and 24 at once on the machine. It works in every network mode, `none` included. If it can't be started, the turn fails and says it could not start the model relay.
 
 ## Agent logins stay out of the container
 
-The runner keeps OpenCode's machine logins in a private volume. Only OpenCode's relay can read it. Keys saved in Settings stay on the platform, and a plan's token stays in its turn's relay.
+The runner keeps OpenCode's machine logins, and a Claude Code or Codex login kept on the machine, in private volumes. Only that agent's relay can read them. Keys saved on Connections stay on the platform, and a plan's token stays in its turn's relay.
 
 Each turn receives the local relay’s address and a placeholder. For a Settings key, the machine relay forwards model requests to the platform, which checks the turn’s lease and adds the saved key. For an OpenCode login, the relay checks the session’s signed placeholder and sends the request directly to the provider. It also renews an OpenCode ChatGPT login when it expires.
 
@@ -464,6 +470,7 @@ When the relay refuses a request, or the provider answers with an error, the age
 | "Too many model requests waiting from this session (32)." | 32 of the session's requests were already waiting at the relay. |
 | "Too many model requests waiting on this machine (128)." | 128 requests were already waiting at this relay. |
 | "Too many connections to the model relay from this session (32)." | The session already has 32 connections open to the relay. |
+| "The relay is restarting. Try again." | The relay was being replaced, after an update, a new pairing or a new login. |
 
 ## Limits on model requests
 
@@ -473,9 +480,9 @@ A request over a limit waits at the relay for up to 90 seconds, in order. If no 
 
 So commands in a session cannot read your login. They can still use that session's relay and consume your subscription or your providers' quota, within these limits, in every network mode, `none` included.
 
-In `restricted` mode, commands reach a model provider's host as they reach any other public host, in every agent's session: an app test that calls a model API with your own key, saved as a secret, works the same in a Codex, OpenCode, Claude Code or Windlass session. With `--egress-domains`, list that host for it. The agent's own model requests still go through the relay, and a Codex session holds only a placeholder for its relay, never your plan's token. This holds from the next runner release after 0.3.14; a runner of 0.3.14 or older still refuses model hosts to commands in Codex and OpenCode sessions, and every bare IP address in OpenCode sessions.
+In `restricted` mode, commands reach a model provider's host as they reach any other public host, in every agent's session: an app test that calls a model API with your own key, saved as a secret, works the same in a Codex, OpenCode, Claude Code or Windlass session. With `--egress-domains`, list that host for it. The agent's own model requests still go through the relay, and a Codex session holds only a placeholder for its relay, never your plan's token.
 
-OpenCode checks which providers are available at the start of each turn. Adding, changing or removing a Settings key takes effect in existing sessions. Logging out on the machine revokes that login’s placeholders.
+OpenCode checks which providers are available at the start of each turn. Adding, changing or removing a key takes effect in existing sessions. Logging out on the machine revokes that login’s placeholders.
 
 ## Machine details and warnings
 
@@ -484,8 +491,12 @@ Each machine on the page shows its state: **Online**, **Offline since** a time, 
 - **Sandboxes**: the agents' sandboxes on it;
 - **Capacity**: the turns running and queued, the CPUs given to sandboxes and the memory free;
 - **Free disk**;
+- **Snapshot storage**: the disk limits for setup snapshots, set on the machine;
 - **Sandbox limit**: the limits set on the machine with `--max-running` and `--max-sandboxes`;
+- **Subtasks of features** (see [Let features use it](#let-features-use-it));
 - the switch **Send saved secrets to this machine**.
+
+Under the machine's agents, the page also says when a provider has rate-limited one of them, and until when.
 
 The page also warns you when:
 

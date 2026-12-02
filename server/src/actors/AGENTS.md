@@ -41,6 +41,9 @@ Actors and their keys:
 - `./jira-site.ts` jiraSite[siteId]: project claims, delivery receipts and the one active filing per Jira issue.
 - `./slack-workspace.ts` slackWorkspace[teamId]: the bot token, channel mappings and item threads.
 - `./surface-accounts.ts` surfaceAccounts[surface, tenant]: which Windlass user each Slack, Linear, Jira or GitLab person linked, and Slack's one-time link codes.
+- `./connect-codes.ts` connectCodes["codes"]: the CLI connect command's requests, approved on the web page before the terminal hands a plan's token over once.
+
+`billingCustomers` lives in `server/src/billing/customer-index.ts`.
 
 Helpers inside the `user` actor:
 
@@ -82,6 +85,7 @@ Helpers inside `agentSession` (`./agent-session/`):
 - `./agent-session/setup.ts` clones the repository, runs setup and builds the environment.
 - `./agent-session/secrets.ts` opens sealed secrets for the turn and builds the redactor.
 - `./agent-session/runner.ts` links the session to its machine's runner.
+- `./agent-session/network.ts` keeps a hosted session's repository network setting in order in `meta` and hands it to the sandbox, narrowing to `none` when a read fails.
 - `./agent-session/generation.ts` keeps the user's token generation in the session's memory (`GENERATION_TTL_MS`), updated by sign out everywhere's push, so a session read need not call `user`.
 - `./agent-session/summary.ts` builds `SessionSummary` and pushes it to `user`, collapsing bursts.
 - `./agent-session/workspace.ts` saves, restores and removes workspace backups and one-shot platform notes.
@@ -93,7 +97,7 @@ Helpers inside `agentSession` (`./agent-session/`):
 ## Key types
 
 - `ActorClient` in `./internal.ts` is the deliberately untyped `c.client()`; typing it would make the registry circular. Use it, never a bare `any`.
-- `SessionInternal`, `ItemInternal`, `UserInternal` and `SessionCreateInput` in `./internal.ts` type the cross-actor calls; reach actors through `sessionActor`, `itemActor`, `userActor`, `secretsActor` and `modelKeyActor`.
+- `SessionInternal`, `ItemInternal`, `UserInternal` and `SessionCreateInput` in `./internal.ts` type the cross-actor calls; reach actors through `sessionActor`, `itemActor`, `userActor`, `secretsActor`, `modelKeyActor` and `planConnectActor`.
 - `ItemCreateInput` is in `./work-item.ts`; `Delivery`, `TurnRequest` and `TurnRelease` in `./session-inbox.ts`; `Fact` in `server/src/factory/types.ts`.
 
 ## Non-obvious patterns
@@ -114,7 +118,7 @@ Helpers inside `agentSession` (`./agent-session/`):
 
 ## Pitfalls
 
-- `./agent-session.ts`, `./user.ts` and `./work-item.ts` are each over 2,500 lines. Search for the action name rather than reading top to bottom, and put new session logic in an `./agent-session/` module.
+- `./agent-session.ts`, `./user.ts` and `./work-item.ts` are each over 3,500 lines. Search for the action name rather than reading top to bottom, and put new session logic in an `./agent-session/` module.
 - A module in `./agent-session/` must not import `./agent-session.ts`; share through `./agent-session/state.ts` and `./agent-session/common.ts`.
 - Do not cache the GitHub connection in a session. `githubConnection` asks `user` each time so a removed connection stops working at once.
 

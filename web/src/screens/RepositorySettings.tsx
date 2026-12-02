@@ -95,7 +95,8 @@ function AutonomySettings({ page, view }: { page: RepositoryPage; view: Reposito
 				<Check checked={!!view.defaults.autoApprovePlans} disabled={busy} onChange={on => save("autoApprovePlans", on)}>
 					<span className="check-name">Auto-approve small plans</span>
 					<span className="check-means">
-						Up to three subtasks. A reviewer must accept the recommended answer to every open question.
+						Up to three subtasks. A reviewer must accept the recommended answer to every open question. Codex and
+						OpenCode plans still come to you when nothing pays for Windlass.
 					</span>
 				</Check>
 				<Check
@@ -103,9 +104,9 @@ function AutonomySettings({ page, view }: { page: RepositoryPage; view: Reposito
 					disabled={busy}
 					onChange={on => save("waitForCiOnEachPart", on)}
 				>
-					<span className="check-name">Wait for CI on each part</span>
+					<span className="check-name">Wait for CI on each subtask</span>
 					<span className="check-means">
-						Require GitHub CI to pass on each part before it joins the feature branch.
+						Require GitHub CI to pass on each subtask before it joins the feature branch.
 					</span>
 				</Check>
 				<p className="field-note">Reviews do not merge by themselves: you merge each pull request.</p>

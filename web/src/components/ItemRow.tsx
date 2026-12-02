@@ -169,7 +169,7 @@ export function PartStages({
 	return (
 		<ol
 			className={`item-stages item-stages-${done ? "done" : track.now ? "work" : "wait"}`}
-			aria-label="Where this part is on its way into the feature"
+			aria-label="Where this subtask is on its way into the feature"
 		>
 			{track.stages.map((stage, index) => {
 				const at = index === track.at - 1;
@@ -267,7 +267,7 @@ export function ItemTrack({
 const STEP_DOING: Record<StepKind, string> = {
 	refine: "planning",
 	plan_review: "plan in review",
-	subtasks: "parts running",
+	subtasks: "subtasks running",
 	implement: "building",
 	run_checks: "checking",
 	gate: "checking",
@@ -286,7 +286,7 @@ const STEP_DOING: Record<StepKind, string> = {
 /** What an item waits for, as the stage it stands at says it. */
 const WAIT_DOING: Record<NonNullable<ItemSummary["wait"]>["reason"], string> = {
 	provider: "waiting for the provider",
-	children: "parts running",
+	children: "subtasks running",
 	capacity: "waiting for a turn",
 	machine: "waiting for a machine",
 	ci: "waiting for CI",

@@ -971,7 +971,9 @@ describe("a repository's setup on the Factory filtered to it", () => {
 	it("offers small-plan approval once clean items and a working setup earn it", async () => {
 		await show("/?repository=7101", { items: "many" });
 		const offer = () =>
-			[...setupCard().querySelectorAll("label")].find(l => l.textContent?.includes("This repo earned Small plans"));
+			[...setupCard().querySelectorAll("label")].find(l =>
+				l.textContent?.includes("This repository earned Small plans"),
+			);
 		expect(offer()).toBeUndefined();
 		await act(async () => setupButton("Start setup").click());
 		await settle();

@@ -11,11 +11,11 @@ Your agents stand beside the work items, each tagged **Agent** with its agent's 
 - **Recent agents**: idle agents you can continue, newest first, as one row of small cards between **Needs you** and the board. **Show all** opens every idle agent as a row, where you can rename or delete it.
 - **Ended**: an agent whose last turn failed, could not run or was stopped.
 
-Your repositories are in a rail on the left, each with a small tile of its initials, grouped under their owner with the owner's GitHub picture. Choose an owner's row to fold its repositories away; your browser remembers it. A repository shows a lime ring while something on it is in progress and an amber count of what needs you. A quiet one, with neither, is dimmer and shows no count. **Active now**, above the owners, repeats the repositories with something in progress or asking. Hover a repository for its **Saved settings**. The foot of the rail shows today's sandbox time, what is working and the sandboxes you keep, and leads to **Usage**.
+Your repositories are in a rail on the left, by activity. **Pinned** comes first: hover a repository and choose the pin to keep it at the top. **Active now** holds the repositories with something running or asking, **Recent** up to five used in the last 7 days, and the rest stand under their owner. A repository not used for 14 days is quiet: each owner folds its quiet ones into one **N quiet** row, and your browser remembers which owners you opened. A repository shows a turning mark while something on it runs, and an amber dot and count when something needs you. Hover a repository for its **Saved settings**. The foot of the rail shows today's sandbox time, what is working and the sandboxes you keep, and leads to **Usage**.
 
-**Everything** at the top of the rail shows all of it. **No repository** shows the agents launched without one, at `/?repository=none`. Choose a repository to filter the page to it, at `/?repository=<id>`. A head then shows what is in progress, what needs you, its agents, its work items and its default branch, with **Pull requests** and **Saved settings** (`/repositories/<id>/pulls` and `/repositories/<id>/settings`). Under the head stands its setup until the repository is ready ([Repo setup](/docs/factory#repo-setup)), then one line with its trust level and **Setup details**. The field launches on that repository.
+**Everything** at the top of the rail shows all of it. **No repository** shows the agents launched without one, at `/?repository=none`. Choose a repository to filter the page to it, at `/?repository=<id>`. A head then shows what is in progress, what needs you, its agents, its work items and its default branch, with **Pull requests** and **Saved settings** (`/repositories/<id>/pulls` and `/repositories/<id>/settings`). Where the deployment offers [Repo setup](/docs/factory#repo-setup), the repository's setup stands under the head until it is ready, then one line, **Ready**, with its trust level and **Setup details**. The field launches on that repository.
 
-Press <kbd>/</kbd> to search the rail, and the arrow keys to move through it. <kbd>Ctrl</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd>+<kbd>B</kbd> on a Mac) hides the rail and shows it again; your browser remembers whether it is hidden. On a phone, a **repo** filter stands for the rail.
+Press <kbd>/</kbd> to search the rail (**Find a repository**), and the arrow keys to move through it. <kbd>Ctrl</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd>+<kbd>B</kbd> on a Mac) hides the rail and shows it again; your browser remembers whether it is hidden. On a phone, a **repo** filter stands for the rail.
 
 ## The session page
 
@@ -46,7 +46,7 @@ A turn on your machine is paused in the same way when the machine shuts down or 
 
 A resumed turn goes on from the agent's own saved session. The step that was running when it paused, such as a command or a model reply, may be done again. If the agent no longer has its conversation, for example because its sandbox is new, it is given the whole task again. That is this turn's message and what you sent since, the session's first prompt, and a short account of the earlier turns rebuilt from the timeline. The account is marked as a reconstruction.
 
-What you send while a turn is paused is **held**: it shows with a **held** chip and goes to the agent when the turn resumes. **Stop** ends a paused turn at once, and it does not resume.
+What you send while a turn is paused is **held**: the button reads **Hold**, the message shows with a **held** chip, and it goes to the agent when the turn resumes. **Stop** ends a paused turn at once, and it does not resume.
 
 The time a turn is paused does not count toward its time limit. A resumed turn gets what is left of its limit, and at least five minutes. If the server stops three times in a row while a turn resumes, with nothing done in between, the turn is ended as **interrupted**.
 
@@ -60,7 +60,7 @@ Tool calls that finished one after another are folded into one line that says wh
 
 Above the field, a status line says what is happening, for example **running `bun test` · step 3**, with a timer. If you scroll up, **Jump to latest** takes you back to the end. When you hide the side panel, the timeline stays in the middle of the page.
 
-At the end of each turn, a summary line gives the outcome, the number of steps, the time it took and the files it changed. The tokens it used are folded behind **tokens** at the end of that line: choose it, or hover it, to see them. For Claude Code, OpenCode and Codex the line also gives how full the context is and the cost so far. The session panel shows the tokens too.
+At the end of each turn, a summary line gives the outcome, the number of steps, the time it took and the files it changed. The tokens it used are folded behind **tokens** at the end of that line: choose it, or hover it, to see them. For Claude Code, OpenCode and Codex the line also gives how full the context is, the cost so far and what paid, for example "Included in your Claude plan" or "Paid with your Anthropic key". The side panel shows the tokens too.
 
 You can copy a prompt, an answer (as Markdown) or a code block with the copy button beside it.
 
@@ -83,15 +83,15 @@ When the agent is **idle**, type in **Tell the agent what to do** and press <kbd
 
 A finished session is not closed. Send another prompt to go on from where it stopped. There is no separate resume step.
 
-The model picker groups each agent's models by provider, with a small tab per provider to show only its models. The header of each group says whose credential pays: a plan, a Settings key, or the agent's own login on the machine. Windlass lists your ChatGPT plan's models and the models found when you checked a provider key in Settings. A Windlass session keeps its provider. Start a new session to change providers. The effort button beside the model sets the reasoning effort, for models that take one.
+The mode, the model and the effort sit in the field's toolbar. For Windlass, the model picker groups the models by who serves them, each group with whose credential it uses: your ChatGPT plan, a provider's Settings key, or a machine's sign-in. A Windlass session keeps its provider: start a new session to change providers. For Claude Code, OpenCode and Codex, the picker lists the models the agent offered for this session; where it offered only one, a quiet word names it instead. The effort picker beside the model sets the reasoning effort, for models that take one.
 
-You can change the model within that provider, effort and mode before each prompt. While a turn runs, only the mode can be changed, and the change applies from the next prompt.
+You can change the model, effort and mode before each prompt. While a turn runs, only the mode can be changed, and it **applies from the next prompt**.
 
 A **Codex** session also has **Plan mode** in the composer, beside the effort and the model. Turned on, the next prompt asks Codex for a plan, and it changes nothing; turned off, it does the work. It is set before a prompt that starts a turn, not while one runs. It is not the work items' **Plan first**.
 
 ## Steer a running agent
 
-While the agent works, the field says **Steer it: add to or change what it is doing**. Type a message and press <kbd>Enter</kbd>, or choose **Steer**. The agent reads it after its current step. Your message is marked **steer** in the timeline.
+While the agent works, the field says **Steer — it reads this at its next step**. Type a message and press <kbd>Enter</kbd>, or choose **Steer**. The agent reads it after its current step. Your message is marked **steer** in the timeline. The model and effort don't apply to a steer: it runs on the turn's own.
 
 - With **Claude Code**, if the turn cannot take the message yet, it is held. It shows **Sent when this turn ends.** Choose **Take it back** to remove it.
 - With **Windlass**, if the turn cannot take the message, the field says so and keeps your text: "Your message is still here."
@@ -120,35 +120,41 @@ With Windlass, you can also stop a single tool call: choose **Stop this call** o
 
 ## The side panel
 
-### Session and sandbox
+### Agent and where it runs
 
-**Session** lists the title, id, state, agent, model, mode, number of turns, repository and when it was created. **Sandbox** names the sandbox and gives its facts: what its commands can reach on the network, and whether they can read the session's access token. On one of your machines, the network fact follows the machine's [network mode](/docs/machines#network-access). **How it is held** lists the layers that isolate it.
+**Agent** gives the agent and its model, the mode, the repository with its branch, and the agents it was continued from or in. **More** adds when it was created and its id, **Last start** and, for Claude Code, OpenCode and Codex, **Models and modes it offers**.
 
 **Last start** says how long the last turn took to reach the agent's first output, and each part of that start: making or resuming the sandbox (on your machine, with the image check, and "pulled" when the runner downloaded an image), the repository's setup, the platform's own preparation, the agent's start, opening its session, and the wait for its first output. The four turns before it get one line each. A turn that ended before any output shows what it measured.
 
-### Tokens and usage
+**Where it runs** names the place, Hosted with its size and price an hour or your machine by name, whether the sandbox is running or paused, and what its commands can reach on the network and read. On one of your machines, the network follows the machine's [network mode](/docs/machines#network-access). **How it's isolated** lists the layers that isolate it, and says when the session started from a validated environment.
 
-For Windlass, **Tokens** counts input, cached, cache share, output, reasoning and calls, for the whole session and for the last turn. **Cache per call** charts how much of each of the last 40 calls came from the cache.
+### Usage
 
-Removing the selected provider’s key disables Send until you reconnect it or choose an available model with another key. Hosted minutes accrue while the sandbox runs.
+For Windlass, **Usage** shows the tokens in and out. **Token details** counts input, cached, cache share, output, reasoning and calls, for this agent and for the last turn, and **Cache per call** charts how much of each of the last 40 calls came from the cache.
 
-For Claude Code, OpenCode and Codex, **Usage** shows how full the context is, for example "38% used", and the cost so far when the agent reports it. Once a turn has answered with its tokens, **Tokens** counts them too, per turn: these agents report no single model calls, so there is no cache chart.
+For Claude Code, OpenCode and Codex, **Usage** shows the cost so far when the agent reports it, how full the context is, and the plan's 5-hour window where it is known. Once a turn has answered with its tokens, **Token details** counts them too: these agents report no single model calls, so there is no cache chart. Under the figures, Usage says what paid, for example "Included in your Claude plan" or "Paid with your Anthropic key".
+
+On hosted, each Claude Code, Codex or OpenCode turn gets a fresh relay placeholder for your plan or Settings key. Removing the selected provider's key disables Send until you reconnect it or choose an available model with another key. Hosted minutes accrue while the sandbox runs.
 
 ### Changes
 
 **Changes** lists the files that differ from the last commit, each with its git status: modified, added, deleted, renamed or untracked. Choose **View the diff** to read the whole diff. You can copy the whole diff, or one file's.
+
+### Repository setup
+
+**Repository setup** holds what is saved for the agent's repository rather than for this agent, with **Edit** to its saved settings. Above its fold stands only what needs you: an MCP server that could not start, with **Add secret** when a variable is missing or **See why**, and a server that waits for your approval, with **Review**. The fold, **Setup, secrets and tools for** the repository, holds its setup command, its secrets and its MCP servers. A session with no repository has an **MCP servers** section instead, when it has some.
 
 ## Open a pull request
 
 The **Pull request** section appears for an agent on a repository from your GitHub connection.
 
 1. Choose **Open pull request**.
-2. Enter a **Title** and, if you like, a **Description**. The title starts as the agent's title. The description starts as the agent's last answer.
+2. Enter a **Title** and, if you like, a **Description**. The title starts as the agent's title. The description starts as the start of the agent's last answer, or the list of changed files.
 3. Choose **Commit, push and open**.
 
-The platform commits the changes, pushes a branch named `windlass/<title>-<id>` and opens the pull request into the branch the agent started from. It is not opened as a draft.
+The platform commits the changes, pushes a branch named `windlass/<the title in a few words>` (with `-2`, `-3`… when that branch exists) and opens the pull request into the branch the agent started from. It is not opened as a draft. Where the agent already pushed its branch, the button reads **Open pull request**, and nothing is committed. Your GitHub access is never given to the agent's sandbox: the platform does the push itself.
 
-After that, the button is **Push changes**. Use it to push new work to the same pull request, with a **Commit message**.
+After that, the button is **Push changes**. Use it to push new work to the same pull request: enter a **Commit message** and choose **Commit and push**.
 
 On that pull request, anyone with write access can start a comment with `/windlass` or the GitHub App’s @mention, or submit a **Request changes** review. Windlass reacts with 👀 and sends the feedback to this session. If the agent is working, the feedback waits for its next turn. The prompt quotes each author’s words. Feedback from another writer is text from someone else: before running it the session asks you to **Run it anyway** or **Leave it**. Running it covers the rest of the session, so later feedback from others runs without asking again; leaving it drops that feedback, which you can still read on GitHub.
 
@@ -162,7 +168,7 @@ The agent can also ask to publish. It then asks **Allow the agent to open a pull
 
 **Allow for this session** turns on **Let the agent publish without asking**, under **Pull request** in the session panel, where you can turn it off again. You can also turn it on when you start the agent, under **Before the agent starts**. It holds for this session only: a new session asks again.
 
-> **Note** With it on, the agent opens or updates this session's pull request without asking, at most 5 times a turn. It can't merge it or push to another branch.
+> **Note** With it on, a program in the sandbox could open or update a pull request from this session's branch in your name, with its own title and description, which starts the repository's CI. It cannot merge it or touch another branch, and its @mentions notify nobody. The agent can publish at most 5 times a turn.
 
 > **Note** Before it pushes, the platform looks for the values of your saved secrets in the changes. If it finds one, nothing is pushed, and it names the files.
 
@@ -203,7 +209,7 @@ Where the repository has a [setup command](/docs/settings#setup-command), it nor
 
 Hosted Docker and supported machine runners can reuse Git objects from your earlier clones of the same connected repository on that machine. GitHub still supplies the branch head at launch. Each session keeps its own complete clone, including after the machine evicts the mirror.
 
-On deployments with prepared sandboxes enabled, a session starts from the repository's [validated environment](/docs/settings#environment) at its place when there is one that is ready: setup already ran there, and every saved check passed. The timeline then says "Started from a validated environment", with the commit and when it passed, and so does the Sandbox section of the side panel. It also needs matching dependency files, setup command, sandbox image and platform, and no repository secrets. Otherwise the session runs setup itself, as without one. Sessions no longer save prepared sandboxes; only environment builds do.
+On deployments with prepared sandboxes enabled, a session starts from the repository's [validated environment](/docs/settings#environment) at its place when there is one that is ready: setup already ran there, and every saved check passed. The timeline then says "Started from a validated environment", with the commit and when it passed, and so does **How it's isolated** in the side panel. Every agent can start from one, but an environment is built for one agent and one hosted size: a session of another agent or size starts cold. It also needs matching dependency files, setup command, sandbox image and platform, and no saved secrets. Otherwise the session runs setup itself, as without one. Sessions don't save prepared sandboxes; only environment builds do.
 
 Hosted E2B deployments can enable the same for E2B sandboxes. The snapshot is yours alone and expires after 14 days. Changing the setup command, reconnecting GitHub or adding a repository secret stops it being used.
 
@@ -211,13 +217,13 @@ On a match, the platform fetches and checks out the session’s source and skips
 
 If setup fails or runs out of time, the session goes on. The agent is told before its next prompt, with the command, how it ended and the last 20 lines it printed.
 
-You can change the command in the side panel, under **Setup command**. A change applies to sandboxes made after it. A sandbox that already has its clone is not set up again.
+You can change the command in the side panel, under **Repository setup**. A change applies to sandboxes made after it. A sandbox that already has its clone is not set up again.
 
 ## MCP servers of the repository
 
-A repository can name MCP servers in `.windlass/config.json`. Windlass doesn't start them until you say so. Before a turn, the agent asks you: **Start this project's MCP server "…"?** The question shows the server's command with every argument, or its address, and the file that defines it. The server runs in the sandbox like the agent's commands, with their network and what they can read.
+A repository can name MCP servers in `.windlass/config.json`. Windlass doesn't start them until you say so, because opening a repository must not run a command the repository chose. Before a turn, the agent asks you: **Start this project's MCP server "…"?**, or **Connect to this project's MCP server "…"?** for one at an address. The question shows the server's command with every argument, or its address, and the file that defines it. The server runs in the sandbox like the agent's commands, with their network and what they can read.
 
-- **Start it for this project** starts it. The agent has its tools from this turn on.
+- **Start it for this project** (or **Connect for this project**) starts it. The agent has its tools from this turn on.
 - **Not now** leaves it stopped. Your next message asks again.
 
 A question nobody answers within 10 minutes counts as **Not now**. If a server's definition reads a secret, the question says which saved secret approving hands over, or which secret to save if it is not set.
@@ -228,7 +234,7 @@ The side panel's **MCP servers** section lists each server with its command, its
 
 > **Note** Forgetting applies to new sessions and new sandboxes. A sandbox where the server already started keeps starting it, and a running server is not stopped.
 
-Windlass runs none of a repository's hooks and starts none of its language servers. Claude Code does run a repository's hooks: see [The agent](/docs/start-an-agent#the-agent).
+Windlass runs none of the repository's hooks and starts none of its language servers. Claude Code runs a repository's own hooks, except in reviews: see [The agent](/docs/start-an-agent#the-agent).
 
 ## Sandboxes after the work
 
@@ -240,18 +246,18 @@ A sandbox is paused 10 minutes after its last turn. A paused sandbox uses no san
 
 A new sandbox has a fresh workspace. The platform clones the repository at the branch the session started from and runs its setup command. Where the session's work was pushed, it then puts the workspace on the session's branch as GitHub has it. What was only in the old sandbox is lost. The agent is told with its next prompt.
 
-Where the platform keeps a copy of the agent's memory of the conversation, it restores it. Otherwise the agent starts without it. The timeline says which. On Docker, each sandbox keeps the agent's data to itself, so that data goes with the sandbox (on a machine, this needs an up-to-date runner). A Docker sandbox made before that shares its data with your other sessions, so the platform removes it the next time the session uses it, and the session goes on in a new sandbox.
+Where the platform keeps a copy of the agent's memory of the conversation, it restores it, and the timeline says "Restored the agent's memory of the conversation into the new sandbox." Otherwise the agent starts without it, and the timeline says so. On Docker, each sandbox keeps the agent's data to itself, so that data goes with the sandbox.
 
 On one of your machines, a sandbox is not removed after a time. It goes when you delete its agent, when you remove the machine with its sandboxes, or when you prune the runner.
 
-**Usage** shows how many hosted sandboxes you can keep (five by default when plans are off); those on your own machines are not counted. To free one, go to **Usage**, find it under **Hosted sandboxes you keep** and choose **Free…**. See [Settings, usage and limits](/docs/settings#usage).
+**Usage** shows how many hosted sandboxes you can keep (five by default when plans are off); those on your own machines are not counted. To free one, go to **Usage**, open **Kept sandboxes** and choose **Free…** on it. See [Settings, usage and limits](/docs/settings#usage).
 
 ## Rename or delete an agent
 
-On the list of agents, each row has **Rename** and **Delete**. Deleting asks first: **Delete this agent?**
+On the Factory, each agent's card or row, under **Recent agents** (**Show all**) or **Ended**, has **Rename** and **Delete**. Deleting asks first: **Delete this agent?**
 
 An agent that works for a work item cannot be deleted while the item has it. Cancel the item instead.
 
-The Factory sends the prompts in a work item’s session. To steer the builder, use **Send note** on the item or its running part. The first stands as **The factory's brief** (for the second reviewer, **The platform's brief for this review**), with its first lines and **Show all**.
+The Factory sends the prompts in a work item’s session. To steer the builder, use **Send note** on the item or its running subtask. The first stands as **The factory's brief** (for the second reviewer, **The platform's brief for this review**), with its first lines and **Show all**.
 
 Deleting an agent on one of your machines records that its sandbox must be removed, and the runner removes it now or when it is next online. If that record cannot be written, the delete is refused: "The agent could not be deleted: its machine's record of the sandbox to remove could not be written. Try again in a moment."

@@ -21,7 +21,7 @@ The platform could not get a ChatGPT token for the turn. Reconnect your ChatGPT 
 Open **Settings**, and under **Integrations** choose **Connect GitHub…**.
 
 **windlass/verified never appears**\
-Look under **Verdict** on the item. If the installation still has read-only Checks access, its owner must accept **Checks: Read and write**. Open the installed GitHub App's **Configure** page in account or organization settings and approve the pending permissions. Windlass can post the next verification when access is granted.
+Look under **Checks** on the item. If the installation still has read-only Checks access, its owner must accept **Checks: Read and write**. Open the installed GitHub App's **Configure** page in account or organization settings and approve the pending permissions. Windlass can post the next verification when access is granted.
 
 **"The GitHub App is not installed yet. If you asked an organization for it, an owner has to approve the request first; connect GitHub again once it is installed."**\
 An owner of the organization approves the App at GitHub. Then connect GitHub again.
@@ -46,16 +46,19 @@ A saved secret's value is in the changes. Ask the agent to take it out, then pus
 
 ## Limits
 
-**"Today's 2 h of sandbox time is used up, so nothing was started. The allowance is whole again at 00:00 UTC, in …"**\
+**"Today's … of sandbox time is used up, so nothing was started. The allowance is whole again at 00:00 UTC, in …"**\
 Wait until 00:00 UTC, or run the agent on one of your machines, where this limit does not apply.
 
-**"You keep 5 hosted sandboxes, the most an account may have, and this agent needs one of its own. …"**\
-The cap is for the platform's own sandboxes only. Free one on **Usage**, under **Hosted sandboxes you keep**, or delete an agent. Sandboxes on your own machines are not counted: a machine has only the limits its owner set on its runner.
+**"You have used … of your … hosted minutes this month, so nothing more can run hosted. …"**\
+Where plans are offered, hosted time is counted by the month. Run the agent on one of your machines, which are never counted, move to Pro, or wait for the date the message names.
+
+**"You keep … hosted sandboxes, the most an account may have, and this agent needs one of its own. …"**\
+The cap is for the platform's own sandboxes only. Free one on **Usage**, under **Kept sandboxes**, or delete an agent. Sandboxes on your own machines are not counted: a machine has only the limits its owner set on its runner.
 
 **"This machine has reached its own limit on kept sandboxes, set by --max-sandboxes."**\
 The machine's owner capped how many sandboxes it keeps. Free one of its sandboxes on **Machines**, or raise the cap with `--max-sandboxes` (`windlass-runner status` shows it).
 
-**"You already have 3 agents working on this platform, the most it runs for you at once. Agents on your machines don't count. Wait for one to finish, or stop one."**\
+**"You already have … agents working on this platform, the most it runs for you at once. Agents on your machines don't count. Wait for one to finish, or stop one."**\
 Wait, or stop an agent. Work items on this platform count too. An agent on one of your machines is never held back by this.
 
 **"The prompt is … characters long; the limit is 20000."**\
@@ -90,7 +93,7 @@ Start the runner on the machine. Once the Machines page shows it **Online**, sen
 **""…" has not connected yet. Start its runner, and once the Machines page shows it online, start the agent again."**\
 Check the runner's log with `docker logs windlass-runner` on the machine.
 
-**"The runner on "…" is older than this platform takes: update it to … or later, then start the agent again."**\
+**"Update your runner on “…” to … or later, then start the agent again."**\
 [Update the runner](/docs/machines#update-the-runner).
 
 **"That code was not found. Check the code on the machine or start pairing again."**\
@@ -99,8 +102,8 @@ The code is wrong, expired, or was entered by another account first. Run `windla
 **"Too many code lookups. Try again in ten minutes."**\
 You can check 5 codes in 10 minutes.
 
-**"An account can connect up to 3 machines."**\
-Remove a machine you no longer use.
+**"An account can connect up to … machines."**\
+Remove a machine you no longer use. On the Free plan the message adds "Pro connects up to 10."
 
 **"This machine has reached its own limit on running sandboxes, set by --max-running."**\
 The limit is set on the machine. Start the runner with a higher `--max-running`, or without it.
@@ -134,15 +137,11 @@ The runner was started without that agent's `--harness`. The runner does not sav
 **"Run windlass-runner login opencode on this machine."**\
 Sign OpenCode in on the machine with `docker exec -it windlass-runner windlass-runner login opencode`. See [Sign OpenCode in](/docs/machines#sign-opencode-in).
 
-**"Nothing can pay for … on “…” yet. Connect a plan or add a key on Connections."**\
-Claude Code and Codex on a machine pay with your plan or key. Connect a plan or add a key on **Connections**.
+**"Nothing can pay for … on “…” yet. Connect a plan or add a key on Connections, or run windlass-runner login … there."**\
+Claude Code and Codex on a machine pay with your plan or key, or with [a login kept on that machine](/docs/machines#claude-codes-own-login-on-this-machine). Connect a plan or add a key on **Connections**, or keep a login on the machine.
 
-**"Update your runner to 0.3.13 or later."**\
+**"This runner is …. Update your runner to 0.3.13 or later with the command on the Machines page."**\
 The machine's runner is older than this platform serves, so it cannot connect. Run the update command on the Machines page.
-
-**"Add an Anthropic key in Settings to run Claude Code here."**
-
-Open **Settings → Model providers** and add an Anthropic key. Codex uses OpenAI. OpenCode can use any connected provider.
 
 **"OpenCode does not offer “…” here. Using its current mode “…”."**\
 Not an error. The mode you chose is not one OpenCode reported, so it kept its own.
@@ -153,7 +152,7 @@ The agent could not pick up the earlier conversation, so this turn started a new
 
 ## The model provider
 
-These come from the model's provider, or from the relay on your machine that forwards Claude Code's and OpenCode's model requests. See [Agent logins stay out of the container](/docs/machines#agent-logins-stay-out-of-the-container).
+These come from the model's provider, or from the relay on your machine that forwards Claude Code's, Codex's and OpenCode's model requests. See [Agent logins stay out of the container](/docs/machines#agent-logins-stay-out-of-the-container).
 
 **"The provider refused the request. …"**\
 The model's provider refused the turn, and gave the reason that follows. If it adds "You can change the model or reasoning effort with your next prompt.", choose another model or effort and send the prompt again. In a work item, the item asks you instead, with **Try again** and **Give up**.
@@ -179,14 +178,14 @@ The provider had an error, or the relay could not reach it. Try again later. Che
 **"The provider rejected the request."**\
 The provider refused it for another reason, and the relay does not pass that reason on. Try another model, or check your account with the provider.
 
-**"Your Claude plan is limited until … UTC. Wait for it, or pay for this turn with your Anthropic key."**\
-Your plan reached its limit, and your rule for a limited plan is **Ask me**. Choose **Use my key this time** to send the prompt on your key, or **Wait** to keep it and send it after the reset. Change the rule under **Connections → Who pays**.
+**"Your Claude plan is limited until … UTC. Wait, or use your key for this turn?"**\
+Your plan reached its limit, your key could pay instead, and your rule under **At the plan's limit** is **Ask me** (a session's default). Choose **Use my key this time** to send the prompt on your key, or **Wait** to keep it and send it after the reset. Change the rule under **Connections → Pay with**. For Windlass on a ChatGPT plan, the key runs the OpenAI key's version of the model for this one turn; the next prompt is on the plan again.
 
-**"Your Claude plan is limited until … UTC. Send this again then."**\
+**"Your Claude plan is limited until … UTC. Send the prompt again then."**\
 Your plan reached its limit and your rule is to wait, or no saved key could pay instead. Your message stays in the composer.
 
-**"Your ChatGPT plan is limited until … UTC. Wait, or use your key for this turn?"** (Windlass)\
-Windlass's ChatGPT model is on your limited ChatGPT plan, and your OpenAI key offers the same model. **Use my key this time** runs this one turn on the key's version of the model (for `gpt-5`, `openai/gpt-5`); the next prompt is on the plan again. **Wait** keeps the message so you can send it after the reset. Without an OpenAI key that offers the model, the composer says until when and keeps your message.
+**"Your Claude plan is already paying for … turns at once, the most it runs together. Send the prompt again when one of them finishes."**\
+A plan runs a few turns at once. Send the prompt again when one of them finishes. Either sentence can name your ChatGPT plan instead.
 
 **"… was stopped: this turn used what was left of the item's budget."**\
 A work item's turn reached its budget while it ran. Its work so far is kept. The item asks for more; **Give it more** goes on from where it stopped.
@@ -199,19 +198,19 @@ Reconnect your ChatGPT plan on **Connections**, then send the prompt again.
 
 ## Work items
 
-**"Windlass couldn't start this issue because Windlass needs write access to this repository for you, and GitHub says you have read access."**\
+**"@…, Windlass can't start this: you need write access to …. Ask someone with write access to …."**\
 The App's comment on your issue. Only people with write access can file a work item from GitHub.
 
-**"Windlass couldn't start this issue because you have filed … work items from GitHub today, this deployment's limit. It starts again at 00:00 UTC."**\
-GitHub and Linear filings share the daily issue limit. Wait for the next UTC day, or file the item on the Factory page.
+**"@…, Windlass didn't start this: your daily limit of work items is reached (items from every source count). …"**\
+Items filed from every source share the daily limit. Wait for the next UTC day.
 
 **"Waiting for one of your … hosted sandboxes that run at once: … running now. Your machines don't count toward this."**\
 Not an error. The item waits for a free place on this platform and starts by itself. Items on your machines never wait for it.
 
 **"Your Claude plan is limited until … UTC. This item starts by itself then."**\
-Not an error. The item waits for your plan's reset, as your rule for a limited plan says. Choose **Use my key now** to run its next turn on your key instead (shown only where a saved key can pay), or **Change rule**.
+Not an error. The item waits for your plan's reset, as your rule for a limited plan says. Choose **Use my key now** to run its next turn on your key instead (shown only where a saved key can pay), or **Change who pays**.
 
-**"Waiting for your Claude plan: … turns already run on it at once, the most it runs together."**\
+**"Your Claude plan is already paying for … turns at once, the most it runs together. This item starts by itself when one of them finishes."**\
 Not an error. A plan runs a few turns at once; this one starts when one of them finishes.
 
 **"This item has used … of its … tokens (cost-weighted, …)."**\
@@ -222,7 +221,7 @@ The item is stuck on one failure. Read its log, then choose **Try it once more**
 
 **"This repository's CI does not run on pushes to windlass/\*\* branches: …"**\
 **"The platform could not read this repository's CI setup, so the feature goes on as if its CI did not run on pushes to windlass/\*\* branches: …"**\
-Said when a feature's branch opens. Nothing is wrong: each part joins on the repository's saved [checks](/docs/settings#checks), or as it is when there are none, and the feature is handed over on whatever CI its pull request shows. To have CI verify each step, add `windlass/**` to the push branches of a workflow. See [What you need first](/docs/factory#what-you-need-first).
+Said when a feature's branch opens. Nothing is wrong: each subtask joins on the repository's saved [checks](/docs/settings#checks), or as it is when there are none, and the feature is handed over on whatever CI its pull request shows. To have CI verify each step, add `windlass/**` to the push branches of a workflow. See [What you need first](/docs/factory#what-you-need-first).
 
 **"The plan changed while you read it, here or in another tab: version … is shown now. Check it, then approve again."**\
 Someone saved a new version of the plan. Read the version shown, then approve it.
@@ -231,7 +230,7 @@ Someone saved a new version of the plan. Read the version shown, then approve it
 A subtask's budget is below the least a subtask needs, or above what one item may spend.
 
 **"No passing CI reported on the subtask push. Wait for an external check or stop orchestration."**\
-**Wait for CI on each part** is enabled and no passing CI was found on this subtask’s branch. Check that your CI runs on pushes to `windlass/` branches. Choose **Keep waiting** or **Give up**.
+**Wait for CI on each subtask** is enabled and no passing CI was found on this subtask’s branch. Check that your CI runs on pushes to `windlass/` branches. Choose **Keep waiting** or **Give up**.
 
 **"Orchestration stopped because a subtask lacks passing local checks or push CI. Hand over the feature PR or give up."**\
 A subtask could not join the feature. The pull request holds the subtasks that did. Hand it over as it is, or give up.
@@ -243,8 +242,8 @@ Read the subtasks' pages. Choose **Revise the plan** to have the planner try ano
 **"No passing CI reported on the complete feature. Wait for a check or hand over the PR."**\
 The assembled feature had no CI or only skipped or neutral checks. A queued workflow keeps waiting. Check CI on the pull request at GitHub.
 
-**"Windlass couldn't start this issue because orchestrated work items are disabled on this deployment."**\
-The App's comment on your issue. This platform does not offer orchestration. File the issue as a single item.
+**"@…, Plan first is turned off on this Windlass server. Use the `…` label to start without a plan."**\
+The App's comment on your issue. This platform does not offer Plan first. Use the label it names to file the issue as a Quick item.
 
 ## Still stuck
 

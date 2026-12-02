@@ -1098,7 +1098,7 @@ function handoverWithout(fact: Row["fact"], reason: string): Row {
 }
 for (const [name, reviewer, reason] of [
 	["deployment off", { off: "deployment" }, "turned off for this deployment"],
-	["feature part", { off: "feature" }, "the feature’s combined change is reviewed once its parts are done"],
+	["feature part", { off: "feature" }, "the feature’s combined change is reviewed once its subtasks are done"],
 ] as const) {
 	drive(`review: ${name}`, newItem({ reviewer }), [...toCi, handoverWithout(ci(reviewHead, ciPassed), reason)]);
 }
@@ -6193,7 +6193,7 @@ const pushedRun = (head: string) => [
 					retry: { text: replanTurn.text, fetchBase: null, untrusted: replanTurn.untrusted },
 				},
 			};
-			const informed = "The plan it files may then be approved and its parts started without asking you again.";
+			const informed = "The plan it files may then be approved and its subtasks started without asking you again.";
 			const stoppedReplan = walk(reopened.item, [{ ...refusal, autoApprovePlans: true }]).item;
 			assert.deepEqual(
 				stoppedReplan.question?.choices.map(o => o.id),
@@ -6360,7 +6360,7 @@ const pushedRun = (head: string) => [
 	const stuck = placed(unpaid, true);
 	const key = filed.featurePlan!.subtasks[0]!.key;
 	assert.equal(stuck.item.question?.kind, "plan_approval");
-	assert.equal(stuck.item.question?.criticReason, `The part “${key}” can't run as placed.`);
+	assert.equal(stuck.item.question?.criticReason, `The subtask “${key}” can't run as placed.`);
 	assert.equal(stuck.item.featurePlan?.status, "proposed");
 	assert.ok(!effect(stuck.last, "deliver"), "a plan with a part that cannot run reached the critic");
 	// Asked once: the owner's question says the part and the reason one time.
@@ -6368,7 +6368,7 @@ const pushedRun = (head: string) => [
 	assert.ok(stuck.item.question!.text.includes(`${filed.featurePlan!.subtasks[0]!.title}: ${unpaid}`));
 	// A request the owner decides at approval (here open network) still goes to the critic first.
 	const egress = placed(
-		"Hosted sandboxes here have restricted network access. This part asked for open internet access.",
+		"Hosted sandboxes here have restricted network access. This subtask asked for open internet access.",
 		false,
 	);
 	assert.equal(effect(egress.last, "deliver")?.to, "critic");

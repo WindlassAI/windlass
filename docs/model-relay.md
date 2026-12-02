@@ -13,7 +13,11 @@ generation, and a plan relay sends its requests with the plan's current token. H
 (`turnCredential` in `server/src/actors/agent-session.ts`). The plan is the user's ChatGPT sign-in, so its
 generation is the sign-in's, and the daily token allowance counts these turns, as it counts every agent's plan-paid turns (`paidByPlan` and `recordTurnTokens` in `server/src/usage.ts`; a Settings key's turn counts against the item's budget instead). `WLP_PLAN_USERS` gates it like every plan: a user it leaves out gets "Your ChatGPT
 plan isn't enabled for hosted runs on this account" for a hosted Windlass turn on a ChatGPT model, while Settings-key
-models and machines still work. Where the plan's requests go:
+models and machines still work. A Windlass turn is refused before it starts when its model's vendor is not the
+paying key's or plan's (`unpaidWindlassTurn` in `server/src/sandbox/turn.ts`): the vendor is the id's provider prefix,
+else the one its bare name says (`gpt-`, `o<n>`, `codex-`, `chatgpt-` and `ft:` for OpenAI, `claude-` for Anthropic,
+`gemini-` and `gemma-` for Google); a model whose vendor is unknown is refused too. So the ChatGPT plan runs only OpenAI models, and a Claude model on it is refused. Where the plan's
+requests go:
 
 - **Hosted Docker**: the platform relay route, through the Docker relay's forwarding hop, as a Settings key; the
   route asks the user's actor for the plan's current access token at every request.
@@ -56,7 +60,7 @@ Reported requests are receipted against the selected provider and key generation
 ### Settings keys
 
 Resolve the turn’s provider from the model and the owner’s current key generations.
-A caller opens a key- or plan-backed turn with `openModelKeyRelay(sandbox, sessionId, { provider, generation, plan?, harness }, signal, takeRequest, openSecret)`
+A caller opens a key- or plan-backed turn with `openModelKeyRelay(sandbox, sessionId, { provider, generation, plan?, harness }, signal, takeRequest, openSecret, onSeen)`
 in `sandbox/token-file.ts`. Start the client with the returned base URL and placeholder in the provider's
 usual credential header or as a Bearer token (Windlass on the ChatGPT plan: in its token file, `windlassPlanEnv` and
 `writePlanPlaceholder`). Close the lease when the turn ends. Opening fails if the sandbox has no relay for it.
@@ -73,14 +77,15 @@ the relay root and append their own API version.
 | Lease | GET | POST | Upstream credential |
 | --- | --- | --- | --- |
 | OpenAI | `/v1/models` | `/v1/responses`, `/v1/chat/completions` | Bearer at `api.openai.com` |
-| Anthropic | `/v1/models` | `/v1/messages` | `x-api-key` at `api.anthropic.com`, version `2023-06-01` |
-| Claude plan | `/v1/models` | `/v1/messages` | Bearer (the `claude setup-token` token) at `api.anthropic.com`, version `2023-06-01`, Claude Code only |
+| Anthropic | `/v1/models` | `/v1/messages`, `/v1/messages/count_tokens` (each also with `?beta=true`) | `x-api-key` at `api.anthropic.com`, version `2023-06-01` |
+| Claude plan | `/v1/models` | as Anthropic | Bearer (the `claude setup-token` token) at `api.anthropic.com`, version `2023-06-01`, Claude Code only |
 | ChatGPT plan | Codex: `/v1/models?client_version=…` (its own catalog request). Windlass: `/v1/models` | `/v1/responses` | Bearer (the plan's current access token) at `api.openai.com`, Codex and Windlass only |
 | Google | `/v1beta/models` | `/v1beta/models/{model}:generateContent`, `:streamGenerateContent` | `x-goog-api-key` at `generativelanguage.googleapis.com` |
 | OpenRouter | `/api/v1/models` | `/api/v1/chat/completions` | Bearer at `openrouter.ai` |
 
-Gemini streaming accepts `?alt=sse`. Anthropic Messages accepts the `interleaved-thinking-2025-05-14`
-beta. A Claude plan lease uses its own wire, `claude-plan` (`credentialWire` in `sandbox/relay/wires.cjs`):
+Gemini streaming accepts `?alt=sse`. Windlass follows Anthropic's `after_id` and Google's `pageToken` catalog
+pages. Anthropic requests keep only the betas on the wire's list (`betas` in `sandbox/relay/wires.cjs`); unknown beta
+names are dropped, not refused. A Claude plan lease uses its own wire, `claude-plan` (`credentialWire` in `sandbox/relay/wires.cjs`):
 Claude Code sends its placeholder from `CLAUDE_CODE_OAUTH_TOKEN` as a bearer, and the route sends the plan's
 token as a bearer with the `oauth-2025-04-20` beta allowed. Hosted Docker forwards it with `provider: "claude-plan"`.
 A ChatGPT plan lease uses the `chatgpt-plan` wire: `GET /v1/models` and `POST /v1/responses` with a short list of
@@ -177,7 +182,7 @@ Docker sandboxes share the server's address and keep the route.
 - **Revocation.** The route checks the plan's generation at every request. This relay is checked at the turn's start
   and then every minute: a reconnected or removed plan, or `WLP_PLAN_USERS` turned off, closes it within a minute.
 - **E2B network.** Out of `open`, a Claude Code sandbox (its `wlp_harness` metadata) may also reach
-  `api.anthropic.com`, and a Codex or Windlass sandbox (no `wlp_harness`) `api.openai.com`, at create and at every
+  `api.anthropic.com`, and a Codex sandbox or a Windlass one (no `wlp_harness`) `api.openai.com`, at create and at every
   connect (`withPlanHosts` in `server/src/sandbox/e2b/network.ts`, `planProviders` in
   `server/src/sandbox/harnesses.ts`), whether or not its owner has a plan. OpenCode's sandboxes may not. The relay's
   host stays allowed: Settings keys still use the route. Daytona runs open only.
@@ -228,8 +233,9 @@ It is the same program as in a microVM, `sandbox/relay/plan.cjs`, with the same 
   platform counting for it, and answers 429 past it. The count lives with the relay, so a taken-up turn keeps it.
 
 Who pays on a machine: Windlass, Claude Code and Codex follow Pay with as hosted turns do (`machinePaysWith`,
-`internalTurnPayer` with `machine`), unless Claude Code's own login is kept on the machine
-(`windlass-runner login claude`), which then wins. Codex has no login of its own on a machine. A Claude plan stays
+`internalTurnPayer` with `machine`), unless the agent's own login is kept on the machine, which then wins: Claude
+Code's (`windlass-runner login claude`) or Codex's (`windlass-runner login codex`, through the runner's Codex relay,
+not this one; [machines.md](machines.md#codexs-own-login-on-this-machine)). A Claude plan stays
 behind `WLP_PLAN_USERS` on machines; the ChatGPT plan does not (`planAllowed` in `server/src/credentials/plans.ts`).
 
 ### Plan health
@@ -261,7 +267,8 @@ Connections page know whether the plan is usable, at its limit, or no longer acc
 - **What uses it.** Pay with at a turn's start (`server/src/pay-with.ts` `decidePayer`, `server/src/actors/user-payer.ts`):
   a limited plan waits, pays with the key, or asks, by the rule; an invalid one falls back to the key where the rule
   allows, or asks the user to reconnect. Hosted Windlass's ChatGPT models follow the defaults by origin (an item waits,
-  a person is asked), and "use my key" runs one turn on the OpenAI key's `openai/<model>` where the key offers it. At most `WLP_PLAN_PARALLEL_TURNS` (3) turns of a plan agent run on one plan at once
+  a person is asked), and "use my key" runs one turn on the OpenAI key's `openai/<model>` where the key offers it,
+  only while the plan is limited or busy and Pay with is not "Plan only"; where the plan can pay, the choice is refused. At most `WLP_PLAN_PARALLEL_TURNS` (3) turns of a plan agent run on one plan at once
   (Windlass's are not counted); past it a turn waits as at a limit. Unlinked senders never file an item: each
   surface stops them before filing. A Claude Code refusal names no reset, so an item's wait takes the plan's reset as the
   relay read it.
@@ -399,8 +406,8 @@ deployment's allow list names the relay's host; a Windlass, Codex or Claude Code
 for its own relay, which alone holds a token that host would take.
 
 Each profile says per sandbox which applies. A profile with the relay has `modelRelay: true`, and its
-summary is written from both flags. `commandsCanReadAccessToken` keeps its meaning, "can read the token
-file". With the relay that file holds only a placeholder, and the summary says: "Commands can read only a
+details are rewritten for it (`withModelRelay` in `server/src/sandbox/profiles.ts`). The token file then holds only a
+placeholder, and the details say: "Commands can read only a
 placeholder for this turn. With it they can make model requests on your ChatGPT plan through the relay
 while the turn runs (8 at once, 32 waiting). The access token never enters the container" (or microVM).
 
@@ -415,7 +422,7 @@ To roll out 0.7.1, rebuild the Docker image with `sandbox/build.sh` and publish 
 
 ## Checks
 
-- `scripts/windlass-key-docker-check.ts` runs the released ACP binary against four fake providers on an isolated loopback network. It checks model listing, generation, key refusal and the live sandbox environment and files.
+- `scripts/windlass-key-docker-check.ts` (CI heavy `sandbox-docker`) runs the released ACP binary against four fake providers on an isolated loopback network. It checks model listing, generation, key refusal and the live sandbox environment and files.
 
 - `scripts/windlass-relay-check.mjs` (in `pnpm test`): the Docker relay program (a machine's, and hosted Docker's
   forwarding hop) with a recording upstream.
@@ -452,7 +459,7 @@ To roll out 0.7.1, rebuild the Docker image with `sandbox/build.sh` and publish 
   the platform's turn code: "Reply with exactly: relay ok". It checks the answer, that nothing of it went through the
   server's route, that the relay logged no failure, and that the token is nowhere in the sandbox. Nothing in CI makes
   a real model request, so run it after changing the plan relay.
-- `scripts/model-relay-docker-check.ts` (CI heavy `sandbox-docker`): the Docker relay with real
+- `scripts/model-relay-docker-check.ts` (CI heavy `sandbox-docker`, and again with `--hosted-keys` for Settings keys only): the Docker relay with real
   containers and forwarded leases, as hosted Docker and a runner open them. It scans a hardened session container's
   files, `/proc/*/environ` and `/dev/shm`, and a process left over from setup: no credential is in the container. It
   also runs `windlass --models` through the relay, applies the caps, and shows that the forwarder is gone after the turn. It
@@ -462,10 +469,10 @@ To roll out 0.7.1, rebuild the Docker image with `sandbox/build.sh` and publish 
 ## Hosted ACP agents
 
 Claude Code uses Anthropic. Codex can list OpenAI models and call Responses. On a ChatGPT plan (where
-`WLP_PLAN_USERS` allows; the plan pays before an OpenAI key) Codex gets the same environment as on a key:
-`wlp-codex-acp` hands codex-acp a custom provider (`providers/set`: base URL `WLP_CODEX_BASE_URL`, the placeholder
-`WLP_SESSION_BEARER` as its bearer, `wire_api = "responses"`), and no `auth.json` is written; `wlp-codex-app-server`
-refuses to start Codex if one is in `CODEX_HOME`. Its models are the plan's, from ChatGPT's catalog. OpenCode receives only the provider for its selected model. Before OpenCode has reported a catalog, its default uses the first saved provider in this order: OpenAI, Anthropic, Google, OpenRouter. The adapter chooses a model from that provider. Each turn pins one key generation before provisioning. Reported tokens are attributed to that provider. Cancellation revokes the platform lease immediately, including while the Docker forwarder is starting.
+`WLP_PLAN_USERS` allows and Pay with picks the plan) Codex gets the same environment as on a key:
+`wlp-codex-acp` hands codex-acp a custom provider (`providers/set`: `apiType: "openai"`, base URL `WLP_CODEX_BASE_URL`,
+the placeholder `WLP_SESSION_BEARER` as its bearer), and no `auth.json` is written; `wlp-codex-app-server` refuses
+to start Codex if one is in its root-owned `CODEX_HOME`. Its models are the plan's, from ChatGPT's catalog. OpenCode receives only the provider for its selected model. Before OpenCode has reported a catalog, its default uses the first saved provider in this order: OpenAI, Anthropic, Google, OpenRouter. The adapter chooses a model from that provider. Each turn pins one key generation before provisioning. Reported tokens are attributed to that provider. Cancellation revokes the platform lease immediately, including while the Docker forwarder is starting.
 
 On hosted Docker the guest receives a local bearer. A separate forwarder listens on loopback in that container’s network namespace and prefixes its connections to the relay socket with the turn’s nonce. The relay matches both nonce and bearer. A different container’s forwarder supplies a different nonce. Only the relay and the forwarders mount the socket volume. The platform placeholder stays in the relay’s private tmpfs.
 

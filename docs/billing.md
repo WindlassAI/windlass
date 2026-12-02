@@ -21,13 +21,16 @@ If an account already has a paid subscription, manage its recurring charge separ
 | Kept hosted sandboxes (`maxKept`) | 2 | 10 |
 | Sizes | Small, Medium | Small, Medium, Large |
 | Features over two repositories | no | yes |
-| Items filed from GitHub and Linear together per UTC day | 20 | 100 |
+| Items filed from issues, Slack, schedules and webhooks together per UTC day (`githubItemsPerDay`) | 20 | 100 |
 | Past the included minutes | hard stop | Monthly Pro bills $0.006 a minute up to the spend cap (default and maximum $20 per period). Yearly Pro stops at 1,800 minutes a month. |
 
 The plans live in `server/src/billing/plans.ts`, except Pro's price: the server shows what the two Pro products in Dodo
-charge (the monthly product's fixed price, and the yearly product's price), read at start and every hour. If Dodo cannot
-be read, the last prices read stay; before any read has worked, the prices in `plans.ts` are shown and the server logs a
-warning. A yearly product that is gone or not billed yearly leaves Pro without a yearly price. Team and Enterprise are not built. They would be more `PlanId`s, with their
+charge (the monthly product's fixed price, and the yearly product's price, in USD, less any discount set on the product),
+read in the background at start and again when a request finds them an hour old (`server/src/billing/prices.ts`). A
+failed read is tried again after five minutes and the last prices read stay; before any read has worked, the prices in
+`plans.ts` are shown and the server logs one warning. Without a usable monthly price nothing changes. A yearly product
+that is gone, or not billed once a year (or every 12 months), leaves Pro without a yearly price. The minutes, machines,
+sizes, overage rate and cap stay as `plans.ts` has them. Team and Enterprise are not built. They would be more `PlanId`s, with their
 limits pooled over an org's seats.
 
 **Precedence.** An operator's override of one user's limit (`set-user-limit.ts`) wins. Otherwise the plan's figure
@@ -43,7 +46,7 @@ back to Free deletes nothing: kept sandboxes, machines and items stay, and only 
 
 - **The unit.** One hosted minute is one minute of a Medium sandbox (2 vCPU, 4 GiB). Small counts 0.5 and large counts 2.
 - **What is counted.** The minutes are counted from the same ledger as sandbox time (`server/src/usage.ts`). Each entry uses the sandbox weight stored when its hold opened (`server/src/billing/meter.ts`, `sessionSize`).
-- **The size** is the session's `hostedSize`. A session from before sizes has none and counts as small, the size it ran at. On Free, large is not offered: a launch that asks for it is refused, and a saved default of large steps down to Medium. After Pro ends, a kept large sandbox can resume. Its replacement runs at Medium and the session records the change on its timeline.
+- **The size** is the session's `hostedSize`; a session with none counts as small. On Free, large is not offered: a launch that asks for it is refused, and a saved default of large steps down to Medium. After Pro ends, a kept large sandbox can resume. Its replacement runs at Medium and the session records the change on its timeline.
 - **Resets.** Free resets at midnight UTC on the first of the calendar month. Monthly Pro starts at Dodo’s previous billing date and resets at its next billing date, including the time of day. Yearly Pro resets on each monthly anniversary within its paid term, on the last day in shorter months. The next month uses the original anniversary day again.
 - **Holds** count in the period when they open, including late settlements and corrections. The ledger entries stay as written. A separate index retains the opening instant. An entry without an opening instant counts at the start of its UTC day, and a missing weight counts as one.
 - **Machines are not metered.** Runs on users' own machines never enter the ledger.
@@ -98,9 +101,10 @@ WLP_DODO_PRODUCT_PRO_YEARLY=pdt_...
 # WLP_BILLING_GRACE_DAYS=7
 ```
 
-- **The web origin.** Checkout and the portal return to the web app's own address. It must be in `WLP_ORIGINS`, or the server refuses with `origin_not_allowed`.
+- **The web origin.** Checkout and the portal return to the web app's own address. It must be in `WLP_WEB_ORIGINS`, or the server refuses with `origin_not_allowed`.
 - **A missing setting** stops the server at start. The message names the setting, never its value.
-- **The start log** says `billing: dodo; webhooks to /billing/webhook`, or `billing: off`.
+- **The start log** says `[wlp] billing: dodo; webhooks to /billing/webhook`, or `[wlp] billing: off (WLP_BILLING_PROVIDER is not set); the deployment's limits apply`.
+- **Any other provider name** (anything but `dodo`, `off` or empty) stops the server, as does a `WLP_BILLING_GRACE_DAYS` outside 0 to 60, a `WLP_DODO_ENVIRONMENT` other than `test_mode` or `live_mode`, or an exempt entry that is not a uid (`u_…`).
 
 ### How the money code behaves
 

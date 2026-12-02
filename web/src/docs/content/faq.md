@@ -2,13 +2,13 @@
 
 No. Sign in with GitHub or Google. Connect a Claude or ChatGPT plan, or add a model provider key, on **Connections**.
 
-## Can I use Claude Code?
+## Can I use Claude Code or Codex?
 
-Yes, on one of your own machines. Start its runner with `--harness claude`, and connect your Claude plan or add an Anthropic key on **Connections**. Then choose the machine under **where** and **Claude Code** under **agent**. **Connections → Pay with** decides whether the plan or the key pays. See [Agents on your machine](/docs/machines#agents-on-your-machine).
+Yes, hosted and on your own machines. Connect your Claude plan (`npx @windlassai/cli connect claude`) or add an Anthropic key on **Connections** for Claude Code; connect your ChatGPT plan (`npx @windlassai/cli connect codex`) or add an OpenAI key for Codex. Hosted turns use a plan only where the platform offers plans. Then choose **Claude Code** or **Codex** under **agent**. **Connections → Pay with** decides whether the plan or the key pays. On a machine, either can also use a login kept on that machine only: see [What pays on your machine](/docs/machines#what-pays-on-your-machine).
 
 ## Can I use OpenCode, or another model provider?
 
-Yes, on one of your own machines. Start its runner with `--harness opencode`, then run `login opencode` on the machine and choose a provider. See [OpenCode](/docs/machines#opencode).
+Yes. Hosted, OpenCode runs on your OpenAI, Anthropic, Google or OpenRouter key from **Connections**. On one of your machines it can also use providers signed in there: run `docker exec -it windlass-runner windlass-runner login opencode` and choose one. See [OpenCode](/docs/machines#opencode).
 
 ## Which providers work with OpenCode?
 
@@ -20,15 +20,15 @@ Yes. Choose `free` in `login opencode` for OpenCode's free public models. Their 
 
 ## Where do I sign Claude Code or OpenCode in?
 
-Claude Code and Codex need no sign-in on a machine: connect a plan or add a key on **Connections**, hosted and on your machines alike. OpenCode on a machine uses its own logins from `windlass-runner login opencode`, and your Settings keys for the rest. The Machines page shows what pays for each agent. See [What pays on your machine](/docs/machines#what-pays-on-your-machine).
+Claude Code and Codex need no sign-in on a machine: connect a plan or add a key on **Connections**, hosted and on your machines alike. To keep a login on one machine only instead, run `npx @windlassai/cli connect claude --this-machine` or `npx @windlassai/cli connect codex --this-machine` on it. OpenCode on a machine uses its own logins from `windlass-runner login opencode`, and your Settings keys for the rest. **Connections** shows what pays for each agent on each machine. See [What pays on your machine](/docs/machines#what-pays-on-your-machine).
 
 ## Which keys stay on my machine?
 
-The OpenCode logins you give the runner stay on the machine. The platform never gets them, and no agent's container has them. See [Agent logins stay out of the container](/docs/machines#agent-logins-stay-out-of-the-container).
+The OpenCode logins you give the runner, and a Claude Code or Codex login kept with `--this-machine`, stay on the machine, in its login volumes. The platform never gets them, and no agent's container has them: a relay on the machine adds them to the agent's model requests. Commands in a session can still use that relay, and so your quota. See [Agent logins stay out of the container](/docs/machines#agent-logins-stay-out-of-the-container).
 
-## Does the agent get my ChatGPT password or sign-in?
+## Does the agent get my ChatGPT or Claude sign-in?
 
-No. Your ChatGPT sign-in is never in a sandbox. See [Sandboxes and security](/docs/security).
+No. Your ChatGPT sign-in, your plans' tokens and your saved keys are never in a sandbox. A sandbox gets only a placeholder that makes model requests through a relay during that turn. See [Sandboxes and security](/docs/security).
 
 ## Does the agent get my GitHub access?
 
@@ -36,7 +36,7 @@ No. The platform does the clone and the push itself, with a token for that one r
 
 ## Does Windlass merge pull requests?
 
-No. Reviews do not merge by themselves: when checks, CI and the second review pass, the item is handed to you, and you merge.
+No. Reviews do not merge by themselves: when checks, CI and, where it runs, the second review pass, the item is handed to you, and you merge.
 
 ## Can I run agents on a private repository?
 
@@ -64,7 +64,7 @@ No. Agents on your machines take no sandbox time, no place among your kept sandb
 
 ## What does the platform see on my machine?
 
-What its runner reports: whether Docker answers, whether Windlass's sandbox starts there, the free disk, its sandboxes and the limits you set. And what happens inside the containers the runner made for the platform's agents. It cannot run anything on the machine outside those containers. See [On your machine](/docs/security#on-your-machine).
+What its runner reports: whether Docker answers and its sandbox profile is available, its agents and whether they are signed in, the free disk, its sandboxes and the limits you set. And what happens inside the containers the runner made for the platform's agents. It cannot run anything on the machine outside those containers. See [On your machine](/docs/security#on-your-machine).
 
 ## Can I read a secret's value back?
 

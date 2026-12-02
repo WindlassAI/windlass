@@ -22,6 +22,10 @@ Plans, one `model_plan` row each:
   is asked, and the key runs the OpenAI key's version of the model for one turn. Windlass's limits, wherever it runs, are the
   plan's (`accountLocation` in `server/src/actors/provider-accounts.ts`).
 
+An agent with `ownMachineLogin` (`server/src/sandbox/harnesses.ts`) can instead keep its own login on a paired machine
+(`windlass-runner login <id>`, or the CLI's `connect <id> --this-machine`). That login never reaches this folder: it
+wins on that machine and pays as its plan provider's sign-in.
+
 ## Quick commands
 
 Run one command from the repository root.

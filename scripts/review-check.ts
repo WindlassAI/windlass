@@ -663,13 +663,13 @@ test("a requested review keeps every finding in full with the link to Windlass",
 test("screenshot links on a review comment expose only names and counts on the parent item URL", () => {
 	const render = (rows: { label: string; count: number }[]) => reviewRunComment("i_test", [reviewer], repo, rows);
 	const rows = [
-		{ label: "Part 2: Render the table as a PDF", count: 2 },
-		{ label: "Part 3: [Preview] @team", count: 1 },
+		{ label: "Subtask 2: Render the table as a PDF", count: 2 },
+		{ label: "Subtask 3: [Preview] @team", count: 1 },
 	];
 	const html = renderGfm(render([...rows, { label: "No pictures", count: 0 }]));
 	const section = html.slice(html.indexOf("<strong>Screenshots</strong>"));
-	assert.match(section, /Part 2: Render the table as a PDF, 2 screenshots →/);
-	assert.match(section, /Part 3: \[Preview\].*1 screenshot →/);
+	assert.match(section, /Subtask 2: Render the table as a PDF, 2 screenshots →/);
+	assert.match(section, /Subtask 3: \[Preview\].*1 screenshot →/);
 	assert.equal([...section.matchAll(/href="([^"]*)"/g)].length, 2);
 	for (const [, url] of section.matchAll(/href="([^"]*)"/g)) assert.equal(url, config.origins[0] + "/items/i_test");
 	assert.doesNotMatch(section, /<img|@team|No pictures/);

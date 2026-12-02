@@ -51,16 +51,16 @@ export function repairKind(key: string): RepairKind | null {
 
 /** Why the factory added a repair part, and what it fixes, in a sentence. */
 export const REPAIR_WHY: Record<RepairKind, string> = {
-	review: "This part addresses changes requested in review before the feature is checked again.",
-	ci: "Added by the factory: the feature's CI failed after its parts were integrated. This part fixes the failing checks.",
+	review: "This subtask addresses changes requested in review before the feature is checked again.",
+	ci: "Added by the factory: the feature's CI failed after its subtasks were integrated. This subtask fixes the failing checks.",
 	conflict:
-		"Added by the factory: the feature branch no longer merges cleanly with its base. This part merges the base in and resolves the conflicts.",
+		"Added by the factory: the feature branch no longer merges cleanly with its base. This subtask merges the base in and resolves the conflicts.",
 };
 
-/** A part as its feature's page names it: "Part 2: Render the table as a PDF", "Repair: Fix failing feature checks". */
+/** A part as its feature's page names it: "Subtask 2: Render the table as a PDF", "Repair: Fix failing feature checks". */
 export function partName(plan: Pick<FeaturePlan, "subtasks"> | null | undefined, key: string, title: string): string {
 	const index = plan ? plan.subtasks.findIndex(task => task.key === key) : -1;
-	if (index >= 0) return `Part ${index + 1}: ${title}`;
+	if (index >= 0) return `Subtask ${index + 1}: ${title}`;
 	return repairKind(key) ? `Repair: ${title}` : title;
 }
 

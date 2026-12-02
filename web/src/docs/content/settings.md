@@ -2,43 +2,50 @@
 
 Choose **Settings** in the top bar (in the account menu on a phone). What you save here holds for every agent of yours, whatever the repository. What you save for one repository is under **Saved settings**, beside its name in the Factory's list of repositories.
 
+Settings has four groups:
+
+- **Account**: your **Sign-in** methods, your **Plan** where the platform has plans, **Sign out everywhere**, and your **Account id** with a copy button. Under **Sign-in**, **Link** adds GitHub or Google as another way into the same account, and **Unlink…** removes one. The last method cannot be unlinked.
+- **Models**: what your work builds and plans with. See below.
+- **Tools**: your own [MCP servers](#mcp-servers) and [secrets](#secrets).
+- **Integrations**: GitHub, GitLab, Linear, Jira and Slack, then API tokens, schedules and webhooks. Each appears only where the platform offers it.
+
 ### Where each choice lives
 
-Three places choose what runs, each saving as soon as you change it:
+Four places choose what runs, each saving as soon as you change it:
 
-- **Machines → Where work runs**: the default place, Hosted or one of your machines. For a machine, what happens when it is offline: **Wait for it**, or **Offer Hosted**, where the item asks you before it moves. Nothing moves to another place, payer or sandbox without asking. See [Where work runs](/docs/machines#where-work-runs).
+- **Machines → Where work runs**: the default place, Hosted or one of your machines. For a machine, what happens when it is offline: **Wait for it**, or **Offer Hosted**, where the item asks you before it moves. Where work runs on Hosted and the platform has several sizes, **Hosted size** is here too. Nothing moves to another place, payer or sandbox without asking. See [Where work runs](/docs/machines#where-work-runs).
 - **Connections**: what pays for each agent, hosted and on each of your machines: your plans and your API keys, or an agent's own login on a machine. See [Connections](#connections).
-- **Settings → Models** has two choices. **Builds with** sets the agent, model and effort. **Plans & reviews with** sets the Windlass model and effort for planning and summaries, and for the review of what Windlass builds. Work another agent builds is reviewed by that agent, on the model it builds with; its approval never merges on its own. **Same as building** uses the usual Windlass model.
-- **A repository's Overrides**: a different place, build agent, planning model or hosted sandbox for that repository only.
+- **Settings → Models**. **Builds with** sets the **Model**, **Effort** and, optionally, the **Agent**: the agent otherwise follows from the model and what you connected. **Plans & reviews with** sets the **Planning model** and effort Windlass plans, summarizes and reviews with. Its default, **Same as building**, plans on the model you build with. It shows only where Windlass plans: where another agent builds and nothing pays for Windlass, a line says that agent plans, reviews and summarizes its own work, on the model it builds with. Its approval of a review never merges on its own.
+- **A repository's Overrides**: a different place, agent, planning model or hosted size for that repository only.
 
-An item's own choice comes first, then the repository's, then yours, then the deployment's. The composer and each part of a plan show one line of what will run and where it comes from, for example "nas · Codex · Astra — your default", with **Change** for that item only.
+An item's own choice comes first, then the repository's, then yours, then the deployment's. The composer and each subtask of a plan show one line of what will run and where it comes from, for example "nas · Codex · Astra — your default", with **Change** for that item only.
 
 ### Connections
 
 Choose **Connections** in the top bar (in the account menu on a phone). The page has four parts:
 
 - **Your connections**: one row for each plan and API key, connected ones first. A connected row says which agents it runs on Hosted, for example "Runs Windlass, Claude Code and OpenCode" on an Anthropic key, and how many models it offers. Only the row that pays for what runs your work says **Used by**. A key that stands behind a plan says **Backup for Claude Code when the plan can't pay**. A ChatGPT plan with plans off for your account says **Pays only on your own machines** where the deployment lets you pair machines. Every row has the same layout and actions: **Check** (which reads a key or a plan again; on the ChatGPT plan it rereads the account and, where plans are on, its models), then **Reconnect** and **Disconnect** for a plan, or **Replace…** and **Remove…** for a key. A Claude plan whose token Anthropic no longer accepts says **Check failed** and pays for nothing until a check passes or you reconnect it. A row whose plan or key a saved Pay with choice leaves unused says so, for example "Claude Code is set to pay with your key only.", with a link to change it, and shows **Not in use** rather than **Connected**. A plan that is not connected has no card; where a saved choice needs it, the key's row says so in full and offers to let the key pay again. Until the Pay with choices have been read, the rows say only what is connected; if they cannot be read, the page says so, with **Retry**. A row that is not connected has one button: **Connect** or **Add key…**. One plan or key is enough.
-- **What runs your work**: one line with the agent, model and payer used when nothing is chosen, for example "Windlass on GPT-6.1 Sol, paid by your ChatGPT plan." Where nothing pays, the line says so first, for example "Nothing pays for Windlass on GPT-6.1 Sol yet.", then why and what to do. It appears once your connections, machines, Pay with choices and models have been read; a read that failed says so, with **Retry**. Change the agent in **Settings → Models**, or for one item when you start it.
-- **Machines** (once you have paired one): each machine's agents, and what pays for each there. **Same as Hosted** means it pays as on Hosted; otherwise **This machine's own login**, **Own sign-in**, **Sign in needed** or **Couldn't check**. Claude Code can keep a login of its own on a machine: see [Claude Code's own login on this machine](/docs/machines#claude-codes-own-login-on-this-machine).
+- **What runs your work**: one line with the agent, model and payer used when nothing is chosen, for example "Windlass on GPT-6.1 Sol, paid by your ChatGPT plan." Where nothing pays, the line says so first, for example "Nothing pays for Windlass on GPT-6.1 Sol yet.", then why and what to do. It appears once your connections, machines, Pay with choices and models have been read; a read that failed says so, with **Retry**. Change the agent in **Settings → Models**, or for one item when you start it. Under the line, **Where something won't work** lists any other part of the work that nothing you connected can run, such as planning Plan first items or reviewing the work, and why.
+- **Machines** (once you have paired one): each machine's agents, and what pays for each there. **Same as Hosted** means it pays as on Hosted; otherwise **This machine's own login**, **Own sign-in**, **Nothing pays yet**, **Sign in needed** or **Couldn't check**. An agent the machine lacks is listed as not on this machine, with **Set up on Machines**. Claude Code and Codex can keep a login of their own on a machine, chosen here: see [Claude Code's own login on this machine](/docs/machines#claude-codes-own-login-on-this-machine) and [Codex's own login on this machine](/docs/machines#codexs-own-login-on-this-machine).
 - **Pay with**: for an agent that can use both a plan and a key, which pays first and what happens when the plan reaches its limit; one card per agent and connected plan, described below.
 
 Hosted uses a connected plan first, then a key. For a plan with a key of the same provider, each agent that runs on it (Windlass and Codex on the ChatGPT plan, Claude Code on the Claude plan) has a card under **Pay with** with two choices that every turn follows from its start, hosted and on your machines:
 
 - **Pay with**: **Plan first, then key** (the default), **Plan only**, or **Key only**. Under **Plan first, then key** only, a tickbox: **If the plan stops, let my key pay**, off by default.
-- **At the plan's limit**: what a turn does when the plan hits its limit: **Wait for the reset**, **Use my key**, or **Ask me**. By default work items wait and your own sessions ask. Without a saved key a limited plan always waits.
+- **At the plan's limit**: what a turn does when the plan hits its limit: **Items wait, sessions ask** (the default), **Wait for the reset**, **Use my key**, or **Ask me**. It applies only under **Plan first, then key** with a saved key; without one a limited plan always waits.
 
 **Pay with** lists **Plan first, then key (default)** once, whether you chose it or not. With it, your key pays at the plan's limit as **At the plan's limit** says. When a connected plan cannot pay at all (it stopped working, failed its check, or is not enabled for hosted runs), every agent stops and tells you, unless you tick **If the plan stops, let my key pay**; then your key pays in those cases. The tickbox does not change **At the plan's limit**, which still decides what happens when the plan reaches its usage limit. **Plan only** never uses the key and **Key only** never uses the plan, so neither shows the tickbox. The line under the choices says what happens at the plan's limit and what happens if the plan stops working.
 
-A plan pays only for your own work, never a teammate's, and only for the real Claude Code or Codex. A plan runs a few turns at once (three by default); more wait for one to finish, like a limit.
+A plan pays only for your own work, never a teammate's, and only for the real Claude Code or Codex. A plan runs a few turns at once (three by default); more wait for one to finish, like a limit, and **At the plan's limit** decides for them too.
 
 A plan's row shows how the platform last saw it:
 
 - **Limited until 14:00**: the plan reached its 5-hour or weekly limit, and the provider said when it resets. **Limited · trying again at 14:00**: the provider named no time, so the platform tries again then, and waits longer each time it is still limited.
 - **Stopped working**: the provider refused the plan's token twice in a row. Choose **Reconnect** and run the command again. Until then, turns use your key where Pay with allows, or say so.
 
-A work item waiting for a limited plan says so on its page, for example "Your Claude plan is limited until 14:00 UTC. This item starts by itself then." It starts by itself at that time. Where a saved key could pay, **Use my key now** runs its next turn on the key instead, once; **Change rule** leads to the plan's card.
+A work item waiting for a limited plan says so on its page, for example "Your Claude plan is limited until 14:00 UTC. This item starts by itself then." It starts by itself at that time. Where a saved key could pay, **Use my key now** runs its next turn on the key instead, once; **Change who pays** leads to the agent's card under **Pay with**.
 
-In your own session, a prompt sent while the plan is limited asks first when your rule is **Ask me** (the default): **Use my key this time** sends it on your key, and **Wait** keeps it in the composer so you can send it after the reset. With **Wait for the reset** the composer says until when and keeps your message.
+In your own session, a prompt sent while the plan is limited asks first when your rule is **Ask me** (the default for sessions): **Use my key this time** sends it on your key, and **Wait** keeps it in the composer so you can send it after the reset. With **Wait for the reset** the composer says until when and keeps your message. The key pays this way only while the plan is limited or busy, and never under **Plan only**; where the plan can pay, the turn runs on the plan.
 
 Windlass has the same two choices, for its ChatGPT plan and your OpenAI key. With **Plan first, then key** its ChatGPT models run on the plan, and at the plan's limit your OpenAI key can pay: it runs the key's version of the same model, such as `openai/gpt-5` for `gpt-5`, where the key offers it. **Use my key this time** (or **Use my key now** on an item) does that for one turn. As for every agent, under the default the key pays for a plan model only at the limit, and only as **At the plan's limit** says; with **If the plan stops, let my key pay** ticked it also pays when the plan cannot. With **Key only** Windlass lists and runs only your keys' models; with **Plan only**, only the plan's. A model under a provider (such as `openai/gpt-5` or `anthropic/claude-sonnet-5`) always runs on that provider's key, so **Plan only** does not run it. Windlass's turns do not count toward the plan's few turns at once. Windlass's limits on the ChatGPT plan show in the plan's row, as Codex's do.
 
@@ -46,7 +53,11 @@ When a hosted agent in the composer is not connected, it says so and links to th
 
 ### Model providers
 
-**Connect**, on the ChatGPT plan row under **Connections → Your connections**, shows a command to run in a terminal on your own computer (Node 18 or later):
+Under **Connections → Your connections**, choose **Add key…** for OpenAI, Anthropic, Google Gemini or OpenRouter. You can save one key per provider. Windlass stores it encrypted, checks it with the provider and shows its last four characters and the number of models found. Use **Check**, **Replace…** or **Remove…** to manage it later.
+
+These keys authorize model requests on your behalf. The platform stores them encrypted, shows only the last four characters, and uses a per-turn relay to keep the key outside the sandbox. Removing or replacing a key stops new requests through leases for the old key. Hosted sandboxes use these keys where no connected plan pays: Claude Code your Anthropic key, Codex your OpenAI key, and OpenCode the key for the selected provider. On a paired machine, Claude Code and Codex use your plans and keys as on Hosted, and OpenCode uses its own logins there and your keys for the other providers. Windlass uses your API key for the models listed under that provider, and your ChatGPT sign-in for your plan's models.
+
+For the ChatGPT plan, **Connect** on its row under **Connections → Your connections** shows a command to run in a terminal on your own computer (Node 18 or later):
 
 ```sh
 npx @windlassai/cli connect codex
@@ -58,7 +69,7 @@ This connection is your **ChatGPT plan**. Windlass's ChatGPT models run on it. W
 
 ### Connect your Claude plan
 
-Where the platform offers it, the **Claude plan** row under **Connections → Plans** lets hosted Claude Code run on your Claude Pro or Max plan instead of an API key. Choose **Connect**, then run the command it shows in a terminal on your own computer:
+Where the platform offers it, the **Claude plan** row under **Connections → Your connections** lets hosted Claude Code run on your Claude Pro or Max plan instead of an API key. Choose **Connect**, then run the command it shows in a terminal on your own computer:
 
 ```sh
 npx @windlassai/cli connect claude
@@ -66,17 +77,13 @@ npx @windlassai/cli connect claude
 
 The command shows a code and opens a Windlass page in your browser. Check that the page shows the same code, then choose **Approve**; choose **Deny** if you did not just run the command yourself. After you approve, the command runs `claude setup-token` (installing Claude Code through npx if needed). Sign in to Claude there, and the command hands the token it prints to your account. Windlass checks it with Anthropic, keeps it encrypted, and shows the account it belongs to, for example "Connected as a@b.com · Max". The token never enters a sandbox. A code expires after three minutes if you do not approve it; once approved, the command has ten minutes to hand the token over. **Reconnect** replaces the token and **Disconnect** removes it; turns already running on the old one stop within a minute.
 
-Claude Code's models on the plan are the ones it offers in its first turn on the plan; until then it offers only **Agent default**.
+Claude Code's models on the plan are, at first, the ones Anthropic lists for the token when you connect or check it, as Claude Code names them (such as `sonnet` or `opus`). From its first turn on the plan they are the ones Claude Code itself offers.
 
-For a self-hosted platform, add `--platform https://your-platform` to the command.
-
-In **Connections → API keys**, choose **Add key…** for OpenAI, Anthropic, Google (Gemini) or OpenRouter. You can save one key per provider. Windlass stores it encrypted, checks it with the provider and shows its last four characters and the number of models found. Use **Check**, **Replace…** or **Remove…** to manage it later.
-
-These keys authorize model requests on your behalf. The platform stores them encrypted, shows only the last four characters, and never puts them in a sandbox. Removing or replacing a key stops new requests with the old one. Hosted sandboxes use these keys where no connected plan pays: Claude Code your Anthropic key, Codex your OpenAI key, and OpenCode the key for the selected provider. On a paired machine, Claude Code and Codex use your plans and keys as on Hosted, and OpenCode uses its own logins there and your keys for the other providers. Windlass uses your API key for the models listed under that provider, and your ChatGPT sign-in for your plan's models.
+For a self-hosted platform, add `--platform https://your-platform` to the command. To keep a Claude Code or Codex login on one paired machine only, run `connect claude --this-machine` or `connect codex --this-machine` on that machine instead; see [What pays on your machine](/docs/machines#what-pays-on-your-machine).
 
 ### MCP servers
 
-Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first. **Run this server's tools without asking** is on for a server you add: the platform answers for you, and each call still shows in the timeline with a line that says it was allowed for you. Turn it off to have Windlass ask before each call. A server saved before keeps its setting.
+Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first. **Run this server's tools without asking** is on for a server you add: the platform answers for you, and each call still shows in the timeline with a line that says it was allowed for you. Turn it off to have Windlass ask before each call. A server is given **As JSON**, as Windlass's configuration takes one (a snippet from a server's README can be pasted as it is), or **At an address** with an optional header. `${NAME}` in a value of `env` or `headers` reads one of your account's secrets; write no credential into the definition itself. A server that reads a secret you have not saved says **Needs** and its name, with **Add secret**. **Change…** edits or deletes a server.
 
 Windlass asks before a call only in its Ask mode. In Full, the mode a work item runs in, it asks about no tool, so the setting changes nothing there.
 
@@ -101,14 +108,18 @@ A change holds from each agent's next turn. An account can keep 20 servers. A se
 
 ### Secrets
 
-Account secrets go to MCP servers and to the agent's commands, for every agent of yours. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
+Account secrets go to MCP servers and to the agent's commands, for every agent of yours. A repository's setup command never gets an account secret. A repository secret with the same name takes precedence for that repository's agents. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
+
+### GitHub
+
+**Connect GitHub…** installs the Windlass app on your GitHub account or an organization, and you choose the repositories it may reach. Agents see only those, and hand their work back as pull requests. Once connected, the card lists each account the app is installed on, with **Repositories** to change its choice at GitHub, and **Add an account** installs it on another. **Disconnect…** is in the card's **⋯** menu.
 
 ### GitLab
 
 GitLab appears under **Settings → Integrations** only when the deployment operator has [configured OAuth](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#gitlab) for one GitLab instance.
 
 1. Choose **Connect GitLab…** and approve access on GitLab. This connects your GitLab account for project work; it does not change how you sign in to Windlass.
-2. Back in Settings, search for a project, choose its namespace and name, then select **Save project**. You need Maintainer access or higher so Windlass can register the project webhook. Settings shows the selected project and its default branch.
+2. Back in Settings, pick the project from the list (type to search it), then select **Save project**. You need Maintainer access or higher so Windlass can register the project webhook. Settings shows the selected project and its default branch.
 
 Your GitLab sign-in never enters a sandbox. For each clone, fetch or push, Windlass creates a short-lived project access token for that project, with read access to clone or write access to push, and revokes it when the operation ends. Maintainer access is also needed for this. On GitLab.com, project access tokens need a Premium or Ultimate plan. On self-managed GitLab any plan works, unless an administrator or group owner has turned them off. Without them, the item stops and says what is needed, and nothing is cloned or pushed.
 
@@ -116,21 +127,21 @@ Windlass generates a secret for the project hook; you do not need to enter one. 
 
 If GitLab stops accepting the connection (you revoked it, or it expired), Windlass forgets it and Settings asks you to reconnect. Connect again and save the project.
 
-Choose **Disconnect…** and confirm to forget the connection and selected project. Windlass no longer accepts events for that connection. Your GitHub connection is unchanged.
+Choose **Disconnect…** in the card's **⋯** menu and confirm to forget the connection and selected project. Windlass no longer accepts events for that connection. Your GitHub connection is unchanged.
 
 ### Linear
 
-Where Linear is available, connect your workspace and map each team to a GitHub repository. **Disconnect…** removes its mappings and stops new filings. Existing items stay. Label an issue `windlass` or assign it to the Windlass app. Use `windlass-quick` or `windlass:quick` for Quick mode. Linear's connection acts as the Windlass app, not as you, so right after connecting Windlass asks you to sign in to Linear as yourself once more to [link your account](#linked-accounts). See [From a Linear issue](/docs/factory#from-a-linear-issue).
+Where Linear is available, choose **Connect Linear…**, then **Map team** to map each team to a GitHub repository. **Disconnect…** removes its mappings and stops new filings. Existing items stay. Label an issue `windlass` or assign it to the Windlass app. Use `windlass-quick` or `windlass:quick` for Quick mode. Linear's connection acts as the Windlass app, not as you, so right after connecting Windlass asks you to sign in to Linear as yourself once more to [link your account](#linked-accounts). See [From a Linear issue](/docs/factory#from-a-linear-issue).
 
 ### Jira Cloud
 
-Connect Jira, approve access in Atlassian, then choose a site. Under **Jira Cloud**, map a project to a writable GitHub repository. Remove a mapping or choose **Disconnect Jira** to stop filing. Existing items stay. Connecting also [links](#linked-accounts) the Jira account you approved with. See [From a Jira issue](/docs/factory#from-a-jira-issue).
+Choose **Connect Jira…**, approve access in Atlassian, then choose a site. Under **Jira Cloud**, **Map project** maps a Jira project to a GitHub repository you can push to. Remove a mapping or choose **Disconnect Jira…** to stop filing. Existing items stay. Connecting also [links](#linked-accounts) the Jira account you approved with. See [From a Jira issue](/docs/factory#from-a-jira-issue).
 
 ### Slack
 
 Choose **Connect Slack…**, approve the workspace, and invite Windlass to a public or private channel. In Settings, choose **#channel** and a repository you can push to, then **Map channel**. Installing the app [links](#linked-accounts) your own Slack account. Disconnecting removes the bot token, the workspace's linked accounts and mappings. Existing items stay. See [From Slack](/docs/factory#from-slack).
 
-**Post plan and question details** is set per channel. Every member of the channel can read what Windlass posts there. With it on, Windlass posts the plan's goal, parts, checks and budget, and a question's text. With it off, Windlass posts links and choice buttons, with a line in its own words for what is needed ("the agent could not run") and nothing taken from the plan or the question. A new mapping turns it on for a public repository and off for a private one.
+**Post plan and question details** is set per channel. Every member of the channel can read what Windlass posts there. With it on, Windlass posts the plan's goal, subtasks, checks and budget, and a question's text. With it off, Windlass posts links and choice buttons, with a line in its own words for what is needed ("the agent could not run") and nothing taken from the plan or the question. A new mapping turns it on for a public repository and off for a private one.
 
 Slack appears only when the deployment operator has [configured the Slack app](https://github.com/WindlassAI/windlass/blob/main/docs/configuration.md#slack).
 
@@ -155,7 +166,7 @@ A sign-in's return works only for the Windlass account that started it, and a pr
 
 ### API tokens
 
-Where the platform offers work items, you can make up to 20 API tokens for scripts that work with your work items. Choose what each token may do:
+Where the platform offers work items, you can make up to 20 API tokens for scripts that work with your work items. Choose **New token…**, give it a name that says where it is used, and choose what it may do:
 
 - **File work items** files items on your repositories.
 - **Read work items** lists your items and reads where each one is.
@@ -164,38 +175,40 @@ Where the platform offers work items, you can make up to 20 API tokens for scrip
 
 To file an item, send `POST /api/items` with the header `Authorization: Bearer <token>`. See [From the API](/docs/factory#from-the-api). To give a token to Claude Code, Claude Desktop or Cursor, see [From an MCP client](/docs/factory#from-an-mcp-client).
 
-A token works until you revoke it. Choose **Revoke token** to stop it at once. Work items it filed stay.
+The token is shown once, when you make it: copy it then. The platform keeps only a digest of it. A token works until you revoke it. Choose **Revoke token** to stop it at once. Work items it filed stay.
 
 ### Schedules
 
-Where the platform offers schedules, **Schedules** files a work item on a timer, for example "Every Monday at 09:00, update dependencies in acme/web". Each row shows when it runs next and what its last run came to, with **Run now**, **Pause** or **Resume**, **Edit…** and **Delete…**. See [From a schedule](/docs/factory#from-a-schedule).
+Where the platform offers schedules, **New schedule…** files a work item on a timer and starts it, as if you filed it yourself, for example "Every Monday at 09:00, update dependencies in acme/web". A schedule runs at most once an hour, and skips a run while the item it filed before is still open. An account can keep 20. Each row shows when it runs next and what its last run came to, with **Run now**, **Pause** or **Resume**, **Edit…** and **Delete…**. See [From a schedule](/docs/factory#from-a-schedule).
 
 ### Webhooks
 
-Where the platform offers webhooks, **Webhooks** gives another tool an address to post alerts to, for example "Point Sentry's alert webhook here". Each delivery files a work item. The address, and a Windlass signing secret, are shown once. **Signing…** adds Sentry's or PagerDuty's secret later or makes a new Windlass secret, and **Revoke…** stops the address at once. See [From a webhook](/docs/factory#from-a-webhook).
+Where the platform offers webhooks, **New webhook…** gives another tool an address to post alerts to, for example "Point Sentry's alert webhook here". Each delivery files a work item on the repository you choose. Choose who signs its deliveries: **Windlass signature**, **Sentry**, **PagerDuty**, or **No signing** for tools such as Grafana or Alertmanager that cannot sign. Anyone who learns an unsigned address can post to it, so its deliveries file drafts that wait for you to start them. The address, and a Windlass signing secret, are shown once. An account can keep 20. **Signing…** adds Sentry's or PagerDuty's secret later or makes a new Windlass secret, and **Revoke…** stops the address at once. See [From a webhook](/docs/factory#from-a-webhook).
 
 ### Plans and billing
 
-Where the platform has plans, **Plan** at the top of Settings shows your plan, the hosted minutes you've used since your last reset, and **Upgrade to Pro** or **Manage billing**.
+Where the platform has plans, **Plan** under **Settings → Account** shows your plan, what it includes, when it resets, and on Pro its overage and spend cap. On Free it offers **Upgrade to Pro**, which opens the **Plans** page; otherwise **Manage billing** and **Compare plans**.
 
 A **hosted minute** is one minute of a Medium sandbox on the platform (2 vCPU, 4 GiB). A small one counts half and a large one twice. Agents on your own machines are never counted, on any plan.
 
 | | Free | Pro |
 | --- | --- | --- |
-| Price | $0 | $15 a month, or $144 a year ($12 a month) |
+| Price | $0 | Monthly or yearly, as the **Plans** page shows it |
 | Your own machines | Unlimited runs, up to 3 machines | Unlimited runs, up to 10 machines |
 | Hosted minutes | 120 a month | 1,800 a month |
 | Hosted at once | 1 | 5 |
+| Hosted sandboxes kept | 2 | 10 |
 | Sandbox sizes | Small, Medium | Small, Medium, Large |
 | Features over two repositories | No | Yes |
-| Items filed from GitHub, Linear, Jira and Slack together | 20 a day | 100 a day |
+| Items filed from connected services (GitHub, GitLab, Linear, Jira, Slack, schedules and webhooks together) | 20 a day | 100 a day |
 | Past the included minutes | Hosted agents stop until the month resets | Monthly Pro bills $0.006 a minute up to your spend cap. Yearly Pro stops at 1,800 minutes a month. |
 
 - **Reset dates.** Free resets at 00:00 UTC on the first of the month. Pro starts when your subscription starts. Monthly Pro resets at the end of your billing period. Yearly Pro resets on each monthly anniversary, on the last day of a shorter month. Settings shows your next reset.
 - **Near the limit** the Factory shows how many of your minutes you've used. **At the limit** hosted agents can't start, and a running turn stops when the time it holds is over, with its files kept. Agents on your own machines keep running.
 - **Spend cap.** On monthly Pro, minutes past the included 1,800 are billed at $0.006 each, up to the cap. The cap starts at $20 per billing period. Set it lower under **Spend cap**, or to $0 for no overage. At the cap hosted agents stop until the period resets, so you're never billed past it.
 - **Yearly Pro** has no overage or spend cap. Switch to monthly Pro for overage.
-- **Upgrade** opens the payment provider's checkout. Choose **Monthly** or **Yearly** on the **Plans** page first. Pro's limits apply as soon as the payment goes through.
+- **Prices** come from the payment provider's Pro products, in US dollars before any tax the payment page adds. The **Plans** page shows them, and how much **Yearly** saves.
+- **Upgrade.** On the **Plans** page, choose **Monthly** or **Yearly**, then **Upgrade to Pro** (or **Upgrade to Pro, yearly**) to open the payment provider's checkout. Pro's limits apply as soon as the payment goes through.
 - **Manage billing** opens the provider's portal, where you change your card or cancel. A cancelled plan stays Pro until the end of the period you paid for.
 - **If a payment fails or the subscription is paused**, Pro's limits stay for a grace period (seven days unless the platform says otherwise), and Settings says until when. Then the account moves to Free's limits. Nothing is deleted. Kept sandboxes, machines and items stay, and only what can start next follows Free's limits. Use **Manage billing** to resume a paused subscription.
 
@@ -203,25 +216,21 @@ Without plans, the platform's operator sets your limits, and **Usage** shows the
 
 ### Sign out everywhere
 
-**Sign out everywhere** signs you out on every device, including this one. **Also revoke all API tokens and webhooks, and pause every schedule** is checked by default. Clear it to keep your scripts working with their existing tokens and webhooks. Paused schedules are kept; resume the ones you made. Running agents continue, and paired machines keep working. On the **Machines** page, you can [remove a pairing](/docs/machines#remove-a-machine).
+**Sign out everywhere** signs you out on every device, including this one. **Also revoke all API tokens and webhooks, and pause every schedule** is checked by default. Clear it to keep your scripts working with their existing tokens and webhooks. Paused schedules are kept; resume the ones you still want. Running agents continue, and paired machines keep working. On the **Machines** page, you can [remove a pairing](/docs/machines#remove-a-machine).
 
 ## Repository settings
 
-Choose a repository in the Factory's rail, then **Saved settings**. Sections such as **Checks** have a direct address, for example `/repositories/<id>/settings#checks`.
-
-### Overrides
-
-Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted size**. Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
-
-### Work item approvals
-
-**Auto-approve small plans** is an opt-in. See [Automatic plan approval](/docs/factory#automatic-plan-approval).
-
-**Wait for CI on each part** is off by default. With it off, parts can join the feature after their local checks pass, and the Factory watches CI on the assembled branch. Turn it on before the branch opens to have each part also wait for CI on its own push. It applies only where the repository's CI runs on pushes to the parts' branches; otherwise parts join on their saved checks, and the feature's log says so. See [Subtasks](/docs/factory#subtasks).
+Choose a repository in the Factory's rail, then **Saved settings**. The page has five groups: **Work items** (screenshots and approvals), **Workspace** (setup command, checks and environment), **Access** (network, secrets and MCP server approvals), **Overrides** and **Reset**. Most sections have a direct address, for example `/repositories/<id>/settings#checks`; the others are `#screenshots`, `#autonomy`, `#setup`, `#network`, `#secrets`, `#servers` and `#forget`.
 
 ### Screenshots
 
-**Allow screenshots for work items** lets builders and reviewers attach pictures of the app to their work item reports. It is off by default. For a feature, only subtasks marked in the approved plan get a browser.
+**Allow screenshots for work items** lets builders and reviewers attach pictures of the app to their work item reports. It is off by default. Where the platform has screenshots turned off, the switch says so and can only be turned off. For a feature, only subtasks marked in the approved plan get a browser.
+
+### Work item approvals
+
+**Auto-approve small plans** is an opt-in, for plans of up to three subtasks where a reviewer accepts the recommended answer to every open question. See [Automatic plan approval](/docs/factory#automatic-plan-approval). Reviews do not merge by themselves: you merge each pull request.
+
+**Wait for CI on each subtask** is off by default. With it off, subtasks can join the feature after their local checks pass, and the Factory watches CI on the assembled branch. Turn it on before the branch opens to have each subtask also wait for CI on its own push. It applies only where the repository's CI runs on pushes to the subtasks' branches; otherwise subtasks join on their saved checks, and the feature's log says so. See [Subtasks](/docs/factory#subtasks).
 
 ### Setup command
 
@@ -231,7 +240,7 @@ It can be 2,000 characters long. Put a longer one in a script in the repository 
 
 ### Checks
 
-Commands that verify the agent’s changes. Within a turn Windlass can send the agent back three times. For Claude Code, OpenCode and Codex the platform can send it back twice. Codex on the command-sandboxed profile records matching checks as unable to start. A pull request the platform opens says which checks ran and how each ended. Without checks, a pull request says that nothing was verified.
+Commands that verify the agent’s changes. Within a turn Windlass can send the agent back three times. For Claude Code, OpenCode and Codex the platform can send it back twice. A pull request the platform opens says which checks ran and how each ended. Without checks, a pull request says that nothing was verified.
 
 | Limit | Value |
 | --- | --- |
@@ -241,7 +250,9 @@ Commands that verify the agent’s changes. Within a turn Windlass can send the 
 | Time per check | 1 to 3,600 seconds, 120 by default |
 | File patterns | 20, of up to 200 characters each |
 
-The repository can add checks in `.windlass/config.json`. File patterns are comma-separated globs, such as `src/**, test/**`. Pull requests show which checks ran and who set them.
+Each check has a name, a command, **only when these change** (file patterns; empty runs it on any change) and **seconds allowed**. File patterns are comma-separated globs, such as `src/**, test/**`. Tick **show its output in a pull request also when it passes** to see a passing check's output there too; otherwise only a failing check's is shown. Choose **Add a check**, then **Save**. Without saved checks, work items use CI.
+
+The repository can add checks in `.windlass/config.json`. Pull requests show which checks ran and who set them.
 
 Agents on the repository have new checks from their next turn.
 
@@ -255,15 +266,18 @@ There are environments for up to three places where the repository’s sessions 
 | --- | --- |
 | Ready | It passed, under the setup command and checks saved now. New sessions start from it. When a check ran and failed on the default branch's own code (main is red), it is still ready and says so: "Ready · main's checks fail: lint". |
 | Building | A build is running. |
-| Failed | The latest build failed because of the sandbox: setup failed, or the sandbox could not run a check (an **environment problem**, such as a pnpm that is not the one the repository pins). The section shows which check, what kind of problem, and the end of its output. A failed build never replaces the last one that passed: if that one still matches the saved settings, sessions keep starting from it. |
+| Failed | The latest build failed because of the sandbox: the repository could not be cloned, setup failed, the prepared sandbox could not be kept, or the sandbox could not run a check (an **environment problem**, such as a pnpm that is not the one the repository pins). The section shows which check, what kind of problem, and the end of its output. A failed build never replaces the last one that passed: if that one still matches the saved settings, sessions keep starting from it. |
 | Stale | The setup command or the checks changed since it was built, or the image is no longer at that place. Sessions start cold until it is rebuilt. |
+| Build interrupted | The build stopped before it ended, through no fault of the repository. It says **Build interrupted — trying again** and is tried again twice, 90 seconds apart, then says **Build interrupted after two retries**. |
+
+An environment needs a saved setup command: without one the section says to save one first. The first is built where the repository's agents and work items run, after the first of them starts there; **Build one on** a place builds one where there is none yet.
 
 It is rebuilt:
 
-- on a schedule: **Nightly** (the default once a setup command is saved), every 12 hours, every 6 hours, or **Off**;
+- on the **Rebuild** schedule: **Nightly** (the default once a setup command is saved), **Every 12 hours**, **Every 6 hours**, or **Off**;
 - 10 minutes after a push to the default branch (or a merged pull request), at most an hour after the first of several;
 - 2 minutes after you save the setup command or the checks;
-- when you choose **Rebuild** for a place, or **Rebuild all**.
+- when you choose **Rebuild** for a place, or **Rebuild all** where there are several.
 
 A build takes sandbox time like an agent, counts as one of your running agents while it runs, and is held to the same limits. When a limit is reached it waits, says why, and tries again later. It is built only on machines left on **Any feature** under [Let features use it](/docs/machines#let-features-use-it), never on one set to **When named** or **Never**, and waits while a machine is offline. A repository with saved secrets has no environment. Each agent runs on its own image, so an environment is built for the agent of your latest agent or work item on the repository at its place (Windlass where that place cannot run the agent), and the section names it: only that agent's sessions start from it, and another agent's start cold. Once the environment is a day old, a cold start with another agent builds it again for that agent. On this platform an environment is built in one [hosted size](/docs/start-an-agent#hosted-sizes), that of the repository's latest agent or work item here (else its saved size, else **Medium**), and only sandboxes of that size start from it: one of another size starts cold.
 
@@ -277,7 +291,7 @@ Where the platform limits its hosted sandboxes' network (**Restricted**, see Sec
 - **Only this list**: the model API, GitHub and this list, without the hosts the platform allows for every sandbox.
 - **GitHub and the model only**: the model API, GitHub and the platform's own hosts. Dependency installs, package registries and every host of this list fail, and a host an agent asks for cannot be allowed. GitHub stays reachable, so a command with a token of its own can still push to another repository.
 
-Under the control, the page names what the repository's hosted sandboxes reach with the setting and the list, and warns when the repository has a setup command, which runs in the same sandbox. Where the setting would do nothing (the platform gives hosted sandboxes no network but the model API, or its git host cannot be named) there is nothing to choose and the page says why. It is for hosted sandboxes only: on a machine of yours, the runner's `--egress` decides. A cross-repo feature's own agent gets the tightest setting of its repositories and, once one of them is set, only the hosts every one of them allows.
+Under the control, the page names what the repository's hosted sandboxes reach with the setting and the list, and, under **Only this list** or **GitHub and the model only**, warns when the repository has a setup command: it runs in the same sandbox, so an install from any other host fails. Where the setting would do nothing (the platform gives hosted sandboxes no network but the model API, or its git host cannot be named) there is nothing to choose and the page says why. It is for hosted sandboxes only: on a machine of yours, the runner's `--egress` decides. A cross-repo feature's own agent gets the tightest setting of its repositories and, once one of them is set, only the hosts every one of them allows.
 
 A tighter setting reaches a running sandbox at once, and a paused one when it starts again. The agent's **Where it runs** panel names its network on a line of its own, from the moment it is started. The first host its sandbox could not reach under the setting is named in its timeline with the setting as the likely cause, and a link to change it.
 
@@ -318,19 +332,23 @@ A change to the list or the setting applies to each hosted agent from its next t
 
 ### MCP server approvals
 
-An agent asks before it starts an MCP server that the repository names: **Start this project's MCP server "…"?** When you choose **Start it for this project**, the approval is remembered for 30 days. This section lists them. Choose **Forget** to remove one.
+An agent asks before it starts an MCP server that the repository names: **Start this project's MCP server "…"?**, or for a server at an address **Connect to this project's MCP server "…"?**. When you choose **Start it for this project** or **Connect for this project**, the approval is remembered for up to 30 days; **Not now** remembers nothing. This section lists each approval with when it was given and until when it holds. Choose **Forget** to remove one.
+
+### Overrides
+
+Each row shows what this repository's work runs with and where it comes from (set for this repository, your default, or the default): **Place**, **Agent**, **Plans & reviews** where Windlass plans, and **Hosted size** where the platform has several sizes. Choose **Override for this repository** to change one here, with the same fields as your own defaults; **Use your default** removes the override. Without a size saved here or in your defaults, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
 
 ### Delete what is saved
 
-**Delete what is saved…** removes the setup command, the checks, the network list and its requests, the secrets, the defaults and the remembered approvals of the repository at once. Screenshots return to off. The repository's agents are not deleted. This cannot be undone, and a secret's value cannot be read back, so keep a copy of any you still need.
+**Delete what is saved…** removes, at once, the repository's setup command, checks, prepared environments and their schedule, network list, its requests and the **Hosted sandboxes** setting, secrets, overrides and remembered approvals. Screenshots and both work item approval settings return to off. Confirm with **Delete**, or choose **Keep it**. The repository's agents stay, with their conversations and workspaces; a sandbox made after this is set up without what was deleted, and their MCP servers are asked about again. Where nothing is saved, the section says so and has no button. This cannot be undone, and a secret's value cannot be read back, so keep a copy of any you still need.
 
 ## Usage
 
-The **Usage** page shows your effective limits, hosted sandbox time, what your work items' model turns cost today and kept sandboxes. **Models today** prices the day's turns as an item's cost is priced: what your API keys paid, and, where a plan carried turns, what they are worth at API prices, for example "$1.20 on your keys + ≈ $3.40 included in your plans". Model tokens are under **Details**. The deployment operator sets account limits.
+The **Usage** page shows your effective limits, hosted sandbox time, what your work items' model turns cost today and kept sandboxes. At the top are **Hosted time today**, **Models today** and, where sandboxes are priced, **Estimated today**, with your kept sandboxes and how many run now. Where the platform has plans, a block shows the hosted minutes of your plan used since the last reset, with **Manage your plan**. **Models today** prices the day's turns as an item's cost is priced: what your API keys paid, and, where a plan carried turns, what they are worth at API prices, for example "$1.20 on your keys + ≈ $3.40 included in your plans". Model tokens are under **Details**. The deployment operator sets account limits.
 
 ### Daily model tokens
 
-Windlass turns on ChatGPT count input and output once toward the daily model cap, including on paired machines. For Settings-key turns, Usage reports tokens under the selected provider. Hosted time counts for either kind of turn. The allowance resets at 00:00 UTC. If a cap is set and you reach it, running turns finish, new Factory turns wait and new interactive prompts show when you can try again.
+Windlass turns on ChatGPT count input and output once toward the daily model cap, including on paired machines. For turns on your API keys, Usage reports tokens under the selected provider. Hosted time counts for either kind of turn. The allowance resets at 00:00 UTC. If a cap is set and you reach it, running turns finish, new Factory turns wait and new interactive prompts show when you can try again.
 
 ### Sandbox time
 
@@ -342,7 +360,7 @@ When less than a fifth of the day's time is left, the session and the composer w
 
 ### Hosted sandboxes you keep
 
-**Usage** shows your limit for keeping hosted sandboxes, running or paused. The default without plans is five (two on Free, ten on Pro). Sandboxes on your own machines are not counted: **On your machines** lists them, with the only limits a machine has, the ones its owner set on its runner (`--max-running`, `--max-sandboxes`, and the snapshot and mirror disk limits). With none set there is no cap; the machine's slots and free disk decide. To free one, choose **Free…** beside it, then **Free sandbox**. The dialog says what is lost and what is kept: the workspace's files that are not on GitHub go with the sandbox, while the agent, its conversation and, where the platform keeps one, the copy of the agent's memory stay. The agent's next prompt starts a new sandbox. This cannot be undone.
+**Usage** shows your limit for keeping hosted sandboxes, running or paused. The default without plans is five (two on Free, ten on Pro). Sandboxes on your own machines are not counted: **My machines** lists them, with the only limits a machine has, the ones its owner set on its runner (`--max-running`, `--max-sandboxes`, and the snapshot and mirror disk limits). With none set there is no cap; the machine's slots and free disk decide. To free one, choose **Free…** beside it under **Kept sandboxes**, then **Free sandbox** (or **Keep it**). While its agent works the button says **Working**: stop its turn first. The dialog says what is lost and what is kept: the workspace's files that are not on GitHub go with the sandbox, while the agent, its conversation and, where the platform keeps one, the copy of the agent's memory stay. The agent's next prompt starts a new sandbox. This cannot be undone.
 
 A finished, failed or cancelled work item frees its sandboxes, including its subtasks' sandboxes as they end. An item waiting for review or an answer keeps its sandbox for three days after its last activity. Later PR feedback starts a fresh checkout of the published branch. If a new turn reaches the hosted kept limit or a runner’s configured kept limit, Windlass frees the least recently used eligible sandbox there. Working turns are protected, and a personal agent is eligible only after more than three idle days.
 
@@ -350,15 +368,18 @@ A hosted sandbox left behind by an agent that no longer exists takes no place, a
 
 ### Estimated cost
 
-Where the platform's sandboxes are billed by the second, as on E2B, the page shows an estimated cost: the counted seconds times the provider's published price for the sandbox size. Where there are hosted sizes, **Hosted time today** lists each size with its price an hour, and **Today by agent** names each agent's size and prices its time at that size. The daily allowance counts seconds the same whatever the size: a larger sandbox costs more, and uses no more of the allowance. Earlier days in the history are priced at the small size. It is labelled as an estimate. The provider's bill can differ by a few seconds, and by more when a server stops under a running sandbox.
+Where the platform's sandboxes are billed by the second, as on E2B, the page shows an estimated cost: the counted seconds times the provider's published price for the sandbox size. Where there are hosted sizes, **Details** lists each size with its price an hour, and **Today by agent** names each agent's size and prices its time at that size. The daily allowance counts seconds the same whatever the size: a larger sandbox costs more, and uses no more of the allowance. Earlier days in the history are priced at the small size. It is labelled as an estimate. The provider's bill can differ by a few seconds, and by more when a server stops under a running sandbox.
 
 ### Other sections
 
-- **Today by agent**: the day's time, agent by agent.
-- **On your machines**: agents on your machines. They are not counted against your daily sandbox time, running agents or kept sandboxes.
-- **Work items**: what the Factory may run for you at once, and what each item may spend.
+The tabs below the top are:
+
+- **Today by agent**: the day's time, agent by agent, with its estimated cost. **Show held time** adds the time each one holds. Work items are rolled up into one row that leads to **Work items**.
+- **Work items**: what the Factory may run for you at once, and what each item may spend. **All limits** lists the rest, such as items filed from connected services each day.
 - **Summary**: what finished work cost over the last 7, 30 or 90 days, by size and by type, with what was spent on retries and on items that did not finish. See [What finished work costs](/docs/factory#what-finished-work-costs).
-- **The last 14 days**.
+- **Kept sandboxes**: see [Hosted sandboxes you keep](#hosted-sandboxes-you-keep).
+- **My machines**, where the platform pairs machines: agents on your machines. They are not counted against your daily sandbox time, running agents or kept sandboxes.
+- **Last 14 days**: one row a UTC day, today so far included.
 
 ## Limits
 
@@ -387,4 +408,4 @@ These are the deployment defaults without plans or account overrides. Your runne
 
 A question during a turn is one the agent asks while its turn runs, for example to approve a command. The turn holds its sandbox while it waits, so after 10 minutes the question is declined and the agent goes on. In a hosted sandbox an unanswered approval ends the turn after 5 minutes instead, and the sandbox pauses until you send a prompt. A work item never asks this way: its questions end the turn and wait for days if need be.
 
-Work items have their own budgets and one shared limit on items filed from GitHub, Linear, Jira and Slack. See [Factory limits](/docs/factory#limits). On your own machines, your runner sets sandbox limits. Windlass shares the daily model cap shown on Usage. See [Runner reference](/docs/runner#run-options).
+Work items have their own budgets and one shared daily limit on items filed from connected services: GitHub, GitLab, Linear, Jira, Slack, schedules and webhooks together. See [Factory limits](/docs/factory#limits). On your own machines, your runner sets sandbox limits. Windlass shares the daily model cap shown on Usage. See [Runner reference](/docs/runner#run-options).

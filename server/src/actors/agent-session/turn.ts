@@ -1171,7 +1171,7 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 								(filed, answer) => {
 									if (!t.open || withdrawn.aborted) throw new Error("The report call ended.");
 									if (meta.origin?.subtaskScreenshots && !filed.screenshots.length)
-										throw new Error("This part requires screenshot evidence.");
+										throw new Error("This subtask requires screenshot evidence.");
 									item.report = filed;
 									meta.report = { ...filed, run: Number(item.row.key.split(":")[1]) };
 									note(
@@ -2513,11 +2513,11 @@ export function missingScreenshots(
 	if (cannot) return `${cannot}.`;
 	if (meta.place.kind === "hosted")
 		return hostedAgentScreenshots(meta.harness, config.hostedAgentScreenshots)
-			? `This sandbox has no working screenshot tool. If it was made before screenshots were allowed here${agent ? ` or ${name}’s screenshots image was listed` : ""}, run this part in a new sandbox; otherwise check the deployment’s ${agent ? `${name} ` : ""}screenshots image.`
-			: `Hosted sandboxes on this deployment have no ${name} screenshots image. Run this part on a machine that has one, or choose Windlass.`;
+			? `This sandbox has no working screenshot tool. If it was made before screenshots were allowed here${agent ? ` or ${name}’s screenshots image was listed` : ""}, run this subtask in a new sandbox; otherwise check the deployment’s ${agent ? `${name} ` : ""}screenshots image.`
+			: `Hosted sandboxes on this deployment have no ${name} screenshots image. Run this subtask on a machine that has one, or choose Windlass.`;
 	if (sandbox.runnerScreenshots === true)
 		return "The sandbox was made from the screenshots image, but its screenshot tool does not run. Check the runner’s pinned screenshots image.";
 	if (machineScreenshots(report ?? undefined, meta.harness))
-		return "This sandbox was made without screenshots, and a new one on this machine would have them. Run this part in a new sandbox.";
+		return "This sandbox was made without screenshots, and a new one on this machine would have them. Run this subtask in a new sandbox.";
 	return `This machine’s runner makes ${name} sandboxes without screenshots. Start it with --screenshots${agent ? `, and update it if it has no ${name} screenshots image` : ""}.`;
 }

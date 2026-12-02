@@ -8,10 +8,11 @@ details.
   deployment use the [self-host kit](../deploy/selfhost/README.md) or [operating.md](operating.md).
 - **ChatGPT sign-in for a hosted service needs OpenAI's agreement.** The flow used here is the one OpenAI
   documents for open-source, self-hosted apps.
-- **The hardened profile does not ask about commands.** Windlass runs there with `--approval full`, since without
-  its own sandbox every command would otherwise need an answer. Two exceptions: it asks before starting a
-  project's MCP server, and after an MCP server's first result, which it does not trust, it asks about commands
-  again ([A project's MCP servers](github-and-repositories.md#a-projects-mcp-servers)).
+- **Windlass does not ask about commands in Full.** A session starts in **Full** (`--approval full`): the sandbox
+  is the boundary, and nothing inside it confines commands. **Ask** asks before writes, commands, network access
+  and MCP calls. Windlass's taint rule is off, so content it reads partway through a turn changes nothing it may
+  do ([No command sandbox in the image](architecture.md#no-command-sandbox-in-the-image)). It still asks before
+  starting a project's MCP server ([A project's MCP servers](github-and-repositories.md#a-projects-mcp-servers)).
 - **Prompts, agent creation and work-item creation accept idempotency keys.** For the work-item API, send the key in the `Idempotency-Key` header. Several other actions set a value,
   or go by something the call names (a question's id, a ticket, a secret's name), so a repeat does nothing
   a second time; some of them answer a repeat with a refusal where the first attempt had succeeded
@@ -27,7 +28,7 @@ details.
 - **A user's limits are per account, and the demo makes accounts.** Every demo sign-in is a user of its
   own, with its own account limits, so where the demo is on, the two limits bound
   what one account uses and not what a visitor does. What bounds that is the deployment's own cap on
-  sandboxes running at once (`WLP_E2B_MAX_RUNNING`).
+  sandboxes running at once (`WLP_HOSTED_MAX_RUNNING`).
 - **Counted sandbox time can differ from the provider’s bill.** The count is the session's own measurement, and differs from
   the provider's bill by seconds in ordinary use and by up to a hold when a server dies ("Usage and
   limits" has the cases). Nothing compares the two by itself: the log has one line per entry, and E2B's
@@ -35,10 +36,12 @@ details.
 - **What a machine reports is what the platform shows.** A session on a user's own machine runs its checks
   there, and its pull request's section says that this is what that machine reported. The platform does
   not control the machine: whoever runs it can change what runs there and what it reports, and can read
-  what its sessions are handed (the repository, the saved secrets it is sent, a turn's access token).
-- **A machine that is offline when its user forgets the ChatGPT sign-in is never told.** The runners that
-  are connected then remove the token files of running turns; an offline one keeps what it has until each
-  token expires, within the hour ([Machines of your own](machines.md) says how its owner removes them sooner).
+  what its sessions are handed (the repository, the saved secrets it is sent, the token a plan relay there
+  holds for a turn).
+- **Forgetting the ChatGPT sign-in does not withdraw a token already handed out.** A plan relay that holds a
+  turn's token, hosted or on a machine, keeps it until the turn's next look at the plan, within a minute
+  ([Forgetting the ChatGPT sign-in](machines.md#forgetting-the-chatgpt-sign-in)). Where the model relay is off
+  (`WLP_MODEL_RELAY=off`), a token a command already read from its file works for the rest of its hour.
 - **Pairing has one budget for the deployment.** The routes a runner calls see no client address they
   could trust, so the pairings that are started are limited per machine key and in 64 groups a key cannot
   choose. Someone who makes many keys can use up the deployment's starts for ten minutes; the machines that
@@ -64,25 +67,25 @@ details.
   the token in the address of some requests (`rvt-token`, or after the actor's id), where a proxy's log may
   keep it. A server whose token the engine refuses for another reason than its age goes on handing it out
   until half of its life is gone, or until the server is restarted.
-- **An access token that was handed out stays valid until it expires.** Forgetting a sign-in removes it and the
-  token files of running turns, but a token a command already read in the hardened profile works for the rest of
-  its hour.
-- **The test suites never call E2B.** They run the E2B provider on a stand-in for E2B's service. Live checks are separate, including `scripts/e2b-check.ts`, `scripts/e2b-backup-check.ts`, the live snapshot check and the E2B model relay check ([testing.md](testing.md#the-checks-by-what-they-need)).
+- **The test suites never call E2B or Daytona.** They run each provider on a stand-in for its service. Live checks are separate, including `scripts/e2b-check.ts`, `scripts/e2b-backup-check.ts`, the live snapshot check and the E2B model relay check ([testing.md](testing.md#the-checks-by-group)).
 - **A lost sandbox's files stay lost.** What comes back is the agent's memory of the conversation, not the
   workspace: the agent remembers files that are no longer there, and finds that out when it looks. A
   repository the session was launched with is cloned again.
 - **A machine's copies of its agents' conversations are as private as the machine.** They are in a Docker
   volume of the runner's (`wlp-machine-<id>-backups`), not encrypted by the platform; whoever can read the
-  machine's Docker volumes can read them. A deleted session's copy stays until the runner is next connected
-  with a release that keeps copies, and removing a machine without "remove sandboxes" leaves them. The
+  machine's Docker volumes can read them. A deleted session's copy stays until the runner is next connected,
+  and removing a machine without "remove sandboxes" leaves them. The
   volume holds at most 2 GiB, after which new copies are refused, not older ones dropped.
 - **A copy of an agent's memory is as private as its bucket.** It is not encrypted by the platform, and a
   server that dies in the moment between an upload and the write of its record leaves a copy the session
   does not recognise: a sandbox lost before the next turn's save then starts without its memory.
-- **Daytona, Firecracker and agentOS are listed, not built.** Daytona does not wait on Windlass: a session on
-  another machine would be handed a short-lived access token as the other sessions are. It needs a provider in
-  the sandbox layer, an image with Windlass in it and an account. Firecracker needs a host with KVM and a guest
-  agent; agentOS cannot run the Windlass executable at all.
+- **Daytona runs with the open network and no snapshots.** Its Linux VMs offer only the Open network, subject to
+  the organisation's egress policy, and taking a snapshot needs the VM stopped, so a Daytona deployment keeps
+  `WLP_HOSTED_NETWORK=open` and `WLP_HOSTED_SNAPSHOTS=off`, and Windlass's prepared environments are unavailable
+  there ([operating.md, "Daytona"](operating.md#daytona)).
+- **GitLab needs project access tokens.** The platform makes a short-lived project access token for each clone,
+  fetch or push, which needs Maintainer access and, on GitLab.com, a Premium or Ultimate plan. Without them an
+  item stops and says what is needed.
 - **A command can ask to publish in the agent's name.** It runs as
   Windlass's user and can write on the engine's connection to the platform. The platform therefore asks the
   user about every request until the user allows the rest of the session; with that on, a program in the
@@ -120,8 +123,7 @@ details.
 - **A user's own local MCP server starts unasked.** With the model relay it can use the turn's placeholder. Without the relay it can read the access token. Windlass
   asks before it starts a project's server and not before one of its user's own configuration. Such a
   server runs in the sandbox as the agent's commands do. The settings
-  page says so before one is saved; nothing asks again in a session. Each sandbox has a data volume of
-  its own.
+  page says so before one is saved; nothing asks again in a session.
 - **Claude Code's asking before a user's own MCP server is as firm as its asking about commands.** For a server
   to be asked about, the platform writes an ask rule for the session; Claude Code asks about it in every mode with
   no "always", and no settings file of a repository's or the home's can allow it instead. A command of its own can
@@ -182,7 +184,7 @@ details.
   the copy lacks, that key cannot be saved; with one that refuses a key the copy has, a saved
   definition would fail its user's turns until it is changed.
 - **Personal servers have not run on E2B.** They were run with a real Windlass in local Docker
-  containers, in both profiles; the E2B layer writes the same file through the same seam.
+  containers; the E2B layer writes the same file through the same seam.
 - **A subagent cannot ask to publish.** The platform acts on the calls of the session's own agent, as the
   engine reports them for the session. A subagent's calls are reported another way and are not acted on, so
   one that called the tool would wait until the tool's time is up and be told that the platform did not

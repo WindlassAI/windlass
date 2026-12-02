@@ -1,13 +1,18 @@
-# Codex on a machine
+# Codex
 
-Codex has no login of its own on a machine. Its turns pay as hosted ones do, through Connections → Pay with: the
-ChatGPT plan (connected with `npx @windlassai/cli connect codex`) through a plan relay on the machine, or the OpenAI
-Settings key through the platform's relay ([machines.md](machines.md#plans-on-this-machine)). With neither, a turn
-is refused with "Nothing can pay for Codex on “nas” yet. Connect a plan or add a key on Connections." Neither the machine nor the session ever holds the plan's token or the key:
-the session gets a placeholder for its turn's relay.
+Codex runs hosted and on a user's machine, from its own image (`sandbox/harness/codex/`: codex-acp 2.9.0 and Codex
+0.171.0). Its turns pay through Connections → Pay with: the ChatGPT plan (connected with
+`npx @windlassai/cli connect codex`) through a plan relay, or the OpenAI Settings key through the platform's relay
+([model-relay.md](model-relay.md#hosted-acp-agents), [machines.md](machines.md#plans-on-this-machine)). On a machine,
+a Codex login kept there wins over Pay with: `windlass-runner login codex`, offered by the setup wizard and run by
+`npx @windlassai/cli connect codex --this-machine` ([machines.md](machines.md#codexs-own-login-on-this-machine)).
+With nothing to pay, a machine's turn is refused with "Nothing can pay for Codex on “nas” yet. Connect a plan or add
+a key on Connections, or run windlass-runner login codex there." The session never holds the plan's token, the key
+or the kept login: it gets a placeholder for its turn's relay. The plan's token reaches only that turn's plan relay
+(on a machine, the one there).
 
-Codex runs in one mode, **Container access**: commands run as `agent` directly in the session's container, under the
-machine's egress setting, and Codex asks for nothing. Its own sandbox is off, as nothing confines any agent's
+Codex runs in one mode, **Container access** (`agent-full-access`): commands run as `agent` directly in the session's
+sandbox, under the place's network setting, and Codex asks for nothing. Its own sandbox is off, as nothing confines any agent's
 commands inside the container. Auto review is not offered: `requirements.toml` makes a turn that asks for it fail. The runner starts each
 Codex container in that mode (`INITIAL_AGENT_MODE`), and a turn in which Codex reports another mode is stopped.
 
@@ -19,9 +24,9 @@ A Codex builder runs Quick items and Plan-first subtasks in Container access. Co
 that still arrives is allowed once, as for the other agents. The platform runs the repository's saved checks after its
 prompt, directly in the container ([work-items.md](work-items.md)).
 
-Tokens count by what pays: a turn the ChatGPT plan pays is shown, not counted. The machine's listing gives the method an item is filed with (`method`: "chatgpt" with the plan connected, "api-key" with only the key), which the item keeps (`ItemAgent.signIn`, the session's `origin.signIn`). codex-acp 2.9.0 does return the turn's `usage` in its `session/prompt` answer (seen with the real image and a scripted model; the sum of each Responses request's usage), so an API-key item could be counted against its budget. A turn counts by what paid it (`paidPerToken` in `server/src/sandbox/harnesses.ts`): a Settings key's turn against the item's budget, a plan's turn against the daily token allowance; a turn on the machine's own sign-in counts by the method the item was filed with.
+Tokens count by what pays (`paidPerToken` in `server/src/sandbox/harnesses.ts`): a Settings key's turn counts against the item's budget, and a turn the ChatGPT plan pays is shown, not counted. codex-acp 2.9.0 returns the turn's `usage` in its `session/prompt` answer (the sum of each Responses request's usage). A turn on a login kept on the machine counts by the method the item was filed with: the machine's listing gives it (`method`: "chatgpt" or "api-key"), and the item keeps it (`ItemAgent.signIn`, the session's `origin.signIn`).
 
-The platform's tools (`report`, `ask_person`, `request_secret`, `push`, `fetch_base`, and `publish` in a person's session) reach Codex over MCP as for the other agents. A machine reviewer gets `file_review` over MCP once per turn. An approval hands the item to its person, who merges. See [The second review](work-items.md#the-second-review). codex-acp takes a `"type": "acp"` server itself, but serves it on a random loopback port, and Codex starts an MCP server only if `requirements.toml` allows its exact URL. So the image runs `wlp-acp-mcp` (`sandbox/harness/shared/`) in front of codex-acp, on `127.0.0.1:17895`, which `requirements.toml` allows as `windlass_platform` and nothing else. It says so in its `initialize` answer (`_meta["windlass-platform/acpMcp"]`). An image without it gets no server, and the timeline says the turn has no `report` or `ask_person`. If another process holds the port first, the session gets no server. `DISABLE_MCP_CONFIG_FILTERING` keeps codex-acp from dropping the server when a repository's `.codex/` names one the same. The endpoint is outside Codex's sandbox, in the launcher's process: a root-owned script, started with fixed arguments, that forwards each request on the platform's ACP connection. Its bearer token stays in memory. Codex calls them without asking in both modes. codex-acp hands Codex the server as a URL and headers only, so Codex would give a call 300 s; `wlp-codex-app-server` sets the server's `tool_timeout_sec` to an hour, since a publish waits for the person. A command in Workspace access cannot connect to the endpoint (no network). In Container access a command can, as with the other agents, if it can read the token from a process's memory.
+The platform's tools (`report`, `ask_person`, `request_secret`, `push`, `fetch_base`, and `publish` in a person's session) reach Codex over MCP as for the other agents; a planner gets `file_plan`, a reviewer `file_review` once per turn, and a repo setup session its filing tools. An approval hands the item to its person, who merges. See [The second review](work-items.md#the-second-review). codex-acp takes a `"type": "acp"` server itself, but serves it on a random loopback port, and Codex starts an MCP server only if `requirements.toml` allows its exact URL. So the image runs `wlp-acp-mcp` (`sandbox/harness/shared/`) in front of codex-acp, on `127.0.0.1:17895`, which `requirements.toml` allows as `windlass_platform` and nothing else. It says so in its `initialize` answer (`_meta["windlass-platform/acpMcp"]`). An image without it gets no server, and the timeline says the turn has no `report` or `ask_person`. If another process holds the port first, the session gets no server. `DISABLE_MCP_CONFIG_FILTERING` keeps codex-acp from dropping the server when a repository's `.codex/` names one the same. The endpoint is outside Codex's sandbox, in the launcher's process: a root-owned script, started with fixed arguments, that forwards each request on the platform's ACP connection. Its bearer token stays in memory. Codex calls them without asking. codex-acp hands Codex the server as a URL and headers only, so Codex would give a call 300 s; `wlp-codex-app-server` sets the server's `tool_timeout_sec` to an hour, since a publish waits for the person. A command can connect to it, as with the other agents, if it can read the token from a process's memory.
 
 `scripts/runner-codex-check.ts` checks the mode and an item's turn, and `scripts/codex-docker-check.mjs` the relay, sign-in, mode and what Codex loads from a repository's `.codex/` against a local image. CI runs the Codex Docker check in the `codex-docker` group.
 
@@ -31,7 +36,7 @@ codex-acp 2.9.0 marks the session's workspace as a trusted project. Codex 0.171 
 
 A repository's settings could do no more than the agent's commands in Container access. They are still ignored: the image is the same, the platform chooses the model and the modes itself, and an MCP server or hook from a repository would start without anyone asking for it.
 
-A `.codex/` written during a session stays unloaded as long as nothing trusts the workspace, and only Codex's user config could (see [Codex's own config](#codexs-own-config-codex_home)). A repository's setup command and Container access commands can, and Codex reads config afresh for each session and still ignores it.
+A `.codex/` written during a session stays unloaded as long as nothing trusts the workspace, and only Codex's user config could (see [Codex's own config](#codexs-own-config-codex_home)). A repository's setup command and Codex's commands can, and Codex reads config afresh for each session and still ignores it.
 
 A repository's `.codex/` cannot:
 
@@ -62,4 +67,4 @@ Skills written to `skills/` are instructions to the model, like a repository's. 
 
 Codex's shell snapshot would run the agent's login shell at each session start, and with it `~/.bash_profile` or `~/.profile`. `requirements.toml` turns it off. A repository's setup command can still write the agent's shell startup files, since `/home/agent` belongs to `agent`; Codex runs each command as a login shell, so they run with it, like any command in the container.
 
-In `restricted` egress mode the machine's proxy treats OpenAI's hosts as it treats any public host, as it does in every agent's session: a command (an app test with the person's own OpenAI key, say) can reach them, through `--egress-domains` if the runner has a list. Codex's own model requests go through its session's relay. This holds from the next runner release after 0.3.14; older runners refuse those three hosts to commands. Credentials are safe regardless, because a session holds only a placeholder for its turn's relay and never the plan's token or the key.
+In `restricted` egress mode the machine's proxy treats OpenAI's hosts as it treats any public host, as it does in every agent's session: a command (an app test with the person's own OpenAI key, say) can reach them, through `--egress-domains` if the runner has a list. Codex's own model requests go through its session's relay. Credentials are safe regardless, because a session holds only a placeholder for its turn's relay and never the plan's token or the key.

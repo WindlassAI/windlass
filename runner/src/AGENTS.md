@@ -30,15 +30,15 @@ CLI and state:
 Connections:
 
 - `./control.ts` pairs the machine and maintains its control socket. Session sockets survive ordinary reconnects.
-- `./session.ts` defines `Session`: one `RunnerChannel` per session socket, running named operations and streaming output.
+- `./session.ts` defines `Session`: one `RunnerChannel` per session socket, running named operations (including `writePolicyFile`, the root-owned MCP server policy of `server/src/sandbox/policy-files.ts`) and streaming output.
 - `./snapshot-retention.ts` drops older snapshots under platform-signed retention requests.
 - `./session-backups.ts` keeps the copies of its sessions' agent sessions in the pairing's volume `wlp-machine-<id>-backups` (`BackupStore`, `dockerBackupIO`), for a server that named `session-backups`.
 
 Docker and sandboxes:
 
 - `./docker-executor.ts` executes a pairing's sandbox operations through Docker, serialising lifecycle changes and touching only pairing-owned resources.
-- `./policy.ts` pins images, labels and allowed profiles (`MachineHarness`, `Profile`).
-- `./machine-harnesses.ts` holds one record per machine harness (`MACHINE_HARNESSES`): profile refusals, sign-in, turn credentials, denied hosts and relay ports. Read it instead of comparing harness ids. Codex's turns pay with a plan (`planEnv`), a Settings key, or its own login kept here (`machineLogin`, `codexCredentials`).
+- `./policy.ts` pins images (`imagePins`) and labels, and sets the machine's limits; `MachineHarness` and `Profile` are the protocol's types. A machine makes one profile.
+- `./machine-harnesses.ts` holds one record per machine harness (`MACHINE_HARNESSES`): the not-enabled and missing-image refusals, sign-in, turn credentials (`keyEnv`, `planEnv`, `credentials`) and relay ports. Read it instead of comparing harness ids. Codex's turns pay with a plan (`planEnv`), a Settings key, or its own login kept here (`machineLogin`, `codexCredentials`).
 - `./sizing.ts` turns flags and host resources into slot capacity and store limits.
 - `./warm-spares.ts` builds and claims pre-created sandboxes (`WarmSpares`, `SpareSpec`).
 - `./memory-events.ts` reads a container's cgroup memory events to detect out-of-memory.

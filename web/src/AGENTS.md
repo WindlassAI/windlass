@@ -21,12 +21,12 @@ Run one command from the repository root.
 ## Folder map
 
 - `./App.tsx` routes to a screen; `./main.tsx` mounts it.
-- `./api/` is the platform client: `./api/client.ts` (the interface), `./api/rivet.ts` (live actors), `./api/mock.ts` with `./api/mock-items.ts`, `./api/mock-environments.ts`, `./api/mock-scenarios.ts`, `./api/mock-schedules.ts` and `./api/mock-hooks.ts` (the in-memory backend), `./api/errors.ts` (error codes and refusal wording).
-- `./state/` holds app-wide state and hooks: `./state/app.tsx` (auth and client context), `./state/items.ts` (`useItems`), `./state/machines.ts` (`useMachines`), `./state/hooks.ts` (catalogs and other shared hooks), `./state/sessionStore.ts` (one session's live view).
-- `./lib/` is pure logic with no React: formatting (`./lib/format.ts`), item labels (`./lib/items.ts`), the timeline reducer (`./lib/timeline.ts`), harness names and display order (`./lib/acp.ts`), models and modes (`./lib/models.ts`, `./lib/modes.ts`), placement and machines (`./lib/placement.ts`, `./lib/machines.ts`).
+- `./api/` is the platform client: `./api/client.ts` (the interface), `./api/rivet.ts` (live actors), `./api/connection.ts` (the platform's HTTP routes and the gateway connection), `./api/mock.ts` with `./api/mock-items.ts`, `./api/mock-environments.ts`, `./api/mock-scenarios.ts`, `./api/mock-schedules.ts`, `./api/mock-hooks.ts` and `./api/mock-time.ts` (the in-memory backend), `./api/feed.ts` with `./api/fixtures.ts` and `./api/acp-fixtures.ts` (recorded agent runs the mock replays), `./api/errors.ts` (error codes and refusal wording).
+- `./state/` holds app-wide state and hooks: `./state/app.tsx` (auth and client context), `./state/items.ts` (`useItems`), `./state/machines.ts` (`useMachines`), `./state/hooks.ts` (catalogs and other shared hooks), `./state/sessionStore.ts` (one session's live view), `./state/connections.ts` (keys and plans for Connections and the first-run setup), `./state/github.ts` (the GitHub connection), `./state/run.ts` (the account as `decideRun` reads it).
+- `./lib/` is pure logic with no React: formatting (`./lib/format.ts`), item labels (`./lib/items.ts`), the timeline reducer (`./lib/timeline.ts`), harness names and display order (`./lib/acp.ts`), models and modes (`./lib/models.ts`, `./lib/modes.ts`), placement and machines (`./lib/placement.ts`, `./lib/machines.ts`), what will run and why (`./lib/run.ts`, from the server's `decideRun`), the Connections page (`./lib/connections-page.ts`, `./lib/connection-rows.ts`).
 - `./components/` holds reusable pieces; `./components/ui/` holds primitives (`Button`, `Menu`, `Popover`, `Sheet`, `Failure`), exported from `./components/ui/index.ts`.
 - `./screens/` holds one file per page plus its tests.
-- `./docs/` renders the in-app user docs; `./site/` is the public landing site, built by `../site-build.ts`.
+- `./docs/` renders the in-app user docs; `./site/` is the public landing site with its waitlist form (`./site/waitlist.ts`), prerendered by `../site-build.ts` and also drawn by the app at `/` for a signed-out visitor. Sign-in is its own page, `/signin` (`./screens/SignIn.tsx`).
 - `./styles/` has one CSS file per area, with tokens in `./styles/tokens.css`.
 
 ## Layering
@@ -35,6 +35,7 @@ Run one command from the repository root.
 - A hook or label two screens share goes in `./state/` or `./lib/`, not in the screen that wrote it first.
 - Web imports some server modules directly (for example `../../server/src/sandbox/harnesses.ts`, `../../server/src/factory/decide-run.ts`, `../../server/src/item-pages.ts`) so that both sides share one rule. Those files must stay browser-safe: no `node:` imports. The web typecheck runs them under stricter flags, so server can pass while web fails.
 - Choose agent behaviour by the harness records' capabilities (`capabilitiesOf`, `machineHarness`), not by comparing a harness id.
+- Never decide what runs in the web app. Ask `decideRun` (`server/src/factory/decide-run.ts`) through `./lib/run.ts` so the page says what the launch will do.
 
 ## Naming pitfalls
 

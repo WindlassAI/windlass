@@ -980,7 +980,7 @@ test("a feature with no push CI joins its parts on saved checks and is handed ov
 		assert.match(
 			words,
 			savedChecks
-				? /only the saved checks, run on each part, verified it\.$/
+				? /only the saved checks, run on each subtask, verified it\.$/
 				: /the repository has no saved checks: nothing verified it\.$/,
 		);
 		// CI that ran on the pull request itself is what verified it: nothing more is said.
@@ -997,11 +997,11 @@ test("a feature with no push CI joins its parts on saved checks and is handed ov
 	};
 	assert.match(
 		said({ pushCi: false, savedChecks: true }),
-		/does not run on pushes to windlass\/\*\* branches: each part joins the feature on its saved checks/,
+		/does not run on pushes to windlass\/\*\* branches: each subtask joins the feature on its saved checks/,
 	);
 	assert.match(
 		said({ pushCi: false, savedChecks: false }),
-		/the repository has no saved checks, so each part joins the feature as it is/,
+		/the repository has no saved checks, so each subtask joins the feature as it is/,
 	);
 	assert.match(
 		said({ pushCi: false, savedChecks: true, pushCiUnread: true }),
@@ -1088,7 +1088,7 @@ test("a part joins on its gate, and with no saved checks in the repository joins
 		const joins = pushed.effects.some(e => e.kind === "integrate");
 		assert.equal(joins, state !== "not_in_force", state);
 		assert.equal(
-			pushed.events.some(e => /No saved checks ran on this part/.test(e.said ?? "")),
+			pushed.events.some(e => /No saved checks ran on this subtask/.test(e.said ?? "")),
 			state === "none_set",
 		);
 	}
@@ -1957,11 +1957,11 @@ test("hosted placement matches the requested network policy and explains each re
 	for (const egress of ["restricted", "open"] as const) assert.equal(fit(egress, { egress }).decision?.name, "hosted");
 	assert.equal(
 		fit("open", { egress: "restricted" }).refused,
-		"Hosted sandboxes here have open internet access. This part asked for restricted network access.",
+		"Hosted sandboxes here have open internet access. This subtask asked for restricted network access.",
 	);
 	assert.equal(
 		fit("restricted", { egress: "open" }).refused,
-		"Hosted sandboxes here have restricted network access. This part asked for open internet access.",
+		"Hosted sandboxes here have restricted network access. This subtask asked for open internet access.",
 	);
 	assert.match(fit(undefined, { egress: "restricted" }).refused!, /policy is unknown.*restricted network access/);
 	assert.match(fit("none", { egress: "open" }).refused!, /no network for repositories/);
@@ -4545,7 +4545,7 @@ test("a default of Codex builds the parts: the plan is offered for approval, wit
 		flags: [],
 		spend: { tokens: 10, hostedSeconds: 1 },
 	});
-	assert.doesNotMatch(done.item.question!.text, /cannot build Plan-first parts/);
+	assert.doesNotMatch(done.item.question!.text, /cannot build Plan-first subtasks/);
 	const choices = done.item.question!.choices.map(c => c.id);
 	assert.ok(choices.includes("approve"), choices.join());
 	assert.ok(!choices.includes("use_windlass"), choices.join());

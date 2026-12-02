@@ -694,7 +694,7 @@ export function ItemChecks({
 						<dt>CI</dt>
 						<dd>
 							<p className="checks-head tone-dim">
-								Runs on the whole feature, once its parts are in:{" "}
+								Runs on the whole feature, once its subtasks are in:{" "}
 								<a className="link" {...linkProps({ name: "item", id: view.parent.itemId })}>
 									{view.parent.title}
 								</a>

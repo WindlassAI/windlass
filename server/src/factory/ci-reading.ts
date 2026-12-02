@@ -129,21 +129,21 @@ export function noPushCiWords({ savedChecks, unread }: { savedChecks: boolean; u
 		? "The platform could not read this repository's CI setup, so the feature goes on as if its CI did not run on pushes to windlass/** branches"
 		: "This repository's CI does not run on pushes to windlass/** branches";
 	const parts = savedChecks
-		? "each part joins the feature on its saved checks"
-		: "the repository has no saved checks, so each part joins the feature as it is";
+		? "each subtask joins the feature on its saved checks"
+		: "the repository has no saved checks, so each subtask joins the feature as it is";
 	return `${cause}: ${parts}, and the feature is handed over on whatever CI its pull request shows.`;
 }
 
 /** Said when per-part CI is asked for and the repository's CI does not run on pushes to the parts' branches. */
 export const NO_PART_CI =
-	"This repository's CI does not run on pushes to the parts' branches, so each part joins the feature on its saved checks, not on CI; CI still runs on the feature branch.";
+	"This repository's CI does not run on pushes to the subtasks' branches, so each subtask joins the feature on its saved checks, not on CI; CI still runs on the feature branch.";
 
 /** What verified a feature with no push CI, when no CI ran on its pull request either: its handover says it. */
 export const noCiVerified = ({ savedChecks }: { savedChecks: boolean }) =>
 	savedChecks
-		? "No CI ran on this feature: only the saved checks, run on each part, verified it."
+		? "No CI ran on this feature: only the saved checks, run on each subtask, verified it."
 		: "No CI ran on this feature and the repository has no saved checks: nothing verified it.";
 
 /** Said when a part joins its feature with no saved checks to run: the repository has none. */
 export const NO_SAVED_CHECKS =
-	"No saved checks ran on this part: the repository has none. It joins the feature as it is.";
+	"No saved checks ran on this subtask: the repository has none. It joins the feature as it is.";

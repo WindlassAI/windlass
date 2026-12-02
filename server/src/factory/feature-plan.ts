@@ -80,7 +80,7 @@ export function planRecovery(
 	const unsupported = unsupportedParts(plan, completed);
 	if (unsupported.length)
 		return {
-			text: `${harnessName(subtaskHarness(unsupported[0]!))} cannot build Plan-first parts. Choose another agent for those parts, then review the updated plan.`,
+			text: `${harnessName(subtaskHarness(unsupported[0]!))} cannot build Plan-first subtasks. Choose another agent for those subtasks, then review the updated plan.`,
 			choices: [...replacements(unsupported[0]!).map(id => choice(id)), choice("revise")],
 		};
 	const larger = plan.subtasks.filter(t => !completed.has(t.key) && t.requestedLargerSize);

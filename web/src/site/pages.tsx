@@ -94,7 +94,7 @@ function landingMarkdown(): string {
 		"",
 		"## Agents and where they run",
 		"",
-		`${AGENTS.map(agent => agent.name).join(", ")}: each runs hosted and on your machines, on your Claude or ChatGPT plan (connected once with \`npx @windlassai/cli connect\`) or your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter.`,
+		`${AGENTS.map(agent => agent.name).join(", ")}: each runs hosted and on your machines, on your Claude or ChatGPT plan (connected once with \`npx @windlassai/cli connect claude\` or \`connect codex\`) or your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter.`,
 		"",
 		// jargon-ok: llms.txt is reference text for machines, where the layers belong
 		"Hosted sandboxes are E2B microVMs on an allowlisted network. Your own Mac, Linux or Windows (WSL) machine with Docker runs a small runner that connects out to the platform; nothing on the machine needs to be reachable from outside.",
@@ -112,7 +112,7 @@ function landingMarkdown(): string {
 						plan => `- **${plan.name}** (${plan.price}${plan.per ? `, ${plan.per}` : ""}): ${plan.points.join("; ")}.`,
 					),
 					"",
-					"Model usage is billed by your provider, on your own key.",
+					"Models run on your Claude or ChatGPT plan, or on your own key, billed by your provider. The Windlass plan covers hosted sandbox time.",
 					"",
 				]
 			: []),
@@ -121,7 +121,7 @@ function landingMarkdown(): string {
 		...FAQ.flatMap(item => [`### ${item.question}`, "", item.answer, ""]),
 		"## Access",
 		"",
-		`The hosted service signs in invited accounts at ${absolute("/signin")}. The platform is open source at ${REPO_URL}.`,
+		`The hosted service lets people in a few at a time; invited accounts sign in at ${absolute("/signin")}. The platform is open source at ${REPO_URL}.`,
 	].join("\n");
 }
 
@@ -157,7 +157,7 @@ const landing: PublicPage = {
 			operatingSystem: "Web browser",
 			featureList: [
 				"Files work from GitHub, GitLab, Linear, Jira, Slack, the API or the Factory page",
-				"Runs the Windlass agent, Claude Code, Codex and OpenCode with your own API keys",
+				"Runs the Windlass agent, Claude Code, Codex and OpenCode on your Claude or ChatGPT plan or your own API keys",
 				"Hosted sandboxes or your own machine through an outbound runner",
 				"Checks and CI on the exact pushed commit, and a second agent's review",
 				"A windlass/verified check on GitHub that branch protection can require",

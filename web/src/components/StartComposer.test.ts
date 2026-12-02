@@ -1199,7 +1199,7 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	// Plan first: the parts start from the repository's agent, and the line says where that comes from.
 	expect(value("agent")).toContain("Claude Code");
 	const line = host.querySelector(".run-line")!.textContent!;
-	expect(line).toContain("Parts run on");
+	expect(line).toContain("Subtasks run on");
 	expect(host.querySelector(".start-run")?.textContent).toContain("Claude Code plans and reviews the work too.");
 	expect(line).toContain("nas · Claude Code");
 	expect(line).toContain("set for this repository");

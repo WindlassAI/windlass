@@ -737,7 +737,7 @@ export function Factory({
 						</div>
 						{shown && shown.length === 0 && agents === 0 && filtered ? (
 							<p className="usage-empty factory-none">
-								{filters.none ? "No agent of yours is on no repository." : "Nothing here matches."}{" "}
+								{filters.none ? "You have no agent without a repository." : "Nothing here matches."}{" "}
 								<button type="button" className="link" onClick={() => choose({})}>
 									Show everything
 								</button>

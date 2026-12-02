@@ -997,7 +997,7 @@ async function take(
 			?.filter(job => job.startedAt !== undefined || job.report || job.state === "done")
 			.map(job => {
 				const index = before.approvedPlan?.subtasks.findIndex(task => task.key === job.task.key) ?? -1;
-				return { id: job.id, label: index < 0 ? job.task.title : "Part " + (index + 1) + ": " + job.task.title };
+				return { id: job.id, label: index < 0 ? job.task.title : "Subtask " + (index + 1) + ": " + job.task.title };
 			});
 		effects.push({ kind: "review_comment", key: filing.id, pr: before.pr.number, parts });
 	}
@@ -2333,7 +2333,7 @@ async function describeFeatureChecks(c: Ctx, meta: ItemMeta, pr: number, verdict
 
 /** A feature's draft description until its parts are in: what is going on, then the plan's goal. */
 function featureDraftText(item: FactoryItem): string {
-	return `Windlass is still building this in parts. It asks for your review when every part is in.\n\n${item.featurePlan!.spec.goal}`;
+	return `Windlass is still building this as subtasks. It asks for your review when every subtask is in.\n\n${item.featurePlan!.spec.goal}`;
 }
 
 function itemNetwork(meta: Pick<ItemMeta, "blockedSessions">) {
@@ -4533,7 +4533,7 @@ const CONFLICT: Record<ItemAction["kind"], string> = {
 	cancel: "The item is done or cancelled already.",
 	retry: "Only an item that failed can be retried.",
 	send_back: "Only an item in review can be sent back.",
-	note: "This item has ended, or its plan's parts take the notes.",
+	note: "This item has ended, or its plan's subtasks take the notes.",
 	answer: "That question is not open any more, or does not offer that choice.",
 };
 

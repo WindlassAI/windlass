@@ -25,12 +25,12 @@ Run one command from the repository root.
 
 - `*-check.ts` is a standalone check, run from `server/` with its tsx, as in `cd server && npx tsx ../scripts/setup-check.ts`. Some import `node:test` and need `tsx --test`, such as `./readiness-check.ts`, `./install-script-check.ts` and `./kept-sandbox-check.ts`. Copy the exact invocation from `./ci-groups.json` or root `package.json`.
 - `*-check.mjs` files are dependency-free. Relay and wizard checks run under `node --test` from the root, as in root `pnpm test:factory`. The `*-docker-check.mjs` files take an image argument and run under `tsx` in the `sandbox-docker` and `codex-docker` groups.
-- `*-e2e.ts` starts real servers on fresh state: `./e2e.ts`, `./factory-e2e.ts`, `./runner-e2e.ts` (first argument `inventory`, `fairness`, `claude`, `egress` or none) and `./connection-e2e.ts`.
+- `*-e2e.ts` starts real servers on fresh state: `./e2e.ts`, `./factory-e2e.ts`, `./runner-e2e.ts` (first argument `inventory`, `fairness`, `claude`, `egress` or none), `./connection-e2e.ts`, `./export-e2e.ts` and the import round trips `./import-roundtrip-e2e.ts`, `./import-partial-e2e.ts` and `./import-hold-e2e.ts`.
 - `*-provider-test.ts` exercises a sandbox provider against a stand-in: `./e2b-provider-test.ts` and `./daytona-provider-test.ts`.
 - `*-standin.*` is a loopback HTTP stand-in for an external service, used by checks: `./github-standin.ts`, `./gitlab-standin.ts`, `./linear-standin.ts`, `./jira-standin.ts`, `./slack-standin.ts`, `./runner-standin.ts` and `./e2b-network-standin.mjs`, which models E2B egress for `e2b-provider-test.ts --docker`.
 - `*-fake.*` fakes a dependency inside the check: `./dodo-fake.ts` (payments), `./acp-agent-fake.ts` (ACP agent stream), `./runner-fake.ts` (control-only runner) and `./runner-wizard-fake.mjs` (machine for the setup wizard).
 - `*-fixture.ts` holds shared fixture code: `./setup-guide-fixture.ts` (setup guide text), `./issue-intake-fixture.ts` (`pollUntil`, `readProvenance` and `windlassSigned` for webhook and Linear filing) `./feature-git-fixture.ts`, preloaded with `--import` by `./factory-e2e.ts`, and `./gitlab-workspace-fixture.ts`, which runs the fake layer's Git commands against the GitLab stand-in for `./gitlab-check.ts`.
-- Tools that are not checks include `./selfhost-bundle.mjs` (the self-host bundle of a platform release, checked by `./selfhost-bundle-check.mjs`), `./dev.sh` (root `pnpm dev:server`), `./platform-key.ts` (platform signing key), `./e2b-template.ts`, `./e2b-cleanup.ts`, `./runner-build.sh`, `./readme-shots.mjs`, `./public-suffix-update.mjs` and `./locked.sh` (a compatibility shim that runs a check by name with tsx).
+- Tools that are not checks include `./selfhost-bundle.mjs` (the self-host bundle of a platform release, checked by `./selfhost-bundle-check.mjs`), `./dev.sh` (root `pnpm dev:server`), `./platform-key.ts` (platform signing key), `./e2b-template.ts`, `./e2b-cleanup.ts`, `./runner-build.sh`, `./readme-shots.mjs`, `./public-suffix-update.mjs`, `./resolver-differential.ts` (holds `decideRun` to the run rules' money invariants over a fixed sample; the `resolver-differential` check in `rules`), `./cross-repo-integration.sh` (a feature run over a CLI checkout, from `.github/workflows/windlass-integration-self-test.yml`), `./selfhost-load.ts` and `./locked.sh` (a compatibility shim that runs a check by name with tsx).
 
 ## Shared helpers
 
@@ -45,6 +45,7 @@ Reuse these instead of re-implementing them in a new check. A new check reports 
 - `./check-image.ts` holds `imageId()`, which resolves the sandbox image tag once so every container in a check uses the same image.
 - `./check-bucket.ts` holds `bucketSettings()`, which reads S3 settings from backup config or the R2 endpoint, bucket and key variables.
 - `./login-http.ts` holds `loginHttp(api)`, which drives `/platform/login` start, finish and demo the way the browser does.
+- `./whole-snapshot.ts` holds `wholeSnapshot(session)`, a session's snapshot with its whole timeline paged in.
 - `./chatgpt-connect.ts` holds `connectChatgpt(api, user, signIn)`, which connects a ChatGPT plan through the connect routes the way the CLI's `connect codex` does.
 
 ## Case filters
@@ -55,14 +56,16 @@ Each check parses its own filter, so the semantics differ. Copy the exact case n
 | --- | --- | --- |
 | `WLP_CHECK_SECTIONS` | `./connection-check.ts`, `./github-check.ts`, `./sandbox-check.ts`, `./signin-check.ts`, `./e2b-provider-test.ts`, `./e2b-snapshot-check.ts` via `./check-sections.ts` | Comma-separated, trimmed name prefixes. The connection `output` and sandbox `cleanup` sections always run. |
 | `WLP_CHECK_SECTIONS` | `./inbound-hook-check.ts` via `./check-sections.ts` | `presets` (no server) or `delivery` (one server; its cases share state and all run). |
+| `WLP_CHECK_SECTIONS` | `./gitlab-check.ts` via `./check-sections.ts` | Comma-separated prefixes of its section names, read only when no section names are passed as arguments; arguments are exact names. |
 | `WLP_CHECK_SECTIONS` | `./billing-check.ts` | Exact value `exempt`. Exits after the exempt-account cases. |
 | `FACTORY_ONLY` | `./factory-e2e.ts` via `./check-sections.ts` | Comma-separated, trimmed prefixes. `memory` selects the in-memory cases, which need no server. |
 | `FACTORY_ONLY` | `./factory-check.ts` | Exact value `hosted-size`. Exits after the hosted-size cases, which run after the earlier ones. |
 | `WEBHOOK_ONLY` | `./webhook-check.ts` | One case-sensitive prefix, not split on commas. |
 | `LINEAR_ONLY` | `./linear-check.ts` via `./check-sections.ts` | Comma-separated, trimmed prefixes. Later cases depend on state from earlier ones. |
 | `RUNNER_E2E_ONLY` | `./runner-e2e.ts` | A regular expression tested against case names, so `.` and `(` are special. |
+| `WLP_CODEX_ONLY` | `./codex-docker-check.mjs` | A substring of a config-layer case name. |
 
-`./runner-check.ts` uses flags instead, such as `--snapshots-only`, `--sizing-only`, `--profiles-only` and `--main-only`. Checks that import `node:test` take `--test-name-pattern`.
+`./runner-check.ts` uses flags instead, such as `--snapshots-only`, `--sizing-only`, `--profiles-only`, `--harness-only`, `--screenshots-only` and `--main-only` (split in CI into `--service-only` and `--outages-only`). `./github-check.ts` skips its `docker` sections unless run with `--docker`. Checks that import `node:test` take `--test-name-pattern`.
 
 ## Non-obvious patterns
 

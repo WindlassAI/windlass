@@ -170,7 +170,7 @@ export const stopReason = (agent: HarnessId, list: readonly string[], scope: key
 export const plannerStopReason = (reason: string) =>
 	reason.replace(
 		RUN_OR_GIVE_UP,
-		`The plan it files may then be approved and its parts started without asking you again. ${RUN_OR_GIVE_UP}`,
+		`The plan it files may then be approved and its subtasks started without asking you again. ${RUN_OR_GIVE_UP}`,
 	);
 
 /**

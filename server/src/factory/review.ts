@@ -31,7 +31,7 @@ export const REVIEW_OFF_REASON = {
 	machine: "at the time, second reviews ran only on hosted sandboxes",
 	profile: "in this sandbox the reviewer's commands would have run with the network",
 	deployment: "turned off for this deployment",
-	feature: "the feature’s combined change is reviewed once its parts are done",
+	feature: "the feature’s combined change is reviewed once its subtasks are done",
 };
 
 export interface ReviewContext {
@@ -813,7 +813,7 @@ export function verdictSection(verdict: Verdict): string {
 	const caps = hostCaps(verdict.host);
 	const parts = [commentText(verdict.said.ci, MAX_NOTE_CHARS)];
 	if (verdict.gate.required.length) parts.push(checksBullet(verdict, caps.repository));
-	parts.push("Each part's own checks are listed on the work item's page.");
+	parts.push("Each subtask's own checks are listed on the work item's page.");
 	const looks = verdict.flags.map(
 		(flag, index) =>
 			`- ${commentText(verdict.said.flags[index] ?? flagWords(flag.kind), 300)}: ${flag.where.map(p => commentText(p, 300)).join(", ")}.`,

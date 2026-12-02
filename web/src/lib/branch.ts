@@ -9,6 +9,6 @@ const PART = /^windlass\/feature-i_[a-z0-9]+-[a-z][a-z0-9_-]{0,31}-i_[a-z0-9]+$/
 
 export function branchLabel(branch: string): string {
 	if (FEATURE.test(branch)) return "feature branch";
-	if (PART.test(branch)) return "part's branch";
+	if (PART.test(branch)) return "subtask's branch";
 	return branch;
 }

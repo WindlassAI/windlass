@@ -1,7 +1,8 @@
 # Operating
 
 How to run Windlass Platform beyond a laptop: several servers on one engine, the public HTTP rate limits,
-hosted sandboxes, the GitHub App, and the bucket that keeps a copy of each agent's memory. Every variable is
+hosted sandboxes (E2B and Daytona), admin commands, the GitHub App, and the bucket that keeps a copy of each
+agent's memory. Billing is in [billing.md](billing.md). Every variable is
 listed in [configuration.md](configuration.md). Users' own machines are in [machines.md](machines.md).
 
 For a single Linux host, use the Docker Compose kit in [`deploy/selfhost/`](../deploy/selfhost/README.md): it
@@ -15,11 +16,21 @@ Every server is one Rivet node. With `RIVET_ENDPOINT` set it starts no engine of
 connection to the one engine all servers share, and that engine places each actor on one of them, wakes it on
 another when its server stops, keeps every actor's SQLite data and runs every actor's schedule. Nothing of a
 user or a session is kept on a server. Browsers reach the actors through the engine's gateway, never through a
-server, and so do the machines' runners once they are paired. A server's own port serves `GET /platform/info`,
-`GET /platform/connection`, `/health`, GitHub's callback (`GET /github/callback`), the three routes a
-machine's runner calls (`POST /runner/pair`, `POST /runner/pair/poll`, `POST /runner/connection`) where
-machines are on, the configured GitHub and Linear webhooks (`POST /github/webhook`, `POST /linear/webhook`), Linear's OAuth callback (`GET /linear/callback`), and the item API including attachment redirects, and any
-server answers each.
+server, and so do the machines' runners once they are paired. A server's own port (`server/src/index.ts`) serves,
+and any server answers each:
+
+- `GET /platform/info`, `GET /platform/connection`, `/health`, and the sign-in steps `POST /platform/login/{start,finish,demo}`;
+- the connect command's `POST /platform/connect/start`, `/platform/connect/poll` and `/platform/connect`;
+- where machines are on, `GET /install.sh` and the routes a runner calls (`POST /runner/pair`,
+  `POST /runner/pair/poll`, `POST /runner/connection`, `/runner/snapshot-retention`);
+- the items API (`/api/items`, attachment redirects included) and `/mcp`, where work items are on, and users'
+  webhooks under `/hooks/` where those are on;
+- the OAuth callbacks and webhooks of each configured integration: `/github/callback` and `/github/webhook`,
+  `/gitlab/callback` and `/gitlab/webhook`, `/linear/callback` and `/linear/webhook`, `/jira/callback` and
+  `/jira/webhook/<key>`, `/slack/callback`, `/slack/events`, `/slack/commands` and `/slack/interactions`;
+- `POST /billing/webhook` where billing is on ([billing.md](billing.md));
+- the model relay's paths, on `WLP_MODEL_RELAY_URL`'s hostname only ([The model relay](#the-model-relay));
+- the web app's pages, where `WLP_WEB_DIR` is set.
 
 What every server needs, the same on all of them:
 
@@ -30,7 +41,7 @@ What every server needs, the same on all of them:
 | `RIVET_NODE_VERSION` | a number that goes up with every deploy, so that new and woken actors go to the newest servers |
 | `NODE_ENV` | `production`: RivetKit then never starts an engine of its own |
 | `WLP_SECRET` | one secret, at least 16 characters (`openssl rand -hex 32`), the same on every server: a token one server signs must pass on all. A server with `RIVET_ENDPOINT` and no `WLP_SECRET` stops with `[wlp] WLP_SECRET is not set: ...` and nothing else |
-| `WLP_SANDBOX` | `e2b`, or `fake` where agents run only on users' machines (as the self-host kit does). Docker sandboxes exist on the machine that made them, and a session's actor can wake on any server, so the Docker layer only works with one server; with a remote engine the server refuses it unless `WLP_ALLOW_DOCKER_HOSTED=1` |
+| `WLP_SANDBOX` | `e2b` or `daytona`, or `fake` where agents run only on users' machines (as the self-host kit does). Docker sandboxes exist on the machine that made them, and a session's actor can wake on any server, so the Docker layer only works with one server; with a remote engine the server refuses it unless `WLP_ALLOW_DOCKER_HOSTED=1` |
 | `WLP_WEB_ORIGINS` | the web app's address |
 | `WLP_PUBLIC_ENDPOINT` | the engine's address for browsers, with no namespace and no token in it. It need not be the address in `RIVET_ENDPOINT`: on a cluster that one is internal to the node |
 | `RIVET_ADMIN_TOKEN` | the engine's admin token, a secret, where the engine asks browsers for a token ("What browsers connect with" below). With it set, a server without `WLP_PUBLIC_ENDPOINT` stops with `[wlp] WLP_PUBLIC_ENDPOINT is not set: ...` |
@@ -45,7 +56,8 @@ What every server needs, the same on all of them:
 | `WLP_INBOUND_WEBHOOKS` | the same value everywhere, where users may make webhooks that file work items ([Webhooks](work-items.md#webhooks)): a server without it answers `/hooks/…` as an unknown route |
 | `WLP_MACHINES`, `WLP_PUBLIC_URL`, `WLP_RUNNER_IMAGE` | the same values everywhere, where users may pair machines of their own ([Machines of your own](machines.md)). `WLP_PUBLIC_URL` is required then: it is the address runners are given |
 | `WLP_HTTP_PORT` or `PORT` | the port the load balancer sends `/platform/info` to |
-| `WLP_GITHUB_*`, `WLP_LINEAR_*`, `WLP_BUCKET_*`, `E2B_API_KEY`, `WLP_E2B_*` | the same values everywhere, where used: see [configuration.md](configuration.md) |
+| `WLP_SCHEDULES`, `WLP_PLAN_USERS`, `WLP_PLAN_PARALLEL_TURNS`, `WLP_MODEL_RELAY`, `WLP_MODEL_RELAY_URL` | the same values everywhere: they are read by whichever server holds the user's actor or runs the turn |
+| `WLP_GITHUB_*`, `WLP_GITLAB_*`, `WLP_LINEAR_*`, `WLP_JIRA_*`, `WLP_SLACK_*`, `WLP_BUCKET_*`, `WLP_BILLING_*`, `WLP_DODO_*`, `E2B_API_KEY`, `DAYTONA_*`, `WLP_HOSTED_*`, `WLP_E2B_*` | the same values everywhere, where used: see [configuration.md](configuration.md) |
 
 **What browsers connect with.** An engine that is shared is one that checks who connects. A Rivet Cloud
 cluster is such an engine, run for one customer, and it has one credential: an admin token, which may do
@@ -181,9 +193,8 @@ Set these on each server in a deployment. An explicit `WLP_HOSTED_*` value takes
 | `WLP_HOSTED_IDLE_TIMEOUT_MS` / `WLP_HOSTED_TURN_LEASE_MS` | 120000 / 180000 | Idle and active leases |
 | `WLP_HOSTED_IDLE_ACTION` | `pause` | `pause` retains disk and memory. `destroy` discards both, as with `WLP_E2B_PAUSE=0` |
 | `WLP_HOSTED_SIZES` | `small` | Enabled sizes, comma-separated, always including small |
-| `WLP_HOSTED_AGENT_SCREENSHOTS` | unset | Agents (`claude`, `codex`, `opencode`), comma-separated, whose screenshots image is built for this provider: hosted Docker's `WLP_<AGENT>_SHOTS_IMAGE`, E2B's `<shots template>-<agent>`, Daytona's `<snapshot>[-<size>]-shots-<agent>`. An agent not listed works without screenshots, and a part that needs them is placed on a machine that has them or refused. Hosted Docker reads it too. The server reads it once as it starts and does not start with an id it does not know |
+| `WLP_HOSTED_AGENT_SCREENSHOTS` | unset | Agents (`claude`, `codex`, `opencode`), comma-separated, whose screenshots image is built for this provider: hosted Docker's `WLP_<AGENT>_SHOTS_IMAGE`, E2B's `<shots template>-<agent>`, Daytona's `<snapshot>[-<size>]-shots-<agent>`. An agent not listed works without screenshots, and a subtask that needs them is placed on a machine that has them or refused. Hosted Docker reads it too. The server reads it once as it starts and does not start with an id it does not know |
 | `WLP_HOSTED_MAX_VCPUS` / `WLP_HOSTED_MAX_MEMORY_MIB` | 8 / 8192 | Upper bounds for template builds |
-| `WLP_HOSTED_INNER_SANDBOX` / `WLP_HOSTED_OPEN_PROFILE` | not read | Chose between two hosted profiles while there were two (`WLP_E2B_WINDLASS_SANDBOX` / `WLP_E2B_OPEN_PROFILE`). A deployment that still sets them starts as before |
 | `WLP_HOSTED_WINDLASS_VERSION` | unset | Version in the deployed template |
 | `WLP_HOSTED_NETWORK` / `WLP_HOSTED_NETWORK_ALLOW` | `open` / `@npm,@pypi,@github` | Deployment network policy and restricted-mode presets |
 | `WLP_HOSTED_NETWORK_MAX_HOSTS` | 64 | Total allowed hosts in a restricted list, including platform hosts |
@@ -196,7 +207,10 @@ Set these on each server in a deployment. An explicit `WLP_HOSTED_*` value takes
 The built-in rate card is equivalent to the following file. A zero rate is valid. These estimates do not change usage allowances or settled receipts.
 
 ```json
-{ "e2b": { "microvm": { "usdPerVcpuSecond": 0.000014, "usdPerGiBSecond": 0.0000045 } } }
+{
+  "e2b": { "microvm": { "usdPerVcpuSecond": 0.000014, "usdPerGiBSecond": 0.0000045 } },
+  "daytona": { "linux-vm": { "usdPerVcpuSecond": 0.000014, "usdPerGiBSecond": 0.0000045, "usdPerDiskGiBSecond": 0.00000003 } }
+}
 ```
 
 The default template is `windlass-platform-sandbox`. Build `windlass-platform-sandbox-shots` with
@@ -214,7 +228,7 @@ each hosted size is a template of its own, built from the same Dockerfile with `
 | Large | `windlass-platform-sandbox-large` | 4 vCPU, 8 GiB | `WLP_E2B_SIZE=large sandbox/e2b/build.sh` |
 
 Build each with `WLP_SANDBOX_VARIANT=shots` too where screenshots are on. The server offers a size only once
-`WLP_E2B_SIZES` lists it (default `small`): set `WLP_E2B_SIZES=small,standard,large` after building them. A
+`WLP_HOSTED_SIZES` lists it (default `small`): set `WLP_HOSTED_SIZES=small,standard,large` after building them. A
 size asked for that is not listed gets the largest listed below it. Work items default to Medium, a person's
 agents to the repository's saved size, else small. `WLP_E2B_TEMPLATE_STANDARD`, `WLP_E2B_TEMPLATE_LARGE` and
 `WLP_E2B_SHOTS_TEMPLATE_STANDARD`, `_LARGE` override the names. Post-setup snapshots are per template, so per
@@ -223,7 +237,7 @@ size.
 **The account's plan.** Large (4 vCPU, 8 GiB) is the largest size the platform offers.
 The E2B template build checks CPU and memory overrides. If the provider refuses a size, the user
 sees the size and the provider's reason, and the server logs `e2b.size_refused`.
-`WLP_E2B_MAX_RUNNING` caps one deployment. Other deployments and scripts sharing the account
+`WLP_HOSTED_MAX_RUNNING` caps one deployment. Other deployments and scripts sharing the account
 also count toward the provider's concurrency limit.
 
 `sandbox/e2b/build.sh --print` shows what E2B would be asked to build and needs no key. The template is made
@@ -236,10 +250,7 @@ E2B's SDK (`e2b` 2.63.0, loaded only by a server on E2B) needs Node 22.19 or lat
   command: Windlass runs with `--approval full`, and commands run directly in the microVM, with its network (the
   deployment's mode) and a writable home directory (package installs, tools that write `~/.config`), and nothing
   asks first. A command can read the turn's token file, which holds a placeholder when the model relay is
-  enabled (the sign-in is never in the microVM). A sandbox's profile is in its metadata (`wlp_profile`). A
-  sandbox made while the deployment offered a second profile, in which Windlass confined each command, carries
-  `e2b` there: it is taken as one of `e2b-open` the next time a server connects to it, and its next turn runs
-  Windlass with `--approval full` in the same microVM.
+  enabled (the sign-in is never in the microVM). A sandbox's profile is in its metadata (`wlp_profile`).
 - **A turn** is the same process as in a container, `wlp-run exec <tag> windlass acp`, started through E2B's
   command API; the access token file is written the same way, the token on the command's standard input.
 - **Windlass's data directory is on the microVM's own disk**, not on a volume (E2B's volumes are a private beta
@@ -254,13 +265,13 @@ E2B's SDK (`e2b` 2.63.0, loaded only by a server on E2B) needs Node 22.19 or lat
 
 | What | How | Default |
 |---|---|---|
-| Size of a sandbox | the template's, one per size (`WLP_E2B_SIZE` for `sandbox/e2b/build.sh`), offered by `WLP_E2B_SIZES` | small: 1 vCPU, 1024 MiB |
-| Sandboxes running at once | `WLP_E2B_MAX_RUNNING`, counted from E2B's own list of the deployment's running sandboxes before one is created or resumed, and again after, so it holds across servers. At the cap the user reads: "This deployment runs at most 3 sandboxes at the same time, and all of them are in use. Try again in a few minutes; an agent's sandbox is freed shortly after its turn has ended." A work item's turn is not refused at the cap: it waits, and is tried again after 30 seconds, then twice as long each time up to five minutes ([Work items](work-items.md)) | 3 |
-| A sandbox nobody uses | its own timeout at E2B, `WLP_E2B_IDLE_TIMEOUT_MS`: E2B pauses it by itself that long after the last use | 2 minutes |
-| A sandbox whose server died | while a turn runs, the server pushes the timeout out to `WLP_E2B_TURN_LEASE_MS` every third of it; a dead server stops doing so, and E2B pauses the sandbox | 3 minutes |
-| Suspend and destroy | `suspend` pauses: files and memory are kept, nothing is billed, and E2B keeps a paused sandbox without limit. `destroy` kills. With `WLP_E2B_PAUSE=0`, for an account that cannot pause, both the timeout and `suspend` kill, and the session's files and Windlass session are lost each time | pause |
-| The plan's hour | a sandbox with too little left of `WLP_E2B_MAX_RUNTIME_MS` for a turn is paused and resumed before the turn starts, which starts the hour again | 1 hour |
-| Finding them again | every sandbox carries `wlp_deployment` (`WLP_E2B_DEPLOYMENT`), `wlp_uid`, `wlp_session` and `wlp_profile` in its metadata; only sandboxes with the deployment's mark are ever touched | `default` |
+| Size of a sandbox | the template's, one per size (`WLP_E2B_SIZE` for `sandbox/e2b/build.sh`), offered by `WLP_HOSTED_SIZES` | small: 1 vCPU, 1024 MiB |
+| Sandboxes running at once | `WLP_HOSTED_MAX_RUNNING`, counted from E2B's own list of the deployment's running sandboxes before one is created or resumed, and again after, so it holds across servers. At the cap the user reads: "This deployment runs at most 3 sandboxes at the same time, and all of them are in use. Try again in a few minutes; an agent's sandbox is freed shortly after its turn has ended." A work item's turn is not refused at the cap: it waits, and is tried again after 30 seconds, then twice as long each time up to five minutes ([Work items](work-items.md)) | 3 |
+| A sandbox nobody uses | its own timeout at E2B, `WLP_HOSTED_IDLE_TIMEOUT_MS`: E2B pauses it by itself that long after the last use | 2 minutes |
+| A sandbox whose server died | while a turn runs, the server pushes the timeout out to `WLP_HOSTED_TURN_LEASE_MS` every third of it; a dead server stops doing so, and E2B pauses the sandbox | 3 minutes |
+| Suspend and destroy | `suspend` pauses: files and memory are kept, nothing is billed, and E2B keeps a paused sandbox without limit. `destroy` kills. With `WLP_HOSTED_IDLE_ACTION=destroy`, for an account that cannot pause, both the timeout and `suspend` kill, and the session's files and Windlass session are lost each time | pause |
+| The plan's hour | a sandbox with too little left of `WLP_HOSTED_MAX_CONTINUOUS_MS` for a turn is paused and resumed before the turn starts, which starts the hour again | 1 hour |
+| Finding them again | every sandbox carries `wlp_deployment` (`WLP_HOSTED_DEPLOYMENT`), `wlp_uid`, `wlp_session` and `wlp_profile` in its metadata; only sandboxes with the deployment's mark are ever touched | `default` |
 
 The platform estimates a running small sandbox at $0.0000185 a second (about $0.067 an hour).
 Three running small sandboxes therefore estimate to about $0.20 an hour. Larger sizes cost more.
@@ -324,7 +335,7 @@ server of the deployment:
 
 - `WLP_MODEL_RELAY_URL=https://<relay hostname>`, a DNS name of the relay's own, such as
   `https://windlass-relay.example.com`.
-- `WLP_E2B_WINDLASS_VERSION=0.7.1` (or the installed later version), after replacing every offered Windlass template.
+- `WLP_HOSTED_WINDLASS_VERSION=0.7.1` (or the installed later version), after replacing every offered Windlass template.
 - `WLP_MODEL_RELAY` unset or `on`.
 
 Route the relay's hostname to the same server port as `WLP_PUBLIC_URL`, over HTTPS on 443, and keep the
@@ -362,7 +373,7 @@ or could not reach.
 
 ### Network
 
-`WLP_E2B_NETWORK` sets what every sandbox of the deployment may reach: the hosted counterpart of a machine's
+`WLP_HOSTED_NETWORK` sets what every sandbox of the deployment may reach: the hosted counterpart of a machine's
 `--egress` ([Machines of your own](machines.md)). E2B enforces it outside the microVM with its own network
 configuration ([internet access](https://docs.e2b.dev/network/internet-access.md)), so nothing inside the
 sandbox can lift it. The agent's commands, Windlass's engine and the platform's own steps all run in the same
@@ -378,10 +389,10 @@ microVM and share it, so the server adds the hosts its own steps need, from its 
 | Mode | What E2B is asked for | Repositories |
 |---|---|---|
 | `open` (default) | nothing: as before network modes. E2B still blocks private and link-local ranges | allowed |
-| `restricted` | every destination denied, the hosts above, `WLP_E2B_NETWORK_ALLOW` and the session's repository's network list allowed by name, no DNS server | allowed |
+| `restricted` | every destination denied, the hosts above, `WLP_HOSTED_NETWORK_ALLOW` and the session's repository's network list allowed by name, no DNS server | allowed |
 | `none` | every destination denied, the model API and the bucket allowed by name, no DNS server | refused at launch and when a turn starts; the factory does not place items on hosted |
 
-`WLP_E2B_NETWORK_ALLOW` takes exact host names and presets, comma-separated, and only with `restricted`. Default
+`WLP_HOSTED_NETWORK_ALLOW` takes exact host names and presets, comma-separated, and only with `restricted`. Default
 `@npm,@pypi,@github`; at most 64 hosts in all, with the platform's own and a repository's list. No addresses,
 ports or wildcards. The presets (`NETWORK_PRESETS` in `server/src/contract.ts`), each from the tool's own code
 or documentation, with every host a download is redirected to (checked 2026-11-22):
@@ -445,8 +456,8 @@ setting.
 | `open` | `restricted` (Restricted) | `restricted`: the platform's hosts, the default presets (`@npm,@pypi,@github`) and the list |
 | `open` | `listed` (Only this list) | `restricted`: the platform's hosts and the list |
 | `open` | `none` (GitHub and the model only) | the platform's hosts only |
-| `restricted` | unset | as before: the platform's hosts, `WLP_E2B_NETWORK_ALLOW` and the list |
-| `restricted` | `listed` (Only this list) | `restricted`: the platform's hosts and the list, without `WLP_E2B_NETWORK_ALLOW` |
+| `restricted` | unset | as before: the platform's hosts, `WLP_HOSTED_NETWORK_ALLOW` and the list |
+| `restricted` | `listed` (Only this list) | `restricted`: the platform's hosts and the list, without `WLP_HOSTED_NETWORK_ALLOW` |
 | `restricted` | `none` (GitHub and the model only) | the platform's hosts only |
 | `none` | any | `none`, as the deployment: nothing to choose, and the settings say so |
 
@@ -516,7 +527,7 @@ not; **[speed]** how quickly and completely a tightening lands; **[usable]** whe
    in the probe after the resume means E2B dropped the sandbox's configuration across the pause.
 4. **[speed]** A start from the disk: in a root shell of a running sandbox (E2B's terminal or SDK as root), stop E2B's
    own daemon so the guest stops answering: `kill -STOP "$(pgrep -x envd)"`. The next connect finds it silent and
-   starts it again from the disk (`e2b.sandbox.restarted` in the log): is the network configuration there before
+   starts it again from the disk (`e2b.sandbox.rebooted` in the log): is the network configuration there before
    the re-apply, and is it there after?
 5. **[speed]** Let a sandbox run long enough that the plan's-hour `refresh` pauses and resumes it before a turn
    (`e2b.sandbox.refreshed`): does E2B keep the configuration, and does `e2b.network.changed` come before the turn?
@@ -668,7 +679,7 @@ scripts choose what they look up), so the timeline asks for a host only to be al
 proposal and the timeline's line about it all say. An allowed host is still a way out (a command can push to someone else's repository on
 GitHub with a credential of its own); `api.openai.com` is reachable by commands in every mode, since the engine
 needs it and runs as the same user; a remote MCP server by `url` is reachable in `restricted` only when its host
-is in `WLP_E2B_NETWORK_ALLOW`; and `169.254.169.254` answers in every mode, as the microVM's own Firecracker
+is in `WLP_HOSTED_NETWORK_ALLOW`; and `169.254.169.254` answers in every mode, as the microVM's own Firecracker
 metadata service, which holds nothing of the account or other sandboxes (E2B,
 [restricting public access](https://docs.e2b.dev/network/restrict-public-access.md)). Our runner's filtering proxy
 is not used inside the microVM: without a guest firewall it could be bypassed, and the engine and the commands
@@ -705,6 +716,18 @@ node --import tsx src/link-identity.ts --uid "$OWNER_UID" --provider github --id
 ```
 
 For Google use `--provider google --id "$GOOGLE_SUB"`. Repeating the same assignment is safe. The command requires an existing user and refuses conflicting assignments. Keep that UID admitted through `WLP_ALLOWED_USERS` when the deployment restricts access. Ask the owner to sign in and compare the UID in the account menu.
+
+## Admin commands
+
+Each runs the same way, in the server's environment from `server/`, with `node --import tsx src/<command>.ts`:
+
+| Command | What it does |
+|---|---|
+| `link-identity.ts --uid <uid> --provider github\|google --id <id>` | links a provider identity to an existing user (above) |
+| `revoke-user-tokens.ts <uid>` | revokes the user's platform sign-ins |
+| `set-user-limit.ts <uid> <setting> <integer\|default\|unlimited>` | sets one user's limit (`default` removes the override); `<uid> --history` shows the log ([configuration.md, "Per-user limits"](configuration.md#per-user-limits)) |
+| `machine-orphans.ts` | lists `machine` actors no index row names; `--remove` destroys them |
+| `export.ts`, `import.ts` | the application-level export of every actor's tables, and its import into an empty stack ([deploy/selfhost/README.md](../deploy/selfhost/README.md#application-export)) |
 
 ## The GitHub App
 
@@ -780,7 +803,7 @@ A machine's sessions need no bucket: their copies stay on the machine, in a volu
 ([architecture.md](architecture.md#on-a-machine-the-copy-stays-on-the-machine)). `WLP_BACKUP_MAX_BYTES`
 is their limit too.
 
-Where sandboxes are E2B's, a bucket keeps a copy of each agent's Windlass session so a replaced sandbox can
+Where sandboxes are E2B's or Daytona's, a bucket keeps a copy of each agent's Windlass session so a replaced sandbox can
 go on with it ([architecture.md, "The agent's memory outlives its sandbox"](architecture.md#the-agents-memory-outlives-its-sandbox)).
 Work items' screenshots are stored in the same bucket ([work-items.md](work-items.md#screenshots-on-work-items)).
 

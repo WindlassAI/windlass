@@ -10,14 +10,16 @@ GitHub App is in [operating.md](operating.md#the-github-app). What users see is 
 - Per repository: [setup command](#a-repositorys-setup-command), [checks](#a-repositorys-checks),
   [prepared environment](#a-repositorys-prepared-environment),
   [what a pull request shows was verified](#what-a-pull-request-shows-was-verified),
-  [secrets](#a-repositorys-secrets), [MCP servers](#a-projects-mcp-servers), [the repository's page](#a-repositorys-page)
+  [guides](#a-repositorys-guides), [network](#a-repositorys-network), [secrets](#a-repositorys-secrets),
+  [MCP servers](#a-projects-mcp-servers), [the repository's page](#a-repositorys-page)
 - Per account: [Account settings](#account-settings)
 
 Two terms used throughout:
 
-- **Saved for a repository** means kept in the user's `user` actor under GitHub's id for the repository (a
-  rename keeps it), never read from the repository itself, where an agent can edit files. A session on a
-  pasted address, or on no repository, has no setup command, checks or secrets of a repository.
+- **Saved for a repository** means kept in the user's `user` actor under the repository's key, `github:<id>`
+  with GitHub's id (a rename keeps it; `setupProjectKey`, `server/src/setup-command.ts`), never read from the
+  repository itself, where an agent can edit files. A session on a pasted address, on a GitLab project, or on no
+  repository has no setup command, checks or secrets of a repository.
 - **Commands are not confined inside a sandbox.** A command the agent runs runs as the agent's own user in
   the container or microVM, so it can read Windlass's environment through `/proc`, write Windlass's
   configuration file in the sandbox, and write on the engine's connection to the platform (Windlass's standard
@@ -29,7 +31,8 @@ With a GitHub App of its own, a deployment lets a user connect GitHub, launch an
 (private ones included), and get the work back as a pull request. Without one the web app shows none of this,
 and a repository is a public address pasted into the launch form.
 
-- **Connecting.** "Connect GitHub" (account menu or launch form) opens GitHub in a popup to authorize the App,
+- **Connecting.** "Connect GitHub" (Settings → Integrations, the launch form, the Factory's getting-started card,
+  or a repository's head) opens GitHub in a popup to authorize the App,
   followed by GitHub's installation page if the App is installed nowhere the user can reach. GitHub returns the
   browser to `GET /github/callback` on a server's own port with a code. The server exchanges it, asks GitHub
   who this is and which installations they can reach, deletes the token, and sends the browser to the web app,
@@ -130,10 +133,11 @@ Three credentials exist. None is stored, logged, or put in a timeline item, an e
 | reading a commit's CI, for a work item | checks, statuses, actions: read, kept for the next readings | the server. A job's log redirects to GitHub's short-lived storage, fetched without the token |
 | a work item's handoff: review request and verdict comment | pull requests: write | the server |
 | a planned feature's handoff: marking its draft pull request ready for review | pull requests: write, contents: write (GitHub refuses the GraphQL `markPullRequestReadyForReview` to a token with pull requests: write alone, "Resource not accessible by integration"; REST has no way to leave draft) | the server |
-| posting `windlass/verified` | checks: write | the server |
+| posting `windlass/verified`, and `windlass/guides` where [Repo setup](#a-repositorys-guides) checks guides | checks: write | the server |
 | an orchestrated feature's preflight: does push CI report on its branches | contents, actions, checks, statuses, pull requests: read | the server |
 | reading an issue filed as a work item | issues: read | the server |
-| commenting on that issue | issues: write | the server |
+| commenting on that issue, and closing it when its item ends accepted with no change | issues: write | the server |
+| a cross-repo feature's combined run, and rerunning interrupted CI jobs | actions: write | the server |
 
 **In a sandbox** the token reaches only the one git command the platform runs (`server/src/github/git.ts`):
 
@@ -143,7 +147,7 @@ Three credentials exist. None is stored, logged, or put in a timeline item, an e
   answers only for GitHub's host, as the HTTP password of `x-access-token`
   ([GitHub's docs](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)).
 - Authenticated git runs as a separate transport user: `docker exec --user 65534:65534` on hosted Docker and
-  machine runners (which must support this option), the template's `nobody` on E2B. Each operation gets a fresh
+  machine runners (which must support this option), the image's `nobody` on E2B and Daytona. Each operation gets a fresh
   0700 directory under sticky `/tmp`, a platform-made repository and system binaries; a successful clone or
   fetch is copied into the workspace afterwards.
 - The transport clears the environment, disables system and global git configuration, and pins the runner's
@@ -172,8 +176,8 @@ The App asks for repository permissions only, and no more than the code uses (re
 | Metadata: read | repository lists, a user's rights in a repository | GitHub adds it to every App |
 | Contents: read and write | clone, branch list, the reviewer's checkout; the session's push and a feature's `windlass/…` branch; with Pull requests write, marking a feature's draft pull request ready for review | no push, so no pull request and no work items. GitHub has no narrower permission: an App cannot be limited to some branches |
 | Pull requests: read and write | open and update the pull request; a work item's review request, ready-for-review and handoff comment; read: the reviews and line comments taken as feedback; write: the 👀 reaction on a taken line comment, and asking a writer to review again | no pull requests |
-| Issues: read and write | read: take in an issue filed as a work item; write: the item's link comment and a refusal comment on the issue, and the 👀 reaction on a taken pull request conversation comment | read alone: issues and feedback are still taken in, and nothing is said or reacted at GitHub. None: no issue intake |
-| Checks: read and write | read: a work item reads its commit's CI; write: posting `windlass/verified` | read-only: items read CI and hand over without the check ([Enable the Factory check on GitHub](#enable-the-factory-check-on-github)) |
+| Issues: read and write | read: take in an issue filed as a work item; write: the item's status comment and a refusal comment on the issue, closing the issue when its item ends with no change needed, and the 👀 reaction on a taken pull request conversation comment | read alone: issues and feedback are still taken in, and nothing is said or reacted at GitHub. None: no issue intake |
+| Checks: read and write | read: a work item reads its commit's CI; write: posting `windlass/verified` and `windlass/guides` | read-only: items read CI and hand over without the check ([Enable the Factory check on GitHub](#enable-the-factory-check-on-github)) |
 | Commit statuses: read, Actions: read | a work item reads CI, a failed job's log, and whether CI runs on pushes (an orchestrated feature's preflight) | the verdict says CI was not read, and orchestration is refused |
 | Actions: write | rerun eligible interrupted jobs and dispatch a cross-repo feature’s combined workflow | CI can still be read with Actions read permission |
 | Workflows | not asked for | GitHub refuses a push that changes `.github/workflows` |
@@ -182,12 +186,15 @@ Issues, Checks, Commit statuses and Actions are for work items only. No organiza
 is asked for.
 
 **Events.** With `WLP_GITHUB_WEBHOOK_SECRET` set, the webhook is active at `/github/webhook`
-(`server/src/actors/github-inbox.ts`, `HANDLERS`). Without it, items poll and no issue is taken in.
+(`server/src/github/webhook.ts`; dispatch in `server/src/actors/github-inbox.ts`, `HANDLERS`). During a rotation
+`WLP_GITHUB_WEBHOOK_SECRET_PREVIOUS` is accepted too. Without a secret, items poll, no issue is taken in, and
+prepared environments are not rebuilt on a push.
 
 | Event | What the platform does |
 |---|---|
 | Issues, Issue comment | intake: a `windlass` label, or a mention in a comment by an owner, member or collaborator; other issue actions (closing, say) go to the item filed from it. On a linked PR, a conversation comment starting with the App's mention or `/windlass` can be feedback |
-| Pull request | the item notices a merge or close at once |
+| Pull request | the item notices a merge or close at once; a merge into the default branch [rebuilds prepared environments](#a-repositorys-prepared-environment); a repo-setup pull request's merge or close reaches its guide |
+| Push | a push to the default branch rebuilds prepared environments; pushes and pull requests re-check the repository's setup guides (`internalGuideCheck`) |
 | Pull request review | feedback: a submitted review that requests changes (with its line comments), or a comment-only review addressed to the App; an approval adds a line to the item's log |
 | Pull request review comment | feedback: a line comment addressed to the App |
 | Check run, Check suite, Status | the item notices CI ending at once |
@@ -263,7 +270,7 @@ keeps the mirrors' deployment identity in its own file in the state directory
 (`git-mirror-deployment`), so mirrors work with snapshots disabled and never create the snapshot
 identity that turns snapshot sweeps on. A runner uses its paired machine identity and user. A session gets just
 its slot, read-only, as a volume subpath. UID 65534 owns that directory with mode 0700. The
-volume stays out of prepared images. E2B sessions have no shared Docker volume and clone directly.
+volume stays out of prepared images. E2B and Daytona sessions have no shared Docker volume and clone directly.
 
 A short-lived allocator with networking disabled mounts the store and admits a slot. It waits
 up to 3 s for another admission. It evicts the least recently used slot that is unlocked and
@@ -301,9 +308,7 @@ repository-scoped read token. Any other failure (a timeout, a refused token, a m
 repository or branch) is reported as it is, without a second clone. The deadline does not cover
 local work, so a large repository does not fall back for being large. A runner reports
 mirror support only to a server whose control welcome names the `git-mirrors` capability. A
-server names its capabilities only to a runner whose hello reports 0.3.0 or later, since older
-runners refuse a welcome with fields they do not know. A runner or Docker daemon without
-support takes the plain clone path.
+runner or Docker daemon without support takes the plain clone path.
 
 ### Enable the Factory check on GitHub
 
@@ -319,8 +324,11 @@ support takes the plain clone path.
 ### The agent's own tools
 
 So that an agent can get its work out without a credential, it asks the platform, which does the work with the
-panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools (`server/src/agent-publish.ts`,
-`platformTools`) exist only in a session on a repository of the GitHub connection, on a deployment with an App:
+panel's own code and per-step tokens (`server/src/github/publish.ts`). The publishing tools (declared by
+`platformTools` in `server/src/agent-publish.ts`, mapped to their handlers in `server/src/platform-tools.ts`) exist
+only in a session on a repository of the GitHub connection, on a deployment with an App. The platform's other
+tools (`ask_person`, `request_secret`, and a work item's) are in
+[The platform's tools for every agent](work-items.md#the-platforms-tools-for-every-agent).
 
 | Tool | Does | Asked about |
 |---|---|---|
@@ -329,15 +337,16 @@ panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools
 | `fetch_base` | fetch the base branch as `origin/<base>` and the session's branch as GitHub has it as `origin/<branch>`, with a read-only token, for a rebase or merge | never |
 | `report` | a work item's agent files what it did, in place of `publish` ([Work items](work-items.md)) | — |
 
-- **Calls.** They are Windlass *host tools* (its docs/acp.md, "Tools the client runs"), declared at every open
-  or resume (`_meta.windlass.hostTools`, `server/src/sandbox/turn.ts`) as `read`, which Windlass never asks
-  about; the platform does the asking. A call arrives as `_windlass/host_call` on the engine's connection and
-  is answered for that turn's session while it runs, with what was pushed or published and the pull request's
-  address, or why not, quoting GitHub's refusal or the user's note. Nothing of the tools is in the sandbox. They
-  need a Windlass that takes `hostTools` (0.4.0 does; every sandbox made now has one). An older sandbox's turn
-  fails with "This agent's sandbox is from an older version of the platform, whose Windlass cannot give the
-  agent the platform's tools, so nothing was run. Start a new agent." (on a person's machine: install the
-  current runner first); a work item's person is asked with that sentence.
+- **Calls.** For Windlass they are *host tools* (its docs/acp.md, "Tools the client runs"), declared at every
+  open or resume (`_meta.windlass.hostTools`, `server/src/sandbox/turn.ts`) as `read`, which Windlass never asks
+  about; the platform does the asking. A call arrives as `_windlass/host_call` on the engine's connection. Claude
+  Code, OpenCode and Codex get the same tools from one MCP server, `windlass_platform`, carried over their own ACP
+  connection (`PlatformMcpServer`). Either way a call is answered for that turn's session while it runs, with what
+  was pushed or published and the pull request's address, or why not, quoting GitHub's refusal or the user's
+  note. Nothing of the tools' credentials is in the sandbox. A Windlass that cannot take `hostTools` fails the turn
+  with "This agent's sandbox is from an older version of the platform, whose Windlass cannot give the agent the
+  platform's tools, so nothing was run. Start a new agent." (on a person's machine: install the current runner
+  first).
 - **What is refused.** A branch other than the session's (so the default branch is out of reach), a base other
   than the session's, anything a panel push is refused for, a call while another push or publish is handled, a
   call after its turn ended, and request text over its limit (title 120 characters, description and commit
@@ -420,11 +429,11 @@ integrated feature branch or its own published work.
 |---|---|
 | GitHub says the user may read the repository and not write to it | "ada can read acme/quay on GitHub but not write to it, so the platform cannot push there for you. Ask an owner of acme for write access, then push again." Nothing is committed or pushed |
 | a rule of the repository refuses the branch | "GitHub refused the push: a rule of acme/quay protects branches named like windlass/.... Let the GitHub App create such branches in the repository's branch rules, then push again." |
-| the repository is gone, or no longer in the installation | "acme/quay is no longer on GitHub, or the GitHub App can no longer see it. ..." |
+| the repository is gone, or no longer in the installation | "acme/quay is no longer on GitHub, or the GitHub App can no longer see it. Check that the repository exists and that the app's installation on acme still includes it." |
 | the App was uninstalled from the account | "The GitHub App is no longer installed on acme. Connect GitHub again and install it there, then try once more." |
-| the user disconnected GitHub | "GitHub is not connected any more. Connect GitHub again from the account menu, then try once more." A session launched on a repository stays, with its timeline and its pull request |
+| the user disconnected GitHub | "GitHub is not connected any more. Connect GitHub again in Settings, then try once more." A session launched on a repository stays, with its timeline and its pull request |
 | the branch at GitHub has commits the workspace lacks | the push is refused rather than overwrite them, and the sentence says so |
-| the push changes a file under `.github/workflows` | refused by GitHub (no Workflows permission); the sentence says so |
+| the push changes a file under `.github/workflows` | "GitHub refused the push because it changes a workflow file under .github/workflows, which the GitHub App is not allowed to do. Take that change out, or make it yourself." |
 | GitHub cannot be reached | "GitHub could not be reached. Try again in a moment." |
 
 A push that went through while its pull request did not (a missing permission, say) is remembered: the next
@@ -548,11 +557,11 @@ never match; a turn where all checks have patterns ends "no check covers what ch
 
 ## A repository's prepared environment
 
-A prepared sandbox (a post-setup snapshot, [configuration.md](configuration.md#docker-setup-snapshots)) used to be
-saved as a side effect of a session's successful setup, and was never checked. A repository whose image could
-not run its own checks (a pnpm that is not the one the repository pins, say) still got one, and every session
-then started in it. A **prepared environment** is a snapshot that the platform builds on its own, runs through
-the setup command and every saved check, and **promotes only when all of them pass**.
+A **prepared environment** is a post-setup snapshot ([configuration.md](configuration.md#docker-setup-snapshots))
+that the platform builds on its own, runs through the setup command and every saved check, and **promotes only
+when all of them pass**. So a repository whose image cannot run its own checks (a pnpm that is not the one the
+repository pins, say) gets no prepared sandbox, and sessions do not start in a broken one. The repository's
+Settings show it under **Environment**.
 
 **The record.** One per user, repository and place (`hosted` or a machine's id), in the user's actor
 (`environment` table, `server/src/environments.ts`). It keeps two parts:
@@ -569,9 +578,9 @@ touches the ready part, and the image it made is never saved: the snapshot store
 repository, so a failed build leaves the last ready image in place.
 
 **Use.** A session or work item starts from a prepared sandbox only when the record for its place is ready
-and current (`internalSessionSecrets`, `environment`). Otherwise it starts cold, as before, and the timeline
-says so once. A session that starts from one has the line "Started from a validated environment" with the
-commit and time. Ordinary sessions no longer save snapshots; only builds do.
+and current (`internalSessionSecrets`, `environment`). Otherwise it starts cold, and the timeline says so once. A
+session that starts from one has the line "Started from a validated environment" with the commit and time.
+Ordinary sessions save no snapshots; only builds do.
 
 **Builds.** A build is a hidden session of the user's (`SessionSummary.environmentBuild`, not listed) with the
 repository's saved defaults (profile, screenshots), on the place it builds for. Its one turn opens the sandbox,
@@ -589,16 +598,16 @@ time; the rest wait in order.
 | Trigger | When |
 |---|---|
 | Schedule | per repository: nightly (the default once a setup command is saved), every 12 h, every 6 h, or off (the default without a setup command). Nightly starts at a time between 01:00 and 05:00 UTC picked from the user and repository, so builds spread out |
-| Push to the default branch | a `push` delivery, or a merged pull request into the default branch. Debounced: 10 minutes after the last push, and at most 60 minutes after the first |
-| Rebuild | the button on the repository's Settings, for one place or all |
+| Push to the default branch | a `push` delivery, or a merged pull request into the default branch (needs the App's webhook). Debounced: 10 minutes after the last push, and at most 60 minutes after the first |
+| Rebuild | the button in the repository's Settings, for one place or all |
 | A change | saving the setup command or the checks marks every record stale and builds again 2 minutes after the last save. A session whose ready record's image was not found at its place (the image changed or was evicted) marks it stale and builds again |
 
 **Places.** A repository gets an environment where its own sessions and work items ran in the last 14 days, at
 most three places, and only where prepared sandboxes are on: hosted when the deployment has `WLP_SNAPSHOTS` or
 `WLP_E2B_SNAPSHOTS` on; a machine when its runner is connected on the signed protocol, offers the profile, and
-its owner left "Let features use it" on **Any feature** (not **When named** or **Never**). A machine that is away is skipped until it is
-back. Rebuild can name any such place. A repository with secrets never uses a prepared sandbox (unchanged), so
-it gets no environment.
+its owner left **Subtasks of features** on **Any feature** (not **When named** or **Never**; Machines page). A machine
+that is away is skipped until it is back. Rebuild can name any such place. A repository with secrets never uses a
+prepared sandbox, so it gets no environment.
 
 **A failed validation** is one the sandbox caused: setup failed, a check could not start, or check-environment.ts
 classifies the failure ("the sandbox could not run `typecheck`: the image's pnpm is not the one the repository
@@ -629,15 +638,40 @@ both refuse a sandbox holding an agent's sign-in file (found under the agent use
 
 **What a runner needs.** Builds use only what runners already do. A runner that names the `environment-image`
 capability also says in a connect which image the sandbox was made from (`image`), which the record then shows
-and compares. Older runners leave it empty, and an image change on them is found when a session misses the
-ready image.
+and compares. Without it, an image change is found when a session misses the ready image.
+
+## A repository's guides
+
+Repo setup (off unless `WLP_REPO_SETUP=1`; [configuration.md](configuration.md#repo-setup)) has an agent draft the
+repository's contributor guides (`AGENTS.md`, and skills with `WLP_REPO_SETUP_SKILLS=1`) and opens a pull request
+with them. It is started from the repository's setup card on the Factory, and runs as a hidden session of the user's
+(`server/src/repo-setup/`):
+
+- A read-only wiring pass over the code and its git history, then the draft, filed with `file_repo_setup`; a second
+  turn reviews each file with `file_repo_setup_review` (`ok`, `fix` or `drop`), and the draft is revised.
+- The filing is checked against the repository at the pinned commit (`checkSetupFiling`): paths, links and command
+  lines in a guide must exist. Nothing the agent submitted is run, except a skill's one-line existence check.
+- The transport user builds one commit from the accepted bytes and pushes it to a dated branch
+  (`windlass/repo-setup-<yyyymmdd>`, then `-2`, `-3`…), then opens or updates the pull request. A setup branch
+  holding commits setup did not make is refused, at launch and again before the push.
+- A setup pull request's merge or close, and pushes to the repository, reach the user's actor through the
+  [webhook](#the-apps-permissions-and-events). Where the user turns it on, the `windlass/guides` check re-checks the
+  guides on each head (`server/src/repo-setup/freshness.ts`). Weekly runs are a per-repository setting.
+
+```sh
+cd server && npx tsx --test ../scripts/readiness-check.ts   # readiness, filing, the guide check, review and notes
+```
 
 ## A repository's network
 
 Where the deployment's hosted sandboxes run on E2B with `WLP_E2B_NETWORK=restricted`, a repository can allow
-hosts of its own: presets (`@node`, `@playwright`, `@gcs`, `@prisma`, `@debian`, `@ubuntu`, and those the deployment may
-allow already) and exact names, on top of the model API, GitHub, the bucket and `WLP_E2B_NETWORK_ALLOW`
-(`server/src/repository-network.ts`; how it is built is in [operating.md](operating.md), "E2B", "Network").
+hosts of its own: presets (`@npm`, `@pypi`, `@github`, `@crates`, `@go`, `@node`, `@playwright`, `@gcs`, `@prisma`,
+`@debian`, `@ubuntu`; `NETWORK_PRESETS` in `server/src/contract/repository.ts`) and exact names, on top of the
+model API, GitHub, the bucket and `WLP_E2B_NETWORK_ALLOW` (`server/src/repository-network.ts`; how it is built is in
+[operating.md](operating.md#a-repositorys-network-list)). Beside the list, the owner may narrow the deployment's mode
+for the repository (`RepositoryNetworkSetting`): under `open`, **Restricted**, **Only this list** or **GitHub and
+the model only**; under `restricted`, the last two. A cross-repo feature's own session gets the tightest of its
+repositories' settings.
 It is the user's, like the setup command: one row per repository in their `user` actor, by GitHub's id, never
 read from the repository. Only that user can change it (`saveRepositoryNetwork`, or `allowHost` from a session,
 which also changes the sandbox at once while a turn holds it, and otherwise from the next turn); what a session's sandbox could not reach is filed as a request
@@ -777,10 +811,7 @@ shows them again.
   words) and at most 16,384 bytes, multi-line allowed. 50 per repository, 2,000 per user.
 - **Whom a secret is given to.** The setup command, MCP servers (read as `${NAME}`) and the agent's commands, on
   every agent. Its value is hidden in the timeline, while what a command prints goes to the model; the screens
-  carry no note of this, the user documentation says it. Secrets had two
-  scopes once; the stored tables keep the column, new rows write a constant into it, and nothing reads it. A
-  client that still sends a scope is not refused: the scope is ignored, and a save without a value changes
-  nothing.
+  carry no note of this, the user documentation says it. A save without a value changes nothing.
 - **Which turns.** A person's session and a work item's builder, from their first turn, with nothing asked,
   the repository's and the account's (`turnSecrets`, `server/src/account-secrets.ts`). Never a planning, plan
   critic, summary, readiness or review turn. A reviewer's sandbox still runs the setup command with the
@@ -829,7 +860,8 @@ shows them again.
   call. It returns sealed values, opened by the server running the turn. Another user on the same repository has
   separate secrets.
 - **Managed** in the session panel's "Secrets", the launch form ("Manage…" once a repository is chosen) and the
-  repository's Settings: add, replace, delete. Value fields are password fields, empty when shown,
+  repository's Settings (under **Access**): add, replace, delete. An agent can ask for a missing one with
+  `request_secret`; only the person's own save hands it over, from the next turn. Value fields are password fields, empty when shown,
   multi-line values hidden the same way.
 
 ```sh
@@ -846,7 +878,7 @@ call questions go.
 
 - **When.** Before a turn's prompt, the sandbox layer asks Windlass which servers wait (`_windlass/mcp`). Each is
   a question with the name, command and every argument (or address), the defining file, and "Start it for this
-  project" or "Not now". The session is `waiting`; an approved server's tools are there at the first model call.
+  project" ("Connect for this project" for an address) or "Not now". The session is `waiting`; an approved server's tools are there at the first model call.
   One reported mid-turn (`_windlass/mcp_changed`) is asked without holding the turn: approved, it starts at once
   and the model gets its tools next step; unanswered, the question ends with the turn. A tool call's question goes
   first; a server's question then comes back with its full time.
@@ -937,27 +969,36 @@ deleted.
   Filtered to a GitHub repository, it shows the repository's head (`web/src/components/RepositoryHead.tsx`)
   and its setup card. The head leads to **Pull requests** (`/repositories/<id>/pulls`,
   `web/src/screens/Repository.tsx`) and **Saved settings**.
-- **Settings** (`/repositories/<id>/settings`, `web/src/screens/RepositorySettings.tsx`): defaults for new
-  sessions; work-item placement, approvals, CI mode and environment builds; whether its work items' agents take screenshots ([Work items](work-items.md)); setup command and
-  secrets (the panel's `SetupEditor` and `SecretsBlock`); checks (`ChecksEditor`); remembered MCP approvals with
-  when given, until when, and "Forget"; and one control deleting everything saved for it. Fragments open a
-  section: `#defaults`, `#screenshots`, `#setup`, `#checks`, `#network`, `#secrets`, `#servers`, `#forget`.
+- **Factory** filters also take a GitLab project as `?repository=gitlab:<id>`; a GitLab project has no head,
+  pull request list or saved settings here.
+- **Settings** (`/repositories/<id>/settings`, `web/src/screens/RepositorySettings.tsx`), in groups:
+  **Work items** (Screenshots, Work item approvals: "Auto-approve small plans" and "Wait for CI on each subtask";
+  [Work items](work-items.md)); **Workspace** (Setup command, Checks, Environment: the
+  [prepared environment](#a-repositorys-prepared-environment)); **Access** (Network, Secrets, MCP server approvals
+  with when given, until when, and "Forget"); **Overrides** (Place, Agent, Plans & reviews, Hosted size); and
+  **Reset** ("Delete what is saved…", which deletes everything saved for it at once; its agents stay). The setup,
+  secrets and checks editors are the session panel's (`SetupEditor`, `SettingsSecrets`, `ChecksEditor`).
+  Fragments open a section: `#screenshots`, `#autonomy`, `#setup`, `#checks`, `#network`, `#secrets`, `#servers`,
+  `#forget` (`REPOSITORY_SECTIONS`, `web/src/lib/router.ts`).
 - **Saved versus usable.** What is saved (`repository`) answers from the actor at once. Whether it can be
   launched on (`githubRepository`) is GitHub's answer. A repository the user lost access to, or whose connection
   is gone, still opens, shows and edits what is saved, and says it cannot be used for new agents ("New agent"
   off); when GitHub cannot be asked, it says nothing is known and offers to retry. GitHub's answer relabels saved
   rows with the current name; a save for a repository nothing names yet asks GitHub for the name once (four
   seconds at most) and saves without it otherwise.
-- **Defaults** (`server/src/repository-defaults.ts`): a sandbox profile and a model; not the effort, which the
-  launch form sets per agent, nor publishing without asking, which is per session. Checked at save (the sandbox
-  against the deployment, the model against the user's models, [Models](architecture.md#models)), then used only
-  by the launch form, which starts from them and says so beside the repository. A choice in the form wins for
-  that session. A default naming a sandbox no longer offered, or a model not in the user's list, is skipped, and
-  page and form say so (for a list standing in for the plan's, "left out for now"). With none saved, the
-  account's default holds ([Account settings](#account-settings)), as the page says under the field.
-- **Concurrent saves.** A defaults save writes only the columns it names, in one statement without reading
-  first, so concurrent sandbox and model saves both stay and neither undoes the setup command or secrets (other
-  tables). Forgetting an approval goes through the approvals' own book.
+- **Overrides** (`server/src/repository-defaults.ts`, `RepositoryDefaults`): the place (Hosted or a machine, and
+  what to do when that machine is offline), the builder's agent (`harness`, where one is chosen over the one the
+  model and what pays pick), model and effort, the planning model and effort (planner, reviewer, critic), and the
+  hosted size. Not publishing without asking, which is per session. A model
+  is saved by its full id (`provider/model`) and only if the layer's picker lists it (`savedModels`): a model the
+  user can run with what they connected, and an effort that model takes. Every launch and every screen that says
+  what will run resolves the layers with `decideRun` (`server/src/factory/decide-run.ts`; [Models](architecture.md#models)):
+  the item's or launch form's choice, then the repository's, then the account's, then the agent's default at the
+  place. A saved model the agent cannot run there is refused with what to change, never swapped for another. A
+  field left empty shows what it comes to and from whose layer.
+- **Concurrent saves.** A defaults save patches only the fields it names (`json_patch`), in one statement without
+  reading first, so concurrent saves of different fields both stay and neither undoes the setup command or
+  secrets (other tables). Forgetting an approval goes through the approvals' own book.
 - The page reads no secret value: `repository` counts them, and the list is the panel's.
 
 ```sh
@@ -970,29 +1011,39 @@ longer covers with a setup command, secret and approval still saved (`/repositor
 
 ## Account settings
 
-Account settings apply across repositories. On `/settings` (account menu; `web/src/screens/Settings.tsx`) the owner sets
-defaults for new sessions, the user's own MCP servers, and the secrets those read. Each is its own table in the
-`user` actor with its own actions (`account`, `saveAccountDefaults`, `savePersonalServer`,
-`deletePersonalServer`, `accountSecrets`, `saveAccountSecret`, `deleteAccountSecret`). With work items, the page
-also has the user's API tokens for filing them by script and, when configured, the Linear workspace
-and team mappings ([Linear intake](work-items.md#linear-intake)). **Where work items run** stores the
-place, fallback, and the selected machine agent's profile, model and effort. A repository can override it.
+Account settings apply across repositories. The **Settings** tab (`/settings`, `web/src/screens/Settings.tsx`)
+has four groups:
 
-The user actor also exposes `modelProviders`, `saveModelProvider`, `checkModelProvider` and
-`removeModelProvider` (`server/src/model-providers.ts`). It seals one key per provider and account,
-checks the provider's catalog on save or recheck, and returns status with the last four characters
-and up to 32 model IDs. The Settings screen uses these actions to add, check, replace and remove keys. No agent consumes a saved key at this revision.
+- **Account**: sign-in methods, the plan (with billing), "Sign out everywhere" and the account id.
+- **Models**: the account's "Builds with" and "Plans & reviews with" defaults (`DefaultAgent`,
+  `web/src/components/RunSettings.tsx`).
+- **Tools**: the user's own MCP servers and the secrets those read.
+- **Integrations**: GitHub and GitLab and, with work items, Linear, Jira and Slack, the API tokens for filing
+  items by script, schedules and webhooks ([Filing from other systems](work-items.md#filing-from-other-systems)).
+
+Each is its own table in the `user` actor with its own actions (`account`, `saveAccountDefaults`,
+`savePersonalServer`, `deletePersonalServer`, `accountSecrets`, `saveAccountSecret`, `deleteAccountSecret`).
+
+Two account choices live elsewhere. **Where work runs** (Machines page: Hosted or a machine, and "When it's
+offline": "Wait for it" or "Offer Hosted") is the account's default place for work items and new agents; a
+repository or an item can choose another. **Connections** (`/connections`, `web/src/screens/Connections.tsx`) holds
+the Claude and ChatGPT plans, the API keys and **Pay with** (which of a plan and a key pays first, and what happens
+at a plan's limit). Keys are the user actor's `modelProviders`, `saveModelProvider`, `checkModelProvider` and
+`removeModelProvider` (`server/src/credentials/keys.ts`): one sealed key per provider (`openai`, `anthropic`,
+`google`, `openrouter`), checked against the provider's model list on save or recheck, shown with its last four
+characters and up to 32 model ids. A key never enters a sandbox: the platform's model relay opens it per request
+([model-relay.md](model-relay.md)).
 
 ### Defaults
 
-- A sandbox profile and a model (`server/src/repository-defaults.ts`), under a repository's defaults' rules,
-  concurrent saves included.
-- **Order**, per field: the form's choice, then the repository's default, then the account's, then the
-  deployment's first sandbox and the user's default model (`layerChoices`, `web/src/lib/repositories.ts`). An
-  agent on no repository or a pasted address starts from the account's.
+- The builder's model and effort, the planning model and effort, the place and the hosted size, under a
+  repository's [rules](#a-repositorys-page) (`server/src/repository-defaults.ts`), concurrent saves included.
+- **Order**, per field: the item's or launch form's choice, then the repository's, then the account's, then the
+  agent's default at the place (`decideRun`). An agent on no repository or a pasted address starts from the
+  account's.
 - **The form says** which defaults it stands on and whose each is, offers to undo a choice made over a default,
-  and says of an unusable default that it is ignored, whose it was and where to change it. A repository's
-  Settings say what an empty field comes to.
+  and says of an unusable default what to change and where. A repository's Overrides say what an empty field
+  comes to.
 
 ### MCP servers of the user's own
 
@@ -1099,7 +1150,7 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   (`personalServerReach`, `server/src/server-question.ts`), for the deployment's Hosted sandbox: "It runs in a
   session's container, as the agent's commands do here: like them, it has the network and can read Windlass's
   own data, including the session's access token and any replacement during the turn."
-- **Tool calls without a question.** In `ask` Windlass asks before each MCP tool call. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
+- **Tool calls without a question.** In `ask` Windlass asks before each MCP tool call. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; a change that leaves it out keeps it),
   lets its tools run without asking (`PersonalServer.unasked`, a column, never a definition key): Windlass still
   asks, and the sandbox layer answers "once" per call as for the publish tool (`permission`,
   `server/src/sandbox/turn.ts`), with a line under the call: "Allowed for you without asking: your settings let

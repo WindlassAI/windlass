@@ -47,7 +47,7 @@ export const choice = (id: ChoiceId) => ({ id, label: CHOICES[id] });
 /** The same choices in at most 30 characters, for buttons with little room (Slack cuts a button at 75). */
 export const SHORT_CHOICES: Partial<Record<ChoiceId, string>> = {
 	run_single: "Approve as one implementer",
-	orchestrate_anyway: "Split into parts",
+	orchestrate_anyway: "Split into subtasks",
 	approve: "Approve",
 	revise: "Request changes",
 	retry: "Start over, discarding work",

@@ -894,7 +894,7 @@ function stepFact(c: Change, fact: StepFact): boolean {
 						ask(
 							c,
 							"feature_update",
-							"The conflict-resolution part failed twice. Check the feature branch again or give up.",
+							"The conflict-resolution subtask failed twice. Check the feature branch again or give up.",
 							[{ id: "update_feature", label: "Check the feature branch again" }, choice("give_up")],
 							"repeated",
 							null,
@@ -1738,7 +1738,7 @@ function considerCritic(c: Change, criticProblem?: string) {
 	// sandbox, another place) goes through review as before.
 	const done = completedKeys(item);
 	const stuck = plan.subtasks.find(s => !done.has(s.key) && s.placementCannotRun && s.placementProblem);
-	if (stuck) return askPlan(c, `The part “${stuck.key}” can't run as placed.`);
+	if (stuck) return askPlan(c, `The subtask “${stuck.key}” can't run as placed.`);
 	if (plan.singleSuggested && item.useHosted)
 		return askPlan(c, "Confirm the current session before it implements this item.");
 	const context = item.context;
@@ -1752,7 +1752,7 @@ function considerCritic(c: Change, criticProblem?: string) {
 			);
 		})
 	)
-		return askPlan(c, "Confirm the proposed hosted placement or size before these parts run.");
+		return askPlan(c, "Confirm the proposed hosted placement or size before these subtasks run.");
 	if (!item.singleBudget) return askPlan(c, "The item has no budget to check the plan against.");
 	const problem = smallPlanProblem(plan, item.singleBudget, aliases(item));
 	if (problem) return askPlan(c, problem);
@@ -2042,7 +2042,10 @@ function takeChoice(
 		if (fact.choice === "wait") refused.route.waitForMachine = true;
 		else {
 			refused.route = { preferred: { kind: "hosted" }, alternatives: [] };
-			refused.task = { ...refused.task, place: { prefer: "hosted", reason: "The owner chose Hosted for this part." } };
+			refused.task = {
+				...refused.task,
+				place: { prefer: "hosted", reason: "The owner chose Hosted for this subtask." },
+			};
 			refused.task.resolved = itemPartRun(item.windlassModels, item.context ?? {}, refused.task);
 		}
 		delete refused.askMachine;

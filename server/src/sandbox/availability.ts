@@ -295,8 +295,8 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 		says: w => `${w.agent} can't do the ${STEPS[w.role] ?? "step"} yet.`,
 	},
 	agent_quick_only: {
-		says: w => `${w.agent} runs Quick items only for now, not Plan-first parts.`,
-		fix: () => here("Choose Quick, or another agent for the parts."),
+		says: w => `${w.agent} runs Quick items only for now, not Plan-first subtasks.`,
+		fix: () => here("Choose Quick, or another agent for the subtasks."),
 	},
 	agent_sessions_only: {
 		says: w => `${w.agent} runs sessions only for now, not work items.`,

@@ -97,7 +97,7 @@ export function Settings() {
 					</section>
 					<div className="settings-row">
 						<span className="settings-row-text">
-							Your Claude and ChatGPT plans and your API keys moved to Connections.
+							Your Claude and ChatGPT plans and your API keys are on Connections.
 						</span>
 						<a className="button button-outline button-small settings-row-end" {...linkProps({ name: "connections" })}>
 							Open Connections

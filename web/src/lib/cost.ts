@@ -170,8 +170,8 @@ export function todayCostWords(usage: SpendUsage | undefined, rates: CostRates):
 /** The Usage summary's sizes in words, with what each is. */
 export const SIZE_WORDS: Record<ItemSize, { name: string; what: string }> = {
 	small: { name: "Small", what: "one item" },
-	medium: { name: "Medium", what: `a feature of up to ${SMALL_PLAN_LIMIT} parts` },
-	large: { name: "Large", what: `a feature of ${SMALL_PLAN_LIMIT + 1} parts or more` },
+	medium: { name: "Medium", what: `a feature of up to ${SMALL_PLAN_LIMIT} subtasks` },
+	large: { name: "Large", what: `a feature of ${SMALL_PLAN_LIMIT + 1} subtasks or more` },
 };
 
 /** The Usage summary's types in words, with what each is. */
